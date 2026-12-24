@@ -31,7 +31,7 @@ export function encodeWav(buffer: AudioBuffer, bits: WavBits, { dither = false }
   text(head.byteLength - 8, 'data');
   head.setUint32(head.byteLength - 4, size, true);
 
-  // In pieces, so a long song doesn't need one huge block of memory.
+  // In pieces, so a long song doesn't need one huge block of memory. The browser can put each on the disk at once.
   const parts: BlobPart[] = [head.buffer as ArrayBuffer];
   const step = 1 << 20;
   for (let from = 0; from < buffer.length; from += step) {
@@ -40,7 +40,7 @@ export function encodeWav(buffer: AudioBuffer, bits: WavBits, { dither = false }
     if (float) {
       const out = new Float32Array((to - from) * count);
       channels.forEach((data, c) => { for (let i = from; i < to; i++) out[(i - from) * count + c] = data[i]!; });
-      parts.push(out);
+      parts.push(new Blob([out]));
       continue;
     }
     const full = 2 ** (bits - 1);
@@ -51,7 +51,7 @@ export function encodeWav(buffer: AudioBuffer, bits: WavBits, { dither = false }
     if (bits === 16) {
       const out = new Int16Array((to - from) * count);
       channels.forEach((data, c) => { for (let i = from; i < to; i++) out[(i - from) * count + c] = value(data[i]!); });
-      parts.push(out);
+      parts.push(new Blob([out]));
     } else {
       const out = new Uint8Array((to - from) * count * 3);
       channels.forEach((data, c) => {
@@ -62,7 +62,7 @@ export function encodeWav(buffer: AudioBuffer, bits: WavBits, { dither = false }
           out[o + 2] = v >> 16;
         }
       });
-      parts.push(out);
+      parts.push(new Blob([out]));
     }
   }
   return new Blob(parts, { type: 'audio/wav' });
