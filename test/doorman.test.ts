@@ -158,6 +158,8 @@ describe('who may do what', () => {
     const unverified = { ...olga, verified: false };
     await ask(olga, { do: 'invite', song, role: 'editor' });
     const invitation = Object.keys(s.database.at('invites') as object)[0];
+    // Their address is noted with the first thing they do under a name.
+    await ask(stan, { do: 'who' });
     const before = structuredClone(s.database.root);
     const owners = [{ do: 'delete', song }, { do: 'invite', song, role: 'editor' }, { do: 'sent', song }, { do: 'role', song, person: 'lisa0', role: 'editor' }, { do: 'remove', song, person: 'lisa0' }];
     const editors = [{ do: 'title', song, title: 'Mine' }, { do: 'reserve', song, asset: 'a', bytes: 4, sha: sha('a'), type: '', packed: false }, { do: 'finish', song, asset: 'a' }];
@@ -240,10 +242,14 @@ describe('invitations', () => {
     expect((await ask(late, { do: 'waiting' })).body).toEqual([]);
   });
 
-  test('others can only invite people who are in already', async () => {
+  test('others can invite any address, but let nobody new in, and don\'t learn who is in', async () => {
     const { ask } = await people();
     const { body: { song } } = await ask(stan, { do: 'create', title: 'Stan\'s' });
-    expect((await ask(stan, { do: 'invite', song, role: 'editor', mail: nina.mail })).body.error).toContain('Only whoever runs this studio');
+    const [known, unknown] = [await ask(stan, { do: 'invite', song, role: 'editor', mail: ed.mail }), await ask(stan, { do: 'invite', song, role: 'editor', mail: nina.mail })];
+    expect([known, unknown]).toEqual(Array(2).fill({ status: 200, body: { code: expect.stringMatching(/^[\w-]{32}$/) } }));
+    expect((await ask(stan, { do: 'sent', song })).body.map((x: object) => Object.keys(x))).toEqual(Array(2).fill(['id', 'mail', 'role', 'until']));
+    expect((await ask(nina, { do: 'who' })).body.invited).toBe(false);
+    expect((await ask(nina, { do: 'accept', code: unknown.body.code })).body.error).toContain('aren\'t invited');
     expect((await ask(stan, { do: 'invite', song, role: 'editor', mail: stan.mail })).body.error).toContain('yourself');
     for (const mail of ['x', 'a@b c', 'a/b@example.test', 'a#b@example.test', 'a,b@example.test', '']) expect((await ask(stan, { do: 'invite', song, role: 'editor', mail })).status, mail).toBe(400);
     const { body: { code } } = await ask(stan, { do: 'invite', song, role: 'listener', mail: ed.mail });
@@ -269,7 +275,7 @@ describe('invitations', () => {
     expect((await ask(stan, { do: 'accept', code: old })).status).toBe(404);
   });
 
-  test('taken back or declined, it is gone, and nobody rises by accepting twice', async () => {
+  test('taken back or declined, it is gone, and someone who is in already uses it up', async () => {
     const { ask, song, database } = await people();
     const { body: { code } } = await ask(olga, { do: 'invite', song, role: 'editor', mail: stan.mail });
     const [{ id }] = (await ask(stan, { do: 'waiting' })).body;
@@ -278,7 +284,41 @@ describe('invitations', () => {
     expect((await ask(stan, { do: 'accept', code })).status).toBe(404);
     const { body: { code: up } } = await ask(olga, { do: 'invite', song, role: 'editor', mail: lisa.mail });
     expect((await ask(lisa, { do: 'accept', code: up })).body).toEqual({ song });
-    expect(database.at(`members/${song}/lisa0/role`)).toBe('listener');
+    expect([database.at(`members/${song}/lisa0/role`), database.at(`mine/lisa0/${song}`)]).toEqual(['editor', 'editor']);
+    expect((await ask(olga, { do: 'sent', song })).body).toEqual([]);
+    // One for less changes nothing, and is used up too. The owner's own link stays good for whoever it is for.
+    const { body: { code: down } } = await ask(olga, { do: 'invite', song, role: 'listener' });
+    expect((await ask(olga, { do: 'accept', code: down })).body).toEqual({ song });
+    expect((await ask(lisa, { do: 'accept', code: down })).body).toEqual({ song });
+    expect((await ask(stan, { do: 'accept', code: down })).status).toBe(404);
+    expect(database.at(`members/${song}/lisa0/role`)).toBe('editor');
+  });
+
+  test('whoever is removed or gets another role can\'t undo that with an older invitation', async () => {
+    const { ask, song, database } = await people();
+    const mail = { do: 'invite', song, role: 'editor', mail: lisa.mail };
+    const { body: { code: first } } = await ask(olga, mail);
+    await ask(olga, { do: 'role', song, person: 'lisa0', role: 'listener' });
+    expect((await ask(lisa, { do: 'accept', code: first })).status).toBe(404);
+    const { body: { code: second } } = await ask(olga, mail);
+    await ask(olga, { do: 'invite', song, role: 'editor', mail: stan.mail });
+    await ask(olga, { do: 'invite', song, role: 'editor' });
+    expect((await ask(olga, { do: 'remove', song, person: 'lisa0' })).body).toEqual({ links: 1 });
+    expect((await ask(lisa, { do: 'accept', code: second })).status).toBe(404);
+    expect((await ask(olga, { do: 'sent', song })).body.map((x: { mail: string }) => x.mail).sort()).toEqual([null, stan.mail].sort());
+    expect(database.at(`members/${song}/lisa0`)).toBeNull();
+    // Who leaves by themselves doesn't hear how many links there are.
+    expect((await ask(ed, { do: 'remove', song, person: 'ed0' })).body).toEqual({});
+  });
+
+  test('a hundred songs are the most, also when many are made at once', async () => {
+    const { ask, database } = await people();
+    await Promise.all(Array.from({ length: 9 }, () => ask(olga, { do: 'create', title: 'x' })));
+    Object.assign(database.at('mine/olga0') as object, Object.fromEntries(Array.from({ length: 88 }, () => [randomUUID(), 'owner'])));
+    const got = await Promise.all(Array.from({ length: 6 }, () => ask(olga, { do: 'create', title: 'x' })));
+    expect(got.map((x) => x.status).sort()).toEqual([200, 200, 409, 409, 409, 409]);
+    expect(Object.keys(database.at('mine/olga0') as object)).toHaveLength(100);
+    expect(Object.keys(database.at('songs') as object)).toHaveLength(12);
   });
 });
 
@@ -326,7 +366,7 @@ describe('sounds', () => {
     const { body: { links } } = await ask(olga, { do: 'link', song, asset: 'a' });
     expect(new Uint8Array(await (await s.net(links[0])).arrayBuffer())).toEqual(data);
     expect(store(s)).toMatchObject({ open: { [Object.keys(store(s).open!)[0]!]: { bytes: 1000 } } });
-    s.clock.ahead = 21 * 60_000;
+    s.clock.ahead = 81 * 60_000;
     expect((await put(s, link, data)).status).toBe(403);
     // The next sound that anyone sends clears that away.
     await send(s, olga, song, 'b', bytes(10));
@@ -364,7 +404,7 @@ describe('sounds', () => {
     const { song } = s;
     const got = await Promise.all(Array.from({ length: 6 }, (_, i) => reserve(s, i % 2 ? olga : ed, song, `a${i}`, bytes(600, i + 1))));
     expect(got.map((x) => x.status).sort()).toEqual([200, 507, 507, 507, 507, 507]);
-    expect(got.find((x) => x.status === 507)!.body.error).toContain('The shared space is full (10 GB).');
+    expect(got.find((x) => x.status === 507)!.body.error).toContain('The shared space is full (9.5 GB).');
     // Exactly full is fine, one byte more isn't.
     expect((await reserve(s, ed, song, 'b', bytes(401))).status).toBe(507);
     expect((await reserve(s, ed, song, 'c', bytes(400))).status).toBe(200);
@@ -376,7 +416,7 @@ describe('sounds', () => {
     const got = await Promise.all(Array.from({ length: 25 }, (_, i) => send(s, i % 2 ? olga : ed, s.song, `a${i}`, bytes(100, i + 1))));
     expect(got.every((x) => x.status === 200)).toBe(true);
     expect((await s.ask(olga, { do: 'room' })).body.used).toBe(2500);
-    s.clock.ahead = 3_600_000;
+    s.clock.ahead = 2 * 3_600_000;
     for (let i = 0; i < 9; i++) await reserve(s, ed, s.song, 'a0', bytes(100, 1));
     expect([store(s).used, store(s).open]).toEqual([2500, undefined]);
   });
@@ -387,7 +427,7 @@ describe('sounds', () => {
     const { body: { link } } = await reserve(s, ed, song, 'a', bytes(800));
     await put(s, link, bytes(800));
     expect((await reserve(s, olga, song, 'b', bytes(800, 2))).status).toBe(507);
-    s.clock.ahead = 11 * 60_000;
+    s.clock.ahead = 71 * 60_000;
     expect((await send(s, olga, song, 'b', bytes(800, 2))).status).toBe(200);
     expect([bucket.bytes, Object.keys(database.at('files') as object).length, database.at(`sounds/${song}/a`)]).toEqual([800, 1, null]);
     expect((await s.ask(ed, { do: 'finish', song, asset: 'a' })).status).toBe(404);
@@ -395,7 +435,7 @@ describe('sounds', () => {
     const other = await people({ total: 1000 });
     const { body: { link: old } } = await reserve(other, ed, other.song, 'a', bytes(800));
     await put(other, old, bytes(800));
-    other.clock.ahead = 11 * 60_000;
+    other.clock.ahead = 71 * 60_000;
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(other.bucket, 'handle').mockImplementation(async () => new Response('', { status: 503 }));
     expect((await reserve(other, olga, other.song, 'b', bytes(800, 2))).status).toBe(500);
@@ -420,7 +460,7 @@ describe('sounds', () => {
     await ask(olga, { do: 'delete', song });
     expect(bucket.bytes).toBe(1000);
     expect((await ask(olga, { do: 'link', song: second, asset: 'b' })).status).toBe(200);
-    s.clock.ahead = 11 * 60_000;
+    s.clock.ahead = 71 * 60_000;
     await ask(olga, { do: 'delete', song: second });
     expect([bucket.bytes, (await ask(olga, { do: 'room' })).body.used, s.database.at('files')]).toEqual([0, 0, null]);
   });
@@ -430,7 +470,7 @@ describe('sounds', () => {
     const { ask, song, bucket, database } = s;
     for (const [asset, n] of [['a', 100], ['b', 200], ['c', 300]] as const) await send(s, ed, song, asset, bytes(n));
     await ask(olga, { do: 'invite', song, role: 'editor' });
-    s.clock.ahead = 3_600_000;
+    s.clock.ahead = 2 * 3_600_000;
     const { handle } = database;
     let left = 14;
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -446,8 +486,137 @@ describe('sounds', () => {
     const full = doorman(settings(), { fetch: s.net, now: s.now, total: 300 });
     const { status } = await asker(full)(tokenOf(olga, {}, s.now()), { do: 'reserve', song: next, asset: 'z', bytes: 300, sha: sha('z'), type: '', packed: false });
     expect([status, bucket.bytes]).toEqual([200, 0]);
-    expect(Object.keys(database.root).sort()).toEqual(['edits', 'files', 'members', 'mine', 'passes', 'people', 'songs', 'sounds', 'store']);
+    expect(Object.keys(database.root).sort()).toEqual(['edits', 'files', 'look', 'members', 'mine', 'passes', 'people', 'songs', 'sounds', 'store']);
     for (const place of ['songs', 'members', 'edits', 'sounds']) expect(Object.keys(database.at(place) as object), place).toEqual([next]);
+  });
+
+  test('parts are small and the limit leaves room below Backblaze\'s own', async () => {
+    const s = await people();
+    expect((await reserve(s, ed, s.song, 'a', bytes(16_000_001))).body).toMatchObject({ left: 2, size: 16_000_000 });
+    expect((await s.ask(ed, { do: 'room' })).body.total).toBe(9_500_000_000);
+  });
+
+  test('a link used a thousand times is counted and cleared bit by bit, while others go on sending', async () => {
+    const s = await people();
+    const { song, bucket } = s;
+    bucket.page = 1000;
+    const flood = async (link: string, times: number) => { for (let i = 0; i < times; i++) await put(s, link, bytes(1)); };
+    const { body: { link } } = await reserve(s, ed, song, 'a', bytes(1));
+    await flood(link, 1000);
+    const requests = async (work: () => Promise<unknown>) => { const before = bucket.asked.length; await work(); return bucket.asked.length - before; };
+    expect(await requests(async () => expect((await s.ask(ed, { do: 'finish', song, asset: 'a' })).status).toBe(200))).toBeLessThan(250);
+    // What is left still counts.
+    expect([bucket.bytes > 500, (await s.ask(ed, { do: 'room' })).body.used]).toEqual([true, bucket.bytes]);
+    await flood(link, 200);
+    s.clock.ahead = 71 * 60_000;
+    const { body: { used } } = await s.ask(ed, { do: 'room' });
+    let most = 0;
+    for (let i = 0; i < 12; i++) most = Math.max(most, await requests(async () => expect((await send(s, olga, song, `b${i}`, bytes(10, i))).status).toBe(200)));
+    expect(most).toBeLessThan(500);
+    expect(used).toBeGreaterThan(500);
+    expect([bucket.bytes, (await s.ask(ed, { do: 'room' })).body.used]).toEqual([121, 121]);
+    // Somebody who goes on with a sound without ever finishing it is counted too.
+    const again = (await reserve(s, ed, song, 'c', bytes(20))).body.link as string;
+    for (let i = 0; i < 5; i++) await put(s, again, bytes(20));
+    await reserve(s, ed, song, 'c', bytes(20));
+    expect((await s.ask(ed, { do: 'room' })).body.used).toBe(121 + 100);
+  });
+
+  /** An upload that starts now and is through only when `end` is called. */
+  const slowly = (s: Studio, link: string, data: Uint8Array<ArrayBuffer>) => {
+    let end = () => {};
+    const body = new ReadableStream({ start: (c) => { end = () => { c.enqueue(data); c.close(); }; } });
+    const done = s.net(link, { method: 'PUT', body, duplex: 'half' } as RequestInit);
+    return { end: async () => { end(); expect((await done).status).toBe(200); } };
+  };
+  test('an upload that arrives long after its sound was removed is counted and cleared all the same', async () => {
+    const s = await people();
+    const { ask, song, bucket, database } = s;
+    const { body: { link } } = await reserve(s, ed, song, 'a', bytes(500));
+    s.clock.ahead = 9 * 60_000;
+    const slow = slowly(s, link, bytes(500));
+    await ask(olga, { do: 'delete', song });
+    s.clock.ahead = 40 * 60_000;
+    const { body: { song: next } } = await ask(olga, { do: 'create', title: 'Next' });
+    await send(s, olga, next, 'b', bytes(10));
+    // The link ran out half an hour ago, but something may still be on its way.
+    expect((await ask(olga, { do: 'room' })).body.used).toBe(510);
+    await slow.end();
+    expect(bucket.bytes).toBe(510);
+    s.clock.ahead = 80 * 60_000;
+    await send(s, olga, next, 'c', bytes(10, 2));
+    expect([bucket.bytes, (await ask(olga, { do: 'room' })).body.used, Object.keys(database.at('files') as object).length]).toEqual([20, 20, 2]);
+  });
+
+  test('what no file knows of goes after a day, and nothing else does', async () => {
+    const s = await people();
+    const { ask, song, bucket } = s;
+    const add = (key: string, age: number) => bucket.objects.set(key, [{ id: randomUUID(), at: s.now() - age, body: bytes(7) }]);
+    await send(s, ed, song, 'a', bytes(1000));
+    const [old, fresh] = [`${randomUUID()}/0`, `${randomUUID()}/0`];
+    for (let i = 0; i < 5; i++) add(`${randomUUID()}/${i}`, 25 * 3_600_000);
+    add(old, 25 * 3_600_000);
+    add(fresh, 20 * 3_600_000);
+    // Not one of ours.
+    add('notes.txt', 99 * 3_600_000);
+    // A page now and then is enough, and it goes on where it stopped.
+    for (let i = 0; i < 8; i++) { s.clock.ahead += 11 * 60_000; await reserve(s, ed, song, 'a', bytes(1000)); }
+    expect(bucket.objects.has(old)).toBe(false);
+    expect([bucket.objects.size, bucket.objects.has(fresh), bucket.objects.has('notes.txt')]).toEqual([3, true, true]);
+    expect((await ask(lisa, { do: 'link', song, asset: 'a' })).status).toBe(200);
+    // A database that knows of no file at all is more likely the wrong one.
+    s.clock.ahead += 86_400_000;
+    const files = s.database.root.files;
+    delete s.database.root.files;
+    await reserve(s, ed, song, 'b', bytes(5));
+    expect(bucket.objects.has(fresh)).toBe(true);
+    s.database.root.files = files;
+  });
+
+  test('a sound that is added while its song is deleted doesn\'t stay', async () => {
+    const s = await people();
+    const { ask, song, database, bucket } = s;
+    const data = bytes(1000);
+    await send(s, olga, song, 'a', data);
+    s.clock.ahead = 3 * 3_600_000;
+    for (const [asset, sound] of [['known', data], ['new', bytes(300, 5)]] as const) {
+      const { body: { song: second } } = await ask(olga, { do: 'create', title: 'Second' });
+      // The song goes at the moment its new sound is written down.
+      const { handle } = database;
+      const spy = vi.spyOn(database, 'handle').mockImplementation(async function (this: typeof database, r) {
+        const body = r.method === 'PATCH' ? await r.clone().text() : '';
+        if (body.includes(`sounds/${second}/${asset}`)) { spy.mockRestore(); expect((await ask(olga, { do: 'delete', song: second })).status).toBe(200); }
+        return handle.call(database, r);
+      });
+      expect((await reserve(s, olga, second, asset, sound)).status, asset).toBe(403);
+      expect(database.at(`sounds/${second}`)).toBeNull();
+      const files = Object.values(database.at('files') as Record<string, { gone?: boolean; in?: object }>).filter((x) => !x.gone);
+      expect(files.map((x) => Object.keys(x.in ?? {}))).toEqual([[song]]);
+    }
+    s.clock.ahead += 2 * 3_600_000;
+    await send(s, olga, song, 'z', bytes(1));
+    expect([bucket.bytes, (await ask(olga, { do: 'room' })).body.used]).toEqual([1001, 1001]);
+  });
+
+  test('two tabs that finish the same sound at once don\'t delete it from under each other', async () => {
+    const s = await people();
+    const { ask, song, bucket } = s;
+    const { body: { link } } = await reserve(s, ed, song, 'a', bytes(100));
+    await put(s, link, bytes(100));
+    // While the first has looked and not yet written, one more arrives and the second does all of it.
+    const { handle } = bucket;
+    const spy = vi.spyOn(bucket, 'handle').mockImplementation(async function (this: typeof bucket, r) {
+      const got = await handle.call(bucket, r);
+      if (r.url.includes('versions')) {
+        spy.mockRestore();
+        await put(s, link, bytes(100));
+        expect((await ask(ed, { do: 'finish', song, asset: 'a' })).status).toBe(200);
+      }
+      return got;
+    });
+    expect((await ask(ed, { do: 'finish', song, asset: 'a' })).status).toBe(200);
+    const { body: { links } } = await ask(lisa, { do: 'link', song, asset: 'a' });
+    expect((await s.net(links[0])).status).toBe(200);
   });
 
   test('sizes that can\'t be are refused', async () => {

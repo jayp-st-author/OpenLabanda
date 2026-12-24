@@ -12,7 +12,9 @@ const KEY = { id: 'test-key-id', key: 'test-key-that-stays-secret', region: 'eu-
 
 /** Like Backblaze: checks signature, time and signed length, keeps every version, and deletes only the version it is told. */
 export class Bucket {
-  readonly objects = new Map<string, { id: string; body: Uint8Array<ArrayBuffer> }[]>();
+  readonly objects = new Map<string, { id: string; at: number; body: Uint8Array<ArrayBuffer> }[]>();
+  /** Versions on one page of a list. Two, so that reading on is tried too. */
+  page = 2;
   stored = 0;
   downloaded = 0;
   readonly asked: string[] = [];
@@ -42,7 +44,7 @@ export class Bucket {
     this.asked.push(`${request.method} ${key}`);
     if (request.method === 'PUT') {
       const id = `4_z${randomUUID()}`;
-      this.objects.set(key, [{ id, body }, ...this.objects.get(key) ?? []]);
+      this.objects.set(key, [{ id, at: this.now(), body }, ...this.objects.get(key) ?? []]);
       this.stored += body.length;
       return new Response(null, { headers: { ...cors, 'x-amz-version-id': id } });
     }
@@ -54,13 +56,12 @@ export class Bucket {
       return new Response(null, { status: 204 });
     }
     if (!key && 'versions' in q) {
-      // Two at a time, so that reading on is tried too.
       const all = [...this.objects].filter(([k]) => k.startsWith(q.prefix ?? '')).sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([k, list]) => list.map((v) => ({ k, ...v })));
       const from = q['key-marker'] ? all.findIndex((v) => v.k === q['key-marker'] && v.id === q['version-id-marker']) + 1 : 0;
-      const page = all.slice(from, from + 2);
-      const more = all.length > from + 2;
+      const page = all.slice(from, from + this.page);
+      const more = all.length > from + this.page;
       const last = page.at(-1);
-      return new Response(`<?xml version="1.0"?><ListVersionsResult>${page.map((v) => `<Version><ETag>x</ETag><Key>${v.k}</Key><Size>${v.body.length}</Size><VersionId>${v.id}</VersionId></Version>`).join('')}<IsTruncated>${more}</IsTruncated>${more ? `<NextKeyMarker>${last!.k}</NextKeyMarker><NextVersionIdMarker>${last!.id}</NextVersionIdMarker>` : ''}</ListVersionsResult>`);
+      return new Response(`<?xml version="1.0"?><ListVersionsResult>${page.map((v) => `<Version><ETag>x</ETag><Key>${v.k}</Key><LastModified>${new Date(v.at).toISOString()}</LastModified><Size>${v.body.length}</Size><VersionId>${v.id}</VersionId></Version>`).join('')}<IsTruncated>${more}</IsTruncated>${more ? `<NextKeyMarker>${last!.k}</NextKeyMarker><NextVersionIdMarker>${last!.id}</NextVersionIdMarker>` : ''}</ListVersionsResult>`);
     }
     const found = this.objects.get(key)?.find((v) => !q.versionId || v.id === q.versionId);
     if (!found) return no(404, 'NoSuchKey');
@@ -98,6 +99,7 @@ export class Database {
     const etag = createHash('sha256').update(JSON.stringify(value)).digest('base64');
     const reply = (x: unknown, status = 200) => Response.json(x, { status, headers: { etag } });
     if (request.method === 'GET') {
+      if (url.searchParams.get('shallow') === 'true') return reply(value && Object.fromEntries(Object.keys(value).map((k) => [k, true])));
       const by = url.searchParams.get('orderBy');
       if (!by) return reply(value);
       const index = (RULES.rules[path.slice(1)] as { '.indexOn'?: string[] } | undefined)?.['.indexOn'];

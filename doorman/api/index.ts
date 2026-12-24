@@ -14,7 +14,8 @@ type Env = Record<string, string | undefined>;
 type Role = 'owner' | 'editor' | 'listener';
 type Json = Record<string, unknown>;
 interface Member { role: Role; name: string }
-interface Song { title: string; owner: string; by: string; created: number }
+/** `gone`: it is being deleted. */
+interface Song { title: string; owner: string; by: string; created: number; gone?: boolean }
 interface Invite { song: string; title: string; role: Role; by: string; sender: string; mail?: string; opens?: boolean; until: number }
 /** What a song knows of a sound. Its members may read this. */
 interface Sound { file: string; bytes: number; ready: boolean }
@@ -22,7 +23,8 @@ interface Sound { file: string; bytes: number; ready: boolean }
 interface Stored { key: string; by: string; bytes: number; sha: string; type: string; packed: boolean; song: string; asset: string; in?: Record<string, true>; ready?: boolean; gone?: boolean; versions?: string[] }
 /**
  * How full the bucket is. `used` counts what is settled. A file is in `open` as long as a link to send it may still work,
- * and until its objects are deleted when nobody wants it any more. It counts all that time. `done`: it has arrived.
+ * and until its objects are deleted when nobody wants it any more. It counts all that time, with every version that was
+ * seen of it. `done`: it has arrived.
  */
 interface Store { used?: number; open?: Record<string, { bytes: number; until: number; done?: boolean; gone?: boolean }> }
 interface Person { id: string; mail: string; key: string; verified: boolean; pass: boolean; admin: boolean; name: string | null }
@@ -33,12 +35,21 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** How long a link to send or get a sound works. */
 const LINK = 10 * MINUTE;
-const TOTAL = 10_000_000_000;
-const PART = 100_000_000;
+/** The store only looks at the time when an upload begins, so a slow one may arrive this long after its link ran out. */
+const LATE = 60 * MINUTE;
+/** The real stop is Backblaze's own cap at 10 GB. What a link used twice leaves behind has to fit in between. */
+const TOTAL = 9_500_000_000;
+/** Small, because that is what each use of a link can add. */
+const PART = 16_000_000;
+/** What one request does at most to clear up: so many versions looked at, so many deleted, and for so long. */
+const LOOK = 3000;
+const CLEAR = 200;
+const SPAN = 3000;
 /** The app never sends a larger sound. */
 const LARGEST = 1_000_000_000;
 const SONGS = 100;
 const INVITES = 50;
+const RANK: Record<Role, number> = { listener: 0, editor: 1, owner: 2 };
 const SETTINGS = ['FIREBASE_SERVICE_ACCOUNT', 'FIREBASE_DATABASE_URL', 'B2_KEY_ID', 'B2_KEY', 'B2_BUCKET', 'B2_ENDPOINT', 'OWNER_EMAIL', 'ALLOWED_ORIGINS'];
 
 /** Its text is for the person who asked. Any other error may hold a secret, so nobody gets to see it. */
@@ -144,10 +155,12 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     const mail = mailOf(token.email);
     const me: Person = { id: token.sub, mail, key: keyOf(mail), verified: token.email_verified === true && MAIL.test(mail), pass: false, admin: false, name: null };
     if (!me.verified) return me;
-    const [pass, name] = await Promise.all([read<{ admin?: boolean }>(`passes/${me.key}`), read<string>(`people/${me.id}/name`)]);
+    const [pass, known] = await Promise.all([read<{ admin?: boolean }>(`passes/${me.key}`), read<{ name?: string; mail?: string }>(`people/${me.id}`)]);
     const first = mail === mailOf(setting('OWNER_EMAIL'));
     if (first && !pass?.admin) await write({ [`passes/${me.key}`]: { admin: true, at: NOW } });
-    return { ...me, pass: first || !!pass, admin: first || pass?.admin === true, name };
+    // So that invitations to this address can be taken back when its owner is removed from a song.
+    if (known?.name && known.mail !== mail) await write({ [`people/${me.id}/mail`]: mail });
+    return { ...me, pass: first || !!pass, admin: first || pass?.admin === true, name: known?.name ?? null };
   }
 
   // --- The database ----------------------------------------------------------------------------
@@ -206,6 +219,8 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
   }
 
   const roleIn = async (song: string, person: string) => (await read<Member>(`members/${song}/${person}`))?.role;
+  /** Null also for a song that is being deleted. */
+  const songAt = async (song: string): Promise<Song | null> => { const it = await read<Song>(`songs/${song}`); return it?.gone ? null : it; };
   const everyone: Role[] = ['owner', 'editor', 'listener'];
   /** The song someone asks about, once it is certain what they are in it now. */
   async function songOf(me: Person, ask: Json, roles: Role[]): Promise<string> {
@@ -225,25 +240,53 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
     return sign(method, url, headers, ms / 1000, { id: setting('B2_KEY_ID'), key: setting('B2_KEY'), region: /^s3\.([\w-]+)\./.exec(url.host)?.[1] ?? 'us-east-1' }, now());
   }
-  interface Version { key: string; id: string; bytes: number }
-  /** Every version of a file's parts, the newest of each first. The store keeps them all until each is deleted by its id. */
+  interface Version { key: string; id: string; bytes: number; at: number }
+  const inStore = (method: string, path: string, query: Record<string, string>) => ask(bucket(method, path, { query }), { method, signal: AbortSignal.timeout(20_000) });
+  /** One page of what is stored, the newest version of each object first. The store keeps them all until each is deleted by its id. */
+  async function page(prefix: string, from: Record<string, string> = {}): Promise<{ list: Version[]; more: Record<string, string> | null }> {
+    const got = await inStore('GET', '', { versions: '', prefix, 'max-keys': '1000', ...from });
+    if (!got.ok) throw new Error(`Sounds, list: ${got.status}`);
+    const xml = await got.text();
+    const tag = (from: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(from)?.[1] ?? '';
+    return {
+      list: Array.from(xml.matchAll(/<(?:Version|DeleteMarker)>([\s\S]*?)<\/(?:Version|DeleteMarker)>/g), ([, one = '']) => ({ key: tag(one, 'Key'), id: tag(one, 'VersionId'), bytes: Number(tag(one, 'Size')), at: Date.parse(tag(one, 'LastModified')) })),
+      more: tag(xml, 'IsTruncated') === 'true' ? { 'key-marker': tag(xml, 'NextKeyMarker'), 'version-id-marker': tag(xml, 'NextVersionIdMarker') } : null,
+    };
+  }
   async function versionsOf(file: string): Promise<Version[]> {
     const all: Version[] = [];
-    for (let after: Record<string, string> | null = {}; after;) {
-      const got: Response = await ask(bucket('GET', '', { query: { versions: '', prefix: `${file}/`, 'max-keys': '1000', ...after } }));
-      if (!got.ok) throw new Error(`Sounds, list: ${got.status}`);
-      const xml: string = await got.text();
-      const tag = (from: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(from)?.[1] ?? '';
-      for (const [, one = ''] of xml.matchAll(/<(?:Version|DeleteMarker)>([\s\S]*?)<\/(?:Version|DeleteMarker)>/g)) all.push({ key: tag(one, 'Key'), id: tag(one, 'VersionId'), bytes: Number(tag(one, 'Size') || -1) });
-      after = tag(xml, 'IsTruncated') === 'true' ? { 'key-marker': tag(xml, 'NextKeyMarker'), 'version-id-marker': tag(xml, 'NextVersionIdMarker') } : null;
+    for (let from: Record<string, string> | null = {}; from && all.length < LOOK;) {
+      const { list, more }: Awaited<ReturnType<typeof page>> = await page(`${file}/`, from);
+      all.push(...list);
+      from = more;
     }
     return all;
   }
-  async function deleteVersions(list: Version[]): Promise<void> {
-    for (const { key, id } of list) {
-      const got = await ask(bucket('DELETE', key, { query: { versionId: id } }), { method: 'DELETE' });
-      if (!got.ok && got.status !== 404) throw new Error(`Sounds, delete: ${got.status}`);
+  /** Deletes as many as one request may, and returns the rest. */
+  async function deleteVersions(list: Version[]): Promise<Version[]> {
+    const end = now() + SPAN;
+    let i = 0;
+    const work = async () => {
+      while (i < Math.min(list.length, CLEAR) && now() < end) {
+        const { key, id } = list[i++]!;
+        const got = await inStore('DELETE', key, { versionId: id });
+        if (!got.ok && got.status !== 404) throw new Error(`Sounds, delete: ${got.status}`);
+      }
+    };
+    await Promise.all(Array.from({ length: 10 }, work));
+    return list.slice(i);
+  }
+  const sizeIn = (list: Version[]) => list.reduce((sum, v) => sum + v.bytes, 0);
+  /** Deletes what is stored of a file, except for `keep`, and looks again. 0: nothing is left. Otherwise the bytes that still are, at least 1. */
+  async function clear(file: string, keep: string[]): Promise<number> {
+    let left: Version[] = [];
+    for (let round = 0; round < 2; round++) {
+      const list = (await versionsOf(file)).filter((v) => !keep.includes(v.id));
+      if (!list.length) return 0;
+      left = await deleteVersions(list);
+      if (left.length) break;
     }
+    return Math.max(1, sizeIn(left));
   }
 
   const partsOf = (bytes: number) => Math.ceil(bytes / PART_SIZE);
@@ -254,35 +297,56 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
   const without = <T>(all: Record<string, T> | undefined, key: string): Record<string, T> => { const { [key]: _, ...rest } = all ?? {}; return rest; };
   const taken = (s: Store | null) => (s?.used ?? 0) + Object.values(s?.open ?? {}).reduce((sum, x) => sum + x.bytes, 0);
 
-  /** A link to send this file has run out. Settle it when it arrived; otherwise delete what there is of it. */
+  /** Nothing can arrive for this file any more. Settle it when it is whole; otherwise delete what there is of it. */
   async function settle(file: string): Promise<void> {
     const it = await read<Stored>(`files/${file}`);
-    if (it?.ready && !it.gone) {
-      // Whoever used the link again after the file was whole left a version that nobody gets to hear but that takes room.
-      await deleteVersions((await versionsOf(file)).filter((v) => !it.versions!.includes(v.id)));
-      await change<Store>('store', (s) => (s?.open?.[file] ? { used: (s.used ?? 0) + s.open[file].bytes, open: without(s.open, file) } : undefined));
+    const good = !!it?.ready && !it.gone;
+    if (!good) {
+      // From here on nobody can go on with it, so what is deleted now isn't sent at the same time.
+      let mine = false;
+      await change<Store>('store', (s) => {
+        const open = s?.open?.[file];
+        mine = !!open && open.until + LATE < now();
+        return mine && !open!.gone ? { ...s, open: { ...s!.open, [file]: { ...open!, gone: true } } } : undefined;
+      });
+      if (!mine) return;
+    }
+    // Whoever used a link again after the file was whole left versions that nobody gets to hear but that take room.
+    const left = await clear(file, good ? it.versions! : []);
+    if (left) {
+      await change<Store>('store', (s) => (s?.open?.[file] ? { ...s, open: { ...s.open, [file]: { ...s.open[file], bytes: (good ? it.bytes : 0) + left } } } : undefined));
       return;
     }
-    // From here on nobody can go on with it, so what is deleted now isn't sent at the same time.
-    let mine = false;
-    await change<Store>('store', (s) => {
-      const open = s?.open?.[file];
-      mine = !!open && open.until < now();
-      return mine && !open!.gone ? { ...s, open: { ...s!.open, [file]: { ...open!, gone: true } } } : undefined;
-    });
-    if (!mine) return;
-    await deleteVersions(await versionsOf(file));
-    if (it) {
-      const place = `sounds/${it.song}/${it.asset}`;
-      await change<Sound>(place, (x) => (x?.file === file ? null : undefined));
+    if (!good && it) {
+      await change<Sound>(`sounds/${it.song}/${it.asset}`, (x) => (x?.file === file ? null : undefined));
       await write({ [`files/${file}`]: null });
     }
-    await change<Store>('store', (s) => (s?.open?.[file] ? { ...s, open: without(s.open, file) } : undefined));
+    await change<Store>('store', (s) => {
+      const open = s?.open?.[file];
+      // Nobody wants it any more since a moment ago, so it goes the next time.
+      if (!open || (good && open.gone)) return undefined;
+      return { ...s, used: (s!.used ?? 0) + (good ? it.bytes : 0), open: without(s!.open, file) };
+    });
   }
   /** Uploads that broke off stay for a day, so that they can go on, unless room is `needed`. */
   async function sweep(most: number, needed = false): Promise<void> {
-    const open = Object.entries((await read<Store>('store'))?.open ?? {}).filter(([, x]) => x.until < (needed || x.done || x.gone ? now() : now() - DAY)).slice(0, most);
-    for (let i = 0; i < open.length; i += 5) await Promise.all(open.slice(i, i + 5).map(([file]) => settle(file)));
+    const end = now() + 2 * SPAN;
+    const due = Object.entries((await read<Store>('store'))?.open ?? {}).filter(([, x]) => x.until + LATE < (needed || x.done || x.gone ? now() : now() - DAY))
+      .sort(([, a], [, b]) => a.until - b.until).slice(0, most);
+    for (let i = 0; i < due.length && now() < end; i += 5) await Promise.all(due.slice(i, i + 5).map(([file]) => settle(file)));
+  }
+  /** Deletes objects that no file knows of: what arrived even later than `LATE`. One page now and then, and the next time the one after it. */
+  async function strays(): Promise<void> {
+    interface Look { at: number; next?: Record<string, string> }
+    let from: Look | null = null;
+    if (!await change<Look>('look', (x) => { from = x; return x && x.at > now() - 10 * MINUTE ? undefined : { ...x, at: now() }; })) return;
+    const { list, more } = await page('', (from as Look | null)?.next);
+    // Asked for after the list, and a file is written down before its first link is given out.
+    const known = await read<Json>('files', { shallow: 'true' });
+    // Rather the wrong database than a studio without a single sound.
+    if (!known) return;
+    const left = await deleteVersions(list.filter((v) => /^[0-9a-f-]{36}\/\d+$/.test(v.key) && v.at < now() - DAY && !Object.hasOwn(known, v.key.slice(0, 36))));
+    if (!left.length) await change<Look>('look', (x) => ({ at: x?.at ?? now(), ...(more ? { next: more } : {}) }));
   }
   /** Counts again what is there, because an earlier request may have ended halfway. */
   async function recount(): Promise<void> {
@@ -298,13 +362,18 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     });
   }
 
+  /** What there really is of a file whose links still work. */
+  const count = (file: string, bytes: number, done = false) => change<Store>('store', (s) => {
+    const open = s?.open?.[file];
+    return open && (open.bytes !== bytes || done) ? { ...s, open: { ...s!.open, [file]: { ...open, bytes, ...(done ? { done } : {}) } } } : undefined;
+  });
   async function hold(file: string, bytes: number): Promise<void> {
     const add = () => change<Store>('store', (s) => (taken(s) + bytes > ROOM ? undefined : { ...s, open: { ...s?.open, [file]: { bytes, until: now() + LINK } } }));
     if (await add()) return;
     // Room is needed now, so this is the time to find some.
     await recount();
     await sweep(200, true);
-    if (!await add()) throw new Refusal(507, 'The shared space is full (10 GB). The song goes on working on this computer, but its new sounds can\'t reach the others until an old song is taken offline.');
+    if (!await add()) throw new Refusal(507, 'The shared space is full (9.5 GB). The song goes on working on this computer, but its new sounds can\'t reach the others until an old song is taken offline.');
   }
   /** The song no longer uses these files. Those that no other song uses go. */
   async function release(files: string[], song: string): Promise<void> {
@@ -328,7 +397,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         const open = next.open[file];
         if (!open) next.used -= bytes;
         // A link that still works could fill it again, so then it goes when the link has run out.
-        next.open[file] = { bytes, until: open?.until ?? 0, gone: true };
+        next.open[file] = { bytes: Math.max(bytes, open?.bytes ?? 0), until: open?.until ?? 0, gone: true };
       }
       return next;
     });
@@ -339,6 +408,11 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
   const needsPass = (me: Person): void => { if (!me.pass) throw new Refusal(403, 'You aren\'t invited to the online studio yet.'); };
   const needsName = (me: Person): string => { if (!me.name) throw new Refusal(409, 'Tell us your name first.'); return me.name; };
   const waiting = async (me: Person) => (await find<Invite>('invites', 'mail', me.mail)).filter(([, i]) => i.until > now());
+  /** The invitations to a song that this person could still accept: those to their address, to be written as taken back, and the number of links. */
+  const sentTo = async (song: string, person: string) => {
+    const [mail, sent] = await Promise.all([read<string>(`people/${person}/mail`), find<Invite>('invites', 'song', song)]);
+    return { taken: Object.fromEntries(sent.filter(([, i]) => i.mail && i.mail === mail).map(([i]) => [`invites/${i}`, null])), links: sent.filter(([, i]) => !i.mail && i.until > now()).length };
+  };
   const notAny = () => new Refusal(404, 'This invitation is no longer valid. Ask for a new one.');
 
   const jobs: Record<string, (me: Person, ask: Json) => Promise<unknown>> = {
@@ -364,12 +438,23 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     async create(me, ask) {
       needsPass(me);
       const name = needsName(me);
-      if (Object.values(await read<Record<string, Role>>(`mine/${me.id}`) ?? {}).filter((r) => r === 'owner').length >= SONGS) throw new Refusal(409, `You have ${SONGS} songs online, and that is the most. Take an old one offline first.`);
       const song = randomUUID();
-      await write({
-        [`songs/${song}`]: { title: words(ask.title, 256) || 'Untitled song', owner: me.id, by: name, created: NOW },
-        [`members/${song}/${me.id}`]: { role: 'owner', name }, [`mine/${me.id}/${song}`]: 'owner', [`edits/${song}`]: { last: 0, at: NOW },
+      const list = `mine/${me.id}`;
+      // First its place on the list, which only one request at a time can change.
+      // ponytail: if this ends right after it, one of the hundred places stays taken.
+      await change<Record<string, Role>>(list, (all) => {
+        if (Object.values(all ?? {}).filter((r) => r === 'owner').length >= SONGS) throw new Refusal(409, `You have ${SONGS} songs online, and that is the most. Take an old one offline first.`);
+        return { ...all, [song]: 'owner' };
       });
+      try {
+        await write({
+          [`songs/${song}`]: { title: words(ask.title, 256) || 'Untitled song', owner: me.id, by: name, created: NOW },
+          [`members/${song}/${me.id}`]: { role: 'owner', name }, [`edits/${song}`]: { last: 0, at: NOW },
+        });
+      } catch (e) {
+        await write({ [`${list}/${song}`]: null });
+        throw e;
+      }
       return { song };
     },
     async title(me, ask) {
@@ -379,8 +464,10 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     },
     async delete(me, ask) {
       const song = await songOf(me, ask, ['owner']);
+      // From now on nothing can be added: whoever does looks for this mark afterwards. The title stays, for when this breaks off.
+      await change<Song>(`songs/${song}`, (s) => (s && !s.gone ? { ...s, gone: true } : undefined));
       const [members, invites] = await Promise.all([read<Record<string, Member>>(`members/${song}`), find<Invite>('invites', 'song', song)]);
-      // First everyone else is out, so that nothing is added any more. The owner stays in to the end: if this breaks off, it can be asked for again.
+      // First everyone else is out. The owner stays in to the end: if this breaks off, it can be asked for again.
       const others = Object.keys(members ?? {}).filter((x) => x !== me.id);
       await write({
         [`here/${song}`]: null, ...Object.fromEntries(others.flatMap((x) => [[`members/${song}/${x}`, null], [`mine/${x}/${song}`, null]])), ...Object.fromEntries(invites.map(([i]) => [`invites/${i}`, null])),
@@ -398,17 +485,15 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const mail = ask.mail === undefined ? undefined : text(mailOf(ask.mail), MAIL, 'email address');
       if (mail && mail.length > 254) throw new Refusal(400, 'This isn\'t a valid email address.');
       if (mail === me.mail) throw new Refusal(400, 'You can\'t invite yourself.');
-      if (mail && !me.admin && mail !== mailOf(setting('OWNER_EMAIL')) && !await read(`passes/${keyOf(mail)}`)) {
-        throw new Refusal(403, 'Only whoever runs this studio can let new people in. Ask them to invite this address first.');
-      }
       const sent = await find<Invite>('invites', 'song', song);
       // A new one for the same address takes the place of the old one.
       const old = sent.filter(([, i]) => i.until <= now() || (mail && i.mail === mail));
       if (sent.length - old.length >= INVITES) throw new Refusal(409, `${INVITES} invitations to this song have no answer yet. Take some back first.`);
       const code = randomBytes(24).toString('base64url');
-      const { title } = (await read<Song>(`songs/${song}`)) ?? {};
+      const { title } = (await songAt(song)) ?? {};
       if (!title) throw PRIVATE();
       const made: Invite = { song, title, role, by: me.id, sender: needsName(me), until: now() + (mail ? 30 : 7) * DAY, ...(mail ? { mail, ...(me.admin ? { opens: true } : {}) } : {}) };
+      // The same answer for every address: whether someone is in this studio is nobody's business.
       await write({ ...Object.fromEntries(old.map(([i]) => [`invites/${i}`, null])), [`invites/${hash(code)}`]: made });
       return { code };
     },
@@ -431,17 +516,23 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       if (!me.pass && !it.opens) needsPass(me);
       const name = needsName(me);
       const { song, role } = it;
-      if (await roleIn(song, me.id)) return { song };
-      if ((await read<Song>(`songs/${song}`))?.owner !== it.by) throw notAny();
+      // Trying out one's own link doesn't use it up.
+      if (it.by === me.id) return { song };
+      if ((await songAt(song))?.owner !== it.by) throw notAny();
+      const old = await roleIn(song, me.id);
       // Whoever deletes it is the one who gets in.
       if (!await change<Invite>(`invites/${id}`, (i) => (i ? null : undefined))) throw notAny();
+      if (old) {
+        if (await change<Member>(`members/${song}/${me.id}`, (m) => (m && RANK[m.role] < RANK[role] ? { ...m, role } : undefined))) await write({ [`mine/${me.id}/${song}`]: role });
+        return { song };
+      }
       await write({
         [`members/${song}/${me.id}`]: { role, name }, [`mine/${me.id}/${song}`]: role, ...(me.pass ? {} : { [`passes/${me.key}`]: { at: NOW } }),
         [`messages/${song}/${randomUUID()}`]: { by: me.id, name, kind: 'joined', text: 'joined', at: NOW },
       });
       // The owner may have deleted the song just now.
-      if (!await read<Song>(`songs/${song}`)) {
-        await write({ [`members/${song}`]: null, [`messages/${song}`]: null, [`mine/${me.id}/${song}`]: null });
+      if (!await songAt(song)) {
+        await write({ [`members/${song}/${me.id}`]: null, [`messages/${song}`]: null, [`mine/${me.id}/${song}`]: null });
         throw notAny();
       }
       return { song };
@@ -459,15 +550,16 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const person = text(ask.person, PERSON, 'person');
       const role = text(ask.role, /^(editor|listener)$/, 'role') as Role;
       if (!await change<Member>(`members/${song}/${person}`, (m) => (m && m.role !== 'owner' ? { ...m, role } : undefined))) throw new Refusal(404, 'This person is no longer in the song.');
-      await write({ [`mine/${person}/${song}`]: role });
+      await write({ [`mine/${person}/${song}`]: role, ...(await sentTo(song, person)).taken });
       return {};
     },
-    /** The owner removes anyone else, and everyone else themselves. */
+    /** The owner removes anyone else, and everyone else themselves. The owner hears how many links could still let them in again. */
     async remove(me, ask) {
       const person = text(ask.person, PERSON, 'person');
       const song = await songOf(me, ask, person === me.id ? ['editor', 'listener'] : ['owner']);
-      await write({ [`members/${song}/${person}`]: null, [`mine/${person}/${song}`]: null, [`here/${song}/${person}`]: null });
-      return {};
+      const { taken: old, links } = await sentTo(song, person);
+      await write({ [`members/${song}/${person}`]: null, [`mine/${person}/${song}`]: null, [`here/${song}/${person}`]: null, ...(person === me.id ? {} : old) });
+      return person === me.id ? {} : { links };
     },
 
     /** Room for a sound, and a link to send its next part. Asking again with the same sound goes on where it stopped. */
@@ -480,6 +572,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const bytes = Number.isSafeInteger(ask.bytes) ? ask.bytes as number : 0;
       if (bytes < 1 || bytes > LARGEST) throw new Refusal(400, 'This sound is too large for the online studio.');
       await sweep(3).catch(tell('reserve'));
+      await strays().catch(tell('strays'));
 
       const place = `sounds/${song}/${asset}`;
       const there = await read<Sound>(place);
@@ -496,24 +589,37 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
           if (!same) { if (old.by !== me.id && open.until > now()) throw new Refusal(409, 'Someone else is sending this sound.'); return undefined; }
           return { ...s, open: { ...s!.open, [there.file]: { ...open, until: now() + LINK } } };
         });
-        if (more) return next(there.file, bytes, whole(there.file, bytes, await versionsOf(there.file)));
+        if (more) {
+          const list = await versionsOf(there.file);
+          const parts = whole(there.file, bytes, list);
+          await count(there.file, bytes + sizeIn(list.filter((v) => !parts.includes(v.id))));
+          return next(there.file, bytes, parts);
+        }
         await release([there.file], song);
       }
 
-      const owner = (await read<Song>(`songs/${song}`))?.owner;
+      const owner = (await songAt(song))?.owner;
       if (!owner) throw PRIVATE();
+      const add = async (sound: Sound, more: Json = {}): Promise<void> => {
+        await write({ ...more, [place]: sound });
+        if (await songAt(song)) return;
+        // The song was deleted meanwhile, perhaps after its sounds were looked up.
+        await release([sound.file], song);
+        await write({ [place]: null });
+        throw PRIVATE();
+      };
       // Only for whoever sent these bytes before: a fingerprint alone must not open a sound from a song someone isn't in.
       const key = `${owner} ${me.id} ${sha}`;
       for (const [file, it] of await find<Stored>('files', 'key', key)) {
         if (it.ready && it.bytes === bytes && it.packed === packed && it.type === type && await change<Stored>(`files/${file}`, (x) => (x?.ready && !x.gone ? { ...x, in: { ...x.in, [song]: true } } : undefined))) {
-          await write({ [place]: { file, bytes, ready: true } });
+          await add({ file, bytes, ready: true });
           return { ready: true };
         }
       }
       const file = randomUUID();
       await hold(file, bytes);
       const made: Stored = { key, by: me.id, bytes, sha, type, packed, song, asset, in: { [song]: true } };
-      await write({ [`files/${file}`]: made, [place]: { file, bytes, ready: false } });
+      await add({ file, bytes, ready: false }, { [`files/${file}`]: made });
       return next(file, bytes, []);
     },
     /** All parts are sent. Only now others get to hear it. */
@@ -534,9 +640,15 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         const list = await versionsOf(file);
         const versions = whole(file, it.bytes, list);
         if (versions.some((x) => !x)) throw new Refusal(409, 'The sound didn\'t arrive completely.');
-        await deleteVersions(list.filter((v) => !versions.includes(v.id)));
-        if (!await change<Stored>(`files/${file}`, (x) => (x && !x.gone ? { ...x, ready: true, versions: versions as string[] } : undefined))) throw PRIVATE();
-        await change<Store>('store', (s) => (s?.open?.[file] ? { ...s, open: { ...s.open, [file]: { ...s.open[file], done: true } } } : undefined));
+        // Another tab may be doing the same with another version. The first to write it down decides, and only then the rest is deleted.
+        let kept: string[] | undefined;
+        await change<Stored>(`files/${file}`, (x) => {
+          kept = !x || x.gone ? undefined : x.ready ? x.versions : versions as string[];
+          return kept && !x!.ready ? { ...x!, ready: true, versions: kept } : undefined;
+        });
+        if (!kept) throw PRIVATE();
+        const left = await deleteVersions(list.filter((v) => !kept!.includes(v.id)));
+        await count(file, it.bytes + sizeIn(left), true);
       }
       await change<Sound>(place, (x) => (x?.file === file ? { ...x, ready: true } : undefined));
       return {};
