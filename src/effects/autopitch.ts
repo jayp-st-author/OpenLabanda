@@ -1,0 +1,43 @@
+import type { AutoPitch, ParamValue } from '../model/types.ts';
+import type { EffectNode } from './types.ts';
+import { audioParam, glide, Graph, when } from './kit.ts';
+import { tuneFrames } from './processors.ts';
+
+export interface AutoPitchNode extends EffectNode {
+  update(settings: AutoPitch): void;
+}
+
+/**
+ * Vocal tuning. Finds the sung pitch, pulls it to the nearest note of the scale, and leaves
+ * breaths, consonants and noise exactly as they were. The delay is the same in every setting,
+ * bypass included, so nothing shifts in time while you compare.
+ */
+export function createAutoPitch(ctx: BaseAudioContext, settings: AutoPitch): AutoPitchNode {
+  const g = new Graph(ctx, 120, {});
+  const node = g.worklet('ol-autopitch');
+  let now = settings;
+  const apply = (at: number) => {
+    const clean = (v: number, fallback: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback);
+    glide(audioParam(node, 'mix'), now.bypass ? 0 : clean(now.mix, 1), at, 0.0001);
+    glide(audioParam(node, 'strength'), clean(now.strength, 0.5), at);
+    const steps: [string, number][] = [['tonic', now.tonic], ['scale', now.scale.reduce((mask, s) => mask | (1 << (((s % 12) + 12) % 12)), 0) || 4095]];
+    for (const [name, value] of steps) {
+      if (at < 0) audioParam(node, name).value = value;
+      else audioParam(node, name).setValueAtTime(value, at);
+    }
+  };
+  apply(-1);
+  return {
+    input: node,
+    output: node,
+    latency: tuneFrames(ctx.sampleRate) / ctx.sampleRate,
+    update(next) { now = next; apply(when(ctx)); },
+    set(key: string, value: ParamValue, at?: number) {
+      if (key === 'bypass' || (key in now && key !== 'scale' && typeof value === 'number')) {
+        now = { ...now, [key]: key === 'bypass' ? Boolean(value) : value };
+        apply(when(ctx, at));
+      }
+    },
+    dispose: () => g.dispose(),
+  };
+}
