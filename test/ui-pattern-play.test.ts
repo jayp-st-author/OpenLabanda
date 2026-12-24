@@ -79,6 +79,33 @@ it('moves the playhead with the arrows and chooses clips with Alt', () => {
   expect(e.preventDefault).toHaveBeenCalled();
 });
 
+it('Ctrl+S never reaches the browser, and keeps a version also while typing', async () => {
+  const made: string[] = [];
+  Object.assign(ui.session.db, { snapshot: async (_: string, label: string) => { made.push(label); } });
+  await ui.song.openProject(studio().project);
+  studio().edit('Edit lyrics and notes', (p) => ({ ...p, notes: 'La la' }));
+  let inside = '';
+  class Field { isContentEditable = false; matches() { return true; } closest(what: string) { return what === inside ? this : null; } }
+  vi.stubGlobal('HTMLElement', Field);
+  const named = vi.spyOn(ui.shortcuts.openers, 'nameVersion').mockImplementation(() => {});
+  const save = (shiftKey = false) => {
+    const e = { ...none, ctrlKey: true, shiftKey, key: 's', code: 'KeyS', target: new Field(), preventDefault: vi.fn() };
+    ui.shortcuts.handleKey(e as never);
+    expect(e.preventDefault).toHaveBeenCalled();
+  };
+  save();
+  await expect.poll(() => made.length).toBe(1);
+  save(true);
+  expect(named).toHaveBeenCalledTimes(1);
+  // Asking for a name would throw away what is typed in the open dialog.
+  inside = 'dialog';
+  save(true);
+  ui.song.useApp.setState({ screen: 'start' });
+  save();
+  ui.song.useApp.setState({ screen: 'studio' });
+  expect([named.mock.calls.length, made.length]).toEqual([1, 1]);
+});
+
 it('Ctrl+S keeps a version, but not twice the same', async () => {
   const made: string[] = [];
   Object.assign(ui.session.db, { snapshot: async (_: string, label: string) => { made.push(label); } });

@@ -87,7 +87,57 @@ it('presses buttons with notes and controllers, once per press', () => {
   expect(m.useMap.getState().map).toEqual({ 'track:2:mute': 'note:36:1' });
 });
 
+it('makes one step of two knobs turned together, and a new one after a rest', async () => {
+  map(`track/${track(0).id}/volume`, 21);
+  map(`track/${track(1).id}/pan`, 22);
+  const steps = studio().past.length;
+  for (let i = 0; i < 400; i++) { cc(21, i % 128); cc(22, (i + 40) % 128); }
+  expect(studio().past.length).toBe(steps + 1);
+  await new Promise((done) => { setTimeout(done, 800); });
+  cc(21, 20); cc(21, 127);
+  expect(studio().past.length).toBe(steps + 2);
+  ui.actions.undo(); ui.actions.undo();
+  expect([track(0).volume, track(1).pan]).toEqual([1, 0]);
+});
+
+it('turns an endless knob in steps from where the control is, for both kinds there are', () => {
+  for (const [up, down] of [[1, 127], [65, 63]] as const) {
+    const place = `track:1:volume`;
+    m.choose(place);
+    for (const v of [up, up, down]) cc(21, v);
+    expect(m.sourceName(m.useMap.getState().map[place]!)).toBe('CC 21');
+    const before = track(0).volume;
+    cc(21, down);
+    expect(track(0).volume).toBeLessThan(before);
+    expect(track(0).volume).toBeGreaterThan(before * 0.95);
+    cc(21, up);
+    expect(track(0).volume).toBeCloseTo(before);
+    m.forgetAll();
+  }
+});
+
+it('takes a slow fader near its end for a fader', () => {
+  m.choose('track:1:volume');
+  for (const v of [2, 3, 4, 5]) cc(21, v);
+  expect(m.useMap.getState().waiting).toBe('track:1:volume');
+  for (const v of [6, 7, 8]) cc(21, v);
+  expect(m.useMap.getState().map).toEqual({ 'track:1:volume': 'cc:21:1' });
+});
+
+it('tells two controllers with the same numbers apart, and still knows mappings without a name', () => {
+  const from = (device: string, v: number) => input.controller.control(9, v / 127, 1, device);
+  m.choose('track:1:pan'); from('Left: hand', 0);
+  m.choose('track:2:pan'); from('Right hand', 0);
+  for (const v of [0, 127]) from('Right hand', v);
+  expect([track(0).pan, track(1).pan]).toEqual([0, 1]);
+  for (const v of [0, 127]) from('Left: hand', v);
+  expect(track(0).pan).toBe(1);
+  m.useMap.setState({ map: { 'track:2:pan': 'cc:9:1' } });
+  for (const v of [127, 0]) from('Any', v);
+  expect(track(1).pan).toBe(-1);
+});
+
 it('says what every mapped control listens to', () => {
-  expect(m.sourceName('cc:21:1')).toBe('CC 21');
+  expect(m.sourceName('cc:21:1:Launch Control')).toBe('CC 21');
   expect(m.sourceName('note:36:10')).toBe('Note 36 ch 10');
 });

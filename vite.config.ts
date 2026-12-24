@@ -8,15 +8,21 @@ import react from '@vitejs/plugin-react';
 /** Writes sw.js: the service worker with every built file and its hash, so the studio opens without internet. */
 function offline(): Plugin {
   let publicDir = '';
+  let online = false;
   return {
     name: 'offline',
     apply: 'build',
-    configResolved(config) { publicDir = config.publicDir; },
+    configResolved({ publicDir: dir, env }) { publicDir = dir; online = !!(env.VITE_SUPABASE_URL && env.VITE_SUPABASE_KEY); },
     writeBundle: {
       order: 'post',
       handler({ dir }, bundle) {
+        // Without a server nothing ever loads its library, so nobody has to download it in advance.
+        const needless = (f: string) => {
+          const file = bundle[f];
+          return !online && file?.type === 'chunk' && file.isDynamicEntry && file.moduleIds.some((id) => id.includes('/node_modules/@supabase/'));
+        };
         // Browsers old enough for .woff have no service workers.
-        const names = [...new Set([...Object.keys(bundle), ...readdirSync(publicDir)])].filter((f) => !/\.(woff|map)$/.test(f)).sort();
+        const names = [...new Set([...Object.keys(bundle), ...readdirSync(publicDir)])].filter((f) => !/\.(woff|map)$/.test(f) && !needless(f)).sort();
         const files = Object.fromEntries(names.map((f) => [f, `sha256-${createHash('sha256').update(readFileSync(join(dir!, f))).digest('base64')}`]));
         const version = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 12);
         const code = readFileSync(new URL('./src/ui/offline-worker.js', import.meta.url), 'utf8')
@@ -34,5 +40,5 @@ export default defineConfig({
   base: './',
   plugins: [react(), offline()],
   build: { target: 'es2023' },
-  test: { setupFiles: ['test/setup.ts'], include: ['test/**/*.test.ts'], testTimeout: 20_000 },
+  test: { setupFiles: ['test/setup.ts'], include: ['test/**/*.test.ts'], testTimeout: 20_000, hookTimeout: 30_000 },
 });

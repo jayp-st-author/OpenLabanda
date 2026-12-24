@@ -1,15 +1,15 @@
 /** Playing live: MIDI keyboards and the computer keyboard. */
 
 export interface PlayHandlers {
-  /** `channel` is 1..16, for a MIDI device only. */
-  noteOn(pitch: number, velocity: number, channel?: number): void;
+  /** `channel` is 1..16. It and the device's name come from a MIDI device only. */
+  noteOn(pitch: number, velocity: number, channel?: number, device?: string): void;
   noteOff(pitch: number): void;
   /** Sustain pedal, controller 64. */
   sustain?(down: boolean): void;
   /** Pitch wheel, -1..1. */
   bend?(amount: number): void;
   /** Every other controller, value 0..1. */
-  control?(controller: number, value: number, channel: number): void;
+  control?(controller: number, value: number, channel: number, device: string): void;
 }
 
 export interface MidiDevice {
@@ -25,14 +25,14 @@ export interface MidiInput {
 }
 
 /** One message from a MIDI device. Exported for tests. */
-export function handleMessage(data: ArrayLike<number>, on: PlayHandlers): void {
+export function handleMessage(data: ArrayLike<number>, on: PlayHandlers, device = ''): void {
   const kind = data[0]! >> 4, channel = (data[0]! & 15) + 1, a = data[1] ?? 0, b = data[2] ?? 0;
-  if (kind === 9 && b > 0) on.noteOn(a, b / 127, channel);
+  if (kind === 9 && b > 0) on.noteOn(a, b / 127, channel, device);
   else if (kind === 8 || kind === 9) on.noteOff(a);
   else if (kind === 14) on.bend?.(Math.max(-1, ((b << 7) + a - 8192) / 8191));
   else if (kind === 11) {
     if (a === 64) on.sustain?.(b >= 64);
-    else on.control?.(a, b / 127, channel);
+    else on.control?.(a, b / 127, channel, device);
   }
 }
 
@@ -67,7 +67,7 @@ export async function openMidiInput(on: PlayHandlers, onDevices?: (devices: Midi
         const kind = data[0]! >> 4;
         if (kind === 9 && data[2]! > 0) keys.add(data[1]!);
         else if (kind === 8 || kind === 9) keys.delete(data[1]!);
-        handleMessage(data, on);
+        handleMessage(data, on, input.name ?? '');
       };
     }
     onDevices?.(devices());

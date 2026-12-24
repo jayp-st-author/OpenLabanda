@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { encodeM4a, m4aBitrates } from '../src/export/m4a.ts';
-import { split } from '../src/export/mp3.ts';
+import { encodeMp3, split } from '../src/export/mp3.ts';
 import { encode } from '../src/export/mp3-core.ts';
 import { audio, noise, SR } from './engine-kit.ts';
 
@@ -17,6 +17,23 @@ it('an mp3 made in parts is the mp3 made in one go, byte for byte', () => {
   const [one, parts] = [make(1), make(8)];
   expect([one.count, parts.count]).toEqual([1, 3]);
   expect(parts.bytes.equals(one.bytes)).toBe(true);
+});
+
+it('cancelling an mp3, or one part failing, ends every worker', async () => {
+  let running = 0;
+  const made: { onerror?(): void }[] = [];
+  vi.stubGlobal('Worker', class { onerror?: () => void; constructor() { running++; made.push(this); } postMessage() {} terminate() { running--; } });
+  const sound = noise(12 * SR, 1);
+  const cancel = new AbortController();
+  const job = encodeMp3(audio(sound, sound), 192, () => {}, cancel.signal);
+  expect(running).toBeGreaterThan(1);
+  cancel.abort();
+  await expect(job).rejects.toThrow('abort');
+  expect(running).toBe(0);
+  const other = encodeMp3(audio(sound, sound), 192);
+  made.at(-1)!.onerror!();
+  await expect(other).rejects.toThrow('Making the MP3 failed');
+  expect(running).toBe(0);
 });
 
 /** Stands in for the browser's encoder: packs samples as they are, 1600 samples late like a real one, 1024 at a time. */
@@ -60,4 +77,23 @@ it('an m4a skips the encoder\'s delay and ends where the song ends, to the sampl
   expect(start).toBe(find('mdat') + 8);
   const played = new Float32Array(bytes.slice(start).buffer).slice(delay, delay + length);
   expect(played).toEqual(sound);
+});
+
+it('cancelling an m4a closes the encoder while it still works', async () => {
+  fakeCodec([128]);
+  const Coder = AudioEncoder as unknown as { prototype: { flush(): Promise<void>; close(): void } };
+  let closed = 0;
+  const { flush } = Coder.prototype;
+  let calls = 0;
+  // The first two belong to the short test of the delay.
+  Coder.prototype.flush = function () { return ++calls < 3 ? flush.call(this) : new Promise<void>(() => {}); };
+  Coder.prototype.close = () => { closed++; };
+  const cancel = new AbortController();
+  const sound = noise(30_001, 5);
+  const job = encodeM4a(audio(sound, sound), 128, () => {}, cancel.signal);
+  await expect.poll(() => calls).toBe(3);
+  const before = closed;
+  cancel.abort();
+  await expect(job).rejects.toThrow('abort');
+  expect(closed).toBe(before + 1);
 });

@@ -60,8 +60,8 @@ function handlers(): PlayHandlers {
 export const MAP_KEY = 'openlab:midi-map';
 /** Filled in by midi-map.ts once it is loaded. `note` says whether the note was a button and not music. */
 export const controller = {
-  note: (_pitch: number, _channel: number): boolean => false,
-  control: (_number: number, _value: number, _channel: number): void => {},
+  note: (_pitch: number, _channel: number, _device?: string): boolean => false,
+  control: (_number: number, _value: number, _channel: number, _device?: string): void => {},
 };
 /** While on, clicking a control maps it. */
 export const useMapping = create(() => ({ on: false }));
@@ -91,8 +91,8 @@ export async function startMidi(): Promise<void> {
   const play = handlers();
   const on: PlayHandlers = {
     ...play,
-    noteOn: (pitch, velocity, channel = 1) => { if (!controller.note(pitch, channel)) play.noteOn(pitch, velocity); },
-    control: (number, value, channel) => controller.control(number, value, channel),
+    noteOn: (pitch, velocity, channel = 1, device) => { if (!controller.note(pitch, channel, device)) play.noteOn(pitch, velocity); },
+    control: (number, value, channel, device) => controller.control(number, value, channel, device),
   };
   midi ??= openMidiInput(on, (devices) => {
     const next = devices.map((d) => d.name).join(', ');

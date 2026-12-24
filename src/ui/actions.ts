@@ -20,7 +20,13 @@ import { keepFile, soundFile, storeSound } from './sounds.ts';
 import { deletePoints } from './timeline/points.ts';
 
 const studio = () => useStudio.getState();
-export const edit = (label: string, change: (p: Project) => Project, mergeKey?: string): void => studio().edit(label, change, mergeKey);
+let together: string | undefined;
+export const edit = (label: string, change: (p: Project) => Project, mergeKey?: string): void => studio().edit(label, change, together ?? mergeKey);
+/** Whatever `run` edits goes on with the undo step of this name, also when it is several things. */
+export function inOneStep(name: string, run: () => void): void {
+  together = name;
+  try { run(); } finally { together = undefined; }
+}
 export const endGesture = (): void => studio().endGesture();
 /** Undo history includes incoming edits even while a drag is in progress. */
 export function gestureBase(key: string): Project {

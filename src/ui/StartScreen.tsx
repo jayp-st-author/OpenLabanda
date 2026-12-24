@@ -15,7 +15,7 @@ import { AccountButton } from './online/Account.tsx';
 import { OnlineList, useLinkedIds } from './online/Songs.tsx';
 import { useOnline } from './online/state.ts';
 import { db, toast, toastError, useView } from './session.ts';
-import { KEEP_DAYS, newSong, openSaved, useApp } from './song.ts';
+import { emptyDeleted, KEEP_DAYS, newSong, openSaved, useApp } from './song.ts';
 import './start.css';
 
 export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
@@ -27,11 +27,17 @@ export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
     db.list().then(setSongs, (e) => { setSongs([]); toastError(e); });
     db.deleted().then(setBin, console.error);
   }, []);
-  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    refresh();
+    const look = () => { if (document.visibilityState !== 'hidden') refresh(); };
+    const stop = db.watch(look);
+    document.addEventListener('visibilitychange', look);
+    return () => { stop(); document.removeEventListener('visibilitychange', look); };
+  }, [refresh]);
   const signedIn = useOnline((s) => !!s.me);
   const linked = useLinkedIds();
   const local = songs?.filter((s) => !linked.has(s.id));
-  const then = (job: Promise<unknown>) => run(job.then(refresh));
+  const then = (job: Promise<unknown>) => run(job.finally(refresh));
   const items = (s: ProjectInfo): MenuItem[] => [
     { label: 'Rename', icon: 'pencil', run: () => askText({ title: 'Rename song', label: 'Name', value: s.name, action: 'Rename', done: (name) => then(db.rename(s.id, name)) }) },
     { label: 'Duplicate', icon: 'copy', run: () => then(db.duplicate(s.id)) },
@@ -62,7 +68,7 @@ export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
         ))}
       </ul>
       {bin.songs.length > 1 && (
-        <Button danger icon="trash" onClick={() => askSure({ title: 'Delete all of them for good?', text: `${bin.songs.length} deleted songs with their versions and recordings will be gone from this browser. This can't be undone.`, action: 'Delete all for good', done: () => then(db.emptyDeleted()) })}>
+        <Button danger icon="trash" onClick={() => emptyDeleted(bin.songs.length, refresh)}>
           Delete all for good
         </Button>
       )}

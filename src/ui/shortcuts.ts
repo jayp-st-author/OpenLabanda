@@ -11,7 +11,7 @@ import { toggleTyping } from './midi-input.ts';
 import { toggleNotes } from './notes.ts';
 import { toggleRecording } from './recording.ts';
 import { gridSeconds, showDock, transport, useTransportState, useView } from './session.ts';
-import { saveVersion } from './song.ts';
+import { saveVersion, useApp } from './song.ts';
 import { zoomTo } from './view.ts';
 
 export interface Shortcut {
@@ -112,8 +112,21 @@ const PIANO_EXTRAS = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'];
 /** Keys that keep repeating while held. All others act once. */
 const REPEATS = /Arrow|Ctrl\+Z|Ctrl\+Shift\+Z|\+\+$|\+-$/;
 
+/**
+ * Ctrl+S, also while typing. Everywhere in the app it belongs to us, or the browser would open its own save box, even
+ * where there is nothing to save. Asking for a name would close a dialog that is open, so that waits.
+ */
+export function saveKey(e: KeyboardEvent): boolean {
+  const hit = SHORTCUTS.find((s) => /^Ctrl\+(Shift\+)?S$/.test(s.keys) && matches(s.keys, e));
+  if (!hit) return false;
+  e.preventDefault();
+  const inDialog = e.target instanceof HTMLElement && !!e.target.closest('dialog');
+  if (!e.repeat && useApp.getState().screen === 'studio' && !(inDialog && hit.keys.includes('Shift'))) hit.run!();
+  return true;
+}
+
 export function handleKey(e: KeyboardEvent): void {
-  if (e.defaultPrevented || e.isComposing || isTyping(e.target)) return;
+  if (e.defaultPrevented || saveKey(e) || e.isComposing || isTyping(e.target)) return;
   const target = e.target instanceof HTMLElement ? e.target : null;
   if (target?.closest('dialog, [popover]')) return;
   // A focused button or tab answers Space and Enter itself.

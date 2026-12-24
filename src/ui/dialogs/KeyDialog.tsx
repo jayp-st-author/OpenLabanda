@@ -5,7 +5,7 @@ import { Button, Dialog } from '../controls.tsx';
 import { keyName } from '../dock/music.ts';
 import { plural } from '../format.ts';
 import { toast, useTransportState } from '../session.ts';
-import { semitonesUp, transposeSong } from '../transpose.ts';
+import { leftOut, semitonesUp, transposeSong } from '../transpose.ts';
 import { closeDialog, showDialog } from './ask.tsx';
 
 const relabel = (key: string | null) => edit('Change key', (p) => (p.key === key ? p : { ...p, key }));
@@ -21,6 +21,9 @@ function KeyDialog({ to, up }: { to: string; up: number }) {
   const ways = [{ by: up, label: `Up ${plural(up, 'semitone')}` }, { by: up - 12, label: `Down ${plural(12 - up, 'semitone')}` }];
   const [by, setBy] = useState(up <= 6 ? up : up - 12);
   const name = keyName(to);
+  const { notes, clips } = leftOut(song(), by);
+  const out = [notes && plural(notes, 'note'), clips && plural(clips, 'audio clip')].filter(Boolean).join(' and ');
+  const one = notes + clips === 1;
   return (
     <Dialog title={`Change the key to ${name}`} onClose={closeDialog}>
       <div className="form">
@@ -28,10 +31,12 @@ function KeyDialog({ to, up }: { to: string; up: number }) {
         <div className="choices" role="radiogroup" aria-label="Which way">
           {ways.map((w) => <button key={w.by} type="button" role="radio" aria-checked={w.by === by} onClick={() => setBy(w.by)}>{w.label}</button>)}
         </div>
+        {out && <p role="status">{out} {one ? 'is' : 'are'} too {by > 0 ? 'high' : 'low'} to go that far. If you go on, {one ? 'it stays' : 'they stay'} at the old pitch.</p>}
       </div>
       <div className="ctl-dialog-actions">
+        {out && <Button onClick={closeDialog}>Cancel</Button>}
         <Button onClick={() => { closeDialog(); relabel(to); }}>Only change the label</Button>
-        <Button primary onClick={() => { closeDialog(); edit('Transpose song', (p) => transposeSong(p, by, to)); }}>Transpose the song to {name}</Button>
+        <Button primary onClick={() => { closeDialog(); edit('Transpose song', (p) => transposeSong(p, by, to)); }}>{out ? `Transpose without ${one ? 'it' : 'them'}` : `Transpose the song to ${name}`}</Button>
       </div>
     </Dialog>
   );

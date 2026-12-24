@@ -29,6 +29,8 @@ export interface DeletedInfo extends ProjectInfo {
 interface Info extends ProjectInfo {
   /** Set while the song is under "Deleted songs". Its versions have nothing: they follow it. */
   deletedAt?: number;
+  /** When the studio first found that its time under "Deleted songs" is over. */
+  expiredAt?: number;
   /** The project this is a version of; null for a project itself. */
   of: Id | null;
   label: string;
@@ -75,6 +77,7 @@ type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces';
 type Stores = (name: StoreName) => IDBObjectStore;
 const SONGS: StoreName[] = ['info', 'projects', 'assets'];
 const TAKES: StoreName[] = ['takes', 'pieces'];
+const DAY = 86_400_000;
 
 const newId = (): Id => crypto.randomUUID();
 const result = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
@@ -122,9 +125,18 @@ export class ProjectDb {
   private asked = false;
   /** Copies of recordings made in this tab that aren't saved in a song yet. */
   private readonly copies = new Map<Id, TakeCopy>();
+  /** Tells other tabs that the stored songs changed. */
+  private readonly channel: BroadcastChannel | null;
 
   constructor(name = 'openlab-studio') {
     this.name = name;
+    this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(name);
+  }
+
+  /** Calls `changed` when another tab changed the stored songs. Returns a function that stops it. */
+  watch(changed: () => void): () => void {
+    this.channel?.addEventListener('message', changed);
+    return () => this.channel?.removeEventListener('message', changed);
   }
 
   private open(): Promise<IDBDatabase> {
@@ -165,6 +177,7 @@ export class ProjectDb {
       throw e instanceof DOMException || !(e instanceof Error) ? explain(e) : e;
     }
     await done.catch((e) => { throw explain(e); });
+    if (mode === 'readwrite' && stores === SONGS) this.channel?.postMessage(null);
     return value;
   }
 
@@ -265,24 +278,43 @@ export class ProjectDb {
     return this.transact('readwrite', async (s) => {
       const info = await result(s('info').get(id)) as Info | undefined;
       if (!info) throw gone();
-      s('info').put({ ...info, deletedAt }, id);
+      s('info').put({ ...info, deletedAt, expiredAt: undefined }, id);
     });
   }
 
-  /** Delete a project for good with its versions, and audio nothing else uses. */
+  /** Delete a deleted song for good with its versions, and audio nothing else uses. One that was brought back stays. */
   async delete(id: Id): Promise<void> {
     const open = await openElsewhere();
     if (open.has(id)) throw new Error('This song is open in another tab. Close it there, then delete it.');
-    await this.remove((i) => i.id === id, open);
+    const gone = await this.remove((i) => i.id === id && !!i.deletedAt, open);
+    if (!gone.size) throw new Error('Nothing was deleted. This song is no longer under Deleted songs: it was brought back or deleted in another tab.');
   }
 
-  /** Delete for good what was deleted before `before`. `keep` is audio that undo may still bring back. */
-  async emptyDeleted(before = Infinity, keep?: ReadonlySet<Id>): Promise<void> {
+  /** Delete all deleted songs for good. `keep` is audio that undo may still bring back. */
+  async emptyDeleted(keep?: ReadonlySet<Id>): Promise<void> {
     const open = await openElsewhere();
-    await this.remove((i) => !!i.deletedAt && i.deletedAt < before && !open.has(i.id), open, keep);
+    await this.remove((i) => !!i.deletedAt && !open.has(i.id), open, keep);
   }
 
-  private async remove(which: (song: Info) => boolean, open: ReadonlySet<Id>, keep?: ReadonlySet<Id>): Promise<void> {
+  /**
+   * For the start of the studio: delete for good what was deleted more than `age` milliseconds ago. A wrong clock
+   * can make that look so for everything. So a start only notes it, and one at least a day later deletes.
+   */
+  async expireDeleted(age: number): Promise<void> {
+    const now = Date.now();
+    await this.transact('readwrite', async (s) => {
+      for (const i of await this.infos(s)) {
+        const over = !!i.deletedAt && i.deletedAt < now - age;
+        // A note from the future is from a wrong clock as well.
+        const expiredAt = !over ? undefined : i.expiredAt && i.expiredAt <= now ? i.expiredAt : now;
+        if (expiredAt !== i.expiredAt) s('info').put({ ...i, expiredAt }, i.id);
+      }
+    });
+    const open = await openElsewhere();
+    await this.remove((i) => !!i.expiredAt && i.expiredAt <= now - DAY && !open.has(i.id), open);
+  }
+
+  private async remove(which: (song: Info) => boolean, open: ReadonlySet<Id>, keep?: ReadonlySet<Id>): Promise<ReadonlySet<Id>> {
     const ids = await this.transact('readwrite', async (s) => {
       const all = await this.infos(s);
       const songs = new Set(all.filter((i) => i.of === null && which(i)).map((i) => i.id));
@@ -295,6 +327,7 @@ export class ProjectDb {
       return songs;
     });
     if (ids.size) await this.dropTakes((_, take) => ids.has(take.projectId));
+    return ids;
   }
 
   /** Keep the project as it was last saved, to come back to. */

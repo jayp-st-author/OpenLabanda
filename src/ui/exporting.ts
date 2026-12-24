@@ -69,8 +69,8 @@ export async function exportSong(project: Project, options: ExportOptions, signa
     }
     const lowered = normalise ? 1 : 1 / level;
     const encoding = (f: number) => { if (!signal.aborted) onProgress(share + f * (1 - share)); };
-    if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, encoding), ext: 'mp3', lowered };
-    if (kind === 'm4a') return { blob: await (await import('../export/m4a.ts')).encodeM4a(buffer, m4aKbps, encoding), ext: 'm4a', lowered };
+    if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, encoding, signal), ext: 'mp3', lowered };
+    if (kind === 'm4a') return { blob: await (await import('../export/m4a.ts')).encodeM4a(buffer, m4aKbps, encoding, signal), ext: 'm4a', lowered };
     return { blob: encodeWav(buffer, bits, { dither: bits === 16 }), ext: 'wav', lowered };
   };
   try {

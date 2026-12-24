@@ -23,8 +23,8 @@ export function ExportDialog() {
   const [options, setOptions] = useState<Omit<ExportOptions, 'kind'>>({ bits: 24, kbps: 320, m4aKbps: 256, range: 'song', normalise: false, fader: 'post' });
   const [progress, setProgress] = useState<number | null>(null);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
-  /** What this browser can encode as AAC. Not every browser can. */
-  const [m4a, setM4a] = useState<M4aBitrate[]>([]);
+  /** What this browser can encode as AAC: nothing in some, and null until it has answered. */
+  const [m4a, setM4a] = useState<M4aBitrate[] | null>(null);
   useEffect(() => {
     void import('../../export/m4a.ts').then((x) => x.m4aBitrates()).then((can) => {
       setM4a(can);
@@ -62,11 +62,12 @@ export function ExportDialog() {
     <Dialog title="Export" onClose={close}>
       <div className="form">
         <div className="choices" role="radiogroup" aria-label="What to export">
-          {KINDS.filter((k) => k.value !== 'm4a' || m4a.length).map((k) => (
+          {KINDS.filter((k) => k.value !== 'm4a' || m4a?.length).map((k) => (
             <button key={k.value} type="button" role="radio" aria-checked={k.value === kind} disabled={working} onClick={() => { setKind(k.value); setMessage(null); }}>{k.label}</button>
           ))}
         </div>
         <p>{about}</p>
+        {m4a?.length === 0 && <p className="dim">This browser can't make M4A files.</p>}
         <div className="form-row">
           {(kind === 'wav' || kind === 'stems') && (
             <Select
@@ -83,7 +84,7 @@ export function ExportDialog() {
           {kind === 'm4a' && (
             <Select
               label="Quality" value={String(options.m4aKbps)} disabled={working} onChange={(v) => set({ m4aKbps: Number(v) as M4aBitrate })}
-              options={m4a.map((n) => ({ value: String(n), label: `${n} kbps` }))}
+              options={m4a!.map((n) => ({ value: String(n), label: `${n} kbps` }))}
             />
           )}
           {mix && (

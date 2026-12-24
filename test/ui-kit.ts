@@ -47,6 +47,7 @@ beforeAll(async () => {
     asset: async (id: string) => disk.sounds.get(id),
     deleted: async () => ({ songs: [], size: 0 }),
     emptyDeleted: async () => {},
+    expireDeleted: async () => {},
     lostTakes: async () => [],
     collect: async () => {},
   });

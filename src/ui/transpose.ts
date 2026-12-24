@@ -26,11 +26,22 @@ export function semitonesUp(p: Project, to: string | null): number | null {
   return mod12(b.tonic - a.tonic);
 }
 
-/** Past the limit it comes back by octaves, so it stays in the key. */
-function within(v: number, lo: number, hi: number): number {
-  while (v > hi) v -= 12;
-  while (v < lo) v += 12;
-  return v;
+/** Null when that is past the end of the range. Rounded far below what can be heard, so that up and down again is where it was. */
+function moved(v: number, by: number, lo: number, hi: number): number | null {
+  const to = Math.round((v + by) * 1e9) / 1e9;
+  return to < lo || to > hi ? null : to;
+}
+const movedNote = (pitch: number, by: number) => moved(pitch, by, 0, 127);
+const movedClip = (pitchShift: number, by: number) => moved(pitchShift, by, -24, 24);
+
+/** How many notes and audio clips can't go that far. They stay where they are. */
+export function leftOut(p: Project, semitones: number): { notes: number; clips: number } {
+  // What plays the original app's render becomes clips that weren't shifted before.
+  const regions = p.tracks.filter((t) => moves(t) && !(t.playback === 'exact' && t.exact)).flatMap((t) => t.regions);
+  return {
+    notes: regions.reduce((n, r) => n + (r.type === 'midi' ? r.notes.filter((x) => movedNote(x.pitch, semitones) === null).length : 0), 0),
+    clips: regions.filter((r) => r.type === 'audio' && movedClip(r.pitchShift, semitones) === null).length,
+  };
 }
 
 /** Tuning, harmony and vocoder settings that name a note of the song's key. */
@@ -41,8 +52,8 @@ function moveEffect(e: Effect, semitones: number): Effect {
 }
 
 const moveRegion = (r: Region, semitones: number): Region => (r.type === 'midi'
-  ? { ...r, notes: r.notes.map((n) => ({ ...n, pitch: within(n.pitch + semitones, 0, 127) })) }
-  : { ...r, pitchShift: within(r.pitchShift + semitones, -24, 24) });
+  ? { ...r, notes: r.notes.map((n) => ({ ...n, pitch: movedNote(n.pitch, semitones) ?? n.pitch })) }
+  : { ...r, pitchShift: movedClip(r.pitchShift, semitones) ?? r.pitchShift });
 
 /** Every note and sound but the drums. What plays the original app's render keeps that sound, as clips that can be shifted. */
 export function transposeSong(p: Project, semitones: number, key: string): Project {

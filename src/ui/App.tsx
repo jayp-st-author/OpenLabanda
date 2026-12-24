@@ -18,7 +18,7 @@ import { ChatPanel } from './online/Chat.tsx';
 import { Others } from './online/Others.tsx';
 import { watchOnline } from './online/session.ts';
 import { gridSeconds, toastError, useView } from './session.ts';
-import { handleKey, openers } from './shortcuts.ts';
+import { handleKey, openers, saveKey } from './shortcuts.ts';
 import { reopenLast, useApp, watchLeaving } from './song.ts';
 import { StartScreen } from './StartScreen.tsx';
 import { Timeline, viewRows } from './timeline/Timeline.tsx';
@@ -72,6 +72,8 @@ export function App() {
     openers.addTrack = () => { const at = document.querySelector('.tools-add, .lane-add button'); if (at) openMenu(at, addTrackMenu(), 'Add track'); };
     const onKey = (e: KeyboardEvent) => { if (useApp.getState().screen === 'studio') handleKey(e); };
     window.addEventListener('keydown', onKey);
+    // Before dialogs keep their keys to themselves.
+    window.addEventListener('keydown', saveKey, true);
     document.addEventListener('mousedown', keepFocus);
     // Before the last song opens: it may be one that is also online.
     const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
@@ -82,6 +84,7 @@ export function App() {
     } else reopenLast().catch(toastError).finally(() => setReady(true));
     return () => {
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', saveKey, true);
       document.removeEventListener('mousedown', keepFocus);
       for (const stop of off) stop();
     };
@@ -181,7 +184,7 @@ function Toasts() {
         <div key={t.id} className={`toast ${t.tone ?? 'plain'}`}>
           <span>{t.text}</span>
           {t.actions?.map((a) => <Button key={a.label} onClick={() => { dismissToast(t.id); a.run(); }}>{a.label}</Button>)}
-          <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>×</button>
+          <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => { dismissToast(t.id); t.closed?.(); }}>×</button>
         </div>
       ))}
     </div>

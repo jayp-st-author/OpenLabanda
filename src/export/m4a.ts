@@ -19,12 +19,14 @@ const config = (sampleRate: number, numberOfChannels: number, kbps: number): Aud
 
 interface Aac { frames: Uint8Array<ArrayBuffer>[]; decoder: AudioDecoderConfig }
 
-async function encodeAac(channels: Float32Array[], sampleRate: number, kbps: number, onProgress: (fraction: number) => void = () => {}): Promise<Aac> {
+async function encodeAac(channels: Float32Array[], sampleRate: number, kbps: number, onProgress: (fraction: number) => void = () => {}, signal?: AbortSignal): Promise<Aac> {
+  signal?.throwIfAborted();
   const frames: Uint8Array<ArrayBuffer>[] = [];
   let decoder: AudioDecoderConfig | undefined;
   let fail = (_: unknown) => {};
   const failed = new Promise<never>((_, reject) => { fail = reject; });
   failed.catch(() => {});
+  signal?.addEventListener('abort', () => fail(signal.reason), { once: true });
   const encoder = new AudioEncoder({
     output: (chunk, meta) => {
       decoder ??= meta?.decoderConfig;
@@ -40,6 +42,7 @@ async function encodeAac(channels: Float32Array[], sampleRate: number, kbps: num
     const length = channels[0]!.length + FRAME * 4;
     const step = FRAME * 32;
     for (let at = 0; at < length; at += step) {
+      signal?.throwIfAborted();
       const count = Math.min(step, length - at);
       const data = new Float32Array(count * channels.length);
       channels.forEach((c, i) => data.set(c.subarray(at, at + count), i * count));
@@ -52,6 +55,7 @@ async function encodeAac(channels: Float32Array[], sampleRate: number, kbps: num
     }
     await Promise.race([failed, encoder.flush()]);
   } catch (e) {
+    signal?.throwIfAborted();
     throw new Error('Making the M4A failed. Export as MP3 or WAV instead.', { cause: e });
   } finally {
     if (encoder.state !== 'closed') encoder.close();
@@ -96,12 +100,12 @@ async function encoderDelay(channels: number, sampleRate: number, kbps: number):
   return delay;
 }
 
-export async function encodeM4a(buffer: AudioBuffer, kbps: M4aBitrate, onProgress: (fraction: number) => void = () => {}): Promise<Blob> {
+export async function encodeM4a(buffer: AudioBuffer, kbps: M4aBitrate, onProgress: (fraction: number) => void = () => {}, signal?: AbortSignal): Promise<Blob> {
   const { sampleRate, length } = buffer;
   const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c));
   // Without an answer: the usual one. The file then starts a few hundredths of a second off at worst.
   const delay = await encoderDelay(channels.length, sampleRate, kbps).catch(() => FRAME);
-  const { frames, decoder } = await encodeAac(channels, sampleRate, kbps, onProgress);
+  const { frames, decoder } = await encodeAac(channels, sampleRate, kbps, onProgress, signal);
   const d = decoder.description!;
   const setup = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array((d as ArrayBufferView).buffer, (d as ArrayBufferView).byteOffset, d.byteLength);
   return writeM4a({ frames, setup, sampleRate, channels: channels.length, kbps, delay, length });

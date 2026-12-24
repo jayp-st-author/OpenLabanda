@@ -107,8 +107,10 @@ test('copies share audio, which goes with the last user', async () => {
   const copy = await db.duplicate(a.id);
   expect([copy.name, copy.id === a.id]).toEqual(['A copy', false]);
   await db.save({ ...copy, assets: { x: copy.assets.x! } });
+  await db.bin(a.id);
   await db.delete(a.id);
   expect(stored()).toEqual(['x']);
+  await db.bin(copy.id);
   await db.delete(copy.id);
   expect([stored(), await db.list()]).toEqual([[], []]);
 });
@@ -127,6 +129,7 @@ test('versions keep their audio and can be restored, twice', async () => {
   expect(versions.map((x) => x.label).sort()).toEqual(['Before going back to "First"', 'First']);
   expect(await db.restore(versions.find((x) => x.label !== 'First')!.id)).toEqual(later);
   expect((await db.list()).length).toBe(1);
+  await db.bin(a.id);
   await db.delete(a.id);
   expect(fake.stores.get('projects')!.size + fake.stores.get('info')!.size + stored().length).toBe(0);
 });
@@ -158,6 +161,7 @@ describe('with other tabs', () => {
     await db.save({ ...a, assets: {} });
     others = [songLock(a.id)];
     await db.collect();
+    await db.bin(b.id);
     await db.delete(b.id);
     expect([stored(), (await db.list()).length]).toEqual([['x', 'y'], 1]);
     [others, waiting] = [[], [songLock(a.id)]];
@@ -171,10 +175,11 @@ describe('with other tabs', () => {
   test('a song open in another tab can\'t be deleted', async () => {
     const a = song('A', 'x');
     await db.save(a, files('x'));
+    await db.bin(a.id);
     // The tabs that have it open and the ones waiting in line for it. The name is agreed with the interface.
     for ([others, waiting] of [[[`openlab-song-${a.id}`], []], [[], [`openlab-song-${a.id}`]]] as [string[], string[]][]) {
       await expect(db.delete(a.id)).rejects.toThrow('This song is open in another tab. Close it there, then delete it.');
-      expect([(await db.list()).length, stored()]).toEqual([1, ['x']]);
+      expect([(await db.deleted()).songs.length, stored()]).toEqual([1, ['x']]);
     }
     [others, waiting] = [[], []];
     await db.delete(a.id);
@@ -247,6 +252,7 @@ describe('recordings', () => {
     const next = restart();
     await next.collect();
     expect((await next.lostTakes()).length).toBe(2);
+    await next.bin(a.id);
     await next.delete(a.id);
     expect((await next.lostTakes()).map((t) => t.projectId)).toEqual(['song']);
   });
@@ -300,16 +306,55 @@ test('a deleted song comes back with its versions, and goes for good with what o
   expect([bin.songs.map((s) => s.name), bin.size]).toEqual([['A'], 1]);
   // Closing a song tidies up, but not what can still come back.
   await db.collect();
-  await db.emptyDeleted(Date.now() - 60_000);
+  await db.expireDeleted(60_000);
   expect(stored()).toEqual(['both', 'x']);
 
   await db.unbin(a.id);
   expect([(await db.list()).length, (await db.versions(a.id)).length, (await db.deleted()).songs]).toEqual([2, 1, []]);
 
   await db.bin(a.id);
-  await db.emptyDeleted(Infinity, new Set(['x']));
+  await db.emptyDeleted(new Set(['x']));
   expect([(await db.deleted()).songs, await db.versions(a.id), stored()]).toEqual([[], [], ['both', 'x']]);
   await db.collect();
   expect(stored()).toEqual(['both']);
   await expect(db.unbin(a.id)).rejects.toThrow('no longer stored');
+});
+
+test('what one tab restored, another tab that still lists it can\'t delete, and it hears about it', async () => {
+  const a = song('A', 'x');
+  const other = new ProjectDb();
+  let heard = 0;
+  const stop = db.watch(() => { heard++; });
+  await db.save(a, files('x'));
+  await db.bin(a.id);
+  expect(heard).toBe(0);
+  await other.unbin(a.id);
+  await expect.poll(() => heard).toBe(1);
+  await expect(db.delete(a.id)).rejects.toThrow('brought back');
+  expect([(await db.list()).length, stored()]).toEqual([1, ['x']]);
+  stop();
+});
+
+test('a clock that is wrong once deletes nothing for good', async () => {
+  const day = 86_400_000;
+  const start = Date.now();
+  const clock = vi.spyOn(Date, 'now');
+  const opens = async (days: number) => { clock.mockReturnValue(start + days * day); await new ProjectDb().expireDeleted(30 * day); return (await db.deleted()).songs.length; };
+  try {
+    const a = song('A', 'x');
+    await db.save(a, files('x'));
+    await db.bin(a.id);
+    // Years ahead, right again, and then really over.
+    expect(await opens(2000)).toBe(1);
+    expect(await opens(1)).toBe(1);
+    expect(await opens(31)).toBe(1);
+    expect(await opens(31.9)).toBe(1);
+    // Restoring starts it anew.
+    await db.unbin(a.id);
+    clock.mockReturnValue(start);
+    await db.bin(a.id);
+    expect(await opens(33)).toBe(1);
+    expect(await opens(34.1)).toBe(0);
+    expect(stored()).toEqual([]);
+  } finally { clock.mockRestore(); }
 });

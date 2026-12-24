@@ -119,6 +119,10 @@ describe('live input', () => {
     input.state = 'disconnected';
     access.onstatechange!();
     expect(log).toEqual([['on', 60, 1], ['off', 60], ['pedal', false], ['bend', 0]]);
+    let from = '';
+    on.control = (_, __, ___, device) => { from = device; };
+    input.onmidimessage!({ data: Uint8Array.of(0xb0, 1, 5) });
+    expect(from).toBe('Keys');
     expect(seen).toEqual([1, 0]);
     midi.close();
   });

@@ -7,10 +7,10 @@
 import { create } from 'zustand';
 import type { AutomationPoint, Id, Project, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { automationAt, findTrack, updateEffect, updateTrack } from '../model/ops.ts';
+import { automationAt, clamp, findTrack, updateEffect, updateTrack } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { effectById } from '../effects/registry.ts';
-import { currentTrack, edit, endGesture, run, setPan, setVolume, song, toggleLoop, toggleMute, toggleSolo, writeAutomation } from './actions.ts';
+import { currentTrack, edit, endGesture, inOneStep, run, setPan, setVolume, song, toggleLoop, toggleMute, toggleSolo, writeAutomation } from './actions.ts';
 import { putPoint } from './dock/chain.ts';
 import { changeChain, changeTrack, instrumentOf } from './dock/shared.tsx';
 import { controller, MAP_KEY } from './midi-input.ts';
@@ -19,14 +19,17 @@ import { arm, toggleRecording } from './recording.ts';
 import { transport, useTransportState, useView } from './session.ts';
 import { playOrStop } from './shortcuts.ts';
 
-/** What sends: `cc:21:1` or `note:36:1`, with the channel last. */
+/**
+ * What sends: `cc:21:1:Launch Control` or `note:36:1:Launch Control`, with the channel and the device's name. Kept
+ * mappings may lack the name, and then listen to every device. An endless knob is kept as `rel` or `mid` instead of `cc`.
+ */
 type Source = string;
 interface MapState { map: Record<string, Source>; /** The place that takes the next knob moved. */ waiting: string | null }
 
 function saved(): Record<string, Source> {
   try {
     const map: unknown = JSON.parse(localStorage.getItem(MAP_KEY) ?? '{}');
-    return Object.fromEntries(Object.entries(map ?? {}).filter(([, s]) => typeof s === 'string' && /^(cc|note):\d+:\d+$/.test(s)));
+    return Object.fromEntries(Object.entries(map ?? {}).filter(([, s]) => typeof s === 'string' && /^(cc|rel|mid|note):\d+:\d+(:|$)/.test(s)));
   } catch { return {}; }
 }
 export const useMap = create<MapState>(() => ({ map: saved(), waiting: null }));
@@ -39,7 +42,7 @@ export const forgetAll = (): void => keep({});
 /** "CC 21", with the channel when it isn't the first. */
 export function sourceName(source: Source): string {
   const [kind, number, channel] = source.split(':');
-  return `${kind === 'cc' ? 'CC' : 'Note'} ${number}${channel === '1' ? '' : ` ch ${channel}`}`;
+  return `${kind === 'note' ? 'Note' : 'CC'} ${number}${channel === '1' ? '' : ` ch ${channel}`}`;
 }
 
 // --- From what is on screen to its place, and back ------------------------------------------
@@ -181,7 +184,16 @@ const NEAR = 1.5 / 127;
 const REST = 700;
 interface Hand { at: number; id: string; holds: boolean; set: number; time: number }
 const hands = new Map<string, Hand>();
+const STEP = 'midi';
 let timer: ReturnType<typeof setTimeout> | undefined;
+
+/** Everything turned until all knobs rest is one undo step, so two hands on two knobs don't fill the history. */
+function set(control: Control, position: number): void {
+  inOneStep(STEP, () => control.set(fromPosition(position, control)));
+  clearTimeout(timer);
+  // Unless something else is being dragged by then.
+  timer = setTimeout(() => { if (useStudio.getState().mergeKey === STEP) endGesture(); }, REST);
+}
 
 /** Move what a knob is mapped to, once the knob has reached the value it shows. */
 function turn(place: string, position: number): void {
@@ -196,49 +208,79 @@ function turn(place: string, position: number): void {
   const passed = same && (old!.at - shown) * (position - shown) <= 0;
   const holds = kept || passed || Math.abs(position - shown) <= NEAR;
   hands.set(place, { at: position, id: control.id, holds, set: position, time });
-  if (!holds) return;
-  control.set(fromPosition(position, control));
-  // Ends the step of this sweep, unless something else is being dragged by then.
-  const { mergeKey } = useStudio.getState();
-  clearTimeout(timer);
-  timer = setTimeout(() => { if (mergeKey && useStudio.getState().mergeKey === mergeKey) endGesture(); }, REST);
+  if (holds) set(control, position);
 }
 
-const placesOf = (source: Source) => Object.entries(useMap.getState().map).filter(([, s]) => s === source).map(([place]) => place);
+// Endless knobs don't say where they are but how far they went, in one of two ways.
+const ENDLESS: Record<string, { sends(v: number): boolean; steps(v: number): number }> = {
+  /** 1 to 7 is up, 127 down to 121 is down. */
+  rel: { sends: (v) => (v >= 1 && v <= 7) || v >= 121, steps: (v) => (v < 64 ? v : v - 128) },
+  /** 65 is up, 63 is down. */
+  mid: { sends: (v) => v === 63 || v === 65, steps: (v) => v - 64 },
+};
+/** What kind of knob sends these values, or null while it could still be either. */
+function kindOf(values: number[]): string | null {
+  const kind = Object.keys(ENDLESS).find((k) => values.every(ENDLESS[k]!.sends));
+  if (!kind) return 'cc';
+  // A knob with ends doesn't say the same twice in a row, nor does it leap from one end to the other.
+  const endless = values.some((v, i) => i > 0 && (v === values[i - 1] || Math.abs(v - values[i - 1]!) > 100));
+  return endless && values.length > 2 ? kind : null;
+}
+
+const sent = (kept: Source): Source => kept.replace(/^(rel|mid):/, 'cc:');
+const hears = (kept: Source, source: Source): boolean => sent(kept) === source || (kept.split(':').length === 3 && source.startsWith(`${sent(kept)}:`));
+const mappedTo = (source: Source) => Object.entries(useMap.getState().map).filter(([, kept]) => hears(kept, source));
+const sourceOf = (kind: 'cc' | 'note', number: number, channel: number, device?: string): Source => [kind, number, channel, ...(device ? [device] : [])].join(':');
+/** What the knob moved so far while a control waits for one. */
+let heard: { source: Source; values: number[] } = { source: '', values: [] };
 
 /** One knob does one thing: whatever it moved before is free again. */
 function learn(place: string, source: Source): void {
   const { map } = useMap.getState();
   hands.delete(place);
-  keep({ ...Object.fromEntries(Object.entries(map).filter(([, s]) => s !== source)), [place]: source });
+  keep({ ...Object.fromEntries(Object.entries(map).filter(([, s]) => !hears(s, sent(source)))), [place]: source });
 }
 
 /** Choose a control for the next knob, or take its mapping away. */
 export function choose(place: string): void {
   const { map, waiting } = useMap.getState();
+  heard = { source: '', values: [] };
   if (map[place]) keep(Object.fromEntries(Object.entries(map).filter(([p]) => p !== place)));
   else useMap.setState({ waiting: waiting === place ? null : place });
 }
 
-controller.note = (pitch, channel) => {
-  const source = `note:${pitch}:${channel}`;
+controller.note = (pitch, channel, device) => {
+  const source = sourceOf('note', pitch, channel, device);
   const { waiting } = useMap.getState();
   if (waiting && buttonAt(waiting)) { learn(waiting, source); return true; }
-  const places = placesOf(source);
-  for (const place of places) buttonAt(place)?.();
-  return places.length > 0;
+  const mapped = mappedTo(source);
+  for (const [place] of mapped) buttonAt(place)?.();
+  return mapped.length > 0;
 };
-controller.control = (number, value, channel) => {
-  const source = `cc:${number}:${channel}`;
+controller.control = (number, value, channel, device) => {
+  const source = sourceOf('cc', number, channel, device);
+  const raw = Math.round(value * 127);
   const { waiting } = useMap.getState();
-  if (waiting) {
+  if (waiting && buttonAt(waiting)) {
     // A button reports its press and its release; only the press counts.
-    if (!buttonAt(waiting) || value === 1) learn(waiting, source);
+    if (value === 1) learn(waiting, source);
     return;
   }
-  for (const place of placesOf(source)) {
+  if (waiting) {
+    if (heard.source !== source) heard = { source, values: [] };
+    heard.values.push(raw);
+    const kind = kindOf(heard.values);
+    if (kind) learn(waiting, source.replace('cc', kind));
+    return;
+  }
+  for (const [place, kept] of mappedTo(source)) {
     const press = buttonAt(place);
-    if (!press) turn(place, value);
-    else if (value === 1) press();
+    const endless = ENDLESS[kept.split(':')[0]!];
+    if (press) { if (value === 1) press(); }
+    else if (!endless) turn(place, value);
+    else {
+      const control = controlAt(place);
+      if (control) set(control, clamp(toPosition(control.value, control) + endless.steps(raw) / 127, 0, 1));
+    }
   }
 };

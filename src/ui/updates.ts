@@ -12,16 +12,35 @@ const inTheMiddle = (): boolean => {
   return !!busy || isRecording() || (screen === 'studio' && (useStudio.getState().dirty || save !== 'saved'));
 };
 
-/** Tell it once, at the first quiet moment. `reload` puts the new version in place. */
-export function offerUpdate(reload: () => void): void {
+/**
+ * Tell it at the first quiet moment, and again when the reload wasn't possible, or an hour after somebody closed the
+ * message. `bring` gets the new version ready.
+ */
+export function offerUpdate(bring: () => Promise<void>, reload: () => void): void {
+  const again = () => offerUpdate(bring, reload);
+  const update = async (): Promise<boolean> => {
+    // The song may have changed since the message appeared, so it is saved first, or stays open.
+    if (useApp.getState().busy || !await settled()) return false;
+    const busy = { text: 'Getting the newest version', fraction: 0 };
+    useApp.setState({ busy });
+    try {
+      await bring();
+    } finally {
+      if (useApp.getState().busy === busy) useApp.setState({ busy: null });
+    }
+    // That can take half a minute, in which the studio could be used: something may be recording or coming in by now.
+    if (useApp.getState().busy || !await settled()) return false;
+    reload();
+    return true;
+  };
   const off: (() => void)[] = [];
   const tell = () => {
     if (inTheMiddle()) return;
     for (const stop of off.splice(0)) stop();
     toast({
       text: 'A newer version of the studio is ready.',
-      // The song may have changed since this appeared, so it is saved first, or stays open.
-      actions: [{ label: 'Reload to update', run: () => { settled().then((ok) => { if (ok) reload(); }, toastError); } }],
+      closed: () => { setTimeout(again, HOUR); },
+      actions: [{ label: 'Reload to update', run: () => { update().catch((e) => { toastError(e); return false; }).then((ok) => { if (!ok) again(); }); } }],
     });
   };
   off.push(useStudio.subscribe(tell), useApp.subscribe(tell), useTransportState.subscribe(tell));
@@ -37,10 +56,10 @@ const reaches = (worker: ServiceWorker, states: ServiceWorkerState[], limit: num
 })]);
 
 /**
- * Let the newest version in, then reload. The one that was waiting when the message appeared may be an old one by now:
- * the browser looks for newer ones at the same moment, and a click used to end on the one in between.
+ * Let the newest version in, so that a reload brings it. The one that was waiting when the message appeared may be
+ * an old one by now: the browser looks for newer ones at the same moment, and a click used to end on the one in between.
  */
-export async function bringNewest(found: Pick<ServiceWorkerRegistration, 'update' | 'installing' | 'waiting'>, reload: () => void): Promise<void> {
+export async function bringNewest(found: Pick<ServiceWorkerRegistration, 'update' | 'installing' | 'waiting'>): Promise<void> {
   // Without internet it fails, and what is here already is the newest there is.
   await Promise.race([found.update().catch(() => {}), seconds(10)]);
   if (found.installing) await reaches(found.installing, ['installed', 'activating', 'activated', 'redundant'], 30);
@@ -52,7 +71,6 @@ export async function bringNewest(found: Pick<ServiceWorkerRegistration, 'update
     await reaches(next, ['activated', 'redundant'], 10);
     if (next.state === 'activated') break;
   }
-  reload();
 }
 
 export function watchUpdates(): () => void {
@@ -64,10 +82,7 @@ export function watchUpdates(): () => void {
     // On the first visit there is nothing older to replace.
     if (told || !workers.controller) return;
     told = true;
-    offerUpdate(() => {
-      useApp.setState({ busy: { text: 'Getting the newest version', fraction: 0 } });
-      void bringNewest(found, () => location.reload());
-    });
+    offerUpdate(() => bringNewest(found), () => location.reload());
   };
   workers.register('./sw.js').then((found) => {
     if (found.waiting) ready(found);

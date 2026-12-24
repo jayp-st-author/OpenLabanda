@@ -1,7 +1,7 @@
 /** The service worker with a stand-in browser around it, and when the studio says that a new version is ready. */
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { disk, studio, ui } from './ui-kit.ts';
 
 const HOME = 'https://someone.github.io/openlab-studio/';
@@ -109,8 +109,8 @@ describe('the service worker', () => {
   it('removes versions nobody can still have open, and never another site\'s', async () => {
     const shelf = new Shelf(ONE);
     shelf.caches.set('someone else', new Map());
-    for (const v of ['1', '2', '3']) { const w = shelf.start(v, ONE); await w.install(); await w.activate(); }
-    expect([...shelf.caches.keys()].map((k) => k.split(' ').at(-1))).toEqual(['else', '2', '3']);
+    for (const v of ['1', '2', '3', '4']) { const w = shelf.start(v, ONE); await w.install(); await w.activate(); }
+    expect([...shelf.caches.keys()].map((k) => k.split(' ').at(-1))).toEqual(['else', '2', '3', '4']);
   });
 });
 
@@ -152,9 +152,8 @@ describe('one click on the update', () => {
   };
   const click = async (r: ReturnType<typeof browser>) => {
     const { bringNewest } = await import('../src/ui/updates.ts');
-    const shown: string[] = [];
-    await bringNewest(r as never, () => shown.push(r.active));
-    return shown;
+    await bringNewest(r as never);
+    return [r.active];
   };
   it('ends on the newest version, also when that one is only just being found', async () => {
     expect(await click(browser('second'))).toEqual(['second']);
@@ -185,6 +184,58 @@ describe('one click on the update', () => {
 });
 
 describe('the message about a new version', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const begin = async () => {
+    const { offerUpdate } = await import('../src/ui/updates.ts');
+    await ui.song.newSong();
+    ui.toast.useToasts.setState({ toasts: [] });
+    return offerUpdate;
+  };
+  it('stays until it is closed, beside other messages, and comes back after an hour', async () => {
+    const offerUpdate = await begin();
+    vi.useFakeTimers();
+    offerUpdate(async () => {}, () => {});
+    for (const text of ['one', 'two', 'three', 'four']) ui.toast.toast({ text });
+    await vi.advanceTimersByTimeAsync(3 * 3_600_000);
+    expect(offers()).toHaveLength(1);
+    const { id, closed } = offers()[0]!;
+    ui.toast.dismissToast(id);
+    closed!();
+    await vi.advanceTimersByTimeAsync(3_500_000);
+    expect(offers()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(offers()).toHaveLength(1);
+  });
+  it('comes back when it was pressed during a recording, or one began while the new version was on its way', async () => {
+    const offerUpdate = await begin();
+    const recording = (on: boolean) => ui.session.useTransportState.setState({ recording: on });
+    let reloads = 0;
+    let arrived = () => {};
+    let asked = 0;
+    offerUpdate(() => { asked++; return new Promise<void>((done) => { arrived = done; }); }, () => { reloads++; });
+    const press = () => { const { id, actions } = offers()[0]!; ui.toast.dismissToast(id); actions![0]!.run(); };
+    recording(true);
+    press();
+    await expect.poll(() => ui.toast.useToasts.getState().toasts.some((t) => t.text.startsWith('Stop recording first'))).toBe(true);
+    expect([offers().length, asked]).toEqual([0, 0]);
+    recording(false);
+    await expect.poll(() => offers().length).toBe(1);
+    press();
+    await expect.poll(() => asked).toBe(1);
+    recording(true);
+    arrived();
+    await expect.poll(() => ui.song.useApp.getState().busy).toBe(null);
+    recording(false);
+    await expect.poll(() => offers().length).toBe(1);
+    expect(reloads).toBe(0);
+    press();
+    await expect.poll(() => asked).toBe(2);
+    // Changed in the last moment: saved before the reload.
+    ui.actions.createTrack('drums');
+    arrived();
+    await expect.poll(() => reloads).toBe(1);
+    expect(disk.songs.get(studio().project.id)!.tracks).toHaveLength(1);
+  });
   const offers = () => ui.toast.useToasts.getState().toasts.filter((t) => t.actions?.[0]?.label === 'Reload to update');
   it('waits until the song is saved and nothing is recording, comes once, and saves before it reloads', async () => {
     const { offerUpdate } = await import('../src/ui/updates.ts');
@@ -192,7 +243,7 @@ describe('the message about a new version', () => {
     let reloads = 0;
     ui.session.useTransportState.setState({ recording: true });
     ui.actions.createTrack('audio');
-    offerUpdate(() => { reloads++; });
+    offerUpdate(async () => {}, () => { reloads++; });
     await ui.song.saveNow();
     expect(offers()).toHaveLength(0);
     ui.session.useTransportState.setState({ recording: false });
@@ -204,10 +255,12 @@ describe('the message about a new version', () => {
     run();
     await expect.poll(() => ui.song.useApp.getState().save).toBe('failed');
     expect(reloads).toBe(0);
+    // Once it could be saved it is offered again.
     disk.full = false;
-    run();
+    await ui.song.saveNow();
+    await expect.poll(() => offers().length).toBe(1);
+    offers()[0]!.actions![0]!.run();
     await expect.poll(() => reloads).toBe(1);
     expect(disk.songs.get(studio().project.id)!.tracks).toHaveLength(2);
-    expect(offers()).toHaveLength(0);
   });
 });

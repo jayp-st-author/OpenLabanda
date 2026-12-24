@@ -37,8 +37,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const old = (await caches.keys()).filter((name) => name.startsWith(OURS) && name !== CACHE);
-    // The last one stays: another tab may still run it, and load the rest of its code later.
-    await Promise.all(old.slice(0, -1).map((name) => caches.delete(name)));
+    // The last two stay: another tab may still run one of them, and load the rest of its code later.
+    await Promise.all(old.slice(0, -2).map((name) => caches.delete(name)));
     await self.clients.claim();
   })());
 });

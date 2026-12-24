@@ -60,7 +60,7 @@ export default function MidiMapping() {
     <section className="midi-mapping" aria-label="MIDI controls">
       <p role="status">
         {!waiting ? 'Click an outlined control to map it. Click a mapped one to remove it.'
-          : buttonAt(waiting) ? 'Now press a button or pad on your controller.' : 'Now move a knob or fader on your controller.'}
+          : buttonAt(waiting) ? 'Now press a button or pad on your controller.' : 'Now move a knob or fader on your controller, until its number appears.'}
       </p>
       <div>
         <Button data-midi="stop" icon="stop">Stop</Button>

@@ -4,6 +4,7 @@ import type { Id, Project } from '../model/types.ts';
 import { newProject } from '../model/ops.ts';
 import { formatSize, plural } from './format.ts';
 import { useStudio } from '../model/store.ts';
+import { askSure } from './dialogs/ask.tsx';
 import { writeBundle } from '../storage/bundle.ts';
 import { songLock } from '../storage/db.ts';
 import { isRecording, type LostRecording, lostRecordings, releaseInput } from './recording.ts';
@@ -68,7 +69,7 @@ async function write(): Promise<void> {
       toast({
         text: (e as Error).message, tone: 'error',
         actions: [
-          ...(bin?.songs.length ? [{ label: 'Empty deleted songs', run: () => { emptyDeleted().then(saveNow).catch(toastError); } }] : []),
+          ...(bin?.songs.length ? [{ label: 'Empty deleted songs', run: () => emptyDeleted(bin.songs.length, saveNow) }] : []),
           { label: 'Export project file', run: () => { saveBundle().catch(toastError); } },
         ],
       });
@@ -90,14 +91,21 @@ async function checkSpace(): Promise<void> {
   const full = 'The space for songs in this browser is nearly full.';
   toast(songs.length ? {
     text: `${full} ${plural(songs.length, 'deleted song')} still ${songs.length === 1 ? 'takes' : 'take'} ${formatSize(size)} of it.`, tone: 'error',
-    actions: [{ label: 'Empty deleted songs', run: () => { emptyDeleted().then(() => toast({ text: 'The deleted songs are gone for good.' }), toastError); } }],
+    actions: [{ label: 'Empty deleted songs', run: () => emptyDeleted(songs.length, () => toast({ text: 'The deleted songs are gone for good.' })) }],
   } : { text: `${full} Export songs you want to keep as project files, then delete them here.`, tone: 'error' });
 }
 
-/** Delete them for good, but no sound that undo can still bring back into the open song. */
-async function emptyDeleted(): Promise<void> {
-  const { project, past, future } = useStudio.getState();
-  await db.emptyDeleted(Infinity, new Set([project, ...[...past, ...future].map((step) => step.project)].flatMap((p) => Object.keys(p.assets))));
+/** Asks, then deletes them for good, but no sound that undo can still bring back into the open song. */
+export function emptyDeleted(count: number, then: () => unknown): void {
+  askSure({
+    title: 'Empty deleted songs?', action: 'Delete for good',
+    text: `${plural(count, 'deleted song')} with ${count === 1 ? 'its' : 'their'} versions and recordings will be gone from this browser. This can't be undone.`,
+    done: () => {
+      const { project, past, future } = useStudio.getState();
+      const keep = new Set([project, ...[...past, ...future].map((step) => step.project)].flatMap((p) => Object.keys(p.assets)));
+      db.emptyDeleted(keep).then(then).catch(toastError);
+    },
+  });
 }
 /** Days a deleted song can still come back. */
 export const KEEP_DAYS = 30;
@@ -142,12 +150,14 @@ function lock(id: Id): void {
 /** Get the open song ready to make way for another. False, after a message, when that would lose something. */
 export async function settled(): Promise<boolean> {
   if (useApp.getState().screen !== 'studio') return true;
-  if (isRecording()) {
-    toast({ text: 'Stop recording first, so the recording is kept.' });
-    return false;
-  }
+  const recording = () => {
+    if (isRecording()) toast({ text: 'Stop recording first, so the recording is kept.' });
+    return isRecording();
+  };
+  if (recording()) return false;
   await saveNow();
-  return useApp.getState().save !== 'failed';
+  // Saving can take a while, and R works all the time.
+  return !recording() && useApp.getState().save !== 'failed';
 }
 
 /** Show a song. `sounds` are files the storage doesn't have yet; then the song is saved at once. */
@@ -200,7 +210,7 @@ export async function closeSong(): Promise<void> {
 
 /** Back to the song that was open last time. */
 export async function reopenLast(): Promise<void> {
-  await db.emptyDeleted(Date.now() - KEEP_DAYS * 86_400_000).catch(console.error);
+  await db.expireDeleted(KEEP_DAYS * 86_400_000).catch(console.error);
   const id = localStorage.getItem(LAST);
   if (!id) return;
   const known = (await db.list()).some((s) => s.id === id);

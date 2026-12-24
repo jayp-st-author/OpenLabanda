@@ -29,14 +29,17 @@ export function split(length: number, parts: number): { start: number; end: numb
   return out;
 }
 
-/** An MP3 file, made in the background so the app stays usable, on several cores at once. */
-export async function encodeMp3(buffer: AudioBuffer, kbps: Mp3Bitrate = 320, onProgress: (fraction: number) => void = () => {}): Promise<Blob> {
+/** An MP3 file, made in the background so the app stays usable, on several cores at once. `signal` ends that work. */
+export async function encodeMp3(buffer: AudioBuffer, kbps: Mp3Bitrate = 320, onProgress: (fraction: number) => void = () => {}, signal?: AbortSignal): Promise<Blob> {
   const { sampleRate, length } = buffer;
   if (![32000, 44100, 48000].includes(sampleRate)) throw new Error('MP3 files need a sample rate of 44.1 or 48 kHz. Choose one of those and export again.');
   const gain = 32767 / (TURNED_DOWN[kbps] ?? 1);
   const workers = typeof Worker === 'undefined' ? 1 : Math.min(8, navigator.hardwareConcurrency || 2);
   const cuts = split(length, workers);
   const done = cuts.map(() => 0);
+  // One part that fails ends the others as well.
+  const failed = new AbortController();
+  const stop = signal ? AbortSignal.any([signal, failed.signal]) : failed.signal;
   const parts = await Promise.all(cuts.map(async ({ start, end, drop, keep }, i) => {
     const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => {
       const data = buffer.getChannelData(c).slice(start, end);
@@ -45,14 +48,16 @@ export async function encodeMp3(buffer: AudioBuffer, kbps: Mp3Bitrate = 320, onP
     });
     const job: Mp3Job = { channels, sampleRate, kbps, drop, keep };
     const tell = (fraction: number) => { done[i] = fraction; onProgress(done.reduce((a, b) => a + b) / done.length); };
-    return workers === 1 ? (await import('./mp3-core.ts')).encode(job, tell) : inWorker(job, tell);
-  }));
+    return workers === 1 ? (await import('./mp3-core.ts')).encode(job, tell) : inWorker(job, tell, stop);
+  })).catch((e) => { failed.abort(); throw e; });
   return new Blob(parts.flat(), { type: 'audio/mpeg' });
 }
 
-function inWorker(job: Mp3Job, onProgress: (fraction: number) => void): Promise<Uint8Array<ArrayBuffer>[]> {
+function inWorker(job: Mp3Job, onProgress: (fraction: number) => void, stop: AbortSignal): Promise<Uint8Array<ArrayBuffer>[]> {
+  stop.throwIfAborted();
   const worker = new Worker(new URL('./mp3-worker.ts', import.meta.url), { type: 'module' });
   return new Promise<Uint8Array<ArrayBuffer>[]>((resolve, reject) => {
+    stop.addEventListener('abort', () => reject(stop.reason), { once: true });
     worker.onmessage = ({ data }: MessageEvent<number | Uint8Array<ArrayBuffer>[]>) => (typeof data === 'number' ? onProgress(data) : resolve(data));
     worker.onerror = () => reject(new Error('Making the MP3 failed. Export as WAV instead, or reload the page and try again.'));
     worker.postMessage(job, job.channels.map((c) => c.buffer));
