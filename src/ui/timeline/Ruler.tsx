@@ -2,14 +2,14 @@
 import { useRef } from 'react';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import type { Marker, Project } from '../../model/types.ts';
-import { clamp, snap } from '../../model/ops.ts';
+import { barLength, clamp, snap } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { createMarker, edit, endGesture, selectedIds, song } from '../actions.ts';
 import { askText } from '../dialogs/ask.tsx';
 import { type MenuItem, openMenu } from '../controls.tsx';
 import { loopAround, removeMarker, setLoopRange, updateMarker } from '../edits.ts';
 import { formatBars } from '../format.ts';
-import { barStride, divisionSeconds, gridLines } from '../grid.ts';
+import { barStride, divisionSeconds, gridLines, numbersBeats } from '../grid.ts';
 import { gridSeconds, transport, useView } from '../session.ts';
 import { FONT, INK } from './paint.ts';
 import { useRedraw } from './redraw.ts';
@@ -21,7 +21,7 @@ export const renameMarker = (m: Marker): void => askText({
   title: 'Rename marker', label: 'Name', value: m.name, action: 'Rename', done: (name) => edit('Rename marker', (p) => updateMarker(p, m.id, { name })),
 });
 
-function paint(ctx: CanvasRenderingContext2D, width: number, p: Project): void {
+export function paintRuler(ctx: CanvasRenderingContext2D, width: number, p: Project): void {
   const { pps, scrollX } = useView.getState();
   ctx.fillStyle = '#211d1a';
   ctx.fillRect(0, 0, width, HEIGHT);
@@ -32,14 +32,20 @@ function paint(ctx: CanvasRenderingContext2D, width: number, p: Project): void {
   const stride = barStride(p, pps);
   ctx.font = `500 11px ${FONT}`;
   ctx.textBaseline = 'alphabetic';
-  for (const line of gridLines(p, Math.max(0, scrollX / pps - divisionSeconds(p, 'bar', pps)), (scrollX + width) / pps, pps, 0)) {
+  // The bar at the left edge always says its number there. Others wait until it has gone past, so they never overlap.
+  const first = String(Math.floor(scrollX / pps / barLength(p) + 1e-6) + 1);
+  const taken = ctx.measureText(first).width + 6;
+  const beats = numbersBeats(p, pps);
+  for (const line of gridLines(p, scrollX / pps, (scrollX + width) / pps, pps, 0)) {
     const x = Math.round(line.time * pps - scrollX);
-    const numbered = line.level === 'bar' && (line.bar - 1) % stride === 0;
+    const bar = line.level === 'bar';
+    const numbered = (bar ? (line.bar - 1) % stride === 0 : beats) && (x === 0 || x >= taken);
     ctx.fillStyle = numbered ? '#6b6057' : INK.line;
-    ctx.fillRect(x, numbered ? 14 : line.level === 'bar' ? 30 : 35, 1, HEIGHT);
-    if (numbered) { ctx.fillStyle = INK.dim; ctx.fillText(String(line.bar), x + 4, 24); }
+    ctx.fillRect(x, !bar ? (numbered ? 24 : 35) : numbered ? 14 : 30, 1, HEIGHT);
+    if (numbered && x) { ctx.fillStyle = INK.dim; ctx.fillText(bar ? String(line.bar) : `${line.bar}.${line.beat}`, x + 4, 24); }
   }
-  ctx.font = `500 11px ${FONT}`;
+  ctx.fillStyle = INK.dim;
+  ctx.fillText(first, 4, 24);
   for (const m of p.markers) {
     const x = Math.round(m.time * pps - scrollX);
     const w = ctx.measureText(m.name).width + 10;
@@ -117,7 +123,7 @@ export function Ruler() {
     ctx.fillStyle = '#211d1a';
     ctx.fillRect(0, 0, width, height);
     ctx.translate(0, height - HEIGHT);
-    paint(ctx, width, song());
+    paintRuler(ctx, width, song());
   });
   const locate = (e: MouseEvent) => {
     const box = canvas.current!.getBoundingClientRect();

@@ -32,10 +32,14 @@ export function divisionSeconds(p: Project, division: SnapDivision, pps: number)
   return (beat * 4 / of) * (division.endsWith('T') ? 2 / 3 : 1);
 }
 
-export interface GridLine { time: number; level: 'bar' | 'beat' | 'fine'; bar: number }
+export interface GridLine { time: number; level: 'bar' | 'beat' | 'fine'; bar: number; /** Of a beat line: 2 for the second beat of the bar. */ beat?: number }
+
+/** Room for a number on the ruler, up to "9999.12". */
+const NUMBER_GAP = 44;
+export const numbersBeats = (p: Project, pps: number): boolean => (barLength(p) / p.timeSignature[0]) * pps >= NUMBER_GAP;
 
 /** Bars per ruler number, doubling until the numbers have room. */
-export function barStride(p: Project, pps: number, gap = 44): number {
+export function barStride(p: Project, pps: number, gap = NUMBER_GAP): number {
   let stride = 1;
   while (barLength(p) * pps * stride < gap && stride < 4096) stride *= 2;
   return stride;
@@ -53,7 +57,7 @@ export function gridLines(p: Project, from: number, to: number, pps: number, sna
     const start = b * bar;
     lines.push({ time: start, level: 'bar', bar: b + 1 });
     if (stride > 1) continue;
-    if (showBeats) for (let i = 1; i < p.timeSignature[0]; i++) lines.push({ time: start + i * count, level: 'beat', bar: b + 1 });
+    if (showBeats) for (let i = 1; i < p.timeSignature[0]; i++) lines.push({ time: start + i * count, level: 'beat', bar: b + 1, beat: i + 1 });
     if (fine) {
       for (let i = 1; i * fine < bar - 1e-6; i++) {
         const beats = (i * fine) / count;
