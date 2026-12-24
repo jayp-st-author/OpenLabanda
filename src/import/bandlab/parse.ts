@@ -247,8 +247,11 @@ export function parseRevision(
     const isReverb = /reverb/i.test(preset);
     const name = str(channel.name) || (isReverb ? 'Shared reverb' : preset);
     let { effects } = readEffects(channel.effects, null, `'${name}'`, '');
+    let returnLevel = num(channel.returnLevel, 1, 0, 2);
     if (!effects.length) {
-      // On a send only the echo belongs in the return, so our reverb runs fully wet.
+      if (isReverb) returnLevel = 0;
+      // Two songs that send tracks to it have no trace of it in BandLab's own mix, not even in quiet places. So it
+      // starts all the way down. On a send only the echo belongs in the return, so our reverb runs fully wet.
       const stock = isReverb ? deps.effectForBandlab('reverbHybrid') : undefined;
       effects = [{
         id: newId(), type: stock?.def.id ?? `bandlab:${preset}`, bypass: false,
@@ -256,7 +259,7 @@ export function parseRevision(
       }];
       if (usedSends.has(key)) {
         note(isReverb ? 'approximate' : 'missing', null, isReverb
-          ? 'The shared reverb is our own, so its echo may sound a little different from BandLab\'s.'
+          ? `BandLab's finished mix has nothing of its shared reverb in it, so it starts turned down here. Turn up '${name}' in the mixer to hear ours.`
           : `OpenLabanda doesn't have the shared effect '${preset}' yet, so tracks sent to it get no extra effect.`);
       }
     }
@@ -266,7 +269,7 @@ export function parseRevision(
     }
     const id = newId();
     busIds.set(key, id);
-    buses.push({ id, name, returnLevel: num(channel.returnLevel, 1, 0, 2), effects });
+    buses.push({ id, name, returnLevel, effects });
   }
 
   const groupIds = new Map<string, Id>();

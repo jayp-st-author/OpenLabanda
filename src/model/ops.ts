@@ -318,7 +318,33 @@ export function setAutomation(p: Project, trackId: Id, key: string, points: Auto
   return key.startsWith('fx') ? editTrack(p, trackId, change) : updateTrack(p, trackId, change);
 }
 
-/** Value of a lane at a time. The engine must agree with this. */
+const curves = new WeakMap<readonly AutomationPoint[], AutomationPoint[]>();
+
+/**
+ * The points of a lane with a straight line from each to the next. Volume and sends don't move straight: like in
+ * BandLab it is the fader that moves evenly, and its gain is its place squared. So those get points in between.
+ */
+export function straightPoints(key: string, points: AutomationPoint[]): AutomationPoint[] {
+  if (key !== lane.volume && !key.startsWith(lane.send(''))) return points;
+  let out = curves.get(points);
+  if (!out) {
+    out = points.flatMap((b, i) => {
+      const a = points[i - 1];
+      if (!a) return [b];
+      const [from, to] = [Math.sqrt(a.value), Math.sqrt(b.value)];
+      // Steps this small stay within 1e-5 of the curve; ones shorter than 0.1 ms make no difference.
+      const n = Math.max(1, Math.ceil(Math.min(Math.abs(to - from) / 0.006, (b.time - a.time) * 10_000)));
+      return Array.from({ length: n }, (_, k) => {
+        const u = (k + 1) / n;
+        return u === 1 ? b : { time: a.time + (b.time - a.time) * u, value: (from + (to - from) * u) ** 2 };
+      });
+    });
+    curves.set(points, out);
+  }
+  return out;
+}
+
+/** Value of a lane at a time, from its straight points. The engine must agree with this. */
 export function automationAt(points: readonly AutomationPoint[], time: number): number | undefined {
   const i = points.findIndex((pt) => pt.time > time);
   if (i === 0 || !points.length) return points[0]?.value;

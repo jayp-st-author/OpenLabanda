@@ -51,7 +51,7 @@ describe('levels', () => {
     ['an effect setting', { effects: [effect(0.25)] }, 0.25],
     ['an effect less', { effects: [] }, 1],
     ['an effect bypassed and one added', { effects: [effect(0.5), effect(0.5, 'h')] }, 0.25],
-    ['volume automation', { automation: { volume: [{ time: 0, value: 0 }, { time: 1.8, value: 1 }] } }, 0.25],
+    ['volume automation', { automation: { volume: [{ time: 0, value: 0 }, { time: 1.8, value: 1 }] } }, 0.125],
     ['wet/dry automation', { automation: { fxMix: [{ time: 0, value: 0 }, { time: 1.8, value: 1 }] } }, 0.75],
   ])('%s', async (_, change, want) => {
     const d = await play(base, edit(change));

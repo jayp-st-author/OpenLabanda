@@ -45,7 +45,7 @@ describe('the same samples as with a strip for every track', () => {
     expect(worst(await render(solo), await live(solo))).toBe(0);
   });
 
-  test('automation, sends and tracks with effects, up to the rounding of the last digit', async () => {
+  test('automation, sends and tracks with effects, up to a hundred thousandth', async () => {
     const effects: Track['effects'] = [{ id: 'g', type: 'gain', bypass: false, params: { gain: 0.5 } }, { id: 'l', type: 'late', bypass: false, params: { frames: 300 } }];
     const p = {
       ...song(
@@ -57,7 +57,7 @@ describe('the same samples as with a strip for every track', () => {
     const late = 800;
     const [a, b] = [await render(p), await live(p)];
     const n = SECONDS * SR - late;
-    expect(worst(a.map((x) => x.subarray(0, n)) as Sides, b.map((x) => x.subarray(late)) as Sides)).toBeLessThan(2e-6);
+    expect(worst(a.map((x) => x.subarray(0, n)) as Sides, b.map((x) => x.subarray(late)) as Sides)).toBeLessThan(1e-5);
   });
 });
 

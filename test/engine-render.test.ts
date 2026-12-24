@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { AudioRegion, Project, Track } from '../src/model/types.ts';
 import { lane } from '../src/model/types.ts';
-import { automationAt, sliceRegion, soundSignature } from '../src/model/ops.ts';
+import { automationAt, sliceRegion, soundSignature, straightPoints } from '../src/model/ops.ts';
 import { projectEnd, renderProject, type RenderOptions } from '../src/engine/offline.ts';
 import { buildChain } from '../src/effects/chain.ts';
 import { audio, audioTrack, midiTrack, noise, song, SR, standIns } from './engine-kit.ts';
@@ -180,10 +180,10 @@ describe('mixer', () => {
     expect(await level({ solo: true, muted: true }, {})).toBe(0);
   });
 
-  test('sends leave before the fader and buses line up with the direct sound', async () => {
+  test('sends follow the fader and buses line up with the direct sound', async () => {
     const bus = { id: 'b', name: 'Echo', returnLevel: 0.5, effects: [{ id: 'l', type: 'late', bypass: false, params: { frames: 300 } }] };
     const p = { ...song(one({ volume: 0, sends: [{ busId: 'b', level: 0.5 }] })), buses: [bus] };
-    expect((await render(p))[0][SR]).toBeCloseTo(0.25, 6);
+    expect((await render(p))[0][SR]).toBe(0);
     // Direct sound and return start on the same sample.
     const [x] = await render({ ...p, tracks: [{ ...p.tracks[0]!, volume: 1 }] });
     expect([x[2], x[SR]]).toEqual([expect.closeTo(1.25, 4), expect.closeTo(1.25, 4)]);
@@ -212,7 +212,7 @@ describe('automation', () => {
   test.each([0, 0.9])('volume follows the points, starting at %s s', async (start) => {
     const [x] = await render(song(one({ volume: 0.9, automation: { volume: points } })), { start, end: 2 });
     for (const t of [0, 0.3, 0.6, 1, 1.4999, 1.51, 1.9]) {
-      if (t >= start) expect(x[Math.round((t - start) * SR)]).toBeCloseTo(automationAt(points, t)!, 4);
+      if (t >= start) expect(x[Math.round((t - start) * SR)]).toBeCloseTo(automationAt(straightPoints('volume', points), t)!, 4);
     }
   });
 
@@ -220,13 +220,14 @@ describe('automation', () => {
     const ramp = [{ time: 0, value: 0 }, { time: 16, value: 1 }];
     const bus = { id: 'b', name: 'B', returnLevel: 1, effects: [] };
     const long = { assetId: 'one', duration: 16 };
-    const send = { ...song(audioTrack('t', [long], { volume: 0, sends: [{ busId: 'b', level: 1 }], automation: { [lane.send('b')]: ramp } })), buses: [bus] };
+    const send = { ...song(audioTrack('t', [long], { volume: 0.5, sends: [{ busId: 'b', level: 1 }], automation: { [lane.send('b')]: ramp } })), buses: [bus] };
     const wet = song(audioTrack('t', [long], { effects: [{ id: 'g', type: 'gain', bypass: false, params: { gain: 0 } }], automation: { fxMix: ramp } }));
     const pan = song(audioTrack('t', [long], { automation: { pan: ramp } }));
     const [[s], [w], [p]] = await Promise.all([render(send), render(wet), render(pan)]);
     for (const t of [1, 4.99, 5.01, 9.5, 12, 15.9]) {
       const i = Math.round(t * SR);
-      expect(s[i]).toBeCloseTo(t / 16, 4);
+      // After the fader, and as evenly on its own fader as a volume.
+      expect(s[i]).toBeCloseTo(0.5 + 0.5 * (t / 16) ** 2, 4);
       expect(w[i]).toBeCloseTo(1 - t / 16, 4);
       expect(p[i]).toBeCloseTo(Math.SQRT2 * Math.cos((t / 16 + 1) * (Math.PI / 4)), 3);
     }

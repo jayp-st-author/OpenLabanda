@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 import type { AutomationPoint, Id, Project, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { automationAt, clamp, findTrack, updateEffect, updateTrack } from '../model/ops.ts';
+import { automationAt, clamp, findTrack, straightPoints, updateEffect, updateTrack } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { effectById } from '../effects/registry.ts';
 import { currentTrack, edit, endGesture, inOneStep, run, setPan, setVolume, song, toggleLoop, toggleMute, toggleSolo, writeAutomation } from './actions.ts';
@@ -144,7 +144,7 @@ function masteringControl(p: Project, key: string): Control | null {
 function trackControl(p: Project, t: Track, what: string, n: string): Control | null {
   const bus = what === 'send' ? p.buses[Number(n) - 1] : undefined;
   const key = what === 'send' ? bus && lane.send(bus.id) : what === 'volume' || what === 'pan' ? what : undefined;
-  const points = key ? t.automation[key] : undefined;
+  const points = key ? straightPoints(key, t.automation[key] ?? []) : undefined;
   // The fader on screen is locked as well while its lane is in charge.
   if (!key || (points?.length && !useView.getState().armedAutomation.has(t.id))) return null;
   const id = `${t.id} ${key}`;

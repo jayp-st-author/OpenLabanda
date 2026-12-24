@@ -42,7 +42,7 @@ exact:     the original app's render of the track ------------------------+-> mu
 finished:  the original app's mix of the whole song ---------------------------------------------------------------------------+
 ```
 
-Sends are taken before the fader, as BandLab does. Pan is a balance: each side keeps its own sound and only changes level, along an equal-power curve that is 1 in the middle.
+Sends are taken after the fader and before the balance, so a track that is turned down takes its echo along. Pan is a balance: each side keeps its own sound and only changes level, along an equal-power curve that is 1 in the middle.
 
 An imported song plays the original app's finished mix (`exactMix`) until something audible changes, and again when that is undone. The tracks run along silently, so changing over takes 10 ms. A key played by hand also changes over to the tracks, until playback stops or starts anew. Exports follow the same rule; stems always come from the tracks and leave out mastering.
 

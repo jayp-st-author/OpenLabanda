@@ -12,7 +12,7 @@ import type { EffectEnv, EffectNode } from '../effects/types.ts';
 import type { InstrumentDef, InstrumentNode } from '../instruments/types.ts';
 import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { automationAt, regionEnd, usableMix } from '../model/ops.ts';
+import { automationAt, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch } from '../effects/autopitch.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
@@ -89,7 +89,7 @@ const MAX_CHUNK = 10;
 
 const isExact = (t: Track): boolean => t.playback === 'exact' && t.exact !== null;
 const pitchOn = (t: Track): AutoPitch | null => (t.autoPitch && !t.autoPitch.bypass ? t.autoPitch : null);
-const lanePoints = (t: Track, key: string): AutomationPoint[] | undefined => (t.automation[key]?.length ? t.automation[key] : undefined);
+const lanePoints = (t: Track, key: string): AutomationPoint[] | undefined => (t.automation[key]?.length ? straightPoints(key, t.automation[key]) : undefined);
 
 /** Nothing but recorded sound going through the mixer. */
 export const isPlain = (t: Track): boolean => isExact(t) || (t.kind === 'audio' && !t.effects.length && !pitchOn(t));
@@ -307,7 +307,7 @@ class Strip {
   }
 
   private start(key: string, value: number): number {
-    return automationAt(this.track.automation[key] ?? [], 0) ?? value;
+    return automationAt(lanePoints(this.track, key) ?? [], 0) ?? value;
   }
 
   /** Play a key by hand. A track that plays its original render only gets an instrument when this asks for it. */
@@ -337,7 +337,7 @@ class Strip {
     const join = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
     this.meter?.drop();
     this.meter = null;
-    this.fader.disconnect();
+    this.fader.disconnect(dry);
     this.fader.connect(split);
     levels.forEach((level, side) => split.connect(level, side).connect(join, 0, side));
     join.connect(dry);
@@ -396,7 +396,7 @@ class Strip {
       if (there) glide(node.gain, 0, this.graph.ctx.currentTime, CROSSFADE);
       setTimeout(() => {
         node.disconnect();
-        if (!this.disposed) this.gate.disconnect(node);
+        if (!this.disposed) this.fader.disconnect(node);
       }, GONE);
     }
     for (const [id, level] of wanted) {
@@ -404,7 +404,7 @@ class Strip {
       if (!bus || this.sends.has(id)) continue;
       const node = new GainNode(this.graph.ctx, { gain: live ? 0 : this.start(lane.send(id), level) });
       if (live) glide(node.gain, this.start(lane.send(id), level), this.graph.ctx.currentTime);
-      this.gate.connect(node).connect(bus.input);
+      this.fader.connect(node).connect(bus.input);
       this.sends.set(id, { node, bus });
     }
   }
@@ -1022,7 +1022,7 @@ export class Graph {
   }
 
   /**
-   * The `plain` tracks between two timeline frames, behind their faders, or for a bus: behind their sends.
+   * The `plain` tracks between two timeline frames, behind their faders, or for a bus: behind their sends as well.
    * Rounds after every step like the nodes of a strip do, and adds the last track first like the audio library
    * of the tests, so it comes to the same samples there.
    */
@@ -1041,17 +1041,18 @@ export class Graph {
         const points = lanePoints(t, key);
         return points && laneValues(points, from, frames, sampleRate);
       };
-      const level = send ? values(lane.send(send.busId)) : values(lane.volume);
-      const still = fround(send ? send.level : t.volume);
-      const pans = send ? undefined : values(lane.pan);
+      const level = values(lane.volume);
+      const still = fround(t.volume);
+      // The fader is followed by the balance, or by what goes to the bus.
+      const moved = values(send ? lane.send(send.busId) : lane.pan);
       sum.forEach((out, c) => {
         const data = sound[c] ?? sound[0]!;
-        const side = send || t.pan === 0 ? 1 : balance(t.pan)[c]!;
-        if (!level && !pans) for (let i = 0; i < frames; i++) out[i]! += fround(fround(data[i]! * still) * side);
+        const steady = send ? fround(send.level) : t.pan === 0 ? 1 : balance(t.pan)[c]!;
+        if (!level && !moved) for (let i = 0; i < frames; i++) out[i]! += fround(fround(data[i]! * still) * steady);
         else {
           for (let i = 0; i < frames; i++) {
             // Between clips there is nothing to turn up or down.
-            if (data[i] !== 0) out[i]! += fround(fround(data[i]! * (level ? level[i]! : still)) * (pans ? balance(pans[i]!)[c]! : side));
+            if (data[i] !== 0) out[i]! += fround(fround(data[i]! * (level ? level[i]! : still)) * (!moved ? steady : send ? moved[i]! : balance(moved[i]!)[c]!));
           }
         }
       });

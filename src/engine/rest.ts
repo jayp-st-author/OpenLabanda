@@ -13,7 +13,7 @@
  */
 import type { AutomationPoint, Bus, Mastering, MixRest, Project, Region, RestTrack, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { automationAt, digest, newMastering, regionEnd } from '../model/ops.ts';
+import { automationAt, digest, newMastering, regionEnd, straightPoints } from '../model/ops.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
 
 const CHUNK = 'olsh';
@@ -102,9 +102,10 @@ function changes(was: RestTrack, now: RestTrack): { from: number; to: number }[]
 
 /** How loud a track still is against what it was, where it still plays the same. Left and right. */
 function keptOf(was: RestTrack, now: RestTrack, blocks: number, seconds: number): Kept[number] {
+  const [wasLoud, nowLoud] = [was, now].map((t) => straightPoints(lane.volume, t.volumes)) as [AutomationPoint[], AutomationPoint[]];
   const ratio = (time: number, c: 0 | 1): number => {
-    const before = at(was.volumes, time, was.volume) * side(at(was.pans, time, was.pan), c);
-    const after = at(now.volumes, time, now.volume) * side(at(now.pans, time, now.pan), c);
+    const before = at(wasLoud, time, was.volume) * side(at(was.pans, time, was.pan), c);
+    const after = at(nowLoud, time, now.volume) * side(at(now.pans, time, now.pan), c);
     // Of a side that was silent there is nothing to turn up.
     return Math.abs(after - before) < 1e-9 ? 1 : before > 1e-6 ? Math.min(LOUDER, after / before) : 0;
   };

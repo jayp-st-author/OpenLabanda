@@ -7,7 +7,8 @@ import { BANDS, binBands } from '../engine/mastering.ts';
 import { laneValues } from '../engine/regions.ts';
 import { side } from '../engine/rest.ts';
 import { encodeWav } from '../export/wav.ts';
-import type { LearnedMastering, RestTrack } from '../model/types.ts';
+import { straightPoints } from '../model/ops.ts';
+import { lane, type LearnedMastering, type RestTrack } from '../model/types.ts';
 
 /** Frames for which a share holds; also the length of the spectra, so each block needs only one. */
 export const BLOCK = 2048;
@@ -169,7 +170,7 @@ export type Fader = Pick<RestTrack, 'volume' | 'pan' | 'volumes' | 'pans'>;
 /** Put a recording through its fader, from a frame of the song on. Writes over it. */
 function faded(sound: Sound, from: number, { volume, pan, volumes, pans }: Fader, sampleRate: number): Sound {
   const values = (points: Fader['volumes']) => (points.length ? laneValues(points, from, sound[0]!.length, sampleRate) : null);
-  const [level, place] = [values(volumes), values(pans)];
+  const [level, place] = [values(straightPoints(lane.volume, volumes)), values(pans)];
   const sides = [sound[0]!, sound[1] ?? new Float32Array(sound[0]!.length)] as const;
   for (const c of [1, 0] as const) {
     const data = sound[c] ?? sound[0]!;

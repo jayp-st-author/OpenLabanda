@@ -127,7 +127,8 @@ test('mixer, automation in timeline seconds, sends and effects', () => {
   const [bus] = p.buses;
   const [known, unknown] = track.effects;
   expect(track).toMatchObject({ volume: 1.4, pan: -0.25, fxMix: 0.8, muted: true, solo: true, playback: 'editable', exact: null, color: '#e8734a' });
-  expect(bus).toMatchObject({ returnLevel: 0.6, effects: [{ type: 'room', params: { dryWetMix: 1 } }] });
+  // BandLab's own mix has nothing of this reverb, so ours waits until someone turns it up.
+  expect(bus).toMatchObject({ returnLevel: 0, effects: [{ type: 'room', params: { dryWetMix: 1 } }] });
   expect(track.sends).toEqual([{ busId: bus!.id, level: 0.3 }]);
   expect(known).toMatchObject({ type: 'squash', bypass: false, params: { mix: 0.25, amount: 9 } });
   expect(unknown).toMatchObject({ type: 'bandlab:space-warp', bypass: true, params: { depth: 4, on: true } });
@@ -384,7 +385,7 @@ test('what moves on a shared effect stays still, and that is said', () => {
   expect(about(shared({ effects: [effect] }), 'Equalizer on \'Echo\'')).toMatchObject([{ level: 'missing', text: expect.stringContaining('stays still') }]);
   expect(about(shared({ effects: [{ ...effect, bypass: true }] }), 'Equalizer')).toEqual([]);
   for (const automation of [line, { returnLevel: line }]) {
-    const p = shared({ automation });
+    const p = shared({ automation, effects: [{ ...effect, automation: {} }] });
     expect(p.buses[0]!.returnLevel).toBe(0.5);
     expect(about(p, 'The level of')).toEqual([{ level: 'missing', trackId: null, text: 'The level of the shared effect \'Echo\' moves in BandLab. Here it stays the same through the song.' }]);
   }

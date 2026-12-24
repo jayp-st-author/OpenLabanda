@@ -1,6 +1,6 @@
 /** Draws the clip area. Only what is on screen, straight from the song. */
 import type { AudioRegion, Id, MidiRegion, Project, Region } from '../../model/types.ts';
-import { automationAt, regionEnd } from '../../model/ops.ts';
+import { automationAt, regionEnd, straightPoints } from '../../model/ops.ts';
 import { gridLines } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { toPosition } from '../range.ts';
@@ -352,6 +352,7 @@ export const lanePosition = (row: TrackRow, y: number): number => (
 function paintLane(s: Scene, row: TrackRow, info: LaneInfo): void {
   const { ctx, pps, scrollX, scrollY, width } = s;
   const points = row.track.automation[info.key] ?? [];
+  const line = straightPoints(info.key, points);
   const y0 = row.y - scrollY;
   ctx.fillStyle = '#1b1715';
   ctx.fillRect(0, y0 + row.clipHeight, width, LANE_HEIGHT - 1);
@@ -360,14 +361,14 @@ function paintLane(s: Scene, row: TrackRow, info: LaneInfo): void {
   ctx.lineWidth = 1.5;
   ctx.setLineDash(points.length ? [] : [4, 4]);
   ctx.beginPath();
-  const first = Math.max(0, points.findLastIndex((pt) => pt.time * pps < scrollX));
-  ctx.moveTo(0, y(automationAt(points, scrollX / pps) ?? info.value));
-  for (let i = first; i < points.length; i++) {
-    const x = points[i]!.time * pps - scrollX;
-    if (x >= 0) ctx.lineTo(x, y(points[i]!.value));
+  const first = Math.max(0, line.findLastIndex((pt) => pt.time * pps < scrollX));
+  ctx.moveTo(0, y(automationAt(line, scrollX / pps) ?? info.value));
+  for (let i = first; i < line.length; i++) {
+    const x = line[i]!.time * pps - scrollX;
+    if (x >= 0) ctx.lineTo(x, y(line[i]!.value));
     if (x > width) break;
   }
-  ctx.lineTo(width, y(automationAt(points, (scrollX + width) / pps) ?? info.value));
+  ctx.lineTo(width, y(automationAt(line, (scrollX + width) / pps) ?? info.value));
   ctx.stroke();
   ctx.setLineDash([]);
   for (const pt of points) {

@@ -40,7 +40,7 @@ The importer treats every field as optional and ignores what it doesn't know. If
 | `soundbank` | Instrument, as text or `{name}` | Seen |
 | `colorName` or `color` | A name such as `Red`, or a hex colour | Seen |
 | `sampleId` | One sound for the whole track, when it has no regions. Ignored if the sample is `Empty` or called `regions-mix` | Seen |
-| `auxSends[] {id, sendLevel, automation}` | Send to a shared effect, before the fader | Seen; before the fader assumed |
+| `auxSends[] {id, sendLevel, automation}` | Send to a shared effect | Seen; where it is taken is unknown |
 | `patterns[] {notes, sampleId}` | Drum rows and a MIDI file. Regions place the patterns on the timeline. A hit can be one tick at 15,360 ticks per beat | Seen |
 | `samplerKit.kit.layers[]` | Each pad has a pitch and a sample ID from `samplerKits.samples[]`, plus start and end times, volume, pan and pitch shift | Seen |
 
@@ -73,7 +73,7 @@ A region on an instrument track points at a `.mid` file. Notes sit on beats, so 
 
 ## Automation
 
-`automation {volume, pan, fxMix}` on a track, `automation {parameter}` on an effect and `automation` on a send hold points `{position, value}`. `position` counts **seconds** on the timeline. *Measured for track volume against the mix and individual tracks at 84 and 120 BPM. Assumed for the other lanes.* Lines between points are straight, and automation replaces the fixed value. *Assumed.*
+`automation {volume, pan, fxMix}` on a track, `automation {parameter}` on an effect and `automation` on a send hold points `{position, value}`. `position` counts **seconds** on the timeline. *Measured for track volume against the mix and individual tracks at 84 and 120 BPM. Assumed for the other lanes.* Automation replaces the fixed value. Between two points of a volume lane it is the place of the fader that moves evenly, and its gain is that place squared: `(√a + (√b − √a)·u)²`. *Measured on seven fades between 1 and 15 seconds long, in two songs.* Sends are taken to do the same, and the other lanes to be straight. *Assumed.*
 
 ## Effects
 
@@ -81,7 +81,7 @@ When a control has different units or choices here, the import keeps the origina
 
 `effects` is a list, or `{effects: []}`. Each has `slug`, `bypass`, `params` and `automation`. *Seen.* `src/effects` lists which slugs have a counterpart; others are kept as `bandlab:<slug>` and pass sound through.
 
-`auxChannels[]` holds one shared effect, preset `sharedReverb`, with a `returnLevel`. *Seen.* Its sound is not described, so ours stands in. Our shared effects can't move, so automation on one, or on its level, becomes a note.
+`auxChannels[]` holds one shared effect, preset `sharedReverb`, with a `returnLevel`. *Seen.* Its sound is not described, and BandLab's own mix of two songs that use it has no trace of it: in their quiet places the tracks alone are as loud as the mix, to 0.1 dB. *Measured.* So ours stands in, turned all the way down. Our shared effects can't move, so automation on one, or on its level, becomes a note.
 
 `autoPitch` has `tonic` (`tonic_CSharp`), `scale` (`scale_major`), `mix`, `responseTime`, `bypass` and more. `slug` is the kind: `classic` only tunes, others such as `bigHarmony` add voices. `targetNotes` (0 is C) can be left over from an earlier key, so it only counts when the scale has no name we know. *Seen.* The unit of `responseTime` is unknown: 0 to 1 is read as slowness, larger numbers as milliseconds. *Assumed.*
 

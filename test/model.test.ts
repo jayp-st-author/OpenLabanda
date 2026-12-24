@@ -124,6 +124,23 @@ test('automation holds at the ends and is straight between points', () => {
   expect(ops.automationAt([], 1)).toBeUndefined();
 });
 
+test('volume moves evenly on the fader, whose gain is its place squared', () => {
+  const at = (key: string, a: [number, number], b: [number, number], time: number) => (
+    ops.automationAt(ops.straightPoints(key, [a, b].map(([t, value]) => ({ time: t, value }))), time)!
+  );
+  // Where a mix made by BandLab was measured: a fade out over four seconds, and a fade in.
+  for (const [time, straight, measured] of [[15.459, 0.514, 0.257], [14.463, 0.771, 0.5786]] as const) {
+    expect(at('pan', [13.467, 1.0285], [17.452, 0], time)).toBeCloseTo(straight, 2);
+    expect(at('volume', [13.467, 1.0285], [17.452, 0], time)).toBeCloseTo(measured, 2);
+    expect(at('send:b', [13.467, 1.0285], [17.452, 0], time)).toBeCloseTo(measured, 2);
+  }
+  for (const u of [0.1, 0.3, 0.77]) expect(at('volume', [2, 0.04], [6, 1], 2 + 4 * u)).toBeCloseTo((0.2 + 0.8 * u) ** 2, 4);
+  // A jump stays a jump, and the points that were set stay as they are.
+  const jump = [{ time: 0, value: 1 }, { time: 1, value: 1 }, { time: 1, value: 0 }, { time: 2, value: 0 }];
+  expect(ops.straightPoints('volume', jump)).toEqual(jump);
+  expect(ops.straightPoints('volume', jump)).toBe(ops.straightPoints('volume', jump));
+});
+
 test('a duplicated track owns its effects and their automation', () => {
   const s = song();
   let p = ops.addEffect(s.p, s.track, { id: 'e1', type: 'delay', bypass: false, params: {} });
