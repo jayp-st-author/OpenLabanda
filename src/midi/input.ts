@@ -130,7 +130,9 @@ export function openComputerKeyboard(on: PlayHandlers, onState?: (state: Keyboar
   };
   // Letting go always counts, even with a modifier down or a text field focused since.
   const lift = (event: Event) => {
-    const { code } = event as KeyboardEvent, pitch = down.get(code);
+    const { code, key } = event as KeyboardEvent, pitch = down.get(code);
+    // macOS sends no key-up for keys let go while Cmd is down.
+    if (key === 'Meta') { release(); return; }
     if (pitch === undefined) return;
     down.delete(code);
     on.noteOff(pitch);

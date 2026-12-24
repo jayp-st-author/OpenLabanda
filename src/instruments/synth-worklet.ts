@@ -4,7 +4,8 @@
  *
  * Notes arrive on a-rate "lane" params instead of messages, because param automation is
  * sample-accurate and also reliable on offline contexts. A lane holds 0 (nothing) or
- * 1 + velocity(12 bits) + pitch(7 bits) << 12 + a bit << 19 that flips so equal notes differ.
+ * 1 + velocity(12 bits) + pitch(7 bits) << 12 + the lane's note count(4 bits) << 19, so that a note
+ * taking over from an equal one still shows as a change.
  * Macros arrive on k-rate params m0..m11, in the order of processorOptions.keys.
  */
 import { defineWorklet } from '../engine/worklet.ts';
@@ -319,7 +320,7 @@ class Pluck extends Voice {
     this.pd = Math.atan2(this.a * Math.sin(w), 1 - this.a * Math.cos(w)) / w;
     const mag = (1 - this.a) / Math.sqrt(1 - 2 * this.a * Math.cos(w) + this.a * this.a);
     this.g = Math.min(0.99995, 10 ** (-3 / (hz * p.decay * 2 ** ((57 - pitch) / 24))) / mag);
-    this.buf = lines.pop() || new Float32Array(8192);
+    this.buf = (lines.pop() || new Float32Array(8192)).fill(0);
     const n = Math.ceil(period) + 8, b = p.pick, norm = Math.sqrt(b * (1 - b));
     const k = 1 - Math.exp((-TAU * clamp(p.hard * 8 ** (bright - 0.5) * 2 ** ((pitch - 57) / 24), 60, 16000)) / SR);
     const len = Math.ceil(period), grit = Float32Array.from({ length: len }, () => (rnd() * 2 - 1) * (p.grit || 0));
@@ -457,7 +458,9 @@ registerProcessor('openlab-synth', class extends AudioWorkletProcessor {
     for (const v of this.voices) if (v.held && v.lane === lane) {
       // Letting go of a slide returns to the note still held under it.
       const back = this.p.glide > 0.001 && this.held.findLast((h) => !this.voices.some((x) => x.held && x.lane === h.lane));
-      if (back) { v.pitch = back.pitch; v.lane = back.lane; } else v.off();
+      if (back) { v.pitch = back.pitch; v.lane = back.lane; }
+      // A one-shot rings on, but no longer belongs to the lane, whose next note must not cut it.
+      else { v.off(); v.lane = -1; }
     }
   }
   render(s, end) {
@@ -525,7 +528,7 @@ registerProcessor('openlab-synth', class extends AudioWorkletProcessor {
     this.L.fill(0); this.R.fill(0);
     let at = 0;
     if (events.length) {
-      events.sort((a, b) => a.i - b.i || a.v - b.v);
+      events.sort((a, b) => a.i - b.i || (a.v % 524288) - (b.v % 524288));
       for (const { i, l, v } of events) {
         this.render(at, i); at = i;
         if (v > 0) this.start(l, v); else if (v === 0) this.stop(l);

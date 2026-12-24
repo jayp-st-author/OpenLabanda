@@ -50,7 +50,7 @@ export function matchImported(name: string, trackType: string): { id: string; co
   const melodicDrum = / (steel|tongue) (drum|pan)s? /.test(text);
   if (!melodicDrum && (drums.test(text) || drums.test(type))) {
     const hit = rules.kits.find(([re]) => re.test(text));
-    return { id: hit?.[1] ?? 'studio-kit', confident: !!hit };
+    return { id: hit?.[1] ?? 'studio-kit', confident: !!hit && hit[2] !== 'vague' };
   }
   const hit = rules.melodic.find(([re]) => re.test(text));
   if (hit) return { id: hit[1], confident: hit[2] !== 'vague' };

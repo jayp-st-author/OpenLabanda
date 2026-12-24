@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import type { SamplerPad } from '../src/model/types.ts';
 import { defaultInstrumentParams, fallbackInstrument, instrumentById, instruments, matchImported } from '../src/instruments/registry.ts';
-import { RATE, cents, cut, db, each, jump, peak, probe, render, rms } from './instruments-render.ts';
+import type { InstrumentNode } from '../src/instruments/types.ts';
+import { RATE, cents, cut, db, each, jump, peak, probe, render, rms, type Sound } from './instruments-render.ts';
 
 const kits = instruments.filter((i) => i.category === 'drums');
 const get = (id: string) => instrumentById(id)!;
@@ -46,6 +47,20 @@ test('a closed hat cuts an open one, and only then', async () => {
 test('notes a kit has no pad for play the nearest drum', async () => {
   const [a, b] = await Promise.all([35, 36].map((p) => render(get('club-kit'), 0.3, (n) => n.play(p, 0.8, 0.01, 0.1))));
   expect(a![0]).toEqual(b![0]);
+});
+
+/** The largest difference between a sound and the sum of others. */
+const apart = (whole: Sound, parts: Sound[]) => whole[0].reduce((a, v, i) => Math.max(a, Math.abs(v - parts.reduce((sum, p) => sum + p[0][i]!, 0))), 0);
+
+test('drums ring on under later hits, and through a fast roll', async () => {
+  const play = (id: string, notes: [number, number, number][]) => render(get(id), 1.2, (n) => notes.forEach(([p, v, at]) => n.play(p, v, at, 0.1)));
+  const together = async (id: string, notes: [number, number, number][]) => {
+    const [whole, ...parts] = await Promise.all([play(id, notes), ...notes.map((n) => play(id, [n]))]);
+    expect(peak(cut(parts[0]!, 0.6, 0.7))).toBeGreaterThan(0.001);
+    return apart(whole!, parts);
+  };
+  expect(await together('studio-kit', [[49, 1, 0.05], [42, 0.1, 0.5]])).toBeLessThan(1e-4);
+  expect(await together('studio-kit', [0, 1, 2, 3, 4, 5].map((i) => [41, 0.25, 0.3 + i * 0.06]))).toBeLessThan(1e-4);
 });
 
 // --- Sampler ---
@@ -93,6 +108,20 @@ test('sampler pads: gated pads stop with the key, one-shots play on, choke group
   expect(peak(cut(cutOff, 0.32, 0.8))).toBe(0);
   expect(jump(cutOff)).toBeLessThan(0.05);
   expect(peak(unknown)).toBe(0);
+});
+
+test('sampler pads: one-shots ring over each other, and stopAll still ends them', async () => {
+  const audio = { a: tone(440, 1), b: tone(550, 1) }, pads = [pad({ gain: 0.4 }), pad({ pitch: 61, assetId: 'b', gain: 0.4 })];
+  const play = (...notes: [number, number][]) => render(sampler, 0.8, (n) => notes.forEach(([p, at]) => n.play(p, 1, at, 0.1)), { pads, audio });
+  const [both, a, b] = await Promise.all([play([60, 0], [61, 0.3]), play([60, 0]), play([61, 0.3])]);
+  expect(apart(both, [a, b])).toBeLessThan(1e-4);
+  const stopped = await render(sampler, 0.8, (n) => {
+    n.play(60, 1, 0, 0.1);
+    const ctx = n.output.context as OfflineAudioContext;
+    void ctx.suspend(0.3).then(() => { n.stopAll(); return ctx.resume(); });
+  }, { pads, audio });
+  expect(peak(cut(stopped, 0.2, 0.3))).toBeGreaterThan(0.1);
+  expect(peak(cut(stopped, 0.35, 0.8))).toBe(0);
 });
 
 test('sampler keys: one pad across the keyboard, from its root note', async () => {
@@ -148,6 +177,50 @@ test('more notes than voices steals without clicks', async () => {
   expect(jump(s)).toBeLessThan(steady * 3);
 });
 
+test('with every voice busy, a note may start just where others end', async () => {
+  // Pure tones without randomness, so a missing note can't hide.
+  const extra = { params: { mode: 'keys', pad: 60 }, pads: [pad({})], audio: { a: tone(261.63, 3) } };
+  const pitches = Array.from({ length: 24 }, (_, i) => 48 + i);
+  const chord = (n: InstrumentNode, at: number) => pitches.forEach((p) => n.play(p, 0.1, at, 0.5));
+  const held = (n: InstrumentNode) => pitches.slice(1).forEach((p) => n.play(p, 0.1, 0.05, null));
+  const [after, alone, full, keys, high] = await Promise.all([
+    (n: InstrumentNode) => { chord(n, 0.05); chord(n, 0.55); },
+    (n: InstrumentNode) => chord(n, 0.55),
+    // The key that is ending gives up its voice, not the one held longest.
+    (n: InstrumentNode) => { held(n); n.play(48, 0.1, 0.1, 0.45); n.play(84, 0.1, 0.55, 0.5); },
+    held,
+    (n: InstrumentNode) => n.play(84, 0.1, 0.55, 0.5),
+  ].map(async (score) => cut(await render(sampler, 1.05, score, extra), 0.65, 1.05)));
+  expect(peak(alone!)).toBeGreaterThan(0.05);
+  expect(apart(after!, [alone!])).toBeLessThan(1e-4);
+  expect(apart(full!, [keys!, high!])).toBeLessThan(1e-4);
+});
+
+test('input that is not a number is ignored, and pitches between keys are rounded once', async () => {
+  const s = await render(get('saw-lead'), 0.3, (n) => {
+    n.play(NaN, 1, 0, 0.1); n.play(60, 1, NaN, 0.1); n.play(60, 1, Infinity, 0.1); n.play(60, NaN, 0, 0.1); n.play(60, 1, 0, NaN);
+    n.set('bend', Infinity); n.set('bend', NaN);
+  });
+  expect(peak(s)).toBe(0);
+  const audio = { a: tone(440, 1) }, pads = [pad({ pitch: 60, oneShot: false })];
+  for (const [def, pitch] of [[get('saw-lead'), 60], [sampler, 60], [get('club-kit'), 36]] as const) {
+    const [whole, between] = await Promise.all([pitch, pitch + 0.3].map((p) => render(def, 0.4, (n) => { n.play(p, 0.8, 0, null)(NaN); n.play(p, 0.8, 0.1, 0.1); }, { pads, audio })));
+    expect(peak(whole!)).toBeGreaterThan(0.01);
+    expect(between![0]).toEqual(whole![0]);
+  }
+});
+
+test('a plucked string starts clean, whatever its buffer held before', async () => {
+  // Bent down, the string reads a little further back than its pluck was written.
+  const after = (velocity: number) => render(get('harp'), 1.9, (n) => {
+    n.set('release', 0.05); n.set('bend', -12);
+    n.play(52, velocity, 0, 0.3); n.play(64, 0.8, 1.4, 0.4);
+  });
+  const [soft, hard] = await Promise.all([after(0.3), after(1)]);
+  expect(peak(cut(hard, 1.4, 1.9))).toBeGreaterThan(0.01);
+  expect(apart(cut(hard, 1.4, 1.9), [cut(soft, 1.4, 1.9)])).toBeLessThan(1e-3);
+});
+
 test('overlapping notes slide on a glide bass; a chord does not', async () => {
   const play = (gap: number) => render(get('boom-bass'), 1.4, (n) => { n.play(48, 0.8, 0.05, 1.2); n.play(55, 0.8, 0.05 + gap, 1); });
   const [slide, chord] = await Promise.all([play(0.2), play(0)]);
@@ -176,7 +249,8 @@ test('ids are unique, defaults are in range and names are neutral', () => {
       expect(values[p.key], `${i.id} ${p.key}`).toBeGreaterThanOrEqual(p.min);
       expect(values[p.key], `${i.id} ${p.key}`).toBeLessThanOrEqual(p.max);
     }
-    expect(`${i.id} ${i.name}`).not.toMatch(/\d{3}|bandlab|roland|moog|korg|yamaha|rhodes|wurli|hammond|fender|gibson|reese|serum|juno|dx7/i);
+    const shown = [i.id, i.name, ...i.params.map((p) => p.label), ...(i.pads ?? []).map((p) => p.name)].join(' ');
+    expect(shown).not.toMatch(/\d{3}|bandlab|roland|moog|korg|yamaha|casio|rhodes|wurli|hammond|leslie|hohner|clavinet|melodica|mellotron|steinway|fender|gibson|stratocaster|telecaster|reese|serum|juno|dx7/i);
   }
   expect(fallbackInstrument('drums').category).toBe('drums');
   expect(fallbackInstrument('instrument').id).toBe('grand-piano');
@@ -187,9 +261,20 @@ test.each([
   ['Trap Kit', 'drum-machine', 'trap-kit'], ['acoustic-nylon-guitar', 'guitars', 'nylon-guitar'], ['Electric Guitar Clean', 'guitars', 'clean-guitar'],
   ['808 Kit', 'creators-kit', 'boom-kit'], ['Lo-Fi Drums', '', 'dusty-kit'], ['Synth Bass 1', 'bass', 'synth-bass'], ['Upright Bass', 'bass', 'upright-bass'],
   ['Church Organ', 'synth-keys', 'pipe-organ'], ['Supersaw', 'synth-leads', 'stacked-lead'], ['Steel Drums', '', 'steel-pan'], ['Electric Piano', 'piano', 'tine-piano'],
+  ['Garage Kit', '', 'house-kit'], ['UK Garage Drums', '', 'house-kit'], ['Organic Pad', '', 'warm-pad'], ['Warm Tones Pad', '', 'warm-pad'],
+  ['Growl Sax', '', 'reed-lead'], ['Growl Bass', '', 'detuned-bass'], ['Clav', '', 'funk-keys'], ['English Horn', '', 'clarinet'], ['Orchestral Harp', '', 'harp'],
   ['Alto Sax', '', 'reed-lead'], ['Pizzicato Strings', 'strings', 'pizzicato'], ['StringEnsemble', '', 'string-ensemble'], ['Distortion Guitar', 'guitars', 'drive-guitar'],
 ])('matches %s (%s) to %s', (name, type, id) => {
   expect(matchImported(name, type)).toEqual({ id, confident: true });
+});
+
+test('every sound of ours is matched by its own name', () => {
+  const ours = instruments.filter((i) => i.category !== 'sampler');
+  expect(ours.filter((i) => { const m = matchImported(i.name, ''); return m.id !== i.id || !m.confident; }).map((i) => `${i.name} -> ${matchImported(i.name, '').id}`)).toEqual([]);
+});
+
+test.each(['Organic Keys', 'Bones Lead', 'Platinum Kit', 'Rocket Kit', 'Celestial Keys', 'Entrance Lead', 'Thorn Lead', 'Electronic Kit'])('"%s" only contains another word: no confidence', (name) => {
+  expect(matchImported(name, '').confident).toBe(false);
 });
 
 test('unknown names fall back to the track type, without confidence', () => {

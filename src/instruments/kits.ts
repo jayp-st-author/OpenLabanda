@@ -295,7 +295,7 @@ export const kits: InstrumentDef[] = list.map((kit) => {
         pitch, name, assetId: String(pitch), gain: 1, pan: kit.hits[pitch]!.pan ?? 0, tune: 0, offset: 0, length: 0,
         chokeGroup: pitch === 42 || pitch === 44 || pitch === 46 ? 1 : 0, oneShot: true,
       })),
-      map: (pitch) => nearestPad(Math.round(pitch), (p) => p in kit.hits),
+      map: (pitch) => nearestPad(pitch, (p) => p in kit.hits),
       oneShot: () => true,
     }),
   };

@@ -83,6 +83,15 @@ test('writing and reading back keeps everything to within a millisecond', () => 
   });
 });
 
+test('notes of one pitch inside each other end where the next begins, and come back that way', () => {
+  const note = (start: number, duration: number, pitch = 60) => ({ start, duration, pitch, velocity: 1 });
+  const back = (...notes: ReturnType<typeof note>[]) => readMidi(writeMidi({ bpm: 120, timeSignature: [4, 4], tracks: [{ name: '', drums: false, notes }] })).tracks[0]!.notes
+    .map((n) => [n.pitch, n.start, Math.round(n.duration * 100) / 100]);
+  expect(back(note(0, 4), note(1, 1), note(0, 4, 64))).toEqual([[60, 0, 1], [64, 0, 4], [60, 1, 1]]);
+  // Struck at once: both stay, and the longer one is heard in full.
+  expect(back(note(0, 2), note(0, 1))).toEqual([[60, 0, 0], [60, 0, 2]]);
+});
+
 describe('live input', () => {
   const recorder = () => {
     const log: unknown[][] = [];
@@ -129,5 +138,17 @@ describe('live input', () => {
     close();
     key('keydown', 'KeyA');
     expect(log).toEqual([['on', 60, 0.8], ['on', 87, 0.9], ['off', 60], ['off', 87]]);
+  });
+
+  test('letting go of Cmd lets go of every typed note, since macOS drops their key-ups', () => {
+    const { log, on } = recorder(), target = new EventTarget();
+    const key = (type: string, code: string, name: string, metaKey = false) => target.dispatchEvent(Object.assign(new Event(type), { code, key: name, metaKey }));
+    const close = openComputerKeyboard(on, undefined, target);
+    key('keydown', 'KeyA', 'a'); key('keydown', 'KeyD', 'd'); key('keydown', 'MetaLeft', 'Meta', true);
+    key('keyup', 'MetaLeft', 'Meta');
+    expect(log.slice(2)).toEqual([['off', 60], ['off', 64]]);
+    key('keydown', 'KeyA', 'a');
+    expect(log.at(-1)).toEqual(['on', 60, 0.8]);
+    close();
   });
 });

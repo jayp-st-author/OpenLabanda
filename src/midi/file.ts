@@ -213,11 +213,16 @@ export function writeMidi(song: { bpm: number; timeSignature: [number, number]; 
   for (const { name, drums, notes } of song.tracks) {
     // Channels repeat after 15 melodic tracks; each still has a track of its own.
     const channel = drums ? 9 : [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15][melodic++ % 15]!;
-    const events = notes.flatMap(({ start, duration, pitch, velocity }) => {
-      const from = tick(start), key = Math.min(127, Math.max(0, Math.round(pitch)));
+    const next = new Map<number, number>();
+    const events = notes.map(({ start, duration, pitch, velocity }) => ({
+      from: tick(start), to: tick(start + duration), key: Math.min(127, Math.max(0, Math.round(pitch))), velocity,
+    })).sort((a, b) => b.from - a.from || b.to - a.to).flatMap(({ from, to, key, velocity }) => {
+      // Last note first: a note-off names only a pitch, so each note ends where the next of its pitch begins.
+      const end = Math.max(from + 1, Math.min(to, next.get(key) ?? Infinity));
+      next.set(key, from);
       return [
         { tick: from, on: 1, data: [0x90 | channel, key, Math.min(127, Math.max(1, Math.round(velocity * 127)))] },
-        { tick: Math.max(from + 1, tick(start + duration)), on: 0, data: [0x80 | channel, key, 64] },
+        { tick: end, on: 0, data: [0x80 | channel, key, 64] },
       ];
     });
     // At the same moment, notes end before new ones start.

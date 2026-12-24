@@ -4,6 +4,9 @@ import type { ParamDef } from '../effects/types.ts';
 import type { InstrumentNode } from './types.ts';
 import { LANES } from './synth-worklet.ts';
 
+/** A lane needs a moment of zero between notes, or the release would hide the next start. */
+const GAP = 0.0005;
+
 /** Audio as the worklet keeps it. */
 export interface Clip {
   rate: number;
@@ -17,7 +20,7 @@ export interface SynthOptions {
   params: Record<string, ParamValue>;
   pads?: SamplerPad[];
   audio?: Record<string, Clip>;
-  /** Pitch to play instead, or null for silence. Runs just before each note. */
+  /** Pitch to play instead of this whole one, or null for silence. Runs just before each note. */
   map?(pitch: number, node: AudioWorkletNode): number | null;
   /** Notes that ignore how long the key is held. */
   oneShot?(pitch: number): boolean;
@@ -41,36 +44,36 @@ export function createSynth(ctx: BaseAudioContext, options: SynthOptions): Instr
     parameterData: Object.fromEntries(defs.map((d, i) => [`m${i}`, number(d, params[d.key])])),
   });
   const param = (name: string) => node.parameters.get(name)!;
-  const lanes = Array.from({ length: LANES }, (_, i) => ({ param: param(`l${i}`), notes: [] as { from: number; to: number }[] }));
-  let flip = 0;
+  const lanes = Array.from({ length: LANES }, (_, i) => ({ param: param(`l${i}`), count: 0, notes: [] as { from: number; to: number }[] }));
   let kills = 0;
 
   return {
     output: node,
     play(pitch, velocity, at, duration) {
-      const target = map ? map(pitch, node) : Math.round(pitch);
-      if (target === null || target < 0 || target > 127 || !(velocity > 0)) return () => {};
+      const key = Math.round(pitch), target = map ? map(key, node) : key;
+      if (target === null || !(target >= 0 && target <= 127 && velocity > 0) || !Number.isFinite(at) || Number.isNaN(duration)) return () => {};
       const from = Math.max(at, ctx.currentTime);
       const single = oneShot?.(target) ?? false;
       const note = { from, to: single ? from + 0.005 : duration === null ? Infinity : from + Math.max(duration, 0.003) };
       for (const l of lanes) if (l.notes[0] && l.notes[0].to < ctx.currentTime) l.notes = l.notes.filter((n) => n.to >= ctx.currentTime);
-      // A lane needs a moment of zero between notes, or the release would hide the next start.
-      let lane = lanes.find((l) => l.notes.every((n) => n.to + 0.0005 <= note.from || note.to + 0.0005 <= n.from));
+      const before = (a: typeof note, b: typeof note) => a.to + GAP <= b.from;
+      let lane = lanes.find((l) => l.notes.every((n) => before(n, note) || before(note, n)));
       if (!lane) {
-        // ponytail: past 24 held keys the longest-held lane is cut, along with notes queued later on it.
-        const start = (l: (typeof lanes)[number]) => l.notes.find((n) => n.to > from)!.from;
+        // ponytail: past 24 held keys a lane is cut, along with notes queued later on it: one whose
+        // note is just ending if there is any, else the longest-held.
+        const start = (l: (typeof lanes)[number]) => l.notes.find((n) => n.to >= from + GAP && !before(note, n))?.from ?? -1;
         lane = lanes.reduce((a, b) => (start(b) < start(a) ? b : a));
         lane.param.cancelScheduledValues(from);
-        lane.notes = lane.notes.filter((n) => n.to <= from);
+        lane.notes = lane.notes.filter((n) => before(n, note));
       }
       const { param: gate } = lane;
       lane.notes.push(note);
-      flip ^= 1;
-      gate.setValueAtTime(1 + Math.round(Math.min(1, velocity) * 4095) + target * 4096 + flip * 524288, from);
+      lane.count = (lane.count + 1) & 15;
+      gate.setValueAtTime(1 + Math.round(Math.min(1, velocity) * 4095) + target * 4096 + lane.count * 524288, from);
       if (note.to < Infinity) gate.setValueAtTime(0, note.to);
       return (time) => {
         if (single || !lane.notes.includes(note)) return;
-        const end = Math.max(time, ctx.currentTime, from + 0.003);
+        const end = Math.max(time || 0, ctx.currentTime, from + 0.003);
         if (end >= note.to) return;
         gate.setValueAtTime(0, end);
         // A scheduled note keeps its lane until its own end, which is still in the timeline.
@@ -81,7 +84,7 @@ export function createSynth(ctx: BaseAudioContext, options: SynthOptions): Instr
       // `bend` (semitones) works on every instrument, for pitch wheels; it is not a stored param.
       const i = defs.findIndex((d) => d.key === key);
       if (i >= 0) param(`m${i}`).setValueAtTime(number(defs[i]!, value), ctx.currentTime);
-      else if (key === 'bend') param('bend').setValueAtTime(Number(value) || 0, ctx.currentTime);
+      else if (key === 'bend' && Number.isFinite(Number(value))) param('bend').setValueAtTime(Number(value), ctx.currentTime);
     },
     stopAll() {
       const now = ctx.currentTime;
