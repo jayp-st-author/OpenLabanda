@@ -244,11 +244,13 @@ export class Recorder {
     return out;
   }
 
-  /** Seconds from the mixer to the ears, and from the input back to here. */
-  get latency(): number {
+  /** Seconds from the mixer to the ears, and from the input back to here, as far as the equipment says. */
+  get reported(): number {
     const settings = this.stream?.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined;
-    return Math.max(0, (this.ctx.outputLatency || this.ctx.baseLatency || 0) + (settings?.latency ?? 0) + this.calibration);
+    return (this.ctx.outputLatency || this.ctx.baseLatency || 0) + (settings?.latency ?? 0);
   }
+  /** The same with the correction, which is how much earlier recordings are moved. */
+  get latency(): number { return Math.max(0, this.reported + this.calibration); }
 
   /**
    * `keep` gets the sound every two seconds and what is left at the end, for a copy that outlives a crash.

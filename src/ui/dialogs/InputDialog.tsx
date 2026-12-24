@@ -13,6 +13,7 @@ import {
 import { messageOf } from '../toast.ts';
 import { holdMicrophone } from '../wake.ts';
 import { closeDialog, showDialog } from './ask.tsx';
+import { LatencyTest } from './LatencyTest.tsx';
 
 const MONITORING: readonly { value: Monitoring; label: string }[] = [
   { value: 'off', label: 'Off' }, { value: 'direct', label: 'Direct' }, { value: 'effects', label: 'With effects' },
@@ -136,8 +137,9 @@ export function InputDialog({ trackId }: { trackId: string }) {
         <HearYourself trackId={trackId} />
         <Switch label="Record several tracks at once" checked={all.several} onChange={(several) => check(setInput({ several }))} />
         <p className="dim">{all.several ? 'Arming a track leaves the others armed.' : 'Arming a track lets go of the others, unless you hold Ctrl or Cmd, or hold your finger on the button.'}</p>
-        <NumberField label="Timing correction" value={correctionOf(input.deviceId, all) * 1000} min={-200} max={500} digits={0} unit="ms" onChange={correct} />
-        <p className="dim">Recordings are lined up by the delay your equipment reports. If they still land late, raise this; if early, lower it.</p>
+        <NumberField label="Timing correction" value={correctionOf(input.deviceId, all) * 1000} min={-200} max={750} digits={0} unit="ms" onChange={correct} />
+        <p className="dim">Recordings are lined up by the delay your equipment reports. If they still land late, raise this; if early, lower it. Or let the test find it.</p>
+        <LatencyTest key={`${input.deviceId} ${key(input.channels)}`} trackId={trackId} />
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>
       <div className="ctl-dialog-actions"><Button primary onClick={closeDialog}>Done</Button></div>

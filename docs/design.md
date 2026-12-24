@@ -54,7 +54,8 @@ A flower of five guitar picks, one of them cream: the one in your hand. The gaps
 
 - **Arm** records on that track alone. Ctrl/Cmd+click, or holding a finger on it, adds a track; "Record several tracks at once" makes every click add. Each audio track remembers its own input and channels on this computer: right-click the arm button. However many tracks were recorded, one Undo takes them all back.
 - **Takes** unfold under the track from the count on the clip, the newest at the bottom. Swipe over a take to use that part, click it to use all of it. The part that is heard is lit in the track's colour, the rest is dim. Drag a join to move it, with Shift to make the crossfade longer; the clip's menu does both for the join next to the playhead. Recording over a recording adds a take to it.
-- **Hear yourself**: Off, Direct, or With effects, with the real delay in milliseconds beside it. The recording itself never has the effects in it.
+- **Hear yourself**: Off, Direct, or With effects, for each armed track by itself or for all of them at once, with the real delay in milliseconds beside it. It is off again when the track is disarmed and after a reload, because it can howl. The recording itself never has the effects in it.
+- **Timing correction** has a test beside it: eight clicks through the speakers, heard by the microphone. It says in milliseconds how much earlier recordings will be moved, offers the old value back, and changes nothing when it can't tell.
 - **Metronome**: right-click it, hold a finger on it or use its arrow for volume, sound, count-in and accent. It is remembered on this computer and never exported.
 
 ## Imported tracks
