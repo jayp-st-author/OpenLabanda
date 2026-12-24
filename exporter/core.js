@@ -3,8 +3,8 @@
  * talking; panel.js is what you see. Docs: README.md here and docs/bandlab-format.md.
  *
  * It never reads cookies or saved sign-in data. BandLab's API only answers calls that look like the
- * page's own, so `watchHeaders` copies four headers from the page's next call, keeps them in a
- * variable, and sends them to BandLab's API only.
+ * page's own, so `signIn` copies four headers from a call that BandLab's own page makes. They stay in
+ * a variable and are sent to BandLab's API only.
  */
 
 const GAP = 1200; // ms, at least, between two API calls
@@ -12,8 +12,62 @@ const POLL = 3000; // ms between looks at a track BandLab is preparing
 const TRACK_LIMIT = 600_000; // ms to wait for one track
 const MIX_LIMIT = 120_000; // ms to wait for the lossless mix, which BandLab may not offer
 const TAB_LIMIT = 120_000; // ms OpenLab's tab may take to answer
+const SIGN_IN_LIMIT = 20_000; // ms BandLab's page may take to make a call
 const PAUSE = 60_000; // ms to wait when BandLab says "too many requests" without saying how long
 const LONGEST_PAUSE = 300_000; // ms; when BandLab asks for more, the export stops
+
+/**
+ * Calls `f` every `ms` until the function it returns is called.
+ * @typedef {(f: () => void, ms: number) => () => void} Every
+ */
+
+/** The page's own timers. Browsers slow them down in a tab that isn't in front. @param {any} win @returns {Every} */
+const pageTimer = (win) => (f, ms) => {
+  const timer = win.setInterval(f, ms);
+  return () => win.clearInterval(timer);
+};
+
+/**
+ * Timers that keep their pace in the background, because they run in a worker. Without one, and after
+ * `end`, the page's own do the job.
+ * @param {any} win @returns {{ every: Every, end: () => void }}
+ */
+export function createTimers(win) {
+  /** @type {Map<number, { f: () => void, ms: number, stop?: () => void }>} */
+  const timers = new Map();
+  let last = 0;
+  let url = '';
+  /** @type {any} */
+  let worker = null;
+  const onPage = (/** @type {any} */ timer) => { timer.stop ??= pageTimer(win)(timer.f, timer.ms); };
+  const end = () => {
+    worker?.terminate();
+    worker = null;
+    if (url) win.URL.revokeObjectURL(url);
+    url = '';
+    timers.forEach(onPage);
+  };
+  try {
+    url = win.URL.createObjectURL(new Blob(['const t = {}; onmessage = ({ data: [id, ms] }) => { if (ms) t[id] = setInterval(postMessage, ms, id); else clearInterval(t[id]); }'], { type: 'text/javascript' }));
+    worker = new win.Worker(url);
+    worker.onmessage = (/** @type {any} */ { data }) => timers.get(data)?.f();
+    worker.onerror = end;
+  } catch { end(); }
+  return {
+    end,
+    every(f, ms) {
+      const id = ++last;
+      const timer = { f, ms };
+      timers.set(id, timer);
+      if (worker) worker.postMessage([id, ms]); else onPage(timer);
+      return () => {
+        if (!timers.delete(id)) return;
+        /** @type {any} */ (timer).stop?.();
+        worker?.postMessage([id, 0]);
+      };
+    },
+  };
+}
 
 /** The project's revision id in a BandLab address, or null. @param {string} link */
 export function revisionIdFrom(link) {
@@ -139,9 +193,10 @@ export function zipSink(write) {
  * that tab can't go on, `stop` is aborted with the reason; aborting `stop` tells the tab. A tab that
  * is still loading then can't hear it yet, so it is told again when it is ready, until `closed`.
  * @param {any} win this window @param {any} tab OpenLab's window @param {string} address
- * @param {AbortController} stop @param {AbortSignal} [closed] @param {() => number} [now] @returns {Sink}
+ * @param {AbortController} stop @param {AbortSignal} [closed] @param {() => number} [now]
+ * @param {Every} [every] @returns {Sink}
  */
-export function tabSink(win, tab, address, stop, closed = new AbortController().signal, now = Date.now) {
+export function tabSink(win, tab, address, stop, closed = new AbortController().signal, now = Date.now, every = pageTimer(win)) {
   const { origin } = new URL(address);
   const { signal } = stop;
   let ready = false;
@@ -172,14 +227,14 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
       answered('ready');
     }
   };
-  const watch = win.setInterval(() => {
+  const stopWatching = every(() => {
     if (tab.closed) {
       fail('OpenLab\'s tab was closed, or this page can\'t reach it.');
       close();
     } else if (waiting && now() - waiting.since > TAB_LIMIT) fail('OpenLab\'s tab doesn\'t answer.');
   }, 1000);
   const close = () => {
-    win.clearInterval(watch);
+    stopWatching();
     win.removeEventListener('message', onMessage);
     signal.removeEventListener('abort', onAbort);
     closed.removeEventListener('abort', close);
@@ -226,11 +281,13 @@ function typeOf(b) {
 /** Ends the export early but keeps what was saved. */
 class Stopped extends Error {}
 
-const defaultSleep = (/** @type {number} */ ms, /** @type {AbortSignal} */ signal) => new Promise((resolve, reject) => {
+/** @param {Every} every @returns {(ms: number, signal: AbortSignal) => Promise<unknown>} */
+const sleeper = (every) => (ms, signal) => new Promise((resolve, reject) => {
   if (signal.aborted) return reject(signal.reason);
-  const stop = () => { clearTimeout(timer); reject(signal.reason); };
-  const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(undefined); }, ms);
-  signal.addEventListener('abort', stop, { once: true });
+  const over = () => { stopTimer(); signal.removeEventListener('abort', cancel); };
+  const cancel = () => { over(); reject(signal.reason); };
+  const stopTimer = every(() => { over(); resolve(undefined); }, ms);
+  signal.addEventListener('abort', cancel);
 });
 
 /**
@@ -244,14 +301,14 @@ const defaultSleep = (/** @type {number} */ ms, /** @type {AbortSignal} */ signa
  *   signal?: AbortSignal,
  *   onProgress?: (p: { done: number, total: number, text: string }) => void,
  *   base?: string, staticBase?: string, fetch?: typeof fetch,
- *   now?: () => number, sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>,
+ *   now?: () => number, every?: Every, sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>,
  * }} options `getHeaders` gives the page's own API headers; `again` asks for
  * new ones, because BandLab refused the last
  */
 export async function exportSong({
   revisionId, sink, getHeaders, signal = new AbortController().signal, onProgress = () => {},
   base = 'https://www.bandlab.com/api/v1.3', staticBase = 'https://static.bandlab.com',
-  fetch = globalThis.fetch.bind(globalThis), now = Date.now, sleep = defaultSleep,
+  fetch = globalThis.fetch.bind(globalThis), now = Date.now, every = pageTimer(globalThis), sleep = sleeper(every),
 }) {
   let lastCall = -Infinity;
   let slowDowns = 0;
@@ -262,8 +319,9 @@ export async function exportSong({
   const say = (/** @type {string} */ text) => onProgress({ done, total, text });
 
   /**
-   * One request, strictly after the previous one. No answer at all counts as status 0. A `guess` is
-   * an address that may not exist: it is not worth asking the user or BandLab a second time for.
+   * One request, strictly after the previous one, and its answer: `data` is JSON from the API and
+   * bytes from elsewhere, or null when it broke off. No answer at all counts as status 0. A `guess`
+   * is an address that may not exist: it is not worth a new sign-in or a second try.
    */
   async function request(/** @type {string} */ url, { api = false, method = 'GET', guess = false } = {}) {
     for (let refused = 0; ;) {
@@ -274,69 +332,67 @@ export async function exportSong({
         if (wait > 0) await sleep(wait, signal);
         lastCall = now();
       }
-      let res;
+      const limit = new AbortController();
+      const end = now() + (api ? 60_000 : 900_000);
+      const stopLimit = every(() => { if (now() >= end) limit.abort(); }, 1000);
+      let status = 0;
+      let after = null;
+      let data = null;
       try {
-        res = await fetch(url, {
+        const res = await fetch(url, {
           method,
-          signal: AbortSignal.any([signal, AbortSignal.timeout(api ? 60_000 : 900_000)]),
+          signal: AbortSignal.any([signal, limit.signal]),
           credentials: api ? 'same-origin' : 'omit',
           headers: api && headers ? headers : {},
         });
+        status = res.status;
+        after = res.headers.get('Retry-After');
+        if (res.ok) data = await (api ? res.json() : res.arrayBuffer());
+        else await res.body?.cancel();
       } catch {
         signal.throwIfAborted();
-        return { ok: false, status: 0, res: null };
+      } finally {
+        stopLimit();
       }
-      if (res.status === 429) {
-        await res.body?.cancel();
+      if (status === 429) {
         if (++slowDowns > 2) throw new Stopped('BandLab asked for fewer requests several times, so the export stopped there. Wait an hour before you try again.');
         // Given in seconds or as a date.
-        const after = res.headers.get('Retry-After');
-        const asked = Number(after) * 1000 || Date.parse(after) - now();
+        const asked = Number(after) * 1000 || Date.parse(after ?? '') - now();
         if (asked > LONGEST_PAUSE) throw new Stopped(`BandLab asked for a pause of ${Math.ceil(asked / 60_000)} minutes, so the export stopped there. Try again after that.`);
         const pause = asked > 0 ? asked : PAUSE * slowDowns;
         say(`BandLab asked for a pause. Going on in ${Math.ceil(pause / 1000)} seconds.`);
         await sleep(pause, signal);
-        if (guess) return { ok: false, status: 429, res: null };
+        if (!guess) continue;
+      }
+      if (status === 401 && api && !guess) {
+        say('Checking your BandLab sign-in again');
+        headers = ++refused > 2 ? null : await getHeaders(signal, true).catch(() => null);
+        signal.throwIfAborted();
+        if (!headers) throw new Stopped('BandLab did not accept your sign-in. Sign in to BandLab again, then start over.');
         continue;
       }
-      if (res.status === 401 && api && !guess) {
-        await res.body?.cancel();
-        if (++refused > 2) throw new Stopped('BandLab did not accept your sign-in. Sign in to BandLab again, then start over.');
-        say('BandLab wants to see again that it\'s you. Click something on its page that loads or saves, and the export goes on by itself.');
-        headers = await getHeaders(signal, true);
-        say('Thank you. Going on.');
-        continue;
-      }
-      return { ok: res.ok, status: res.status, res };
+      return { ok: status >= 200 && status < 300, status, data };
     }
   }
   const reason = (/** @type {number} */ status) => (status ? `BandLab answered with error ${status}` : 'there was no answer');
 
   /** @returns {Promise<{ bytes: Uint8Array, type: string } | string>} the file, or what went wrong */
   async function download(/** @type {string} */ url) {
-    const { ok, status, res } = await request(url);
-    if (!ok || !res) {
-      await res?.body?.cancel();
-      return reason(status);
-    }
-    try {
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      const type = typeOf(bytes);
-      return type ? { bytes, type } : 'the file was not sound or MIDI';
-    } catch {
-      signal.throwIfAborted();
-      return 'the download broke off';
-    }
+    const { ok, status, data } = await request(url);
+    if (!ok) return reason(status);
+    if (!data) return 'the download broke off';
+    const bytes = new Uint8Array(data);
+    const type = typeOf(bytes);
+    return type ? { bytes, type } : 'the file was not sound or MIDI';
   }
 
   say('Reading the project');
-  const { ok, status, res } = await request(`${base}/revisions/${encodeURIComponent(revisionId)}?edit=true`, { api: true });
-  if (!ok || !res) {
+  const { ok, status, data: revision } = await request(`${base}/revisions/${encodeURIComponent(revisionId)}?edit=true`, { api: true });
+  if (!ok) {
     throw new Error(status === 403 || status === 404
       ? 'BandLab didn\'t find this project, or your account can\'t open it.'
       : `The project could not be read: ${reason(status)}. Try again later.`);
   }
-  const revision = await res.json().catch(() => null);
   if (!revision || typeof revision !== 'object') throw new Error('BandLab\'s answer could not be read. Try again later.');
 
   const list = (/** @type {any} */ v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
@@ -407,16 +463,15 @@ export async function exportSong({
     let method = 'POST';
     let failures = 0;
     while (now() < end) {
-      const { ok, status, res } = await request(url, { api: true, method, guess });
-      if (ok && res) {
-        const link = (await res.json().catch(() => null))?.url;
+      const { ok, status, data } = await request(url, { api: true, method, guess });
+      if (ok) {
+        const link = data?.url;
         method = 'GET';
         if (link) {
           const got = await firstOf([link]);
           if (typeof got !== 'string' || ++failures === 3) return got;
         }
       } else {
-        await res?.body?.cancel();
         const isRefused = guess ? status >= 400 && status < 500 : status === 403 || status === 404;
         if (isRefused || ++failures === 3) return reason(status);
         method = 'POST';
@@ -460,9 +515,11 @@ const COPIED = ['Authorization', 'Accept-Language', 'X-Client-Id', 'X-Client-Ver
  * Waits for the page's next call to its own API and copies the headers BandLab asks for, no others.
  * The page's calls go through unchanged, and everything is put back once the headers are seen or
  * `signal` ends it.
- * @param {any} win the page's window @param {AbortSignal} signal @returns {Promise<Record<string, string>>}
+ * @param {any} win the page's window @param {AbortSignal} signal
+ * @param {string} [refused] an Authorization that BandLab no longer accepts, to pass over
+ * @returns {Promise<Record<string, string>>}
  */
-export function watchHeaders(win, signal) {
+export function watchHeaders(win, signal, refused) {
   return new Promise((resolve, reject) => {
     const { fetch } = win;
     const { prototype } = win.XMLHttpRequest;
@@ -476,16 +533,18 @@ export function watchHeaders(win, signal) {
     };
     const restore = () => {
       isOver = true;
+      signal.removeEventListener('abort', stop);
       // Whoever wrapped these after us keeps their version, which then passes through ours.
-      if (win.fetch === spies.fetch) win.fetch = fetch;
       if (prototype.open === spies.open) prototype.open = open;
       if (prototype.setRequestHeader === spies.setRequestHeader) prototype.setRequestHeader = setRequestHeader;
-      signal.removeEventListener('abort', stop);
+      try {
+        if (win.fetch === spies.fetch) win.fetch = fetch;
+      } catch { /* a frame that went to another site took this with it */ }
     };
     const stop = () => { restore(); reject(signal.reason); };
     const check = (/** @type {Headers} */ sent) => {
       const found = COPIED.flatMap((name) => (sent.get(name) ? [[name, sent.get(name)]] : []));
-      if (isOver || found.length < COPIED.length) return;
+      if (isOver || found.length < COPIED.length || sent.get('Authorization') === refused) return;
       restore();
       resolve(Object.fromEntries(found));
     };
@@ -519,4 +578,51 @@ export function watchHeaders(win, signal) {
     prototype.setRequestHeader = spies.setRequestHeader;
     if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
   });
+}
+
+/**
+ * The headers of the page's own API calls. BandLab's studio makes those only while it loads, so this
+ * loads it once more in a hidden frame and watches there and on the page itself. The first call seen
+ * is enough. The frame is always removed again, and nothing is ever sent from here.
+ * @param {any} win the page's window @param {string} revisionId @param {AbortSignal} signal
+ * @param {{ refused?: string, every?: Every, now?: () => number }} [options] `refused` as in `watchHeaders`
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function signIn(win, revisionId, signal, { refused, every = pageTimer(win), now = Date.now } = {}) {
+  signal.throwIfAborted();
+  const over = new AbortController();
+  const frame = Object.assign(win.document.createElement('iframe'), {
+    src: `/studio?id=${encodeURIComponent(revisionId)}`,
+    tabIndex: -1,
+    style: 'position: fixed; left: -9999px; top: 0; width: 1024px; height: 720px; border: 0; visibility: hidden',
+  });
+  frame.setAttribute('aria-hidden', 'true');
+  const end = now() + SIGN_IN_LIMIT;
+  let stopLooking = () => {};
+  const cancel = () => over.abort(signal.reason);
+  signal.addEventListener('abort', cancel);
+  try {
+    return await new Promise((resolve, reject) => {
+      over.signal.addEventListener('abort', () => reject(over.signal.reason));
+      const watch = (/** @type {any} */ w) => { watchHeaders(w, over.signal, refused).then(resolve, () => {}); };
+      /** @type {any} */
+      let seen = null;
+      stopLooking = every(() => {
+        if (now() >= end) return reject(new Stopped('BandLab doesn\'t seem to be signed in on this page. Sign in here, then press the button again.'));
+        try {
+          const inside = frame.contentWindow;
+          if (inside.location.href === 'about:blank' || inside.document === seen) return;
+          watch(inside);
+          seen = inside.document;
+        } catch { /* it shows another site, which can't be looked into */ }
+      }, 4);
+      watch(win);
+      win.document.body.append(frame);
+    });
+  } finally {
+    stopLooking();
+    signal.removeEventListener('abort', cancel);
+    over.abort(); // before the frame goes, so that its page is put back too
+    frame.remove();
+  }
 }

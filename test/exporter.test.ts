@@ -9,7 +9,7 @@ import { crc32 as nodeCrc32 } from 'node:zlib';
 import { unzipSync } from 'fflate';
 import { afterEach, expect, test, vi } from 'vitest';
 import { bundle } from '../exporter/bundle.mjs';
-import { crc32, createZip, exportSong, revisionIdFrom, tabSink, watchHeaders, withoutSecrets, zipSink } from '../exporter/core.js';
+import { crc32, createTimers, createZip, exportSong, revisionIdFrom, signIn, tabSink, watchHeaders, withoutSecrets, zipSink } from '../exporter/core.js';
 import { openPanel } from '../exporter/panel.js';
 import { importBandlab } from '../src/import/bandlab/import.ts';
 import { receiveBandlab } from '../src/import/receive.ts';
@@ -178,7 +178,8 @@ test('after a 401 it asks for new headers, uses them for the API only, and never
   expect(site.api().slice(1).every((c) => c.headers.authorization === SECRET)).toBe(true);
   const rest = site.calls.filter((c) => !c.path.startsWith('/api/'));
   expect(rest.some((c) => c.headers.authorization || c.headers['x-client-version'])).toBe(false);
-  expect(said.some((t) => t.includes('Click something on its page'))).toBe(true);
+  expect(said).toContain('Checking your BandLab sign-in again');
+  expect(said.join()).not.toMatch(/click/i);
   const { files } = await site.read();
   const everything = Object.values(files).map((f) => Buffer.from(f).toString('latin1')).join('') + said.join();
   for (const secret of ['Bearer', 'c2VjcmV0', '10.1.2', 'secret-', 'X-Amz-Signature', 'sig=']) expect(everything).not.toContain(secret);
@@ -297,6 +298,22 @@ test('cancel ends it at once, also while waiting', async () => {
   const real = await mock();
   setTimeout(() => later.abort(), 150);
   await expect(real.run({ signal: later.signal, sleep: undefined, now: undefined })).rejects.toThrow();
+});
+
+test('a request without an answer ends after its time limit, by the clock', async () => {
+  let time = 0;
+  const silent = (_: string, { signal }: RequestInit) => new Promise((_resolve, reject) => { signal!.addEventListener('abort', () => reject(signal!.reason)); });
+  const checks = new Set<() => void>();
+  const run = (await mock()).run({ fetch: silent, now: () => time, every: (f: () => void) => { checks.add(f); return () => checks.delete(f); } });
+  const ended = vi.fn();
+  run.catch(ended);
+  for (time of [0, 59_999, 60_000]) {
+    await new Promise((r) => setTimeout(r));
+    expect(ended).not.toHaveBeenCalled();
+    for (const f of [...checks]) f();
+  }
+  await expect(run).rejects.toThrow('there was no answer');
+  expect(checks.size).toBe(0);
 });
 
 test('a project that can\'t be opened says why', async () => {
@@ -580,7 +597,7 @@ test('OpenLab stops waiting after 90 seconds without a song, and says what to do
 
 /** The few parts of a browser's page that the panel uses. */
 class Element {
-  id = ''; textContent = ''; value = ''; hidden = false; children: Element[] = []; attributes: Record<string, string> = {};
+  id = ''; textContent = ''; value = ''; src = ''; style = ''; tabIndex = 0; hidden = false; children: Element[] = []; attributes: Record<string, string> = {};
   listeners: Record<string, ((e: unknown) => unknown)[]> = {};
   constructor(public tag: string) {}
   append(...children: Element[]) { this.children.push(...children); }
@@ -594,51 +611,268 @@ class Element {
   all(): Element[] { return [this, ...this.children.flatMap((c) => c.all())]; }
 }
 
-async function panel(site: Awaited<ReturnType<typeof mock>>, more = {}, isSignedIn = true) {
+/** A hidden frame: empty at first, then, after `load`, BandLab's studio with its own fetch and XMLHttpRequest. */
+class Frame extends Element {
+  contentWindow: object = { location: { href: 'about:blank' }, document: {} };
+  load() {
+    const inside = page();
+    this.contentWindow = Object.assign(inside.win, { document: {} });
+    return inside;
+  }
+}
+
+/** BandLab's page around `signIn`. Its timers fire on `tick`, its clock moves with `at`. */
+function studioPage(more: { refused?: string } = {}) {
+  const main = page();
   const body = new Element('body');
-  const saved: Element[] = [];
+  const checks = new Set<() => void>();
+  const stop = new AbortController();
+  let time = 0;
+  const headers = signIn({ ...main.win, document: { body, createElement: (tag: string) => new Frame(tag) } }, 'rev-000001', stop.signal, {
+    now: () => time, every: (f: () => void) => { checks.add(f); return () => checks.delete(f); }, ...more,
+  });
+  headers.catch(() => {});
+  const frame = body.children[0] as Frame;
+  return { main, body, frame, headers, stop, at: (ms: number) => { time = ms; }, tick: () => { for (const f of [...checks]) f(); }, isGone: () => frame.tag === 'removed' && !checks.size };
+}
+const isRestored = ({ win, original }: ReturnType<typeof page>) => win.XMLHttpRequest.prototype.open === original.open && win.XMLHttpRequest.prototype.setRequestHeader === original.set;
+
+test('sees the sign-in in a hidden frame of the same project, then removes the frame', async () => {
+  const p = studioPage();
+  expect(p.body.children).toHaveLength(1);
+  expect(p.frame).toMatchObject({ tag: 'iframe', src: '/studio?id=rev-000001', tabIndex: -1, attributes: { 'aria-hidden': 'true' } });
+  expect(p.frame.style).toMatch(/visibility: ?hidden/);
+  p.tick(); // still about:blank
+  const inside = p.frame.load();
+  p.tick();
+  expect(p.isGone()).toBe(false);
+  inside.call('/api/v1.3/me');
+  expect(await p.headers).toEqual(HEADERS);
+  expect(p.isGone()).toBe(true);
+  expect(inside.sent, 'only its own call').toEqual(['/api/v1.3/me']);
+  expect(p.main.sent).toEqual([]);
+  expect(isRestored(inside) && isRestored(p.main)).toBe(true);
+});
+
+test('takes the page\'s own call when that comes first', async () => {
+  const p = studioPage();
+  const inside = p.frame.load();
+  p.tick();
+  p.main.call();
+  expect(await p.headers).toEqual(HEADERS);
+  expect(p.isGone() && isRestored(inside) && isRestored(p.main)).toBe(true);
+});
+
+test('follows the frame to its next page, and skips a sign-in that was just refused', async () => {
+  const p = studioPage({ refused: SECRET });
+  const first = p.frame.load();
+  p.tick();
+  first.call();
+  const second = p.frame.load();
+  p.tick();
+  second.call('/api/v1.3/me', { ...HEADERS, Authorization: 'Bearer newer' });
+  expect(await p.headers).toEqual({ ...HEADERS, Authorization: 'Bearer newer' });
+});
+
+test('gives up after 20 seconds by the clock, or on cancel, and leaves nothing behind', async () => {
+  const silent = studioPage();
+  const inside = silent.frame.load();
+  for (let i = 0; i < 9000; i++) silent.tick(); // many ticks are not much time
+  expect(silent.isGone()).toBe(false);
+  silent.at(20_000);
+  silent.tick();
+  await expect(silent.headers).rejects.toThrow(/doesn't seem to be signed in on this page.*press the button again/);
+  expect(silent.isGone() && isRestored(inside) && isRestored(silent.main)).toBe(true);
+
+  const cancelled = studioPage();
+  cancelled.stop.abort();
+  await expect(cancelled.headers).rejects.toThrow('aborted');
+  expect(cancelled.isGone() && isRestored(cancelled.main)).toBe(true);
+
+  // Sent to another site to sign in: the browser then refuses any look inside.
+  const elsewhere = studioPage();
+  elsewhere.frame.contentWindow = { get location() { throw new Error('SecurityError'); } };
+  elsewhere.tick();
+  elsewhere.at(20_000);
+  elsewhere.tick();
+  await expect(elsewhere.headers).rejects.toThrow('signed in');
+  expect(elsewhere.isGone()).toBe(true);
+});
+
+test('a sign-in lost halfway keeps what was saved', async () => {
+  const site = await mock((c) => (c.path.includes('/tracks/t2/') ? { status: 401 } : undefined));
+  const { problems } = await site.run({ getHeaders: async (_: AbortSignal, again: boolean) => { if (again) throw new Error('not signed in'); return HEADERS; } });
+  expect(problems).toEqual([expect.stringContaining('did not accept your sign-in')]);
+  expect((await site.read()).manifest.files.renders).toEqual({ t1: 'renders/t1.wav' });
+});
+
+/** Runs a worker's code from its Blob, with time a hundred times faster. */
+function workers(fails = false) {
+  const made: { isOver: boolean; onmessage?: (e: { data: unknown }) => void; onerror?: () => void }[] = [];
+  const blobs: Blob[] = [];
+  const revoked: string[] = [];
+  class Worker {
+    isOver = false; onmessage?: (e: { data: unknown }) => void; onerror?: () => void;
+    timers = new Set<NodeJS.Timeout>();
+    code: Promise<(e: { data: unknown }) => void>;
+    constructor(url: string) {
+      if (fails) throw new Error('not allowed here');
+      made.push(this);
+      this.code = blobs[Number(url)]!.text().then((text) => new Function('postMessage', 'setInterval', 'clearInterval', `let onmessage; ${text}; return onmessage;`)(
+        (data: unknown) => { if (!this.isOver) this.onmessage?.({ data }); },
+        (f: () => void, ms: number, ...args: []) => { const t = setInterval(f, ms / 100, ...args); this.timers.add(t); return t; }, clearInterval,
+      ));
+    }
+    postMessage(data: unknown) { void this.code.then((f) => { if (!this.isOver) f({ data: structuredClone(data) }); }); }
+    terminate() { this.isOver = true; for (const t of this.timers) clearInterval(t); }
+  }
+  const URL = { createObjectURL: (b: Blob) => String(blobs.push(b) - 1), revokeObjectURL: (url: string) => { revoked.push(url); } };
+  return { made, revoked, blobs, win: { Worker, URL } };
+}
+
+test('timers run in a worker, and on the page only when there can be none', async () => {
+  const slow = { asked: 0, left: 0 };
+  const pageTimers = { setInterval: (f: () => void) => { slow.asked++; slow.left++; return setInterval(f, 1); }, clearInterval: (t: NodeJS.Timeout) => { slow.left--; clearInterval(t); } };
+  const ticks = (every: (f: () => void, ms: number) => () => void) => new Promise<void>((resolve) => { let n = 0; const stop = every(() => { if (++n === 3) { stop(); resolve(); } }, 100); });
+
+  const w = workers();
+  const good = createTimers({ ...pageTimers, ...w.win });
+  await Promise.all([ticks(good.every), ticks(good.every)]);
+  expect(slow.asked).toBe(0);
+  // What still runs at the end goes on, on the page.
+  const last = ticks(good.every);
+  good.end();
+  await last;
+  expect([w.made.length, w.made[0]!.isOver, w.revoked.length, slow.asked, slow.left]).toEqual([1, true, 1, 1, 0]);
+
+  await ticks(createTimers({ ...pageTimers, ...workers(true).win }).every);
+  const late = workers();
+  const broken = createTimers({ ...pageTimers, ...late.win });
+  const waiting = ticks(broken.every);
+  late.made[0]!.onerror!();
+  await waiting;
+  await ticks(broken.every);
+  expect([slow.asked, slow.left]).toEqual([4, 0]);
+});
+
+async function panel(site: Awaited<ReturnType<typeof mock>>, more = {}, isSignedIn = true) {
+  const frames: Frame[] = [];
+  // BandLab's studio makes its calls while it loads.
+  const body = Object.assign(new Element('body'), { append(this: Element, child: Element) {
+    this.children.push(child);
+    if (!(child instanceof Frame)) return;
+    const inside = child.load();
+    const calling = setInterval(() => {
+      if (child.tag === 'removed') return clearInterval(calling);
+      t.bandlab.tick();
+      if (isSignedIn) inside.call();
+    }, 2);
+    cleanUp.push(() => clearInterval(calling));
+  } });
+  const links: Element[] = [];
   let blob: Blob | undefined;
   const t = tabs();
   const { win, call } = page();
+  const watched = win.XMLHttpRequest.prototype.open;
   const opened: string[] = [];
   openPanel({
     ...t.bandlab.self, ...win, setTimeout: () => 0,
     open: (address: string) => { opened.push(address); return t.openlabHandle; },
     CSSStyleSheet: class { replaceSync() {} }, URL: { createObjectURL: (b: Blob) => { blob = b; return 'blob:x'; }, revokeObjectURL() {} },
-    document: { body, getElementById: () => null, createElement: (tag: string) => { const e = new Element(tag); if (tag === 'a') saved.push(e); return e; } },
+    document: { body, getElementById: () => null, createElement: (tag: string) => {
+      const e = tag === 'iframe' ? new Frame(tag) : new Element(tag);
+      if (tag === 'a') links.push(e);
+      if (e instanceof Frame) frames.push(e);
+      return e;
+    } },
     ...more,
   }, { ...site.settings, openlab: `${OPENLAB}/studio/` });
-  if (isSignedIn) call();
-  await new Promise((r) => setTimeout(r));
   const find = (text: string) => body.all().find((e) => e.textContent === text)!;
-  return { ...t, body, saved, find, call, opened, blob: () => blob, status: () => body.all().find((e) => e.attributes.role === 'status')!.textContent };
+  return { ...t, body, saved: () => links.filter((e) => 'download' in e), find, call, opened, frames, isUntouched: () => win.XMLHttpRequest.prototype.open === watched, blob: () => blob, status: () => body.all().find((e) => e.attributes.role === 'status')!.textContent };
 }
 
 test('the panel explains, waits for a click, then sends the song to OpenLab', async () => {
   const site = await mock();
   const p = await panel(site);
   const words = p.body.all().map((e) => e.textContent).join(' ');
-  for (const part of ['your own BandLab projects', 'the sign-in that this page sends', 'change nothing', 'terms restrict automated tools', 'your decision']) expect(words).toContain(part);
-  expect(site.calls).toHaveLength(0);
+  for (const part of ['one of your own BandLab projects', 'changes nothing', 'Your sign-in is used only for BandLab', 'terms restrict automated tools', 'your decision', 'What it does']) expect(words).toContain(part);
+  expect([site.calls.length, p.frames.length, p.isUntouched()], 'nothing before the click').toEqual([0, 0, true]);
   const clicks = [p.find('Export this song').click(), p.find('Export this song').click()];
   expect(p.opened).toEqual([`${OPENLAB}/studio/#receive`]);
   const song = await p.receive();
   await Promise.all(clicks);
   expect(p.status()).toContain('is in OpenLab Studio');
-  expect(p.saved).toHaveLength(0);
+  expect(p.saved()).toHaveLength(0);
   expect((await importBandlab(song, deps)).project.tracks).toHaveLength(3);
 });
 
-test('nothing opens before the page has shown a sign-in', async () => {
+test('without a sign-in it says so, tells OpenLab\'s tab, and can be tried again', async () => {
   const site = await mock();
+  let time = 0;
+  site.settings.now = () => time;
   const p = await panel(site, {}, false);
-  await p.find('Export this song').click();
+  const sending = p.find('Export this song').click();
+  expect(p.opened, 'opened inside the click').toHaveLength(1);
+  const song = p.receive();
+  song.catch(() => {});
+  await expect.poll(() => p.frames.length).toBe(1);
+  time = 20_000;
+  p.bandlab.tick();
+  await sending;
+  expect(p.status()).toMatch(/signed in on this page.*press the button again/);
+  await expect(song).rejects.toThrow('cancelled in BandLab');
+  expect([p.frames[0]!.tag, p.isUntouched(), site.calls.length]).toEqual(['removed', true, 0]);
+
+  const again = p.find('Save as a file instead').click();
+  await expect.poll(() => p.frames.length).toBe(2);
+  p.call(); // this time BandLab's own page makes a call
+  await again;
+  expect(p.status()).toContain('is saved');
+  expect([p.frames[1]!.tag, p.isUntouched()]).toEqual(['removed', true]);
+});
+
+test('leaving BandLab\'s page or cancelling removes the frame', async () => {
+  for (const leave of [(p: Awaited<ReturnType<typeof panel>>) => p.bandlab.leave(), (p: Awaited<ReturnType<typeof panel>>) => void p.find('Cancel').click()]) {
+    const p = await panel(await mock(), {}, false);
+    const sending = p.find('Export this song').click();
+    await expect.poll(() => p.frames.length).toBe(1);
+    leave(p);
+    await sending;
+    expect(p.status()).toBe('Cancelled. Nothing was saved.');
+    expect([p.frames[0]!.tag, p.isUntouched()]).toEqual(['removed', true]);
+  }
+});
+
+test('asks for an address only when the page has none, and follows the page to another project', async () => {
+  const field = (p: Awaited<ReturnType<typeof panel>>) => p.body.all().find((e) => e.id === 'link')!;
+  const box = (p: Awaited<ReturnType<typeof panel>>) => p.body.all().find((e) => e.children.includes(field(p)))!;
+  const site = await mock();
+  const location = new URL('https://www.bandlab.com/studio?id=rev-old-1');
+  const p = await panel(site, { location });
+  expect(box(p).hidden).toBe(true);
+  location.search = '?id=rev-000001';
   await p.find('Save as a file instead').click();
-  expect(p.status()).toContain('click something on BandLab\'s page');
-  expect([p.opened.length, site.calls.length]).toEqual([0, 0]);
-  p.call();
-  await new Promise((r) => setTimeout(r));
-  expect(p.status()).toContain('Ready');
+  expect(p.status()).toContain('is saved');
+
+  const library = await panel(await mock(), { location: new URL('https://www.bandlab.com/library') });
+  expect(box(library).hidden).toBe(false);
+  await library.find('Export this song').click();
+  expect(library.status()).toContain('isn\'t the address of a project');
+  expect(library.opened).toHaveLength(0);
+  field(library).value = 'https://www.bandlab.com/studio?id=rev-000001';
+  await library.find('Save as a file instead').click();
+  expect(library.status()).toContain('is saved');
+});
+
+test('an export in a background tab doesn\'t use the page\'s slowed timers', async () => {
+  const site = await mock();
+  const { sleep: _, now: __, ...addresses } = site.settings;
+  const w = workers();
+  const frozen = { setInterval: () => { throw new Error('slowed'); }, setTimeout: () => 0 };
+  const p = await panel({ ...site, settings: addresses as typeof site.settings }, { ...w.win, ...frozen });
+  await p.find('Save as a file instead').click();
+  expect(p.status()).toContain('is saved');
+  expect(w.made.map((x) => x.isOver)).toEqual([true]);
 });
 
 test('a blocked or lost tab is explained, and the file still works', async () => {
@@ -656,7 +890,7 @@ test('a blocked or lost tab is explained, and the file still works', async () =>
   expect(p.find('Save as a file instead').hidden).toBe(false);
   await p.find('Save as a file instead').click();
   expect(p.status()).toContain('is saved');
-  expect(p.saved[0]).toMatchObject({ download: 'Tune   7 8.zip' });
+  expect(p.saved()[0]).toMatchObject({ download: 'Tune   7 8.zip' });
   expect((await importBandlab(p.blob()!, deps)).project.tracks).toHaveLength(3);
 });
 

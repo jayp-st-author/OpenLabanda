@@ -1,17 +1,20 @@
 /** The small window on bandlab.com. It explains, asks, and shows progress; core.js does the work. */
-import { exportSong, revisionIdFrom, tabSink, watchHeaders, zipSink } from './core.js';
+import { createTimers, exportSong, revisionIdFrom, signIn, tabSink, zipSink } from './core.js';
 
 /** Where the song is sent. Change this to use your own copy of OpenLab Studio, then run bundle.mjs. */
 const OPENLAB = 'https://jayp-st-author.github.io/openlab-studio/';
 
+const README = 'https://github.com/jayp-st-author/openlab-studio/tree/main/exporter#what-it-accesses';
+
 const css = `
 :host { all: initial; }
-section { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; box-sizing: border-box;
-  width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 20px;
+section { display: flex; flex-direction: column; position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; box-sizing: border-box;
+  width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 20px 20px 12px;
   background: #171412; color: #f3eadb; border: 1px solid #6b6055; border-radius: 8px; font: 15px/1.5 system-ui, sans-serif; }
+.words { min-height: 0; overflow: auto; }
 [hidden] { display: none !important; }
 h2 { margin: 0 0 8px; font-size: 18px; outline: none; }
-p, ul { margin: 0 0 12px; } ul { padding-left: 20px; }
+p, ul { margin: 0 0 12px; } ul { padding-left: 20px; } a { color: #ffb000; }
 label { display: block; margin-bottom: 4px; }
 input { box-sizing: border-box; width: 100%; margin-bottom: 12px; padding: 8px; font: inherit; color: inherit; background: #0f0d0b; border: 1px solid #8a7d6f; border-radius: 4px; }
 progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: #ffb000; }
@@ -39,17 +42,16 @@ export function openPanel(win = globalThis, settings = {}) {
   root.adoptedStyleSheets = [sheet];
 
   const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLab Studio' });
-  const link = el('input', { id: 'link', type: 'url', value: revisionIdFrom(win.location.href) ? win.location.href : '' });
-  const intro = el('div', {},
-    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLab Studio, which opens in a new tab. It will:' }),
-    el('ul', {},
-      el('li', { textContent: 'read the project, its clips and its finished mix' }),
-      el('li', { textContent: 'ask BandLab for its normal WAV download of every track' }),
-      el('li', { textContent: 'use the sign-in that this page sends with its own requests, only while this window is open and only for BandLab' }),
-      el('li', { textContent: 'change nothing in the project. The song stays in your browser, on this computer' })),
-    el('p', { textContent: 'It works slowly on purpose, so expect several minutes. Keep both tabs open.' }),
-    el('p', { textContent: 'Use it only for projects that are yours. BandLab\'s terms restrict automated tools, so whether to use this one is your decision.' }),
+  const link = el('input', { id: 'link', type: 'url' });
+  const address = el('div', { hidden: !!revisionIdFrom(win.location.href) },
     el('label', { htmlFor: 'link', textContent: 'Address of the project' }), link);
+  const intro = el('div', {},
+    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLab Studio in a new tab, and changes nothing in it.' }),
+    el('p', { textContent: 'Your sign-in is used only for BandLab, and only while this window works.' }),
+    el('p', {},
+      el('span', { textContent: 'BandLab\'s terms restrict automated tools, so using this one is your decision. ' }),
+      el('a', { href: README, target: '_blank', rel: 'noreferrer', textContent: 'What it does' })),
+    address);
   const bar = el('progress', { max: 1, value: 0, hidden: true });
   bar.setAttribute('aria-label', 'Export progress');
   const status = el('p', { hidden: true });
@@ -58,7 +60,8 @@ export function openPanel(win = globalThis, settings = {}) {
   const send = el('button', { type: 'button', className: 'main', textContent: 'Export this song' });
   const save = el('button', { type: 'button', textContent: 'Save as a file instead' });
   const cancel = el('button', { type: 'button', textContent: 'Cancel' });
-  const panel = el('section', {}, heading, intro, bar, status, problemList, send, save, cancel);
+  // Only the words scroll in a low window, so the buttons are always in sight.
+  const panel = el('section', {}, el('div', { className: 'words' }, heading, intro, bar, status, problemList), el('div', {}, send, save, cancel));
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-labelledby', 'title');
   root.append(panel);
@@ -74,20 +77,10 @@ export function openPanel(win = globalThis, settings = {}) {
   };
   const warn = (/** @type {any} */ e) => e.preventDefault();
 
-  // The page's own API headers. They live in this variable until the window closes, and nowhere else.
-  /** @type {Record<string, string> | null} */
-  let headers = null;
   const closed = new AbortController();
-  const noSignIn = 'First, click something on BandLab\'s page that loads or saves, such as a project in your Library, so this window can see that you are signed in. Don\'t reload the page.';
-  show(noSignIn);
-  watchHeaders(win, closed.signal).then((seen) => {
-    headers = seen;
-    show('You are signed in. Ready when you are.');
-  }, () => {});
   const leave = () => {
     if (running) return running.abort();
     closed.abort();
-    headers = null;
     host.remove();
   };
   cancel.addEventListener('click', leave);
@@ -114,15 +107,17 @@ export function openPanel(win = globalThis, settings = {}) {
 
   async function run(/** @type {boolean} */ toFile) {
     if (running) return;
-    const revisionId = revisionIdFrom(link.value);
+    // Read now: saving, or opening another project, changes the page's address.
+    const revisionId = revisionIdFrom(address.hidden ? win.location.href : link.value);
     if (!revisionId) {
+      address.hidden = false;
       show('This isn\'t the address of a project. Open the project in BandLab\'s studio and copy its address from there.', true);
       return link.focus();
     }
-    // Asked before anything opens, because the new tab would cover the request.
-    if (!headers) return show(noSignIn, true);
     const job = running = new AbortController();
     const { signal } = job;
+    // This page goes to the background as soon as OpenLab's tab opens.
+    const timers = createTimers(win);
     /** @type {any} */
     let disk = null;
     /** @type {Blob[]} */
@@ -139,6 +134,7 @@ export function openPanel(win = globalThis, settings = {}) {
         }
       } catch (error) {
         running = null;
+        timers.end();
         if (/** @type {any} */ (error)?.name !== 'AbortError') show('The file could not be created there. Choose another folder.', true);
         return;
       }
@@ -146,24 +142,25 @@ export function openPanel(win = globalThis, settings = {}) {
         ? (bytes) => disk.write(bytes).catch(() => { throw new Error('The file could not be written. Check that the disk has enough free space.'); })
         : (bytes) => parts.push(new Blob([/** @type {any} */ (bytes)])));
     } else {
-      const address = settings.openlab ?? OPENLAB;
+      const openlab = settings.openlab ?? OPENLAB;
       // During the click itself, or the browser takes it for an unwanted pop-up.
-      const tab = win.open(`${address}#receive`, '_blank');
+      const tab = win.open(`${openlab}#receive`, '_blank');
       if (!tab) {
         running = null;
+        timers.end();
         return show('The browser blocked OpenLab\'s tab. Allow pop-ups for this page and try again, or save the song as a file instead.', true);
       }
-      sink = tabSink(win, tab, address, job, closed.signal);
+      sink = tabSink(win, tab, openlab, job, closed.signal, undefined, timers.every);
     }
     setBusy(true);
+    // The page's own API headers. They live in this variable while the export runs, and nowhere else.
+    /** @type {Record<string, string> | undefined} */
+    let headers;
     let isDone = false;
     try {
       const { title, problems } = await exportSong({
-        revisionId, signal, sink,
-        getHeaders: async (s, again) => {
-          if (again || !headers) headers = await watchHeaders(win, s);
-          return headers;
-        },
+        revisionId, signal, sink, every: timers.every,
+        getHeaders: async (s) => headers = await signIn(win, revisionId, s, { refused: headers?.Authorization, every: timers.every, now: settings.now }),
         onProgress: ({ done, total, text }) => { bar.max = total; bar.value = done; show(text); },
         ...settings,
       });
@@ -191,12 +188,10 @@ export function openPanel(win = globalThis, settings = {}) {
       else show(isTab ? `${message} Try again, or save the song as a file instead.` : message, true);
     } finally {
       running = null;
+      timers.end();
       setBusy(false);
       // Finished: what is left is reading the result. Otherwise it can be tried again.
-      if (isDone) {
-        intro.hidden = send.hidden = save.hidden = true;
-        headers = null;
-      }
+      if (isDone) intro.hidden = send.hidden = save.hidden = true;
     }
   }
   send.addEventListener('click', () => run(false));

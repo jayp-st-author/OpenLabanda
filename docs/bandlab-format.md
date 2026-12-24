@@ -85,10 +85,10 @@ Relative to `https://www.bandlab.com/api/v1.3`. *Measured* unless noted.
 
 - `GET revisions/{id}?edit=true`: the song.
 - `POST`, then `GET revisions/{id}/tracks/{track}/download-options/wav-44100-16bit`: starts a track download, then has `url` once it is ready, usually within seconds.
-- The same without `/tracks/{track}`: tried first for a lossless finished mix. We don't know that it exists. *Assumed.* If BandLab refuses, the exporter takes `mixdown.file`.
+- The same without `/tracks/{track}`: tried first for a lossless finished mix. BandLab refused it within about a second for the one project we tried (2026-12-24), so it may not exist. The exporter then takes `mixdown.file`.
 - `file` of a sample or of the mixdown: an M4A that needs no sign-in.
 
-Cookies alone get a 401. The API wants the headers `Authorization`, `Accept-Language`, `X-Client-Id` and `X-Client-Version`; without the last, it answers 400.
+Cookies alone get a 401. The API wants the headers `Authorization`, `Accept-Language`, `X-Client-Id` and `X-Client-Version`; without the last, it answers 400. The studio makes all its calls in the first two seconds or so after loading. The exporter therefore opens `/studio?id={id}` in a hidden frame and copies the headers from the first call there, which came after 613 ms. BandLab allows such frames on its own pages (`X-Frame-Options: SAMEORIGIN`). *Measured.*
 
 ## From BandLab's tab to OpenLab's
 
