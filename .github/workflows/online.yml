@@ -1,0 +1,18 @@
+name: Online studio health check
+on:
+  schedule:
+    - cron: '17 15 * * 1,4'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  health:
+    if: vars.SUPABASE_URL != '' && vars.SUPABASE_PUBLISHABLE_KEY != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the online studio
+        env:
+          URL: ${{ vars.SUPABASE_URL }}
+          KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          [[ "$URL" =~ ^https://[a-z0-9]+\.supabase\.co/?$ ]] || exit 1
+          curl --fail --silent --show-error --max-time 20 -H "apikey: $KEY" "${URL%/}/rest/v1/profiles?select=id&limit=0" -o /dev/null

@@ -13,6 +13,8 @@ OpenLab Studio is a static web app: audio is processed, stored and exported on t
 | `src/engine` | Playback, recording and offline rendering | `model`, `effects`, `instruments` |
 | `src/analysis` | Pitch, key, tempo and notes from sound | `engine/fft` |
 | `src/storage` | Autosave and `.olab` project files | `model` |
+| `src/share` | Ordered changes, undo and live presence | `model`, `storage` |
+| `src/online` | Optional sign-in, shared songs, file transfer and chat | `model`, `storage`, `share` |
 | `src/import` | Turning other formats into projects | `model`, `midi`, `storage`, `effects`, `engine` |
 | `src/export` | WAV, MP3, stems, MIDI | `model`, `midi`, `engine` |
 | `src/ui` | Everything on screen | everything |

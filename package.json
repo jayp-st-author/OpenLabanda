@@ -23,6 +23,7 @@
     "@breezystack/lamejs": "^1.2.7",
     "@fontsource-variable/jost": "^5.3.1",
     "@fontsource/barlow-semi-condensed": "^5.3.1",
+    "@supabase/supabase-js": "^2.121.0",
     "fflate": "^0.8.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -30,6 +31,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

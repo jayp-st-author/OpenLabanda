@@ -51,6 +51,14 @@ flowchart LR
 
 The [exporter](exporter/README.md) works inside your own signed-in browser. OpenLab never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
 
+## Recording and editing
+
+On a phone, tap a track name for its volume, input and recording controls. Tap a clip to select it before dragging it. After recording, keep the take or record again. If a session ends unexpectedly, reopen the song to recover any recording the browser managed to save.
+
+Select an audio track for the tuner. Select an audio clip and open **Clip** to find the tempo, find the key or turn a single melody into notes.
+
+After the production app finishes caching, it can open offline. Songs live in the browser's storage on that device. **Export project file** gives you a backup that survives clearing that storage.
+
 ## What we're building
 
 The goal is every feature of BandLab Studio, plus as many of the paid ones as can be done openly:
@@ -60,6 +68,8 @@ The goal is every feature of BandLab Studio, plus as many of the paid ones as ca
 - **Shape**: a full effects rack, vocal tuning, amps, sends and mastering
 - **Take it with you**: mixdown, stems, MIDI and complete project files
 - **Make it together**: accounts, shared songs, and presets and plugins from the community
+
+The optional [online database and client](docs/online.md) are available for development. The studio does not yet have online controls.
 
 The [roadmap](ROADMAP.md) tracks all of it, feature by feature, and the [scope](docs/scope.md) says what we won't build.
 
