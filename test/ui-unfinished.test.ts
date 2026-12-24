@@ -34,7 +34,7 @@ beforeEach(() => {
       return { audio: new AudioBuffer({ length: 5 * 44100, numberOfChannels: 1, sampleRate: 44100 }), startedAt: 10, latency: 0 };
     },
   });
-  ui.recording.useInput.setState({ armed: [], several: false, monitoring: 'off' });
+  ui.recording.useInput.setState({ armed: [], several: false, monitoring: {} });
   ui.song.useApp.setState({ screen: 'studio' });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });

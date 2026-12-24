@@ -29,7 +29,7 @@ function pretend(): void {
   });
 }
 beforeEach(() => {
-  ui.recording.useInput.setState({ armed: [], several: false, monitoring: 'off' });
+  ui.recording.useInput.setState({ armed: [], several: false, monitoring: {} });
   ui.song.useApp.setState({ screen: 'studio' });
 });
 
@@ -59,14 +59,15 @@ it('keeps the microphone after the input dialog only for an armed audio track', 
 
 it('lets go of the microphone when the song or the armed track goes', async () => {
   pretend();
+  const inputs = await import('../src/ui/inputs.ts');
   const listen = async () => {
     await ui.recording.arm(track(1));
-    await ui.recording.setInput({ monitoring: 'direct' });
-    expect([mic.open, ui.recording.useInput.getState().monitoring]).toEqual([true, 'direct']);
+    inputs.setMonitoring([track(1).id], 'direct');
+    expect([mic.open, inputs.monitoringOf(track(1).id)]).toEqual([true, 'direct']);
   };
   const quiet = () => {
     const { armed, monitoring } = ui.recording.useInput.getState();
-    expect([mic.open, armed, monitoring]).toEqual([false, [], 'off']);
+    expect([mic.open, armed, monitoring]).toEqual([false, [], {}]);
   };
   const { project } = studio();
   await listen();

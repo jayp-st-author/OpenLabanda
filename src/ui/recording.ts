@@ -9,7 +9,7 @@ import { askSure } from './dialogs/ask.tsx';
 import { newPad, setPad } from './dock/padEdits.ts';
 import { familyOf, takeAssetId } from './edits.ts';
 import { plural } from './format.ts';
-import { arm, armedTracks, closeInputs, inputLevel, openInput, recorder, recorders, sourceOf, useInput } from './inputs.ts';
+import { arm, armedTracks, closeInputs, inputLevel, openInput, recorder, recorders, setArmed, sourceOf, useInput } from './inputs.ts';
 import { useMetronome } from './metronome.ts';
 import { type Arrangement, arrange, NoteTaker, type Pass, passesOf } from './passes.ts';
 import { db, onFrame, onLiveNote, player, toast, toastError, transport, useTransportState } from './session.ts';
@@ -72,7 +72,7 @@ export function liveTakes(): LiveTake[] {
 async function tracksToRecord(): Promise<Track[]> {
   // They may have been deleted since, or belong to a song that was open before.
   const armed = armedTracks();
-  if (armed.length !== useInput.getState().armed.length) useInput.setState({ armed: armed.map((t) => t.id) });
+  if (armed.length !== useInput.getState().armed.length) setArmed(armed.map((t) => t.id));
   if (armed.length) {
     if (armed.some((t) => t.kind === 'audio')) await openInput();
     return armed;

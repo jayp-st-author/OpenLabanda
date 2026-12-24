@@ -1,7 +1,13 @@
 /** Two interfaces, three tracks at once: the real recorder, player and store, with made-up devices. */
-import { afterAll, beforeEach, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { Monitor } from '../src/engine/monitor.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { studio, ui } from './ui-kit.ts';
+
+let toEffect: typeof import('../src/ui/dock/chain.ts')['toEffect'];
+beforeAll(async () => { ({ toEffect } = await import('../src/ui/dock/chain.ts')); });
 
 const SR = 44100;
 class Real extends AudioContext { constructor() { super({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions); } }
@@ -55,7 +61,6 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 it('records three tracks from two devices in one step, each from its own channel, lined up to the sample', async () => {
   const inputs = await import('../src/ui/inputs.ts');
   const { setMetronome } = await import('../src/ui/metronome.ts');
-  const { toEffect } = await import('../src/ui/dock/chain.ts');
   setMetronome({ countIn: 0 });
   addThird();
   // Hearing yourself through an effect must not change what is recorded.
@@ -70,7 +75,7 @@ it('records three tracks from two devices in one step, each from its own channel
   expect(inputs.useInput.getState().armed).toEqual([a!.id, b!.id, c!.id]);
   // One stream for both tracks on one device.
   expect(opened).toEqual(['desk', 'usb']);
-  await inputs.setInput({ monitoring: 'effects' });
+  inputs.setMonitoring([a!.id], 'effects');
   await vi.waitFor(() => expect(inputs.monitorDelay(a!.id)).not.toBeNull(), 5000);
   const delay = inputs.monitorDelay(a!.id)!;
   expect(delay.effects).toBeGreaterThan(0);
@@ -112,7 +117,7 @@ it('records three tracks from two devices in one step, each from its own channel
 
 it('records played notes next to a microphone, and arms one track at a time unless asked', async () => {
   const inputs = await import('../src/ui/inputs.ts');
-  inputs.useInput.setState({ armed: [], several: false, monitoring: 'off' });
+  inputs.useInput.setState({ armed: [], several: false, monitoring: {} });
   const [, guitar, keys] = studio().project.tracks;
   await inputs.setTrackInput(guitar!.id, { deviceId: 'desk', channels: [0, 1] });
   await inputs.arm(keys!);
@@ -146,9 +151,9 @@ it('loses nothing when a track is deleted and an input dialog opens while record
   await inputs.setTrackInput(a!.id, { deviceId: 'desk', channels: [0] });
   await inputs.setTrackInput(b!.id, { deviceId: 'usb', channels: [0] });
   await inputs.setTrackInput(other!.id, { deviceId: 'desk', channels: [1] });
-  await inputs.setInput({ monitoring: 'direct' });
   await inputs.arm(a!);
   await inputs.arm(b!, true);
+  inputs.setMonitoring([a!.id, b!.id, other!.id], 'direct');
   await sounding([a!.id, b!.id]);
   opened.length = 0;
   const { assets } = studio().project;
@@ -180,4 +185,48 @@ it('loses nothing when a track is deleted and an input dialog opens while record
     expect(decode(data[at]!).channel).toBe(name === a!.name ? 0 : 2);
     expect(clip.duration).toBeGreaterThan(0.4);
   }
+}, 20_000);
+
+it('hears each track its own way, and leaves the others alone when one is changed, disarmed or howls', async () => {
+  const inputs = await import('../src/ui/inputs.ts');
+  inputs.releaseInput();
+  studio().edit('Add effect', (p) => ({ ...p, tracks: p.tracks.map((t, i) => (i < 2 ? { ...t, effects: [toEffect({ type: 'overdrive', params: {} })] } : t)) }));
+  const [a, b] = studio().project.tracks;
+  await inputs.setTrackInput(a!.id, { deviceId: 'desk', channels: [0] });
+  await inputs.setTrackInput(b!.id, { deviceId: 'usb', channels: [0] });
+  await inputs.arm(a!, true);
+  await inputs.arm(b!, true);
+  const heard = () => [a!, b!].map((t) => inputs.monitorDelay(t.id) !== null);
+  expect(heard()).toEqual([false, false]);
+  inputs.setMonitoring([a!.id], 'direct');
+  inputs.setMonitoring([b!.id], 'effects');
+  expect(inputs.monitorDelay(a!.id)!.effects).toBe(0);
+  expect(inputs.monitorDelay(b!.id)!.effects).toBeGreaterThan(0);
+
+  const closed = vi.spyOn(Monitor.prototype, 'close');
+  opened.length = 0;
+  inputs.setMonitoring([a!.id], 'effects');
+  expect([heard(), closed.mock.calls.length]).toEqual([[true, true], 1]);
+  // The first device goes, and the second stays open as it is.
+  await inputs.arm(a!, true);
+  expect([heard(), closed.mock.calls.length, opened]).toEqual([[false, true], 2, []]);
+  expect(inputs.recorder.isOpen).toBe(true);
+  // Armed again, it is silent until somebody asks to hear it.
+  await inputs.arm(a!, true);
+  expect([heard(), inputs.monitoringOf(a!.id), closed.mock.calls.length, opened]).toEqual([[false, true], 'off', 2, ['desk']]);
+
+  inputs.setMonitoring([a!.id, b!.id], 'direct');
+  expect(heard()).toEqual([true, true]);
+  const { HearYourself } = await import('../src/ui/dialogs/InputDialog.tsx');
+  const shown = renderToStaticMarkup(createElement(HearYourself, { trackId: a!.id }));
+  for (const text of ['Use this for all 2 armed tracks', 'All armed tracks are set to this.', 'aria-pressed="true">Direct']) expect(shown).toContain(text);
+  let loud: Monitor | undefined;
+  const latency = vi.spyOn(Monitor.prototype, 'latency', 'get').mockImplementation(function (this: Monitor) { loud = this; return 0; });
+  inputs.monitorDelay(b!.id);
+  latency.mockRestore();
+  loud!.onHowl!();
+  expect([heard(), inputs.monitoringOf(b!.id)]).toEqual([[true, false], 'off']);
+  expect(ui.toast.useToasts.getState().toasts.at(-1)!.text).toContain(`on ${b!.name}`);
+  expect(localStorage.getItem('openlab:input')).not.toContain('monitoring');
+  closed.mockRestore();
 }, 20_000);

@@ -7,7 +7,8 @@ import { run, song } from '../actions.ts';
 import { Button, Dialog, type MenuItem, Meter, NumberField, openMenu, Select, Switch } from '../controls.tsx';
 import { Choice } from '../dock/shared.tsx';
 import {
-  correctionOf, inputLevel, inputOf, lookAt, monitorDelay, type Monitoring, recorder, setInput, setTrackInput, type TrackInput, useInput,
+  armedTracks, correctionOf, inputLevel, inputOf, lookAt, monitorDelay, type Monitoring, monitoringOf, recorder, setInput, setMonitoring, setTrackInput,
+  type TrackInput, useInput,
 } from '../inputs.ts';
 import { messageOf } from '../toast.ts';
 import { holdMicrophone } from '../wake.ts';
@@ -39,7 +40,7 @@ const deviceChoices = (devices: readonly InputDevice[]) => [
 export async function openInputMenu(at: { x: number; y: number } | Element, track: Track): Promise<void> {
   const devices = await recorder.devices().catch(() => []);
   const input = inputOf(track.id);
-  const { several, monitoring } = useInput.getState();
+  const { several } = useInput.getState();
   const items: MenuItem[] = [
     { heading: 'Record from' },
     ...deviceChoices(devices).map(({ value, label }) => ({
@@ -50,7 +51,7 @@ export async function openInputMenu(at: { x: number; y: number } | Element, trac
       label, checked: key(channels) === key(input.channels), run: () => run(setTrackInput(track.id, { deviceId: input.deviceId, channels })),
     })),
     'line', { heading: 'Hear yourself' },
-    ...MONITORING.map(({ value, label }) => ({ label, checked: value === monitoring, run: () => run(setInput({ monitoring: value })) })),
+    ...MONITORING.map(({ value, label }) => ({ label, checked: value === monitoringOf(track.id), run: () => setMonitoring([track.id], value) })),
     'line',
     { label: 'Record several tracks at once', ...(several && { checked: true }), run: () => run(setInput({ several: !several })) },
     { label: 'Recording input', icon: 'mic', run: () => showDialog(<InputDialog trackId={track.id} />) },
@@ -62,9 +63,12 @@ const LATE = 0.03;
 const SLOW = 0.01;
 const ms = (seconds: number) => `${Math.round(seconds * 1000)} ms`;
 
-/** Whether and how you hear yourself, and how late that is. */
+/** Whether and how you hear yourself on a track, and how late that is. */
 export function HearYourself({ trackId }: { trackId: string }) {
-  const monitoring = useInput((s) => s.monitoring);
+  const monitoring = useInput((s) => monitoringOf(trackId, s));
+  const armed = useInput((s) => s.armed);
+  const every = useInput((s) => s.monitoring);
+  const audio = armedTracks().filter((t) => t.kind === 'audio').map((t) => t.id);
   const [delay, setDelay] = useState<ReturnType<typeof monitorDelay>>(null);
   useEffect(() => {
     const look = () => setDelay(monitorDelay(trackId));
@@ -78,8 +82,14 @@ export function HearYourself({ trackId }: { trackId: string }) {
   return (
     <div className="hear">
       <span>Hear yourself (use headphones, or it howls)</span>
-      <Choice label="Hear yourself" value={monitoring} options={MONITORING} onChange={(value) => run(setInput({ monitoring: value }))} />
-      {monitoring !== 'off' && !delay && <p className="dim">You hear yourself once the track is armed.</p>}
+      <Choice label="Hear yourself" value={monitoring} options={MONITORING} onChange={(value) => setMonitoring([trackId], value)} />
+      {audio.some((id) => id !== trackId) && (
+        <>
+          <Button onClick={() => setMonitoring(audio, monitoring)}>Use this for all {audio.length} armed tracks</Button>
+          {audio.every((id) => (every[id] ?? 'off') === monitoring) && <p className="dim" role="status">All armed tracks are set to this.</p>}
+        </>
+      )}
+      {monitoring !== 'off' && !delay && !armed.includes(trackId) && <p className="dim">You hear yourself once the track is armed.</p>}
       {monitoring !== 'off' && delay && (
         <p className="dim num">
           {ms(delay.total)} late{delay.effects > 0.0005 && `: ${ms(equipment)} from your equipment and ${ms(delay.effects)} from the effects`}

@@ -11,10 +11,10 @@ import { inputLost } from './recording.ts';
 import { player, toast, toastError, useTransportState } from './session.ts';
 
 /** The first input in use. Sampler pads and the tuner listen to it too. */
-export const recorder = new Recorder(player.ctx);
-/** One more for each further device that armed tracks use. */
-const more: Recorder[] = [];
-export const recorders = (): readonly Recorder[] => [recorder, ...more];
+export let recorder = new Recorder(player.ctx);
+/** That one, and one more for each further device that armed tracks use. */
+const all = [recorder];
+export const recorders = (): readonly Recorder[] => all;
 const capturing = (): boolean => recorders().some((r) => r.recording);
 /** A song recording, up to its clips being on the tracks, or one for a sampler pad. */
 export const isRecording = (): boolean => {
@@ -39,7 +39,8 @@ interface Input extends TrackInput {
   several: boolean;
   /** What was chosen for each track. Devices differ between computers, so this isn't part of the song. */
   tracks: Readonly<Record<Id, TrackInput>>;
-  monitoring: Monitoring;
+  /** How each track is heard while it is armed; not at all when it isn't here. Never remembered, because it can howl. */
+  monitoring: Readonly<Record<Id, Monitoring>>;
   /** Seconds, by device, for equipment that reports its delay wrongly. */
   calibration: Readonly<Record<string, number>>;
 }
@@ -61,7 +62,7 @@ const saved = (): Pick<Input, 'deviceId' | 'channels' | 'several' | 'tracks' | '
     calibration: typeof s.calibration === 'number' ? { '': s.calibration } : s.calibration ?? {},
   };
 };
-export const useInput = create<Input>(() => ({ ...saved(), armed: [], monitoring: 'off' }));
+export const useInput = create<Input>(() => ({ ...saved(), armed: [], monitoring: {} }));
 
 function remember(): void {
   const { deviceId, channels, several, tracks, calibration } = useInput.getState();
@@ -71,6 +72,8 @@ function remember(): void {
 export const inputOf = (trackId: Id | null, s: Input = useInput.getState()): TrackInput => (trackId && s.tracks[trackId]) || s;
 /** The correction of a device, or else that of the default input. */
 export const correctionOf = (deviceId: string, { calibration } = useInput.getState()): number => calibration[deviceId] ?? calibration[''] ?? 0;
+
+export const monitoringOf = (trackId: Id, { monitoring } = useInput.getState()): Monitoring => monitoring[trackId] ?? 'off';
 
 export const armedTracks = (): Track[] => useInput.getState().armed.flatMap((id) => findTrack(song(), id) ?? []);
 export const audioArmed = (): boolean => armedTracks().some((t) => t.kind === 'audio');
@@ -111,18 +114,21 @@ export async function openInput(): Promise<void> {
     if (channels) wanted.delete(deviceId!);
   }
   const list = [...wanted].map(([deviceId, channels]): TrackInput => ({ deviceId, channels: [...channels] }));
-  while (free.length < list.length) {
-    const r = new Recorder(player.ctx);
-    more.push(r);
-    free.push(r);
+  const has = (r: Recorder, { deviceId, channels }: TrackInput) => r.isOpen && opened.get(r)?.deviceId === deviceId && channels.every((c) => c < r.width);
+  // A device that stays open keeps its recorder, so whoever hears themselves through it notices nothing.
+  const jobs = new Map(free.map((r) => [r, list.find((want) => has(r, want))]));
+  for (const want of list) {
+    if ([...jobs.values()].includes(want)) continue;
+    let r = free.find((x) => !jobs.get(x));
+    if (!r) all.push(r = new Recorder(player.ctx));
+    jobs.set(r, want);
   }
   for (const r of recorders()) r.onLost = () => void inputLost();
-  const results = await Promise.allSettled(free.map(async (r, i) => {
-    const want = list[i];
+  const results = await Promise.allSettled([...jobs].map(async ([r, want]) => {
     if (!want) { shut(r); return; }
     r.calibration = correctionOf(want.deviceId);
     const { deviceId, channels } = want;
-    if (r.isOpen && opened.get(r)?.deviceId === deviceId && channels.every((c) => c < r.width)) {
+    if (has(r, want)) {
       r.channels = channels;
       return;
     }
@@ -131,6 +137,7 @@ export async function openInput(): Promise<void> {
     if (mine === request && r.isOpen) opened.set(r, { deviceId, nr: mine });
   }));
   if (mine !== request) return;
+  if (!recorder.isOpen && !recorder.recording) recorder = recorders().find((r) => r.isOpen) ?? recorder;
   monitor();
   const failed = results.find((x) => x.status === 'rejected');
   if (failed) throw failed.reason;
@@ -167,6 +174,24 @@ export async function lookAt(trackId: Id | null): Promise<void> {
   if (audioArmed()) await openInput(); else closeInputs();
 }
 
+/** Lend a track's input to something that records with it for a moment. Nobody hears themselves until that is over. */
+export async function borrowInput<T>(trackId: Id, use: (r: Recorder, channels: readonly number[]) => Promise<T>): Promise<T> {
+  if (isRecording()) throw new Error('Stop recording first, then test again.');
+  await openInput();
+  hushed = true;
+  monitor();
+  const { recorder: r, channels } = sourceOf(trackId);
+  try {
+    return await use(r, channels);
+  } finally {
+    if (r.recording || r.unfinished) await r.stop().catch(() => {});
+    r.discard();
+    hushed = false;
+    // The dialog it was for may be gone by now, and the input with it.
+    await lookAt(looking).catch(() => {});
+  }
+}
+
 /** Without an armed audio track, nobody needs the microphone once the dialog it was opened for is closed. */
 export function closeUnlessArmed(): void {
   if (!capturing() && !audioArmed()) closeInputs();
@@ -175,11 +200,16 @@ export function closeUnlessArmed(): void {
 // --- Choosing -------------------------------------------------------------------------------
 
 /** Change a setting and remember it on this computer. */
-export async function setInput(change: Partial<Pick<Input, 'several' | 'monitoring' | 'calibration'>>): Promise<void> {
+export async function setInput(change: Partial<Pick<Input, 'several' | 'calibration'>>): Promise<void> {
   useInput.setState(change);
   remember();
   for (const [r, { deviceId }] of opened) r.calibration = correctionOf(deviceId);
-  if ('monitoring' in change) monitor();
+}
+
+/** Choose how these tracks are heard, until they are disarmed. The others go on as they are. */
+export function setMonitoring(trackIds: readonly Id[], value: Monitoring): void {
+  useInput.setState((s) => ({ monitoring: { ...s.monitoring, ...Object.fromEntries(trackIds.map((id) => [id, value])) } }));
+  monitor();
 }
 
 /** Choose where a track records from. Only while nothing is being recorded. */
@@ -192,6 +222,13 @@ export async function setTrackInput(trackId: Id, input: TrackInput): Promise<voi
   if (recorders().some((r) => r.isOpen)) await openInput();
 }
 
+/** A track that is no longer armed isn't heard any more either, also when it is armed again. */
+export function setArmed(next: readonly Id[]): void {
+  useInput.setState(({ armed, monitoring }) => ({
+    armed: next, monitoring: Object.fromEntries(Object.entries(monitoring).filter(([id]) => next.includes(id) || !armed.includes(id))),
+  }));
+}
+
 /**
  * The arm button: this track alone, or none when it was. With `add` the others stay as they are, and it only
  * joins or leaves them.
@@ -201,14 +238,14 @@ export async function arm(track: Track | null, add = useInput.getState().several
   const { armed } = useInput.getState();
   const was = !!track && armed.includes(track.id);
   const next = !track ? [] : add ? (was ? armed.filter((id) => id !== track.id) : [...armed, track.id]) : was && armed.length === 1 ? [] : [track.id];
-  useInput.setState({ armed: next });
+  setArmed(next);
   if (!audioArmed()) closeInputs();
   try {
     if (audioArmed()) await openInput();
     if (track && track.kind !== 'audio' && next.includes(track.id)) await startMidi();
   } catch (e) {
     if (track?.kind === 'audio' && useInput.getState().armed.includes(track.id)) {
-      useInput.setState((s) => ({ armed: s.armed.filter((id) => id !== track.id) }));
+      setArmed(useInput.getState().armed.filter((id) => id !== track.id));
       if (audioArmed()) await openInput().catch(() => {}); else closeInputs();
     }
     toastError(e);
@@ -217,7 +254,7 @@ export async function arm(track: Track | null, add = useInput.getState().several
 
 /** Let go of the microphone and forget the armed tracks, because the song they were for is going. */
 export function releaseInput(): void {
-  useInput.setState({ armed: [], monitoring: 'off' });
+  useInput.setState({ armed: [], monitoring: {} });
   closeInputs();
 }
 useStudio.subscribe((s, old) => {
@@ -228,7 +265,7 @@ useStudio.subscribe((s, old) => {
   // While recording, the sound is kept even if its track is deleted.
   if (left.length === armed.length || useTransportState.getState().recording || capturing()) return;
   if (!left.length) { releaseInput(); return; }
-  useInput.setState({ armed: left });
+  setArmed(left);
   if (audioArmed()) openInput().catch(toastError); else closeInputs();
 });
 
@@ -236,27 +273,29 @@ useStudio.subscribe((s, old) => {
 
 /** `key` says what each was made for. */
 const monitors = new Map<Id, { m: Monitor; key: string }>();
+/** While a test listens for its own clicks, which must not be played a second time. */
+let hushed = false;
 
-/** Match what is heard to the switch, the armed tracks and the open inputs. What stays the same goes on without a break. */
+/** Match what is heard to what was chosen, the armed tracks and the open inputs. What stays the same goes on without a break. */
 function monitor(): void {
-  const { monitoring } = useInput.getState();
-  const wanted = new Map(monitoring === 'off' ? [] : inUse().flatMap((id) => {
+  const wanted = new Map(hushed ? [] : inUse().flatMap((id) => {
     const { recorder: r, channels } = sourceOf(id);
     const open = opened.get(r);
-    return id && open ? [[id, { r, channels, key: [monitoring, open.nr, open.deviceId, channels].join() }] as const] : [];
+    const how = id ? monitoringOf(id) : 'off';
+    return id && open && how !== 'off' ? [[id, { r, channels, how, key: [how, open.nr, open.deviceId, channels].join() }] as const] : [];
   }));
   for (const [id, { m, key }] of monitors) {
     if (wanted.get(id)?.key === key) { wanted.delete(id); continue; }
     m.close();
     monitors.delete(id);
   }
-  for (const [id, { r, channels, key }] of wanted) {
+  for (const [id, { r, channels, how, key }] of wanted) {
     const from = r.tap(channels);
     if (!from) continue;
-    const m = new Monitor(player.ctx, from, id, monitoring === 'effects' ? song() : null);
+    const m = new Monitor(player.ctx, from, id, how === 'effects' ? song() : null);
     m.onHowl = () => {
-      void setInput({ monitoring: 'off' });
-      toast({ text: 'You no longer hear yourself, because the sound was running away. Use headphones, then turn it on again.', tone: 'error' });
+      setMonitoring([id], 'off');
+      toast({ text: `You no longer hear yourself on ${findTrack(song(), id)?.name ?? 'this track'}, because the sound was running away. Use headphones, then turn it on again.`, tone: 'error' });
     };
     monitors.set(id, { m, key });
   }
