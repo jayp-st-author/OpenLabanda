@@ -83,6 +83,14 @@ test.each([[true, true], [false, false], [null, true], [undefined, true]])('pitc
   expect(p.tracks[0]!.regions[0]).toMatchObject({ preservePitch: keeps });
 });
 
+test('a negative speed plays the clip backwards, at that speed', () => {
+  const of = (playbackRate: number) => parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 0, endPosition: 2, sampleOffset: 0.5, playbackRate }] }] },
+    files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0];
+  expect(of(-0.8)).toMatchObject({ playbackRate: 0.8, reversed: true, offset: 0.4 });
+  expect(of(-1)).toMatchObject({ playbackRate: 1, reversed: true, offset: 0.5 });
+  expect(of(0)).toMatchObject({ playbackRate: 1, reversed: false });
+});
+
 test('a track of plain clips plays from them, any other from BandLab\'s render', () => {
   const clip = { sampleId: 's', startPosition: 0, endPosition: 1, gain: 3.6 };
   const track = (more: object, clips: object[] = [clip]) => {
@@ -98,7 +106,7 @@ test('a track of plain clips plays from them, any other from BandLab\'s render',
   for (const more of [{ autoPitch: { scale: 'scale_major', bypass: false } }, { effects: [{ slug: 'visualEq' }] }, { effects: [{ slug: 'nobody-knows' }] }]) {
     expect(track(more).playback).toBe('exact');
   }
-  for (const odd of [{ pitchShift: 1 }, { playbackRate: 1.5 }, { sampleId: 'm' }, { sampleId: 'lost' }]) expect(track({}, [clip, { ...clip, ...odd }]).playback).toBe('exact');
+  for (const odd of [{ pitchShift: 1 }, { playbackRate: 1.5 }, { playbackRate: -1 }, { sampleId: 'm' }, { sampleId: 'lost' }]) expect(track({}, [clip, { ...clip, ...odd }]).playback).toBe('exact');
   expect(track({}, []).playback).toBe('exact');
 });
 

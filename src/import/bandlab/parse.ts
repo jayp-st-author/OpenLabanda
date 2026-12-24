@@ -301,16 +301,18 @@ export function parseRevision(
         lost++;
         return [];
       }
-      const rate = num(r.playbackRate, 1) > 0 ? num(r.playbackRate, 1, 0.05, 20) : 1;
+      // A negative speed plays the clip backwards.
+      const speed = num(r.playbackRate, 1) || 1;
+      const rate = num(Math.abs(speed), 1, 0.05, 20);
       const pitchShift = num(r.pitchShift, 0, -48, 48);
       const clip = str(r.name) || str(sample.name) || name;
-      // BandLab counts the offset in timeline seconds; we count it in the sound's own. Notes are
-      // already on the timeline by the time they are placed.
+      // BandLab counts the offset in timeline seconds; we count it in the sound's own, and both from the end
+      // of a sound played backwards. Notes are already on the timeline by the time they are placed.
       let offset = num(r.sampleOffset, 0, -DAY, DAY) * (midi ? 1 : rate);
       // It rounds the start and the offset to samples one by one. We round their difference, which can come
       // out one sample off, enough to dull the treble against its own mix.
       const origin = Math.round(start * RATE) - Math.round(offset * RATE);
-      if (!midi && rate === 1 && origin !== Math.round((start - offset) * RATE)) offset = start - origin / RATE;
+      if (!midi && speed === 1 && origin !== Math.round((start - offset) * RATE)) offset = start - origin / RATE;
       const loopLength = num(r.loopLength, 0, 0, DAY);
       const placing = {
         offset, loopLength: loopLength >= MIN_LOOP ? loopLength : 0, gain: num(r.gain, 1, 0, 100),
@@ -319,7 +321,7 @@ export function parseRevision(
       if (!midi) {
         return [{
           ...newAudioRegion(assetFor(path, str(sample.name) || clip), start, duration, clip), ...placing,
-          playbackRate: rate, pitchShift, preservePitch: r.pitchTimeCorrection !== false,
+          playbackRate: rate, pitchShift, preservePitch: r.pitchTimeCorrection !== false, reversed: speed < 0,
         }];
       }
       // Notes sit on beats, so a file written at another tempo (or with none, read as 120) follows the
@@ -385,7 +387,7 @@ export function parseRevision(
     const autoPitch = readAutoPitch(obj(t.autoPitch), id, quoted, when);
     // With nothing but plain clips, playing them equals BandLab's render, which clips where they are boosted.
     const isPlain = kind === 'audio' && regions.length > 0 && !lost && !hasUnread && (!autoPitch || autoPitch.bypass) && chain.effects.every((e) => e.bypass)
-      && regions.every((r) => r.type === 'audio' && r.playbackRate === 1 && r.pitchShift === 0);
+      && regions.every((r) => r.type === 'audio' && r.playbackRate === 1 && !r.reversed && r.pitchShift === 0);
 
     if (!renderPath && regions.length) {
       note('approximate', id, `BandLab's own recording of ${quoted} is not in the export, so the track plays from its clips.`);

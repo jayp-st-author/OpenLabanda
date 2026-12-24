@@ -62,7 +62,7 @@ BandLab's own WAV of a track includes its instrument, tuning and effects, and is
 | `sampleOffset` | Seconds into the sample. Negative means silence first | Seen |
 | | Counted on the timeline: at speed 1.5, an offset of 2 begins 3 seconds into the sample | Measured |
 | `loopLength` | Seconds on the timeline; 0 means no loop | Seen |
-| `playbackRate`, `pitchShift` | Speed, semitones | Seen |
+| `playbackRate`, `pitchShift` | Speed, semitones. The pitch stays when the speed changes. A negative speed plays the clip backwards, and `sampleOffset` then counts from the end of the sound. Checked against BandLab's track renders | Seen |
 | `gain` | Linear, and can be well above 1 | Measured |
 | `pitchTimeCorrection` | `true` or `null` keeps the pitch when the speed changes; only `false` lets it follow | Measured |
 
