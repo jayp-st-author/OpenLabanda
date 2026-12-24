@@ -15,7 +15,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Section | ✅ | 🟡 | ⬜ | ➖ | Total |
 |---|--:|--:|--:|--:|--:|
 | [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
-| [Recording](#recording) | 8 | 4 | 0 | 0 | 12 |
+| [Recording](#recording) | 10 | 2 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 18 | 10 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 16 | 7 | 1 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 4 | 6 | 9 | 4 | 23 |
@@ -25,7 +25,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Sharing and working together](#sharing-and-working-together) | 5 | 7 | 0 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 94 | 56 | 28 | 9 | 187 |
+| **All** | 96 | 54 | 28 | 9 | 187 |
 
 ## Bringing your songs over
 
@@ -50,8 +50,8 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Tracks for guitar and bass | ✅ | They start with an amp and a cabinet. Tests. |
 | Choose the input and channel for each track | ✅ | You can also give each track its own device, or a stereo pair. Tests. |
 | Record several tracks at once | ✅ | As many as your sound card has inputs. BandLab in the browser stops at two. Tests. |
-| Hear yourself while you record | 🟡 | Off, direct or through the effects, but one setting for all tracks. BandLab sets it for each track. |
-| Latency test, and a correction by hand | 🟡 | There is no test that measures the delay. It is estimated by itself, and you can correct it by hand. |
+| Hear yourself while you record | ✅ | Off, direct or through the effects, for each track by itself. Tests. |
+| Latency test, and a correction by hand | ✅ | Eight clicks measure the delay and set the correction. Tests. |
 | Record take after take over the same place ◆ | ✅ | Takes are saved with the song. Tests. |
 | Put the best parts of several takes together ◆ | ✅ | Tests. |
 | Metronome with a choice of sound, volume and count-in | ✅ | Four sounds of our own, and up to two bars of count-in. Tests. |

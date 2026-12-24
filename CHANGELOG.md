@@ -43,9 +43,15 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - 27 ready-made drum patterns, offered as soon as a drum track is empty. A whole pattern can be cleared at once.
 - Any drum can take the sound of another kit or of a file.
 - The Add track menu has Guitar, Bass, Drum machine, Sampler and Import a file. Guitar and Bass start with an amp and a cabinet.
+- Every armed track has its own choice for hearing yourself: off, direct or through its effects. The input dialog can set all armed tracks at once.
+- A latency test plays eight clicks, hears how late they come back and sets the timing correction.
+- A line under the top bar says while BandLab's sound is still being learned after an import, and how far it is.
+- The code and fonts of others are named in the app with their licences.
 
 ### Changed
 
+- After an import, OpenLabanda learns in seconds how to keep BandLab's sound for your changes. A 4:16 song took 43 seconds and now takes 9, and the studio stays smooth meanwhile.
+- MP3 files are made about three times as fast and sound closer to the song, with the real LAME encoder.
 - The default WAV for a song using the original BandLab mix is 32-bit float. With normalization off, a whole-song export keeps the original decoded samples.
 - Additional amp, cabinet and room choices for imported tracks, a large hall among them. Their editable sound is an approximation.
 - Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
@@ -53,6 +59,11 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Fixed
 
+- Volume that moves from one point to the next follows the fader evenly, like in BandLab. Halfway through a fade to silence, imported songs were 6 dB too loud after an edit.
+- An imported song no longer gets our shared reverb after an edit. BandLab's own mix has none of it, so it starts turned down.
+- A track that is turned down takes its echo on a shared effect along.
+- The import report no longer shows the numbers of an earlier version of the song.
+- After a microphone was unplugged while recording, its silence no longer gets into the next recording. Disarming one track no longer interrupts hearing yourself on another device.
 - Studio Reverb, Hybrid Reverb and Vocal Reverb sound the same every time. In Chrome each playback and export came out a little different, and an imported song with a shared reverb lost some of BandLab's sound after an edit.
 - Imported volume changes sit at the right moment. They were read as beats and ended up too early or too late at any tempo but 60, so an edit could change the song's sound.
 - Short drum hits, keys like G sharp and spaces in names survive the import, and an untouched song keeps the very start and end of BandLab's mix.
