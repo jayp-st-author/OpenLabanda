@@ -1,6 +1,6 @@
 /** The pitch editor in use, on a made-up singer and the real store. */
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import { attribute, closeAll, fire, press, refresh, show, type Stand } from './dock-kit.ts';
+import { attribute, closeAll, fire, press, refresh, settle, show, type Stand } from './dock-kit.ts';
 import { diff, apply } from '../src/share/changes.ts';
 import { newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
@@ -25,7 +25,7 @@ beforeAll(() => {
   audio.put('chord', buffer([57, 61, 64, 68].map((pitch, i) => sing([{ for: 0.5, pitch: i ? 0 : pitch }, { for: 1.2, pitch }])).reduce((a, b) => a.map((v, i) => v + b[i]!))));
   audio.put('nothing', buffer(new Float32Array(SR)));
 });
-afterEach(closeAll);
+afterEach(() => { closeAll(); vi.unstubAllGlobals(); });
 beforeEach(() => {
   heard.mockClear();
   usePitch.setState({ open: false, chosen: new Set(), slice: false, several: false, toKey: false });
@@ -179,6 +179,97 @@ test('a finger beside the notes moves the view, and near one takes hold of it', 
   scroller.scrollTop = before;
   drag(0.8, 60.2, 62.2, { pointerType: 'touch' });
   expect(edits()[0]!.shift).toBeCloseTo(2, 1);
+});
+
+/** Analysis that never ends, counting how often it was started and stopped. */
+function endless() {
+  const count = { started: 0, stopped: 0 };
+  vi.stubGlobal('Worker', class { postMessage() { count.started++; } terminate() { count.stopped++; } });
+  return count;
+}
+const change = (more: Partial<AudioRegion>) => {
+  studio().edit('Change', (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, regions: t.regions.map((r) => ({ ...r, ...more }) as AudioRegion) })) }));
+  refresh();
+};
+
+test('finding the notes can be stopped and started again, and stops by itself when nobody needs it', async () => {
+  for (const name of ['new', 'newer']) audio.put(name, buffer(phrase(57)));
+  const count = endless();
+  const { ui, button, press } = await setup({ assetId: 'new' }, null, /Finding the notes/);
+  await vi.waitFor(() => expect(count.started).toBe(1));
+  // A trim within the same seconds needs nothing new.
+  change({ duration: 1.55 });
+  await settle();
+  expect(count).toEqual({ started: 1, stopped: 0 });
+  button('Stop');
+  await vi.waitFor(() => expect(count.stopped).toBe(1));
+  expect(ui.text()).toMatch(/Stopped before/);
+  expect(ui.find('Stop')).toBeUndefined();
+  button('Find the notes');
+  await vi.waitFor(() => expect(count.started).toBe(2));
+  press('Escape');
+  await vi.waitFor(() => expect(count.stopped).toBe(2));
+  // Another clip starts on its own, and leaves no work behind for the one before.
+  change({ id: 'other' });
+  await vi.waitFor(() => expect(count.started).toBe(3));
+  change({ id: 'third', assetId: 'newer' });
+  await vi.waitFor(() => expect(count).toEqual({ started: 4, stopped: 3 }));
+  closeAll();
+  await vi.waitFor(() => expect(count.stopped).toBe(4));
+  vi.unstubAllGlobals();
+  await setup({ assetId: 'newer' });
+});
+
+test('another take shows nothing of the old one until its own notes are found, not even a drag that was going on', async () => {
+  audio.put('take 2', buffer(phrase(60)));
+  const { ui, canvas, at, drag } = await setup();
+  fire(canvas(), 'onPointerDown', at(0.8, 59));
+  fire(canvas(), 'onPointerMove', at(0.8, 61));
+  endless();
+  change({ assetId: 'take 2' });
+  fire(canvas(), 'onPointerUp', at(0.8, 61));
+  expect(ui.text()).toMatch(/Finding the notes/);
+  drag(0.8, 59, 61);
+  expect(clip().pitchEdits).toBeUndefined();
+});
+
+test('Shift with Left and Right, or the arrows alone while choosing several, add neighbours to join', async () => {
+  const { ui, press, button } = await setup();
+  press('ArrowRight');
+  press('ArrowRight');
+  press('ArrowRight', { shiftKey: true });
+  expect(ui.text()).toMatch(/2 notes chosen/);
+  press('ArrowLeft', { shiftKey: true });
+  expect(ui.text()).toMatch(/3 notes chosen/);
+  press('Escape');
+  button('Choose several notes');
+  press('ArrowRight');
+  press('ArrowRight');
+  expect(ui.text()).toMatch(/2 notes chosen/);
+  button('Join');
+  expect(edits()).toMatchObject([{ start: 0, end: 1.1 }]);
+});
+
+test('two fingers zoom around what is between them, and undo what the first one began', async () => {
+  const { canvas, at, scroller, button } = await setup();
+  const finger = (pointerId: number, clientX: number, clientY = 100) => ({ pointerId, clientX, clientY, pointerType: 'touch' });
+  const before = useRoll.getState().pps;
+  scroller.scrollLeft = 50;
+  const time = (x: number) => (x - KEYS + scroller.scrollLeft) / useRoll.getState().pps;
+  const middle = time(300);
+  button('Slice notes where you click');
+  // The first finger lands on a note, which must not be cut.
+  fire(canvas(), 'onPointerDown', { ...finger(1, 250), clientY: at(0, 57).clientY });
+  fire(canvas(), 'onPointerDown', { ...finger(2, 350), clientY: at(0, 57).clientY });
+  fire(canvas(), 'onPointerMove', { ...finger(1, 200), clientY: at(0, 57).clientY });
+  fire(canvas(), 'onPointerMove', { ...finger(2, 400), clientY: at(0, 57).clientY });
+  expect(useRoll.getState().pps).toBeCloseTo(before * 2);
+  expect(time(300)).toBeCloseTo(middle);
+  fire(canvas(), 'onPointerUp', finger(1, 200));
+  fire(canvas(), 'onPointerMove', finger(2, 500));
+  fire(canvas(), 'onPointerUp', finger(2, 500));
+  expect(useRoll.getState().pps).toBeCloseTo(before * 2);
+  expect(studio().past).toHaveLength(0);
 });
 
 test('shows the pitch the clip plays: its own shift counts, and reverse turns the notes around', async () => {

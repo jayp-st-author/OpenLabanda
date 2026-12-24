@@ -35,6 +35,10 @@ type Drag = { x: number; y: number } & (
   | { kind: 'move'; grabbed: Block; picked: Block[]; toggle: boolean }
   | { kind: 'box'; keep: ReadonlySet<number> }
   | { kind: 'pan'; left: number; top: number; moved: boolean }
+  /** Cuts when let go, so that a second finger can still turn it into a zoom. */
+  | { kind: 'cut'; block: Block; time: number }
+  /** Two fingers: how far apart they began, and the time between them, which stays there. */
+  | { kind: 'pinch'; apart: number; pps: number; time: number }
   | { kind: 'seek' }
 );
 
@@ -65,32 +69,52 @@ async function hearBlock(sound: AudioBuffer, note: PitchEdit): Promise<void> {
   }
 }
 
-/** The recording and what is sung in the part a clip plays. */
-function useSung(clip: AudioRegion): { sound: AudioBuffer | null; sung: Sung | null; problem: string } {
-  const [state, setState] = useState<{ sound: AudioBuffer | null; sung: Sung | null; problem: string }>({ sound: null, sung: null, problem: '' });
+interface Found { of: string; request: string; sound: AudioBuffer | null; sung: Sung | null; problem: string }
+
+/** The recording and what is sung in the part a clip plays. Another clip or take shows nothing until its own notes are found. */
+function useSung(clip: AudioRegion) {
+  const [state, setState] = useState<Found | null>(null);
+  const [stopped, setStopped] = useState('');
   const [from, to] = usedContent(clip);
+  const of = `${clip.id} ${clip.assetId}`;
+  const request = `${of} ${clip.reversed} ${from} ${to}`;
+  const idle = stopped === of;
+  // One for every trim of the same clip, so that work which is still needed goes on.
+  const work = useRef<AbortController | null>(null);
   useEffect(() => {
+    const controller = work.current = new AbortController();
+    return () => controller.abort();
+  }, [of, idle]);
+  useEffect(() => {
+    if (idle) return;
+    const { signal } = work.current!;
     let here = true;
     void (async () => {
       try {
         const sound = await audio.load(clip.assetId);
+        if (!here) return;
         const [a, b] = clip.reversed ? [sound.duration - to, sound.duration - from] : [from, to];
-        const sung = await sungIn(sound, a, b);
-        if (here) setState({ sound, sung, problem: '' });
+        const sung = await sungIn(sound, a, b, signal);
+        if (here) setState({ of, request, sound, sung, problem: '' });
       } catch (e) {
-        if (here) setState({ sound: null, sung: null, problem: messageOf(e) });
+        if (here) setState({ of, request, sound: null, sung: null, problem: messageOf(e) });
       }
     })();
     return () => { here = false; };
-  }, [clip.assetId, clip.reversed, from, to]);
-  return state;
+  }, [request, idle]);
+  const found = state?.of === of ? state : null;
+  const done = found?.request === request;
+  return {
+    sound: found?.sound ?? null, sung: found?.sung ?? null, problem: done ? found.problem : '',
+    busy: !done && !idle, stopped: !done && idle, stop: () => setStopped(of), start: () => setStopped(''),
+  };
 }
 
 export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: AudioRegion; switcher: ReactNode }) {
   const project = useStudio((s) => s.project);
   const roll = useRoll();
   const { chosen, slice, several, toKey } = usePitch();
-  const { sound, sung, problem } = useSung(clip);
+  const { sound, sung, problem, busy, stopped, stop, start } = useSung(clip);
   const peaks = usePeaks(clip.assetId);
   const length = sound?.duration ?? 0;
   const lift = clipPitch(clip);
@@ -115,6 +139,8 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
   const canvas = useRef<HTMLCanvasElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
+  /** Where the fingers are. */
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
   const [size, setSize] = useState({ width: 800, height: 200 });
   const [box, setBox] = useState<Scene['marquee']>(null);
   const [cursor, setCursor] = useState('default');
@@ -285,7 +311,7 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
     const fresh = !placed.current.startsWith(clip.id);
     placed.current = now;
     const pps = fresh ? clamp((el.clientWidth - KEYS - 24) / Math.min(clip.duration, bar * 8), 30, 600) : useRoll.getState().pps;
-    if (fresh) { useRoll.setState({ pps }); choose([]); }
+    if (fresh) useRoll.setState({ pps });
     const pitches = blocks.map(at).sort((a, b) => a - b);
     const middle = pitches.length ? (pitches[0]! + pitches.at(-1)!) / 2 : 60;
     requestAnimationFrame(() => {
@@ -356,19 +382,39 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
     return shown.filter((b) => { const [x0, x1] = edges(s, b); return from >= x0 && from <= x1 && off(b) <= slack; }).sort((a, b) => off(a) - off(b))[0];
   };
 
+  const letGo = () => { drag.current = null; setBox(null); setDraft([]); };
+  // Another clip or take: a drag that is still going on was meant for the notes that were here.
+  useLayoutEffect(() => { letGo(); steady.current = null; choose([]); }, [clip.id, clip.assetId]);
+
+  /** How far apart the first two fingers are, and what is between them. */
+  const spread = () => {
+    const [a, b] = [...fingers.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    return { apart: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2 };
+  };
+
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0 || drag.current) return;
+    if (e.button !== 0) return;
     const { x, y } = point(e);
     const s = scene();
     const touch = e.pointerType === 'touch';
+    if (touch) fingers.current.set(e.pointerId, { x, y });
+    if (fingers.current.size === 2) {
+      // They zoom, and what the first one began didn't happen.
+      letGo();
+      const two = spread();
+      drag.current = { kind: 'pinch', x, y, apart: two.apart, pps: s.pps, time: xToTime(s, two.x) };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (drag.current) return;
     if (y < RULER && x >= KEYS) {
       drag.current = { kind: 'seek', x, y };
       transport.seek(snap(xToTime(s, x), rollSnap(project, e)));
     } else {
       const hit = x < KEYS ? undefined : blockAt(s, x, y, touch);
       const add = several || e.shiftKey || e.ctrlKey || e.metaKey;
-      if (hit && slice) { cut(hit, xToTime(s, x)); return; }
-      if (hit) {
+      if (hit && slice) drag.current = { kind: 'cut', x, y, block: hit, time: xToTime(s, x) };
+      else if (hit) {
         const had = chosen.has(hit.start);
         const next = add ? new Set([...chosen, hit.start]) : had ? chosen : new Set([hit.start]);
         choose(next);
@@ -391,7 +437,12 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
     const s = scene();
     const d = drag.current;
     const el = scroller.current!;
-    if (!d) setCursor(x < KEYS ? 'default' : y < RULER ? 'pointer' : !blockAt(s, x, y) ? 'default' : slice ? 'col-resize' : 'ns-resize');
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x, y });
+    if (d?.kind === 'pinch') {
+      const two = spread();
+      anchor.current = { x: two.x, time: d.time };
+      zoomRoll(d.pps * two.apart / d.apart / useRoll.getState().pps);
+    } else if (!d) setCursor(x < KEYS ? 'default' : y < RULER ? 'pointer' : !blockAt(s, x, y) ? 'default' : slice ? 'col-resize' : 'ns-resize');
     else if (d.kind === 'seek') transport.seek(snap(xToTime(s, x), rollSnap(project, e)));
     else if (d.kind === 'pan') {
       if (Math.hypot(x - d.x, y - d.y) > 4) d.moved = true;
@@ -402,7 +453,7 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
       const [left, right, top, bottom] = [Math.min(d.x, x), Math.max(d.x, x), Math.min(d.y, y), Math.max(d.y, y)];
       const inside = shown.filter((b) => { const [x0, x1] = edges(s, b); const by = pitchY(s, at(b)); return x0 < right && x1 > left && by > top - s.rowHeight / 2 && by < bottom + s.rowHeight / 2; });
       choose([...d.keep, ...inside.map((b) => b.start)]);
-    } else {
+    } else if (d.kind === 'move') {
       if (!draft.length && Math.abs(y - d.y) < 4) return;
       if (y > size.height - 4) el.scrollTop += 8;
       else if (y < RULER + 4) el.scrollTop -= 8;
@@ -417,16 +468,19 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e: PointerEvent) => {
     const d = drag.current;
+    fingers.current.delete(e.pointerId);
+    // Zoomed as far as it goes, the last one was never used.
+    if (d?.kind === 'pinch') anchor.current = null;
     drag.current = null;
     setBox(null);
+    if (d?.kind === 'cut') cut(d.block, d.time);
     if (d?.kind === 'pan' && !d.moved) choose([]);
     if (d?.kind === 'move' && d.toggle && !draft.length) choose([...chosen].filter((c) => c !== d.grabbed.start));
     if (d?.kind === 'move' && draft.some((b) => b.shift !== d.picked.find((p) => p.start === b.start)?.shift)) put('Move notes', draft);
     setDraft([]);
   };
-  const letGo = () => { drag.current = null; setBox(null); setDraft([]); };
 
   const onDoubleClick = (e: MouseEvent) => {
     const { x, y } = point(e);
@@ -456,15 +510,18 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
     switch (e.key) {
       // Also without a choice, or the whole clip would go.
       case 'Delete': case 'Backspace': if (picked.length) reset(); return true;
-      case 'Escape': if (slice) usePitch.setState({ slice: false }); else if (picked.length) choose([]); else return false; return true;
+      case 'Escape': if (busy) stop(); else if (slice) usePitch.setState({ slice: false }); else if (picked.length) choose([]); else return false; return true;
       case 'ArrowLeft': case 'ArrowRight': case ',': case '.': {
         if (!shown.length) return true;
         // On a reversed clip the last block comes first.
         const order = clip.reversed ? shown.toReversed() : shown;
         const ahead = e.key === 'ArrowRight' || e.key === '.';
-        const now = order.findIndex((b) => chosen.has(b.start));
-        const next = order[now < 0 ? 0 : clamp(now + (ahead ? 1 : -1), 0, order.length - 1)]!;
-        choose([next.start]);
+        const extend = several || e.shiftKey;
+        const held = order.flatMap((b, i) => (chosen.has(b.start) ? [i] : []));
+        // More notes join at the side the arrow points to.
+        const now = extend && ahead ? held.at(-1) : held[0];
+        const next = order[now === undefined ? 0 : clamp(now + (ahead ? 1 : -1), 0, order.length - 1)]!;
+        choose(extend ? [...chosen, next.start] : [next.start]);
         hear(next);
         return true;
       }
@@ -502,9 +559,9 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
     ? `${noteName(Math.round(at(one)))}${cents ? ` ${cents > 0 ? '+' : ''}${cents} cents` : ''}${one.shift ? `, moved ${one.shift > 0 ? 'up' : 'down'} ${+Math.abs(one.shift).toFixed(2)} st` : ''}${one.drift ? `, ${formatPercent(one.drift)} steady` : ''}`
     : picked.length ? `${plural(picked.length, 'note')} chosen` : plural(shown.length, 'note');
   const none = !shown.length;
-  const message = problem || (!sung ? 'Finding the notes…'
+  const message = problem || (busy ? 'Finding the notes…' : stopped ? 'Stopped before all notes were found.'
     : none ? 'No notes were found here. This works with one voice or instrument, playing one note at a time.'
-    : sung.single ? '' : 'This sounds like more than one note at a time, so these notes are a guess. One voice by itself works best.');
+    : sung!.single ? '' : 'This sounds like more than one note at a time, so these notes are a guess. One voice by itself works best.');
 
   return (
     <div
@@ -553,13 +610,20 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
           <div style={{ width: KEYS + (regionEnd(clip) + bar - from) * roll.pps, minWidth: '100%', height: RULER + ROWS.length * roll.rowHeight }}>
             <canvas
               ref={canvas} className="dock-roll-canvas" style={{ width: size.width, height: size.height, cursor }} tabIndex={0} role="application"
-              aria-label={`Sung notes of ${clip.name}. ${said}. Left and Right choose a note, Up and Down move it, with Shift an octave, with Alt 10 cents. S slices at the playhead, Delete resets.`}
-              onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={letGo} onDoubleClick={onDoubleClick}
+              aria-label={`Sung notes of ${clip.name}. ${said}. Left and Right choose a note, with Shift several, Up and Down move it, with Shift an octave, with Alt 10 cents. S slices at the playhead, Delete resets.`}
+              onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={(e) => { fingers.current.delete(e.pointerId); letGo(); }} onDoubleClick={onDoubleClick}
             />
           </div>
         </div>
         <div ref={playhead} className="dock-playhead" />
-        {message && <p className="dock-pitch-note" role={problem ? 'alert' : 'status'}>{message}</p>}
+        {message && (
+          <div className="dock-pitch-note">
+            {busy && <progress aria-label={message} />}
+            <span role={problem ? 'alert' : 'status'}>{message}</span>
+            {busy && <Button onClick={() => { stop(); focusBlocks(); }}>Stop</Button>}
+            {stopped && <Button onClick={() => { start(); focusBlocks(); }}>Find the notes</Button>}
+          </div>
+        )}
       </div>
       <div className="sr-only" aria-live="polite">{said}</div>
     </div>

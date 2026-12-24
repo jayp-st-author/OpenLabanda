@@ -24,8 +24,12 @@ const findSung = (channels: Float32Array[], sampleRate: number, signal?: AbortSi
 
 const heard = new WeakMap<AudioBuffer, { from: number; to: number; sung: Promise<Sung> }[]>();
 
-/** What is sung between two seconds of a recording and a little around it, listened to once. Times count from the start of the recording. */
-export function sungIn(source: AudioBuffer, from: number, to: number): Promise<Sung> {
+/**
+ * What is sung between two seconds of a recording and a little around it, listened to once. Times count from the start of the recording.
+ * Rejects with the signal's reason when cancelled, and then the next one to ask starts anew.
+ */
+// ponytail: whoever joins work in progress is stopped along with it. Count who is waiting once two views can listen at a time.
+export function sungIn(source: AudioBuffer, from: number, to: number, signal?: AbortSignal): Promise<Sung> {
   const parts = heard.get(source) ?? [];
   heard.set(source, parts);
   // Whole seconds, so a small trim needs nothing new.
@@ -35,7 +39,7 @@ export function sungIn(source: AudioBuffer, from: number, to: number): Promise<S
   if (known) return known.sung;
   const cut = (seconds: number) => Math.round(seconds * source.sampleRate);
   const channels = Array.from({ length: Math.min(2, source.numberOfChannels) }, (_, c) => source.getChannelData(c).slice(cut(start), cut(end)));
-  const sung = findSung(channels, source.sampleRate).then((s): Sung => {
+  const sung = findSung(channels, source.sampleRate, signal).then((s): Sung => {
     const before = Math.round(start / s.hop);
     const pitch = new Float32Array(before + s.pitch.length).fill(NaN);
     pitch.set(s.pitch, before);
@@ -43,7 +47,10 @@ export function sungIn(source: AudioBuffer, from: number, to: number): Promise<S
   });
   const part = { from: start, to: end, sung };
   parts.push(part);
-  sung.catch(() => { parts.splice(parts.indexOf(part), 1); });
+  const forget = () => { const i = parts.indexOf(part); if (i >= 0) parts.splice(i, 1); };
+  // At once, not when the rejection arrives: a clip chosen in the meantime must not wait for work that was stopped.
+  signal?.addEventListener('abort', forget);
+  sung.then(() => signal?.removeEventListener('abort', forget), forget);
   return sung;
 }
 
