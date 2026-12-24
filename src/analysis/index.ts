@@ -1,10 +1,12 @@
 /** Finding the key, tempo and notes of a recording in the background, and pitches live. */
+import type { soundToDrums } from './drums.ts';
 import type { Job } from './jobs.ts';
 import type { detectKey } from './key.ts';
 import type { NoteOptions, soundToNotes, soundToSung, Sung } from './notes.ts';
 import type { detectTempo } from './tempo.ts';
 
 export { detectPitch, nearestNote } from './pitch.ts';
+export { soundsLikeDrums } from './drums.ts';
 export { middlePitch } from './notes.ts';
 export type { BeatNote, NoteOptions, Sung } from './notes.ts';
 
@@ -18,6 +20,9 @@ export const findTempo = (channels: Float32Array[], sampleRate: number, signal?:
 
 export const findNotes = (channels: Float32Array[], sampleRate: number, options: NoteOptions, signal?: AbortSignal): Result<typeof soundToNotes> => (
   analyse({ kind: 'notes', channels, sampleRate, options }, signal) as Result<typeof soundToNotes>);
+
+export const findDrums = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToDrums> => (
+  analyse({ kind: 'drums', channels, sampleRate }, signal) as Result<typeof soundToDrums>);
 
 const findSung = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToSung> => (
   analyse({ kind: 'sung', channels, sampleRate }, signal) as Result<typeof soundToSung>);
