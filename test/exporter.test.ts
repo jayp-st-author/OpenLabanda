@@ -1,0 +1,689 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { IncomingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { crc32 as nodeCrc32 } from 'node:zlib';
+import { unzipSync } from 'fflate';
+import { afterEach, expect, test, vi } from 'vitest';
+import { bundle } from '../exporter/bundle.mjs';
+import { crc32, createZip, exportSong, revisionIdFrom, tabSink, watchHeaders, withoutSecrets, zipSink } from '../exporter/core.js';
+import { openPanel } from '../exporter/panel.js';
+import { importBandlab } from '../src/import/bandlab/import.ts';
+import { receiveBandlab } from '../src/import/receive.ts';
+import { midiFile, wavFile } from './fixtures/make-song.ts';
+import { deps } from './fixtures/stand-ins.ts';
+
+const SECRET = 'Bearer eyJhbGciOi.c2VjcmV0.signature-part';
+const HEADERS = { Authorization: SECRET, 'Accept-Language': 'en-GB', 'X-Client-Id': 'BandLab-Web', 'X-Client-Version': '10.1.2' };
+const wav = wavFile([Float32Array.from({ length: 4410 }, (_, i) => Math.sin(i / 10) / 2)]);
+const m4a = Uint8Array.from([0, 0, 0, 24, ...new TextEncoder().encode('ftypM4A '), 1, 2, 3]);
+const mid = midiFile([{ beat: 0, beats: 1, pitch: 60, velocity: 1 }], 90);
+
+interface Call { method: string; path: string; headers: IncomingHttpHeaders; at: number }
+type Answer = { status?: number; json?: unknown; body?: Uint8Array; headers?: Record<string, string> } | undefined;
+
+let cleanUp: (() => void)[] = [];
+afterEach(() => { for (const f of cleanUp) f(); cleanUp = []; });
+
+/** A pretend BandLab. Time is counted, not waited for. `answer` may override any reply. */
+async function mock(answer: (call: Call, nth: number) => Answer = () => undefined) {
+  const calls: Call[] = [];
+  let time = 0;
+  let open = 0;
+  let overlapped = false;
+  let url = '';
+  const revision = () => ({
+    id: 'rev-000001', song: { name: 'Tune: "7/8"' }, metronome: { bpm: 90, signature: { notesCount: 4, noteValue: 4 } }, accessToken: 'secret-1',
+    mixdown: { id: 'mix-1', status: 'Ready', file: `${url}/cdn/mix.wav?X-Amz-Signature=secret-2` }, mastering: { drySampleId: 'dry' },
+    samples: [
+      { id: 's-audio', name: 'Take', status: 'Ready', isMidi: false, audioUrlWav: `${url}/cdn/a.wav?sig=secret-3` }, { id: 's-static', name: 'Static', status: 'Ready', isMidi: false },
+      { id: 's-midi', name: 'Notes', status: 'Ready', isMidi: true }, { id: 'nothing', status: 'Empty' }, { id: 'dry', name: 'Dry mix', status: 'Ready' },
+    ],
+    tracks: [
+      { id: 't1', name: 'Vox', type: 'voice', regions: [{ sampleId: 's-audio', startPosition: 0, endPosition: 0.1 }, { sampleId: 's-static', startPosition: 1, endPosition: 2 }] },
+      { id: 't2', name: 'Keys', type: 'piano', regions: [{ sampleId: 's-midi', startPosition: 0, endPosition: 1 }] },
+      { id: 't3', name: 'Empty one', type: 'voice', regions: [] },
+    ],
+  });
+  const server = createServer(async (req, res) => {
+    overlapped ||= ++open > 1;
+    const call: Call = { method: req.method!, path: req.url!, headers: req.headers, at: time };
+    const nth = calls.filter((c) => c.path === call.path && c.method === call.method).length;
+    calls.push(call);
+    const { pathname } = new URL(req.url!, url);
+    const reply = answer(call, nth) ?? (
+      pathname === '/api/v1.3/revisions/rev-000001' ? { json: revision() }
+        : pathname === '/api/v1.3/revisions/rev-000001/download-options/wav-44100-16bit' ? { status: 404 }
+        : pathname.includes('/download-options/') ? { json: call.method === 'GET' && nth > 0 ? { url: `${url}/cdn/render.wav?token=secret-4` } : { status: 'Processing' } }
+          : pathname.endsWith('.mid') ? { body: mid } : pathname.endsWith('.m4a') ? { body: m4a } : pathname.startsWith('/cdn/') ? { body: wav } : { status: 404 });
+    // Hold the connection briefly, so requests sent side by side would be seen.
+    await new Promise((r) => setTimeout(r, 2));
+    open--;
+    res.writeHead(reply.status ?? 200, reply.headers);
+    res.end(reply.json ? JSON.stringify(reply.json) : reply.body ?? 'no');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  cleanUp.push(() => { server.closeAllConnections(); server.close(); });
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  const settings = {
+    base: `${url}/api/v1.3`, staticBase: url, now: () => time,
+    sleep: async (ms: number, signal: AbortSignal) => { signal.throwIfAborted(); time += ms; },
+  };
+  return {
+    url, calls, settings, isPaced: () => !overlapped,
+    api: () => calls.filter((c) => c.path.startsWith('/api/')),
+    zip: () => new Blob(parts),
+    run: (more = {}) => exportSong({ revisionId: 'rev-000001', sink: zipSink((b) => parts.push(b as Uint8Array<ArrayBuffer>)), getHeaders: async () => HEADERS, ...settings, ...more }),
+    async read() {
+      const files = unzipSync(new Uint8Array(await new Blob(parts).arrayBuffer()));
+      const json = (name: string) => JSON.parse(new TextDecoder().decode(files[name]));
+      return { files, manifest: json('manifest.json'), revision: json('revision.json') };
+    },
+  };
+}
+
+test.each([
+  ['https://www.bandlab.com/studio?id=abc-123_x', 'abc-123_x'], ['https://www.bandlab.com/mix-editor?x=1&id=abc-123', 'abc-123'],
+  ['bandlab.com/studio?id=abc-123', 'abc-123'], ['https://bandlab.com/revision/abc-123/', 'abc-123'], ['https://www.bandlab.com/revision/abc-123?a=b', 'abc-123'],
+  ['https://www.bandlab.com/track/song-99?revId=abc-123', 'abc-123'], ['https://www.bandlab.com/track/song-99', null], ['https://www.bandlab.com/studio', null],
+  ['https://example.com/studio?id=abc-123', null], ['https://www.bandlab.com/studio?id=../../me', null], ['', null],
+])('project id in %s', (link, id) => expect(revisionIdFrom(link)).toBe(id));
+
+test('saves a whole song, slowly, one request at a time, and OpenLab opens it', async () => {
+  const site = await mock();
+  const steps: number[] = [];
+  const { problems } = await site.run({ onProgress: (p: { done: number; total: number }) => steps.push(p.done / p.total) });
+  expect(problems).toEqual([]);
+  const { files, manifest } = await site.read();
+  expect(manifest).toMatchObject({
+    format: 'openlab-bandlab-export', version: 1, revisionId: 'rev-000001', title: 'Tune: "7/8"', problems: [],
+    files: { samples: { 's-audio': 'samples/s-audio.wav', 's-static': 'samples/s-static.m4a', 's-midi': 'samples/s-midi.mid' }, renders: { t1: 'renders/t1.wav', t2: 'renders/t2.wav' }, mixdown: 'mixdown.wav' },
+  });
+  expect(files['renders/t1.wav']).toEqual(wav);
+  expect(files['samples/s-midi.mid']).toEqual(mid);
+
+  const api = site.api();
+  expect(api.map((c) => c.method)).toEqual(['GET', 'POST', 'POST', 'GET', 'GET', 'POST', 'GET', 'GET']);
+  expect(api[1]!.path).toBe('/api/v1.3/revisions/rev-000001/download-options/wav-44100-16bit');
+  expect(api[2]!.path).toBe('/api/v1.3/revisions/rev-000001/tracks/t1/download-options/wav-44100-16bit');
+  for (const c of api) expect(c.headers).toMatchObject({ 'x-client-id': 'BandLab-Web', 'accept-language': 'en-GB', 'x-client-version': '10.1.2', authorization: SECRET });
+  api.slice(1).forEach((c, i) => expect(c.at - api[i]!.at).toBeGreaterThanOrEqual(1200));
+  expect(api[3]!.at - api[2]!.at).toBe(3000);
+  expect(site.isPaced()).toBe(true);
+  expect(steps).toEqual([...steps].sort((a, b) => a - b));
+
+  const { project } = await importBandlab(site.zip(), deps);
+  expect(project.tracks.map((t) => [t.name, t.playback, t.regions.length])).toEqual([['Vox', 'editable', 2], ['Keys', 'exact', 1], ['Empty one', 'editable', 0]]);
+});
+
+test('takes the lossless mix when BandLab has one, and its compressed file when that goes wrong', async () => {
+  const mixPath = '/revisions/rev-000001/download-options/';
+  const mixCalls = (site: Awaited<ReturnType<typeof mock>>) => site.calls.filter((c) => c.path.includes(mixPath));
+  const lossless = await mock((c, nth) => (c.path.includes(mixPath) ? { json: c.method === 'GET' && nth > 0 ? { url: `${lossless.url}/cdn/lossless.wav` } : {} } : undefined));
+  expect((await lossless.run()).problems).toEqual([]);
+  expect(lossless.calls.some((c) => c.path === '/cdn/lossless.wav')).toBe(true);
+  expect(lossless.calls.some((c) => c.path.startsWith('/cdn/mix.wav'))).toBe(false);
+
+  // Each kind of refusal costs one call and no question to the user.
+  for (const status of [400, 401, 403, 429]) {
+    const site = await mock((c) => (c.path.includes(mixPath) ? { status } : undefined));
+    let asked = 0;
+    const { problems } = await site.run({ getHeaders: async () => { asked++; return HEADERS; } });
+    expect(problems).toEqual([]);
+    expect([mixCalls(site).length, asked]).toEqual([1, 1]);
+    expect((await site.read()).manifest.files.mixdown).toBe('mixdown.wav');
+  }
+  // One that never gets ready is given up after two minutes.
+  const never = await mock((c) => (c.path.includes(mixPath) ? { json: {} } : undefined));
+  expect((await never.run()).problems).toEqual([]);
+  expect(mixCalls(never).at(-1)!.at - mixCalls(never)[0]!.at).toBeLessThanOrEqual(120_000);
+});
+
+/** Enough of a page for `watchHeaders`: its own fetch and XMLHttpRequest. */
+function page() {
+  const sent: string[] = [];
+  class Request {
+    open(_method: string, url: string) { sent.push(url); }
+    setRequestHeader(_name: string, _value: string) {}
+  }
+  const win = { location: new URL('https://www.bandlab.com/studio?id=rev-000001'), fetch: async (url: string, _init?: unknown) => { sent.push(url); return 'reply'; }, XMLHttpRequest: Request };
+  /** A call the way BandLab's page makes it. */
+  const call = (url = '/api/v1.3/me', headers: Record<string, string> = HEADERS) => {
+    const xhr = new win.XMLHttpRequest();
+    xhr.open('GET', url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+  };
+  return { win, sent, call, original: { fetch: win.fetch, open: Request.prototype.open, set: Request.prototype.setRequestHeader } };
+}
+
+test('after a 401 it asks for new headers, uses them for the API only, and never writes them down', async () => {
+  const site = await mock((c) => (c.path.startsWith('/api/') && c.headers.authorization !== SECRET ? { status: 401 } : undefined));
+  const { win, call } = page();
+  const said: string[] = [];
+  const { problems } = await site.run({
+    onProgress: (p: { text: string }) => said.push(p.text),
+    getHeaders: (signal: AbortSignal, again: boolean) => {
+      if (!again) return Promise.resolve({ ...HEADERS, Authorization: 'Bearer run-out' });
+      const headers = watchHeaders(win, signal);
+      call();
+      return headers;
+    },
+  });
+  expect(problems).toEqual([]);
+  expect(site.api()[0]!.headers.authorization).toBe('Bearer run-out');
+  expect(site.api().slice(1).every((c) => c.headers.authorization === SECRET)).toBe(true);
+  const rest = site.calls.filter((c) => !c.path.startsWith('/api/'));
+  expect(rest.some((c) => c.headers.authorization || c.headers['x-client-version'])).toBe(false);
+  expect(said.some((t) => t.includes('Click something on its page'))).toBe(true);
+  const { files } = await site.read();
+  const everything = Object.values(files).map((f) => Buffer.from(f).toString('latin1')).join('') + said.join();
+  for (const secret of ['Bearer', 'c2VjcmV0', '10.1.2', 'secret-', 'X-Amz-Signature', 'sig=']) expect(everything).not.toContain(secret);
+});
+
+test('watching the page: only complete calls to its own API, passed on unchanged, and everything is put back', async () => {
+  const { win, sent, call, original } = page();
+  const isRestored = () => win.fetch === original.fetch && win.XMLHttpRequest.prototype.open === original.open && win.XMLHttpRequest.prototype.setRequestHeader === original.set;
+  const headers = watchHeaders(win, new AbortController().signal);
+  expect(await win.fetch('https://ads.example.com/api/x', { headers: { ...HEADERS, Authorization: 'wrong' } })).toBe('reply');
+  call('https://static.bandlab.com/api/x', { ...HEADERS, Authorization: 'wrong' });
+  const { 'X-Client-Version': _, ...incomplete } = HEADERS;
+  call('/api/v1.3/public', { ...incomplete, Authorization: 'wrong' });
+  expect(isRestored()).toBe(false);
+  call('/api/v1.3/me', { ...HEADERS, 'X-Other': 'not copied' });
+  expect(await headers).toEqual(HEADERS);
+  expect(sent).toEqual(['https://ads.example.com/api/x', 'https://static.bandlab.com/api/x', '/api/v1.3/public', '/api/v1.3/me']);
+  expect(isRestored()).toBe(true);
+
+  const byFetch = watchHeaders(win, new AbortController().signal);
+  await win.fetch('/api/v1.3/me', { headers: HEADERS });
+  expect(await byFetch).toEqual(HEADERS);
+
+  const stop = new AbortController();
+  const stopped = watchHeaders(win, stop.signal);
+  stop.abort();
+  await expect(stopped).rejects.toThrow();
+  expect(isRestored()).toBe(true);
+});
+
+test('waits when BandLab asks for fewer requests', async () => {
+  const site = await mock((c, nth) => (c.path.includes('/tracks/t1/') && c.method === 'POST' && nth === 0 ? { status: 429, headers: { 'Retry-After': '20' } } : undefined));
+  expect((await site.run()).problems).toEqual([]);
+  const posts = site.api().filter((c) => c.method === 'POST' && c.path.includes('/tracks/t1/'));
+  expect(posts[1]!.at - posts[0]!.at).toBeGreaterThanOrEqual(20_000);
+});
+
+test('stops when it keeps being asked, and keeps what it has', async () => {
+  const site = await mock((c) => (c.path.includes('/tracks/') ? { status: 429 } : undefined));
+  const { problems } = await site.run();
+  expect(problems).toEqual([expect.stringContaining('asked for fewer requests')]);
+  expect(site.api()).toHaveLength(5);
+  const { project } = await importBandlab(site.zip(), deps);
+  expect(project.tracks[0]).toMatchObject({ playback: 'editable', regions: [{}, {}] });
+});
+
+test('a failing track, a lost request, a slow track and a missing clip don\'t stop the rest', async () => {
+  const slow = await mock((c, nth) => {
+    if (c.path.includes('/tracks/t1/')) return { json: {} };
+    if (c.path.includes('/tracks/t2/') && c.method === 'GET' && nth === 0) return { status: 500 };
+    return c.path.includes('s-static') ? { status: 403 } : undefined;
+  });
+  expect((await slow.run()).problems).toEqual([
+    'The clip \'Static\' could not be saved: BandLab answered with error 403.', 'The track \'Vox\' could not be saved: BandLab did not finish it within 10 minutes.',
+  ]);
+  const t2 = slow.api().filter((c) => c.path.includes('/t2/')).map((c) => c.method);
+  expect(t2).toEqual(['POST', 'GET', 'POST', 'GET']);
+  const t1 = slow.api().filter((c) => c.path.includes('/t1/'));
+  expect(t1.at(-1)!.at - t1[0]!.at).toBeLessThanOrEqual(600_000);
+  expect((await slow.read()).manifest.files.renders).toEqual({ t2: 'renders/t2.wav' });
+
+  const failing = await mock((c) => (c.path.includes('/tracks/t1/') ? { status: 500 } : undefined));
+  expect((await failing.run()).problems).toEqual(['The track \'Vox\' could not be saved: BandLab answered with error 500.']);
+  expect(failing.api().filter((c) => c.path.includes('/t1/'))).toHaveLength(3);
+});
+
+test.each([
+  ['GET', 403, ['POST', 'GET']], ['GET', 404, ['POST', 'GET']], ['GET', 500, ['POST', 'GET', 'POST', 'GET', 'POST', 'GET']],
+  ['POST', 403, ['POST']], ['POST', 404, ['POST']],
+])('a track whose %s always fails with %i is given up soon', async (method, status, calls) => {
+  const site = await mock((c) => (c.path.includes('/tracks/t1/') && c.method === method ? { status } : undefined));
+  expect((await site.run()).problems).toEqual([`The track 'Vox' could not be saved: BandLab answered with error ${status}.`]);
+  expect(site.api().filter((c) => c.path.includes('/t1/')).map((c) => c.method)).toEqual(calls);
+  expect((await site.read()).manifest.files.renders).toEqual({ t2: 'renders/t2.wav' });
+});
+
+test('after three failed tracks in a row it stops asking, and says so once', async () => {
+  const song = (refused: number[]) => mock((c) => {
+    if (c.path.includes('/revisions/rev-000001?')) {
+      return { json: { id: 'rev-000001', tracks: Array.from({ length: 8 }, (_, i) => ({ id: `n${i}`, name: `N${i}`, regions: [{ startPosition: 0, endPosition: 1 }] })) } };
+    }
+    return refused.some((i) => c.path.includes(`/tracks/n${i}/`)) ? { status: 403 } : undefined;
+  });
+  const asked = (site: Awaited<ReturnType<typeof mock>>) => new Set(site.api().flatMap((c) => /tracks\/(n\d)/.exec(c.path)?.[1] ?? [])).size;
+  const all = await song([0, 1, 2, 3, 4, 5, 6, 7]);
+  const { problems } = await all.run();
+  expect(problems).toHaveLength(4);
+  expect(problems[3]).toBe('Three tracks in a row could not be saved, so the export did not ask for the other 5.');
+  expect(asked(all)).toBe(3);
+  const some = await song([0, 1, 3, 4, 6, 7]);
+  expect((await some.run()).problems).toHaveLength(6);
+  expect(asked(some)).toBe(8);
+  const last = await song([5, 6, 7]);
+  expect((await last.run()).problems).toHaveLength(3);
+});
+
+test.each([['seconds', () => '3600'], ['a date', () => new Date(3_600_000).toUTCString()]])('stops when BandLab asks for a long pause, given as %s', async (_, after) => {
+  const busy = { status: 429, headers: { 'Retry-After': after() } };
+  const site = await mock((c) => (c.path.includes('/tracks/') ? busy : undefined));
+  const { problems } = await site.run();
+  expect(problems).toEqual([expect.stringMatching(/asked for a pause of (59|60) minutes, so the export stopped there/)]);
+  expect(site.api().filter((c) => c.path.includes('/tracks/'))).toHaveLength(1);
+  await expect((await mock(() => busy)).run()).rejects.toThrow('asked for a pause of');
+});
+
+test('cancel ends it at once, also while waiting', async () => {
+  const stop = new AbortController();
+  const site = await mock((c) => { if (c.path.includes('/tracks/')) stop.abort(); return undefined; });
+  await expect(site.run({ signal: stop.signal })).rejects.toThrow();
+  const { length } = site.calls;
+  await new Promise((r) => setTimeout(r, 30));
+  expect(site.calls).toHaveLength(length);
+  expect(site.calls.at(-1)!.method).toBe('POST');
+
+  const later = new AbortController();
+  const real = await mock();
+  setTimeout(() => later.abort(), 150);
+  await expect(real.run({ signal: later.signal, sleep: undefined, now: undefined })).rejects.toThrow();
+});
+
+test('a project that can\'t be opened says why', async () => {
+  await expect((await mock(() => ({ status: 404 }))).run()).rejects.toThrow('didn\'t find this project');
+  await expect((await mock(() => ({ status: 401 }))).run()).rejects.toThrow('did not accept your sign-in');
+  await expect((await mock(() => ({ body: wav }))).run()).rejects.toThrow('could not be read');
+});
+
+test('removes what could grant access and leaves the music alone', () => {
+  const kept = { key: 'C#m', metronome: { signature: { notesCount: 6 } }, author: 'me', lyrics: 'Is it you? token = love', link: 'https://x.test/a.wav', none: null, on: true };
+  expect(withoutSecrets(kept)).toEqual(kept);
+  expect(withoutSecrets({
+    refreshToken: 1, Authorization: 1, deep: [{ sessionId: 1, url: 'https://x.test/a.wav?Expires=1&Signature=q', text: 'see https://x.test/b?sig=abc and eyJhbGciOi.abc.def' }],
+  })).toEqual({ deep: [{ url: 'https://x.test/a.wav', text: 'see https://x.test/b and ' }] });
+});
+
+test('the ZIP has true checksums, and works beyond 4 GB', async () => {
+  const sample = Uint8Array.from({ length: 5000 }, (_, i) => (i * 7919) >>> 3);
+  expect(crc32(sample)).toBe(nodeCrc32(sample));
+  // Pretend 5 GB came before, and let Python see zeros there.
+  const before = 5 * 2 ** 30;
+  const parts: Uint8Array[] = [];
+  const zip = createZip((b) => parts.push(b), before);
+  await zip.add('samples/é 夜.wav', sample);
+  await zip.add('b.txt', new TextEncoder().encode('hello'));
+  await zip.finish();
+  const dir = mkdtempSync(join(tmpdir(), 'openlab-zip-'));
+  cleanUp.push(() => rmSync(dir, { recursive: true }));
+  writeFileSync(join(dir, 'tail.bin'), Buffer.concat(parts));
+  writeFileSync(join(dir, 'check.py'), `
+import io, json, sys, zipfile
+BEFORE = ${before}
+class Tail(io.RawIOBase):
+    def __init__(self, data): self.data, self.at = data, 0
+    def readable(self): return True
+    def seekable(self): return True
+    def tell(self): return self.at
+    def seek(self, n, whence=0):
+        self.at = n + (0, self.at, BEFORE + len(self.data))[whence]
+        return self.at
+    def readinto(self, b):
+        assert self.at >= BEFORE, 'read before the first file'
+        got = self.data[self.at - BEFORE:self.at - BEFORE + len(b)]
+        b[:len(got)] = got
+        self.at += len(got)
+        return len(got)
+z = zipfile.ZipFile(Tail(open(sys.argv[1], 'rb').read()))
+print(json.dumps([z.testzip(), z.namelist(), [i.header_offset >= BEFORE for i in z.infolist()], z.read('b.txt').decode()]))
+`);
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const { stdout, stderr } = spawnSync(python, ['-I', join(dir, 'check.py'), join(dir, 'tail.bin')], { encoding: 'utf8' });
+  expect(stderr).toBe('');
+  expect(JSON.parse(stdout)).toEqual([null, ['samples/é 夜.wav', 'b.txt'], [true, true], 'hello']);
+});
+
+test('the one-file version is up to date, and the extension asks for little', () => {
+  const read = (name: string) => readFileSync(new URL(`../exporter/${name}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  expect(read('openlab-exporter.js') === bundle(), 'run: node exporter/bundle.mjs').toBe(true);
+  expect(() => new Function(bundle())).not.toThrow();
+  expect(bundle()).not.toMatch(/document\.cookie|localStorage|sessionStorage|indexedDB|console\.|innerHTML/);
+  const manifest = JSON.parse(read('manifest.json'));
+  expect(manifest.permissions).toEqual(['activeTab', 'scripting']);
+  expect(manifest).not.toHaveProperty('host_permissions');
+});
+
+const OPENLAB = 'https://openlab.test';
+type Listener = (e: { source: unknown; origin: string; data: unknown }) => void;
+
+/** Two tabs that can only talk through postMessage: BandLab's, and OpenLab's opened from it. */
+function tabs() {
+  const log: { to: string; data: Record<string, unknown> }[] = [];
+  const tab = (origin: string) => {
+    const listeners = new Map<string, Set<Listener>>();
+    const timers = new Set<() => void>();
+    const self = {
+      closed: false, opener: null as unknown,
+      addEventListener: (type: string, f: Listener) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(f)); },
+      removeEventListener: (type: string, f: Listener) => { listeners.get(type)?.delete(f); },
+      setInterval: (f: () => void) => { timers.add(f); return f; },
+      clearInterval: (f: () => void) => { timers.delete(f); },
+    };
+    const hear = (source: unknown, from: string, data: unknown) => {
+      for (const f of [...listeners.get('message') ?? []]) f({ source, origin: from, data });
+    };
+    /** This tab as another one sees it. */
+    const seenFrom = (sender: () => unknown, from: string) => ({
+      get closed() { return self.closed; },
+      postMessage(data: Record<string, unknown>, target: string) {
+        if (target !== origin || self.closed) return;
+        const copy = structuredClone(data);
+        log.push({ to: origin, data: copy });
+        queueMicrotask(() => hear(sender(), from, copy));
+      },
+    });
+    return { self, hear, seenFrom, tick: () => { for (const f of [...timers]) f(); }, isQuiet: () => !timers.size && ![...listeners.values()].some((l) => l.size), leave: () => { for (const f of [...listeners.get('pagehide') ?? []]) (f as () => void)(); } };
+  };
+  const bandlab = tab('https://www.bandlab.com');
+  const openlab = tab(OPENLAB);
+  const openlabHandle: object = openlab.seenFrom(() => bandlabHandle, 'https://www.bandlab.com');
+  const bandlabHandle: object = bandlab.seenFrom(() => openlabHandle, OPENLAB);
+  openlab.self.opener = bandlabHandle;
+  return { log, bandlab, openlab, openlabHandle, bandlabHandle, receive: (onProgress?: (f: number, t: string) => void) => receiveBandlab(openlab.self as unknown as Window, onProgress) };
+}
+
+test('sends a song straight to OpenLab\'s tab, one file at a time', async () => {
+  const site = await mock();
+  const t = tabs();
+  const stop = new AbortController();
+  const steps: number[] = [];
+  const sent = site.run({ sink: tabSink(t.bandlab.self, t.openlabHandle, `${OPENLAB}/studio/`, stop), signal: stop.signal });
+  const received = await t.receive((f) => steps.push(f));
+  expect((await sent).problems).toEqual([]);
+
+  const order = t.log.map(({ data }) => `${data.type} ${data.path ?? ''}`.trim());
+  const paths = ['mixdown.wav', 'samples/s-audio.wav', 'samples/s-static.m4a', 'samples/s-midi.mid', 'renders/t1.wav', 'renders/t2.wav'];
+  expect(order).toEqual(['ready', 'begin', ...paths.flatMap((p) => [`file ${p}`, `got ${p}`]), 'end']);
+  expect(steps.at(-1)).toBe(1);
+  expect(t.bandlab.isQuiet() && t.openlab.isQuiet()).toBe(true);
+  expect(JSON.stringify(t.log)).not.toMatch(/Bearer|c2VjcmV0|secret-/);
+
+  // The same song as through a file.
+  await site.run();
+  const [direct, file] = [await importBandlab(received, deps), await importBandlab(site.zip(), deps)];
+  const shape = ({ project }: typeof direct) => [project.name, project.origin!.revisionId, project.origin!.notes.map((n) => n.text), project.tracks.map((x) => [x.name, x.playback, x.regions.length]), Object.values(project.assets).map((a) => [a.name, a.ext, a.duration])];
+  expect(shape(direct)).toEqual(shape(file));
+  expect(direct.assets.size).toBe(file.assets.size);
+});
+
+test('OpenLab listens to nobody but the BandLab tab that opened it', async () => {
+  const t = tabs();
+  const song = t.receive();
+  const begin = { openlab: 1, type: 'begin', manifest: {}, revision: { id: 'evil' } };
+  t.openlab.hear({}, 'https://www.bandlab.com', begin);
+  t.openlab.hear(t.bandlabHandle, 'https://evil.test', begin);
+  t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', { ...begin, openlab: undefined });
+  t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', 'text');
+  t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', { ...begin, revision: { id: 'good' } });
+  t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', { openlab: 1, type: 'end', problems: ['a', 5], files: {} });
+  expect(await song).toMatchObject({ revision: { id: 'good' }, manifest: { problems: ['a'] } });
+});
+
+test.each<[string, unknown]>([
+  ['a file before the start', { type: 'file', path: 'mixdown.wav', blob: new Blob(['x']) }], ['an end before the start', { type: 'end', problems: [], files: {} }],
+  ['a start without a song', { type: 'begin', manifest: {}, revision: null }],
+])('OpenLab refuses %s', async (_, message) => {
+  const t = tabs();
+  const song = t.receive();
+  t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', { openlab: 1, ...message as object });
+  await expect(song).rejects.toThrow('doesn\'t understand');
+  expect(t.log.at(-1)!.data.type).toBe('cancel');
+  expect(t.openlab.isQuiet()).toBe(true);
+});
+
+test.each(['../x.wav', 'samples/../x.wav', '/mixdown.wav', 'samples/a', 'other/a.wav', 5])('OpenLab refuses the path %s', async (path) => {
+  const t = tabs();
+  const song = t.receive();
+  t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', { openlab: 1, type: 'begin', manifest: {}, revision: {} });
+  t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', { openlab: 1, type: 'file', path, blob: new Blob(['x']) });
+  await expect(song).rejects.toThrow('doesn\'t understand');
+});
+
+test('either tab notices when the other is gone', async () => {
+  await expect(receiveBandlab({ opener: null } as Window)).rejects.toThrow('can\'t be reached');
+  const gone = tabs();
+  const song = gone.receive();
+  gone.bandlab.self.closed = true;
+  gone.openlab.tick();
+  await expect(song).rejects.toThrow('was closed');
+
+  const sender = (change: (t: ReturnType<typeof tabs>) => void) => {
+    const t = tabs();
+    const stop = new AbortController();
+    let time = 0;
+    const sink = tabSink(t.bandlab.self, t.openlabHandle, OPENLAB, stop, undefined, () => time);
+    const begun = Promise.resolve(sink.begin({}, {}, 1)).then(() => sink.file('mixdown.wav', wav));
+    const handle = { ...t, wait: (ms: number) => { time += ms; t.bandlab.tick(); } };
+    change(handle);
+    return { begun, stop, t: handle };
+  };
+  const closed = sender((t) => { t.openlab.self.closed = true; t.bandlab.tick(); });
+  await expect(closed.begun).rejects.toThrow('was closed');
+  expect(closed.t.bandlab.isQuiet()).toBe(true);
+  const silent = sender((t) => (t as unknown as { wait(ms: number): void }).wait(120_001));
+  await expect(silent.begun).rejects.toThrow('doesn\'t answer');
+
+  const hears = (t: ReturnType<typeof tabs>, type: string) => t.bandlab.hear(t.openlabHandle, OPENLAB, { openlab: 1, type });
+  const reloaded = sender((t) => hears(t, 'ready'));
+  await new Promise((r) => setTimeout(r));
+  hears(reloaded.t, 'ready');
+  await expect(reloaded.begun).rejects.toThrow('was reloaded');
+  const refused = sender((t) => hears(t, 'cancel'));
+  await expect(refused.begun).rejects.toThrow('stopped in OpenLab');
+  const fooled = sender((t) => { t.bandlab.hear(t.openlabHandle, 'https://evil.test', { openlab: 1, type: 'cancel' }); t.bandlab.hear({}, OPENLAB, { openlab: 1, type: 'cancel' }); });
+  expect(fooled.stop.signal.aborted).toBe(false);
+
+  // Leaving or cancelling on one side ends the other.
+  const left = tabs();
+  void left.receive().catch(() => {});
+  left.openlab.leave();
+  expect(left.log.at(-1)!.data.type).toBe('cancel');
+  const both = tabs();
+  const stop = new AbortController();
+  tabSink(both.bandlab.self, both.openlabHandle, OPENLAB, stop);
+  const waiting = both.receive();
+  stop.abort();
+  await expect(waiting).rejects.toThrow('cancelled in BandLab');
+});
+
+test('a tab that was still loading at a cancel hears of it when it is ready', { timeout: 2000 }, async () => {
+  const t = tabs();
+  const stop = new AbortController();
+  const closed = new AbortController();
+  const begun = Promise.resolve(tabSink(t.bandlab.self, t.openlabHandle, OPENLAB, stop, closed.signal).begin({}, {}, 1));
+  stop.abort();
+  await expect(begun).rejects.toThrow();
+  await new Promise((r) => setTimeout(r));
+  await expect(t.receive()).rejects.toThrow('cancelled in BandLab');
+  await expect(t.receive(), 'and again after a reload').rejects.toThrow('cancelled in BandLab');
+  closed.abort();
+  expect(t.bandlab.isQuiet()).toBe(true);
+
+  const gone = tabs();
+  const cancelled = new AbortController();
+  tabSink(gone.bandlab.self, gone.openlabHandle, OPENLAB, cancelled);
+  cancelled.abort();
+  gone.openlab.self.closed = true;
+  gone.bandlab.tick();
+  expect(gone.bandlab.isQuiet()).toBe(true);
+});
+
+test('OpenLab says it is ready again until the song starts, which is not taken for a reload', async () => {
+  const t = tabs();
+  const song = t.receive();
+  await new Promise((r) => setTimeout(r)); // the first one is lost: nobody listens in BandLab's tab yet
+  const stop = new AbortController();
+  const sink = tabSink(t.bandlab.self, t.openlabHandle, OPENLAB, stop);
+  const begun = sink.begin({}, { id: 'r' }, 1);
+  t.openlab.tick();
+  await begun;
+  t.bandlab.hear(t.openlabHandle, OPENLAB, { openlab: 1, type: 'ready', again: true }); // was on its way when the song started
+  await new Promise((r) => setTimeout(r));
+  expect(stop.signal.aborted).toBe(false);
+  const asked = () => t.log.filter(({ data }) => data.type === 'ready').length;
+  expect(asked()).toBe(2);
+  t.openlab.tick();
+  expect(asked(), 'quiet once it has started').toBe(2);
+  await sink.file('mixdown.wav', wav);
+  await sink.end({ problems: [], files: {} });
+  expect((await song).files.size).toBe(1);
+});
+
+test('OpenLab stops waiting after 90 seconds without a song, and says what to do', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+  try {
+    const t = tabs();
+    const song = t.receive();
+    const ended = vi.fn();
+    song.catch(ended);
+    clock.mockReturnValue(89_000);
+    t.openlab.tick();
+    await new Promise((r) => setTimeout(r));
+    expect(ended).not.toHaveBeenCalled();
+    clock.mockReturnValue(90_000);
+    t.openlab.tick();
+    await expect(song).rejects.toThrow(/Go back to it and start the export again.*as a file/);
+    expect(t.log.at(-1)!.data.type).toBe('cancel');
+    expect(t.openlab.isQuiet()).toBe(true);
+
+    // Once it has started, a slow song may take as long as it needs.
+    const slow = tabs();
+    const long = slow.receive();
+    slow.openlab.hear(slow.bandlabHandle, 'https://www.bandlab.com', { openlab: 1, type: 'begin', manifest: {}, revision: {} });
+    clock.mockReturnValue(9_000_000);
+    slow.openlab.tick();
+    slow.openlab.hear(slow.bandlabHandle, 'https://www.bandlab.com', { openlab: 1, type: 'end', problems: [], files: {} });
+    await long;
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+/** The few parts of a browser's page that the panel uses. */
+class Element {
+  id = ''; textContent = ''; value = ''; hidden = false; children: Element[] = []; attributes: Record<string, string> = {};
+  listeners: Record<string, ((e: unknown) => unknown)[]> = {};
+  constructor(public tag: string) {}
+  append(...children: Element[]) { this.children.push(...children); }
+  replaceChildren(...children: Element[]) { this.children = children; }
+  setAttribute(name: string, value: string) { this.attributes[name] = value; }
+  attachShadow() { const root = new Element('shadow'); this.children.push(root); return root; }
+  addEventListener(type: string, f: (e: unknown) => unknown) { (this.listeners[type] ??= []).push(f); }
+  focus() {}
+  remove() { this.tag = 'removed'; }
+  click() { return Promise.all((this.listeners.click ?? []).map((f) => f({}))); }
+  all(): Element[] { return [this, ...this.children.flatMap((c) => c.all())]; }
+}
+
+async function panel(site: Awaited<ReturnType<typeof mock>>, more = {}, isSignedIn = true) {
+  const body = new Element('body');
+  const saved: Element[] = [];
+  let blob: Blob | undefined;
+  const t = tabs();
+  const { win, call } = page();
+  const opened: string[] = [];
+  openPanel({
+    ...t.bandlab.self, ...win, setTimeout: () => 0,
+    open: (address: string) => { opened.push(address); return t.openlabHandle; },
+    CSSStyleSheet: class { replaceSync() {} }, URL: { createObjectURL: (b: Blob) => { blob = b; return 'blob:x'; }, revokeObjectURL() {} },
+    document: { body, getElementById: () => null, createElement: (tag: string) => { const e = new Element(tag); if (tag === 'a') saved.push(e); return e; } },
+    ...more,
+  }, { ...site.settings, openlab: `${OPENLAB}/studio/` });
+  if (isSignedIn) call();
+  await new Promise((r) => setTimeout(r));
+  const find = (text: string) => body.all().find((e) => e.textContent === text)!;
+  return { ...t, body, saved, find, call, opened, blob: () => blob, status: () => body.all().find((e) => e.attributes.role === 'status')!.textContent };
+}
+
+test('the panel explains, waits for a click, then sends the song to OpenLab', async () => {
+  const site = await mock();
+  const p = await panel(site);
+  const words = p.body.all().map((e) => e.textContent).join(' ');
+  for (const part of ['your own BandLab projects', 'the sign-in that this page sends', 'change nothing', 'terms restrict automated tools', 'your decision']) expect(words).toContain(part);
+  expect(site.calls).toHaveLength(0);
+  const clicks = [p.find('Export this song').click(), p.find('Export this song').click()];
+  expect(p.opened).toEqual([`${OPENLAB}/studio/#receive`]);
+  const song = await p.receive();
+  await Promise.all(clicks);
+  expect(p.status()).toContain('is in OpenLab Studio');
+  expect(p.saved).toHaveLength(0);
+  expect((await importBandlab(song, deps)).project.tracks).toHaveLength(3);
+});
+
+test('nothing opens before the page has shown a sign-in', async () => {
+  const site = await mock();
+  const p = await panel(site, {}, false);
+  await p.find('Export this song').click();
+  await p.find('Save as a file instead').click();
+  expect(p.status()).toContain('click something on BandLab\'s page');
+  expect([p.opened.length, site.calls.length]).toEqual([0, 0]);
+  p.call();
+  await new Promise((r) => setTimeout(r));
+  expect(p.status()).toContain('Ready');
+});
+
+test('a blocked or lost tab is explained, and the file still works', async () => {
+  const blocked = await panel(await mock(), { open: () => null });
+  await blocked.find('Export this song').click();
+  expect(blocked.status()).toMatch(/blocked.*save the song as a file/);
+
+  const site = await mock();
+  const p = await panel(site);
+  const sending = p.find('Export this song').click();
+  p.openlab.self.closed = true;
+  p.bandlab.tick();
+  await sending;
+  expect(p.status()).toMatch(/closed.*save the song as a file/);
+  expect(p.find('Save as a file instead').hidden).toBe(false);
+  await p.find('Save as a file instead').click();
+  expect(p.status()).toContain('is saved');
+  expect(p.saved[0]).toMatchObject({ download: 'Tune   7 8.zip' });
+  expect((await importBandlab(p.blob()!, deps)).project.tracks).toHaveLength(3);
+});
+
+test('when BandLab refuses the project, OpenLab\'s tab is told', async () => {
+  const p = await panel(await mock(() => ({ status: 404 })));
+  const sending = p.find('Export this song').click();
+  await expect(p.receive()).rejects.toThrow('cancelled in BandLab');
+  await sending;
+  expect(p.status()).toContain('didn\'t find this project');
+});
+
+test('an error before OpenLab\'s tab has loaded reaches it later, until the panel closes', { timeout: 2000 }, async () => {
+  const p = await panel(await mock(() => ({ status: 404 })));
+  await p.find('Export this song').click();
+  await expect(p.receive()).rejects.toThrow('cancelled in BandLab');
+  await p.find('Close').click();
+  expect(p.bandlab.isQuiet()).toBe(true);
+});
+
+test('the file goes straight to disk where it can, and is thrown away on cancel', async () => {
+  const site = await mock((c) => { if (c.method === 'POST') void p.find('Cancel').click(); return undefined; });
+  const disk = { bytes: 0, closed: false, aborted: false };
+  const p = await panel(site, { showSaveFilePicker: async () => ({ createWritable: async () => ({
+    write: async (b: Uint8Array) => { disk.bytes += b.length; }, close: async () => { disk.closed = true; }, abort: async () => { disk.aborted = true; },
+  }) }) });
+  await p.find('Save as a file instead').click();
+  expect(p.status()).toBe('Cancelled. Nothing was saved.');
+  expect(disk).toMatchObject({ closed: false, aborted: true });
+  expect(disk.bytes).toBeGreaterThan(0);
+});

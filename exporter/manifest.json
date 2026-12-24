@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "OpenLab exporter",
+  "version": "0.1.0",
+  "description": "Brings one of your own BandLab projects to OpenLab Studio. Not affiliated with BandLab.",
+  "permissions": ["activeTab", "scripting"],
+  "action": { "default_title": "Bring this song to OpenLab Studio" },
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "exporter@openlab-studio",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  }
+}

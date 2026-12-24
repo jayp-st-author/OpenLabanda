@@ -1,0 +1,424 @@
+import { barLength, clamp, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, TRACK_COLORS } from '../../model/ops.ts';
+import { lane } from '../../model/types.ts';
+import type {
+  Asset, AutomationPoint, AutoPitch, Bus, Effect, Id, ImportNote, InstrumentRef, Mastering, ParamValue, Project,
+  Region, Track, TrackGroup, TrackKind,
+} from '../../model/types.ts';
+import type { EffectDef } from '../../effects/types.ts';
+import type { ImportDeps, MidiFile } from '../types.ts';
+
+export interface ManifestFiles {
+  samples: Record<string, string>;
+  renders: Record<string, string>;
+  mixdown: string | null;
+}
+
+export type ParseDeps = Pick<ImportDeps, 'effectForBandlab' | 'resolveParams' | 'matchImported'> & {
+  /** Contents of the .mid files, by path in the ZIP. */
+  midi?: Map<string, MidiFile>;
+  /** Seconds of audio, by path in the ZIP. */
+  durations?: Map<string, number>;
+};
+
+type Json = Record<string, unknown>;
+
+const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
+const list = (v: unknown): Json[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
+const maybe = (v: unknown): number | undefined => {
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+};
+const num = (v: unknown, fallback: number, min = -Infinity, max = Infinity) =>
+  clamp(maybe(v) ?? fallback, min, max);
+/** For keys that come from the file: finds only what was put there, not what every object inherits. */
+const own = <T>(map: Record<string, T>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
+/** Seconds. No song is longer, and numbers up to here stay finite in every sum we make. */
+const DAY = 86_400;
+const and = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
+
+/** BandLab's own name for a mastering preset where we know it, else its id made readable. */
+const masteringName = (id: string) => (id === 'cdMaster' ? 'Universal'
+  : id.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[-_\s]+/g, ' ').trim().replace(/^./u, (c) => c.toUpperCase()) || id);
+
+const [amber, teal, red, green, pink, blue, tan, violet] = TRACK_COLORS;
+const colors: Record<string, string> = {
+  red, blue, violet, purple: violet, pink, green, yellow: amber, orange: amber, teal, cyan: teal, brown: tan,
+};
+
+const major = [0, 2, 4, 5, 7, 9, 11];
+const minor = [0, 2, 3, 5, 7, 8, 10];
+const scales: Record<string, number[]> = {
+  major, ionian: major, minor, naturalminor: minor, aeolian: minor,
+  harmonicminor: [0, 2, 3, 5, 7, 8, 11], melodicminor: [0, 2, 3, 5, 7, 9, 11],
+  dorian: [0, 2, 3, 5, 7, 9, 10], phrygian: [0, 1, 3, 5, 7, 8, 10], lydian: [0, 2, 4, 6, 7, 9, 11],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10], locrian: [0, 1, 3, 5, 6, 8, 10],
+  majorpentatonic: [0, 2, 4, 7, 9], pentatonicmajor: [0, 2, 4, 7, 9],
+  minorpentatonic: [0, 3, 5, 7, 10], pentatonicminor: [0, 3, 5, 7, 10], blues: [0, 3, 5, 6, 7, 10],
+  chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+};
+
+function readNoteName(text: string): { tonic: number; rest: string } | undefined {
+  const m = /^(?:tonic_)?([A-G])[\s_-]*(sharp|flat|#|♯|♭|b(?!l))?/i.exec(text);
+  if (!m) return undefined;
+  const step = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]!.toUpperCase()]!;
+  const shift = !m[2] ? 0 : /sharp|#|♯/i.test(m[2]) ? 1 : -1;
+  return { tonic: (step + shift + 12) % 12, rest: text.slice(m[0].length).trim() };
+}
+
+function readKey(text: string): string | null {
+  const found = readNoteName(text);
+  if (!found || !/^[\s_-]*(m|min|minor|maj|major)?$/i.test(found.rest)) return null;
+  const isMinor = found.rest.startsWith('m') && !/^maj/i.test(found.rest) || /^min/i.test(found.rest);
+  return ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][found.tonic]! + (isMinor ? 'm' : '');
+}
+
+function readColor(source: Json, index: number): string {
+  const hex = /^#?([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(str(source.color) || str(source.colorName));
+  if (hex) return `#${hex[1]!.toLowerCase()}`;
+  return own(colors, (str(source.colorName) || str(source.color)).toLowerCase()) ?? TRACK_COLORS[index % TRACK_COLORS.length]!;
+}
+
+/**
+ * Turns a BandLab revision into a project. Every field is optional: BandLab doesn't document the
+ * format, so anything missing falls back to neutral and anything unknown is ignored or noted.
+ */
+export function parseRevision(
+  revision: unknown, files: ManifestFiles, deps: ParseDeps,
+): { project: Project; assetPaths: Map<Id, string> } {
+  const rev = obj(revision);
+  const notes: ImportNote[] = [];
+  const note = (level: ImportNote['level'], trackId: Id | null, text: string) => {
+    if (!notes.some((n) => n.trackId === trackId && n.text === text)) notes.push({ level, trackId, text });
+  };
+
+  const assets: Record<Id, Asset> = {};
+  const assetPaths = new Map<Id, string>();
+  const byPath = new Map<string, Id>();
+  const assetFor = (path: string, name: string): Id => {
+    const known = byPath.get(path);
+    if (known) return known;
+    const id = newId();
+    const duration = deps.durations?.get(path);
+    const ext = /\.([a-z\d]{1,8})$/i.exec(path)?.[1]?.toLowerCase() ?? 'wav';
+    assets[id] = { id, name, kind: 'audio', ext, ...(duration ? { duration } : {}) };
+    assetPaths.set(id, path);
+    byPath.set(path, id);
+    return id;
+  };
+
+  const metronome = obj(rev.metronome);
+  const signature = obj(metronome.signature);
+  const givenBpm = maybe(metronome.bpm);
+  // What the tempo field in the app takes.
+  const bpm = givenBpm && givenBpm > 0 ? clamp(givenBpm, 20, 400) : 120;
+  if (bpm !== givenBpm) {
+    note('approximate', null, givenBpm && givenBpm > 0
+      ? `OpenLab Studio can't play at the song's own tempo, so it is set to ${bpm} BPM.` : 'The export has no tempo, so the song is set to 120 BPM.');
+  }
+  const beatsPerBar = Math.round(num(signature.notesCount, 4, 1, 32));
+  const givenUnit = num(signature.noteValue, 4);
+  const beatUnit = [1, 2, 4, 8, 16, 32].includes(givenUnit) ? givenUnit : 4;
+
+  const points = (v: unknown, fix: (value: number) => number): AutomationPoint[] =>
+    list(v).flatMap((p) => {
+      const beats = maybe(p.position);
+      const value = maybe(p.value);
+      return beats === undefined || value === undefined ? [] : [{ time: clamp((beats * 60) / bpm, 0, DAY), value: fix(value) }];
+    }).sort((a, b) => a.time - b.time);
+  const within = (min: number, max: number) => (v: number) => num(v, 0, min, max);
+
+  const samples = new Map(list(rev.samples).map((s) => [str(s.id), s]));
+
+  /**
+   * `where` finishes the sentence "... on ___"; `when` limits it to Editable if there is a render.
+   * Effects without a track are shared ones, whose settings can't move here.
+   */
+  function readEffects(source: unknown, trackId: Id | null, where: string, when: string) {
+    const automation: Track['automation'] = {};
+    const similar = new Set<string>();
+    const changed = new Set<string>();
+    const effects = list(Array.isArray(source) ? source : obj(source).effects).map((raw): Effect => {
+      const slug = str(raw.slug) || 'unknown';
+      const given: Record<string, ParamValue> = {};
+      for (const [key, value] of Object.entries(obj(raw.params))) {
+        if (typeof value === 'string' || typeof value === 'boolean' || maybe(value) !== undefined) given[key] = value as ParamValue;
+      }
+      const id = newId();
+      const bypass = raw.bypass === true;
+      const match = deps.effectForBandlab(slug);
+      if (!match) {
+        if (!bypass) note('missing', trackId, `OpenLab doesn't have the effect '${slug}' yet. It is kept on ${where} but changes nothing${when}.`);
+      } else if (match.def.match === 'similar' && !bypass) similar.add(match.def.name);
+
+      for (const [key, value] of Object.entries(obj(raw.automation))) {
+        const def = match?.def.params.find((p) => p.key === key);
+        let isCut = false;
+        const found = points(value, (v) => {
+          if (def?.type !== 'number') return v;
+          const kept = clamp(v, def.min, def.max);
+          isCut ||= kept !== v;
+          return kept;
+        });
+        if (!found.length) continue;
+        if (match && (!trackId || !def || def.type === 'choice')) {
+          if (!bypass) note('missing', trackId, `One moving setting of ${match.def.name} on ${where} has no equivalent here and stays still${when}.`);
+        } else {
+          automation[lane.effect(id, key)] = found;
+          if (match && isCut && !bypass) changed.add(match.def.name);
+        }
+      }
+      if (!match) return { id, type: `bandlab:${slug}`, bypass, params: given };
+      if (!bypass && !fits(match.def, obj(raw.params))) changed.add(match.def.name);
+      return { id, type: match.def.id, bypass, params: deps.resolveParams(match.def, { ...match.defaults, ...given }) };
+    });
+    if (changed.size) {
+      note('approximate', trackId, `Some settings of ${and([...changed])} on ${where} don't exist here or go further than ours, so it may sound different${when}.`);
+    }
+    if (similar.size) {
+      note('approximate', trackId,
+        `${and([...similar])} on ${where} ${similar.size > 1 ? 'are our own versions' : 'is our own version'} and may sound a little different${when}.`);
+    }
+    return { effects, automation };
+  }
+
+  /** Whether every given setting is used at its own value, or one that means the same, like "8" for 8. */
+  function fits(def: EffectDef, given: Json): boolean {
+    // With a default that can't be a real value, a setting that falls back to it shows.
+    const unread = '\0';
+    const strict = { ...def, params: def.params.map((p) => ({ ...p, default: unread })) } as unknown as EffectDef;
+    return Object.entries(given).every(([key, value]) => {
+      if (value === null || value === undefined) return true;
+      if (typeof value === 'object') return false;
+      const used = own(deps.resolveParams(strict, { [key]: value as ParamValue }), key);
+      return used !== undefined && used !== unread && (typeof used !== 'number' || used === Number(value));
+    });
+  }
+
+  const rawTracks = list(rev.tracks).map((t, i) => ({ t, order: num(t.order, i) }))
+    .sort((a, b) => a.order - b.order).map(({ t }) => t);
+
+  // Buses: BandLab has one, a shared reverb. A send to a bus that isn't described still needs one.
+  const buses: Bus[] = [];
+  const busIds = new Map<string, Id>();
+  const usedSends = new Set(rawTracks.flatMap((t) => list(t.auxSends))
+    .filter((s) => num(s.sendLevel, 0) > 0 || list(s.automation).length).map((s) => str(s.id)));
+  const channels = list(rev.auxChannels);
+  for (const id of usedSends) if (id && !channels.some((c) => str(c.id) === id)) channels.push({ id });
+  for (const channel of channels) {
+    const key = str(channel.id);
+    if (!key || busIds.has(key)) continue;
+    const preset = str(channel.preset) || 'sharedReverb';
+    const isReverb = /reverb/i.test(preset);
+    const name = str(channel.name) || (isReverb ? 'Shared reverb' : preset);
+    let { effects } = readEffects(channel.effects, null, `'${name}'`, '');
+    if (!effects.length) {
+      // On a send only the echo belongs in the return, so our reverb runs fully wet.
+      const stock = isReverb ? deps.effectForBandlab('reverbHybrid') : undefined;
+      effects = [{
+        id: newId(), type: stock?.def.id ?? `bandlab:${preset}`, bypass: false,
+        params: stock ? deps.resolveParams(stock.def, { ...stock.defaults, dryWetMix: 1 }) : {},
+      }];
+      if (usedSends.has(key)) {
+        note(isReverb ? 'approximate' : 'missing', null, isReverb
+          ? 'The shared reverb is our own, so its echo may sound a little different from BandLab\'s.'
+          : `OpenLab doesn't have the shared effect '${preset}' yet, so tracks sent to it get no extra effect.`);
+      }
+    }
+    const moves = Array.isArray(channel.automation) ? [channel.automation] : Object.values(obj(channel.automation));
+    if (usedSends.has(key) && moves.some((v) => points(v, (x) => x).length)) {
+      note('missing', null, `The level of the shared effect '${name}' moves in BandLab. Here it stays the same through the song.`);
+    }
+    const id = newId();
+    busIds.set(key, id);
+    buses.push({ id, name, returnLevel: num(channel.returnLevel, 1, 0, 2), effects });
+  }
+
+  const groupIds = new Map<string, Id>();
+  const groups = list(rev.trackGroups).map((g, i): TrackGroup => {
+    const id = newId();
+    groupIds.set(str(g.id), id);
+    return { id, name: str(g.name) || `Group ${i + 1}`, color: readColor(g, i), collapsed: false };
+  });
+
+  const songEnd = num(rev.duration, 0, 0, DAY)
+    || Math.max(0, ...rawTracks.flatMap((t) => list(t.regions).map((r) => num(r.endPosition, 0, 0, DAY))));
+
+  function readTrack(t: Json, index: number): Track {
+    const track = newTrack('audio', str(t.name) || `Track ${index + 1}`, readColor(t, index));
+    const { id, name } = track;
+    const quoted = `'${name}'`;
+    const type = str(t.type).toLowerCase();
+    const renderPath = own(files.renders, str(t.id));
+    const when = renderPath ? ' when the track is set to Editable' : '';
+
+    // Drum patterns have no known format. Entries shaped like clips are read as clips.
+    const patterns = (typeof t.patterns === 'string' ? [t.patterns] : Object.values(t.patterns ?? {}))
+      .filter((p) => (typeof p === 'string' ? p.trim() : p && typeof p === 'object' && Object.keys(p).length));
+    const readable = list(patterns).filter((p) => str(p.sampleId) && maybe(p.endPosition) !== undefined);
+    const hasUnread = patterns.length > readable.length;
+    let clips = [...list(t.regions), ...readable];
+    let lost = 0;
+    const wholeId = str(t.sampleId);
+    const whole = samples.get(wholeId);
+    if (!clips.length && wholeId && whole?.status !== 'Empty' && whole?.name !== 'regions-mix') {
+      const path = own(files.samples, wholeId);
+      const end = path === undefined ? 0 : deps.durations?.get(path) ?? songEnd;
+      if (end > 0) clips = [{ sampleId: wholeId, startPosition: 0, endPosition: end }];
+      else lost++;
+    }
+
+    const isDrumType = /drum|creators-kit|sampler/.test(type);
+    const regions = clips.flatMap((r): Region[] => {
+      const sampleId = str(r.sampleId);
+      const sample = samples.get(sampleId) ?? {};
+      const path = own(files.samples, sampleId);
+      const start = num(r.startPosition, 0, 0, DAY);
+      const duration = num(r.endPosition, 0, 0, DAY) - start;
+      if (duration <= 0) return [];
+      const midi = path === undefined ? undefined : deps.midi?.get(path);
+      if (path === undefined || (!midi && (sample.isMidi === true || /\.midi?$/i.test(path)))) {
+        lost++;
+        return [];
+      }
+      const rate = num(r.playbackRate, 1) > 0 ? num(r.playbackRate, 1, 0.05, 20) : 1;
+      const pitchShift = num(r.pitchShift, 0, -48, 48);
+      const clip = str(r.name) || str(sample.name) || name;
+      // BandLab counts the offset in timeline seconds; we count it in the sound's own. Notes are
+      // already on the timeline by the time they are placed.
+      const placing = {
+        offset: num(r.sampleOffset, 0, -DAY, DAY) * (midi ? 1 : rate), loopLength: num(r.loopLength, 0, 0, DAY), gain: num(r.gain, 1, 0, 100),
+        fadeIn: num(r.fadeIn, 0, 0, duration), fadeOut: num(r.fadeOut, 0, 0, duration),
+      };
+      if (!midi) {
+        return [{
+          ...newAudioRegion(assetFor(path, str(sample.name) || clip), start, duration, clip), ...placing,
+          playbackRate: rate, pitchShift, preservePitch: r.pitchTimeCorrection !== false,
+        }];
+      }
+      // Notes sit on beats, so a file written at another tempo (or with none, read as 120) follows the
+      // song's. If the clip's speed says the same thing again, it is applied once.
+      const tempo = midi.bpm > 0 ? bpm / midi.bpm : 1;
+      const extra = Math.abs(rate / tempo - 1) < 0.01 ? 1 : rate;
+      const transpose = isDrumType ? 0 : Math.round(pitchShift);
+      if (transpose !== pitchShift) {
+        note('approximate', id, `A pitch change on the notes of ${quoted} was rounded or left out${when}.`);
+      }
+      const midiNotes = midi.tracks.flatMap((m) => m.notes).map((n) => ({
+        start: n.start / tempo / extra, duration: n.duration / tempo / extra,
+        pitch: num(n.pitch + transpose, 60, 0, 127), velocity: n.velocity,
+      }));
+      return [{ ...newMidiRegion(start, duration, midiNotes, clip), ...placing }];
+    });
+    if (lost) {
+      note('missing', id, renderPath
+        ? `${lost} ${lost > 1 ? 'clips' : 'clip'} on ${quoted} could not be saved from BandLab and will be missing${when}.`
+        : `${lost} ${lost > 1 ? 'clips' : 'clip'} on ${quoted} could not be saved from BandLab and will be silent.`);
+    }
+
+    const soundbank = str(t.soundbank) || str(obj(t.soundbank).name) || str(obj(t.samplerKit).name);
+    const hasMidi = regions.some((r) => r.type === 'midi');
+    const hasAudio = regions.some((r) => r.type === 'audio');
+    const plays = hasMidi || (!hasAudio && (isDrumType || soundbank !== '' || /synth|piano|keys|organ|string|brass/.test(type)));
+    const kind: TrackKind = !plays ? 'audio' : isDrumType ? 'drums' : 'instrument';
+    if (!hasMidi && hasUnread) {
+      note('missing', id, renderPath
+        ? `The drum pattern on ${quoted} could not be read. The track sounds right in Exact, but ${regions.length ? 'plays without it' : 'is empty'}${when}.`
+        : `The drum pattern on ${quoted} could not be read, and BandLab's recording of the track is not in the export, so ${regions.length ? 'the track plays without it' : 'it is empty'}.`);
+    }
+
+    let instrument: InstrumentRef | null = null;
+    if (kind !== 'audio') {
+      const match = deps.matchImported(soundbank || name, type);
+      instrument = { id: match.id, params: {}, ...(soundbank ? { importedName: soundbank } : {}) };
+      if (hasMidi) {
+        note('approximate', id, kind === 'drums'
+          ? `The drum sounds on ${quoted} are ours, not BandLab's${renderPath ? ',' : ''}${when}.`
+          : `The instrument on ${quoted} is ${match.confident ? 'our closest match' : 'a stand-in'}${soundbank ? ` for '${soundbank}'` : ''}, not BandLab's own sound${renderPath ? ',' : ''}${when}.`);
+      }
+    }
+
+    const automation: Track['automation'] = {};
+    const addLane = (key: string, found: AutomationPoint[]) => { if (found.length) automation[key] = found; };
+    const moves = obj(t.automation);
+    addLane(lane.volume, points(moves.volume, within(0, 2)));
+    addLane(lane.pan, points(moves.pan, within(-1, 1)));
+    addLane(lane.fxMix, points(moves.fxMix, within(0, 1)));
+    const sends = list(t.auxSends).flatMap((s) => {
+      const busId = busIds.get(str(s.id));
+      if (!busId) return [];
+      addLane(lane.send(busId), points(s.automation, within(0, 2)));
+      return [{ busId, level: num(s.sendLevel, 0, 0, 2) }];
+    });
+    const chain = readEffects(t.effects, id, quoted, when);
+
+    const autoPitch = readAutoPitch(obj(t.autoPitch), id, quoted, when);
+    // With nothing but plain clips, playing them equals BandLab's render, which clips where they are boosted.
+    const isPlain = kind === 'audio' && regions.length > 0 && !lost && !hasUnread && (!autoPitch || autoPitch.bypass) && chain.effects.every((e) => e.bypass)
+      && regions.every((r) => r.type === 'audio' && r.playbackRate === 1 && r.pitchShift === 0);
+
+    if (!renderPath && regions.length) {
+      note('approximate', id, `BandLab's own recording of ${quoted} is not in the export, so the track plays from its clips.`);
+    }
+    return {
+      ...track, kind,
+      volume: num(t.volume, 1, 0, 2), pan: num(t.pan, 0, -1, 1), muted: t.isMuted === true, solo: t.isSolo === true,
+      groupId: groupIds.get(str(t.trackGroupId)) ?? null,
+      regions: regions.sort((a, b) => a.start - b.start), instrument,
+      autoPitch, effects: chain.effects, fxMix: num(t.fxMix, 1, 0, 1), sends, automation: { ...automation, ...chain.automation },
+      playback: renderPath && !isPlain ? 'exact' : 'editable',
+      exact: renderPath ? { assetId: assetFor(renderPath, name) } : null,
+    };
+  }
+
+  function readAutoPitch(a: Json, trackId: Id, quoted: string, when: string): AutoPitch | null {
+    if (!str(a.scale) && !str(a.tonic) && !str(a.slug) && !str(a.algorithm)) return null;
+    const bypass = a.bypass === true;
+    // `targetNotes` is ignored on purpose: it can be left over from an earlier key.
+    const scale = own(scales, str(a.scale).replace(/^scale_/i, '').replace(/[^a-z]/gi, '').toLowerCase());
+    if (!bypass) {
+      note('approximate', trackId, scale
+        ? `The vocal tuning on ${quoted} is our own and may sound a little different${when}.`
+        : `The scale of the vocal tuning on ${quoted} could not be read, so it tunes to the nearest note of any kind${when}.`);
+    }
+    // The unit of responseTime is not known. 0..1 is read as is, larger values as milliseconds up to 400.
+    const response = num(a.responseTime, 0.5, 0);
+    return {
+      bypass, tonic: readNoteName(str(a.tonic))?.tonic ?? 0, scale: [...(scale ?? scales.chromatic!)],
+      strength: 1 - Math.min(1, response > 1 ? response / 400 : response), mix: num(a.mix, 1, 0, 1),
+    };
+  }
+
+  const tracks = rawTracks.map(readTrack);
+
+  const m = obj(rev.mastering);
+  const preset = str(m.preset) || str(obj(m.preset).name);
+  const tone = (v: unknown) => (m.eqBypass === true ? 0 : num(v, 0, -24, 24));
+  const intensity = num(m.intensity, 100, 0, 100) / 100;
+  const mastering: Mastering | null = preset ? {
+    ...newMastering('balanced', intensity),
+    // `finishImport` measures BandLab's from the finished mix and fills the empty table.
+    ...(files.mixdown && { learned: { name: masteringName(preset), intensity, ceiling: 1, table: [] } }),
+    bypass: m.bypass === true, input: 10 ** (num(m.inputGain, 0, -60, 24) / 20),
+    low: tone(m.lowFreqGain), mid: tone(m.midFreqGain), high: tone(m.highFreqGain),
+  } : null;
+  if (!files.mixdown) {
+    if (mastering && !mastering.bypass) {
+      note('approximate', null, `BandLab's mastering "${masteringName(preset)}" was replaced by our Balanced mastering, so it may sound a little different.`);
+    }
+    note('info', null, 'BandLab\'s finished mix is not in the export, so the song plays from its tracks and can\'t be compared with it.');
+  }
+
+  const songName = str(obj(rev.song).name) || str(rev.name) || 'Imported song';
+  const project: Project = {
+    ...newProject(songName), bpm, timeSignature: [beatsPerBar, beatUnit], key: readKey(str(rev.key)),
+    masterVolume: num(rev.volume, 1, 0, 2), mastering, tracks, groups, buses, assets,
+    notes: [str(rev.description), str(rev.lyrics) || str(obj(rev.lyrics).text)].filter(Boolean).join('\n\n'),
+    origin: {
+      app: 'bandlab', revisionId: str(rev.id), importedAt: new Date().toISOString(),
+      mixdownAssetId: files.mixdown ? assetFor(files.mixdown, `${songName} (BandLab mix)`) : null, notes,
+    },
+  };
+  project.loop.end = barLength(project) * 4;
+  return { project, assetPaths };
+}

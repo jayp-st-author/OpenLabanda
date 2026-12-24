@@ -1,0 +1,106 @@
+# What we know about BandLab's project format
+
+BandLab doesn't document its format. This page lists what the importer relies on and how sure we are.
+
+Most of it was worked out by [Bandlab2FL](https://github.com/AquaDanCookie/Bandlab2FL) and [bandlab-mcp](https://github.com/BerkantACUN/bandlab-mcp), both MIT-licensed. Thank you. No BandLab code is used here.
+
+- **Seen**: reported from real projects by those tools.
+- **Measured**: checked by us on the sound or the answers of a real project, so far one.
+- **Assumed**: our reading. It fits what was seen, but nobody has measured it.
+
+The importer treats every field as optional and ignores what it doesn't know. If a song of yours proves something here wrong, please [open an issue](https://github.com/jayp-st-author/openlab-studio/issues).
+
+## The song (a "revision")
+
+| Field | Meaning | |
+|---|---|---|
+| `id`, `parentId`, `songId`, `song.name` | This version, the one before, the song | Seen |
+| `metronome.bpm`, `.signature {notesCount, noteValue}` | Tempo and time signature | Seen |
+| | The tempo counts quarter notes, also in 6/8 | Assumed |
+| `volume` | Master fader, linear | Seen |
+| `key` | Song key, such as `A major` or `C# minor` | Measured |
+| `mastering {preset, intensity, bypass}` | Mastering, `intensity` 0..100. Heard only in the mixdown. BandLab shows the preset `cdMaster` as "Universal" | Measured |
+| `mastering {inputGain, lowFreqGain, midFreqGain, highFreqGain, eqBypass}` | Level going in, in dB, and tone | Measured; tone in dB assumed |
+| `mixdown {id, status, file}` | The finished mix | Seen |
+| `samples[]`, `tracks[]`, `trackGroups[]`, `auxChannels[]`, `samplerKits[]` | See below | Seen |
+
+## Samples
+
+`id`, `name`, `isMidi` and `status` (`Empty`, `NotReady`, `Processing`, `Ready`, `Corrupted`). Some carry an address in `audioUrlWav`, `audioUrlOriginal`, `file`, `fileUrl`, `audioUrl`, `url` or `midiUrl`. Otherwise the file is at `static.bandlab.com/samples-formatted/{id}/{id}.m4a`, or `.mid` for notes. *Seen.*
+
+## Tracks
+
+| Field | Meaning | |
+|---|---|---|
+| `type` | `voice`, `guitar`, `piano`, `synth-pads`, `drum-machine`, `creators-kit`, ... | Seen |
+| `order` | Position from the top | Seen |
+| `volume` 0..2, `pan` -1..1, `fxMix` 0..1 | Linear | Seen |
+| `isMuted`, `isSolo`, `isFrozen` | | Seen |
+| `soundbank` | Instrument, as text or `{name}` | Seen |
+| `colorName` or `color` | A name such as `Red`, or a hex colour | Seen |
+| `sampleId` | One sound for the whole track, when it has no regions. Ignored if the sample is `Empty` or called `regions-mix` | Seen |
+| `auxSends[] {id, sendLevel, automation}` | Send to a shared effect, before the fader | Seen; before the fader assumed |
+| `patterns`, `samplerKit` | Drum patterns and pads | **Unknown** |
+
+Every track also has a sample called `regions-mix`, status `Empty`, without a file. *Measured.*
+
+## Renders and the finished mix
+
+BandLab's own WAV of a track includes its instrument, tuning and effects, and is taken before the fader and pan. *Seen.* The rest is *measured*:
+
+- All renders start at 0 and line up to the sample. Each ends with its last clip plus the tail of its effects, so their lengths differ.
+- With mastering on, the finished mix runs 44 samples (1 ms) behind the renders. The importer doesn't rely on this number: `src/import/finish.ts` measures the delay for each song, and learns BandLab's mastering from the same comparison.
+- Renders are 16-bit and clip where clips are boosted. If a track has only audio clips at normal speed and pitch, no active effects and no active tuning, playing its clips matches the render to -68 dB without the clipping. Such tracks arrive as Editable, all others with a render as Exact.
+- M4A files begin with 2048 samples of silence that only their `iTunSMPB` tag reveals. We leave it out.
+
+## Regions
+
+| Field | Meaning | |
+|---|---|---|
+| `startPosition`, `endPosition`, `fadeIn`, `fadeOut` | Seconds on the timeline | Seen |
+| `sampleOffset` | Seconds into the sample. Negative means silence first | Seen |
+| | Counted on the timeline: at speed 1.5, an offset of 2 begins 3 seconds into the sample | Measured |
+| `loopLength` | Seconds on the timeline; 0 means no loop | Seen |
+| `playbackRate`, `pitchShift` | Speed, semitones | Seen |
+| `gain` | Linear, and can be well above 1 | Measured |
+| `pitchTimeCorrection` | `true` or `null` keeps the pitch when the speed changes; only `false` lets it follow | Measured |
+
+A region on an instrument track points at a `.mid` file. Notes sit on beats, so a file written at another tempo, or with none, is fitted to the song's tempo. If `playbackRate` expresses the same change, it is applied once. *Assumed.*
+
+## Automation
+
+`automation {volume, pan, fxMix}` on a track, `automation {parameter}` on an effect and `automation` on a send hold points `{position, value}`. `position` counts **beats**, unlike everything else. *Seen.* Lines between points are straight, and automation replaces the fixed value instead of adding to it. *Assumed.*
+
+## Effects
+
+`effects` is a list, or `{effects: []}`. Each has `slug`, `bypass`, `params` and `automation`. *Seen.* `src/effects` lists which slugs have a counterpart; others are kept as `bandlab:<slug>` and pass sound through.
+
+`auxChannels[]` holds one shared effect, preset `sharedReverb`, with a `returnLevel`. *Seen.* Its sound is not described, so ours stands in. Our shared effects can't move, so automation on one, or on its level, becomes a note.
+
+`autoPitch` has `tonic` (`tonic_CSharp`), `scale` (`scale_major`), `mix`, `responseTime`, `bypass` and more. `targetNotes` can be left over from an earlier key, so it is ignored. *Seen.* The unit of `responseTime` is unknown: 0 to 1 is read as slowness, larger numbers as milliseconds. *Assumed.*
+
+## Where the exporter gets it
+
+Relative to `https://www.bandlab.com/api/v1.3`. *Measured* unless noted.
+
+- `GET revisions/{id}?edit=true`: the song.
+- `POST`, then `GET revisions/{id}/tracks/{track}/download-options/wav-44100-16bit`: starts a track download, then has `url` once it is ready, usually within seconds.
+- The same without `/tracks/{track}`: tried first for a lossless finished mix. We don't know that it exists. *Assumed.* If BandLab refuses, the exporter takes `mixdown.file`.
+- `file` of a sample or of the mixdown: an M4A that needs no sign-in.
+
+Cookies alone get a 401. The API wants the headers `Authorization`, `Accept-Language`, `X-Client-Id` and `X-Client-Version`; without the last, it answers 400.
+
+## From BandLab's tab to OpenLab's
+
+The exporter opens OpenLab Studio at `#receive` and hands it the song with `postMessage`, so there is no file to save. The sender is `tabSink` in `exporter/core.js`, the receiver is `src/import/receive.ts`. Every message is an object with `openlab: 1` and a `type`:
+
+| From | `type` | Also holds | |
+|---|---|---|---|
+| OpenLab | `ready` | `again` | When it can listen, then every second until `begin`. `again` is true on the repeats; without it, a `ready` after `begin` means the tab was reloaded |
+| Exporter | `begin` | `manifest`, `revision`, `total` | The manifest has no `files` or `problems` yet. `total` is the most files to expect, for the progress bar |
+| Exporter | `file` | `path`, `blob` | Paths are those of the ZIP |
+| OpenLab | `got` | `path` | The next file is sent only after this |
+| Exporter | `end` | `problems`, `files` | Both as in the ZIP's manifest |
+| Either | `cancel` | | Stop, and drop what was received. After a cancel the exporter also answers a late `ready` with it, until its panel is closed |
+
+Both sides check `event.source` and `event.origin`. OpenLab accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLab's exact origin. OpenLab cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLab doesn't answer for two minutes. OpenLab gives up, with a `cancel`, when `begin` hasn't come within 90 seconds. Sign-in headers are never part of a message.
