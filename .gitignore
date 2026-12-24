@@ -7,5 +7,4 @@ docs/brand/preview.html
 # imported songs stay on your own machine
 *.olab
 /private/
-supabase/.temp/
-supabase/.branches/
+*-debug.log
