@@ -3,6 +3,8 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { makeSong } from './fixtures/make-song.ts';
+import { soundSignature } from '../src/model/ops.ts';
+import { isLearning, useRestFailed, useRestProgress, watchRest } from '../src/ui/rest-watch.ts';
 import { studio, ui } from './ui-kit.ts';
 
 describe('a song from BandLab', () => {
@@ -43,6 +45,69 @@ describe('a song from BandLab', () => {
     expect(ui.comparison.uncompared(p())).toBe(true);
     await ui.comparison.compareWithMixdown();
     expect([title(), ui.comparison.uncompared(p())]).toEqual(['On its own', false]);
+  });
+  it('never shows the numbers of another version of the song', async () => {
+    const { zip } = await makeSong({ seconds: 4 });
+    await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+    const { useComparison, compareWithMixdown, uncompared } = ui.comparison;
+    const p = () => studio().project;
+    /** The numbers in the report, and whether opening it measures again. */
+    const shown = () => {
+      const html = renderToString(createElement(ui.report.ReportDialog)).replaceAll('&#x27;', '\'');
+      return [/(With your changes|On its own), our mixer/.exec(html)?.[1], html.includes('What a change doesn\'t touch stays'), uncompared(p())];
+    };
+    const [a, b] = p().tracks.filter((t) => !t.muted);
+    ui.actions.setVolume(a!.id, 0.3);
+    await compareWithMixdown();
+    useComparison.setState({ kept: useComparison.getState().result });
+    expect(shown()).toEqual(['With your changes', true, false]);
+    // A name can't be heard; another change can, and so can the master fader.
+    ui.actions.edit('Rename song', (x) => ({ ...x, name: 'Other' }));
+    expect(shown()).toEqual(['With your changes', true, false]);
+    ui.actions.setVolume(b!.id, 0.1);
+    expect(shown()).toEqual([undefined, false, true]);
+    studio().undo();
+    expect(shown()).toEqual(['With your changes', true, false]);
+    ui.actions.edit('Change master volume', (x) => ({ ...x, masterVolume: x.masterVolume / 2 }));
+    expect(shown()).toEqual([undefined, false, true]);
+
+    // A change while it measures: the numbers of the old song never become those of the new one.
+    const old = soundSignature(p());
+    const comparing = compareWithMixdown();
+    ui.actions.setVolume(b!.id, 0.2);
+    expect(useComparison.getState().working).toBeNull();
+    await comparing;
+    expect(shown()).toEqual([undefined, false, true]);
+    await compareWithMixdown();
+    expect([soundSignature(p()) === old, ...shown()]).toEqual([false, 'With your changes', false, false]);
+  });
+  it('says that it is still learning BandLab\'s sound, until it has', async () => {
+    const { zip } = await makeSong({ seconds: 4 });
+    await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+    const bar = () => renderToString(createElement(ui.top.TopBar, { openFiles: () => {} })).replaceAll('&#x27;', '\'').replaceAll('<!-- -->', '');
+    const status = () => /<span class="sr-only" role="status">([^<]*)</.exec(bar())?.[1];
+    const line = () => /<p class="bar-learning" aria-hidden="true">(.*?)<\/p>/.exec(bar())?.[1]?.replace(/<[^>]*>/g, '');
+    useRestProgress.setState({ percent: 0 });
+    expect([status(), line()]).toEqual(['Still learning BandLab\'s sound: changes sound exact in a moment', 'Still learning BandLab\'s sound: changes sound exact in a moment 0 %']);
+    // The number moves on, what is read out doesn't.
+    useRestProgress.setState({ percent: 42 });
+    expect([status(), line()]).toEqual(['Still learning BandLab\'s sound: changes sound exact in a moment', 'Still learning BandLab\'s sound: changes sound exact in a moment 42 %']);
+    ui.actions.setVolume(studio().project.tracks.find((t) => !t.muted)!.id, 0.1);
+    expect(status()).toBe('Still learning BandLab\'s sound: your changed song settles in a moment');
+    // Nothing more is coming when it failed.
+    const { id } = studio().project;
+    useRestFailed.setState({ [id]: true });
+    expect([status(), line()]).toEqual(['', undefined]);
+    useRestFailed.setState({}, true);
+    const stop = watchRest();
+    const told: number[] = [];
+    const off = useRestProgress.subscribe((s) => told.push(s.percent));
+    await expect.poll(() => isLearning(studio().project), { timeout: 15_000 }).toBe(false);
+    off();
+    stop();
+    expect([studio().project.exactMix!.rest === undefined, status(), line()]).toEqual([false, '', undefined]);
+    expect(told.length).toBeGreaterThan(3);
+    expect(useRestFailed.getState()).toEqual({});
   });
   it('says which mix you hear, and tells you once when it changes', async () => {
     const { zip } = await makeSong({ seconds: 4 });

@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { Comparison } from '../../engine/compare.ts';
 import type { Id, ImportNote, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
-import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, stopComparing, uncompared, useComparison, verdict } from '../comparison.ts';
+import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, isCurrent, stopComparing, uncompared, useComparison, verdict } from '../comparison.ts';
 import { run } from '../actions.ts';
 import { Button, Dialog, Progress } from '../controls.tsx';
 import { formatTime, signed } from '../format.ts';
@@ -74,7 +74,7 @@ export function ReportDialog() {
   const state = useComparison();
   // Changes what `hearing` says.
   useRestFailed();
-  const known = state.projectId === project.id;
+  const known = isCurrent(project);
   const result = known ? state.result : null;
   const kept = known ? state.kept : null;
   const working = known ? state.working : null;

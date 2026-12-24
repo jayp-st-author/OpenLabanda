@@ -5,14 +5,14 @@ import { compareMixes, type Comparison } from '../engine/compare.ts';
 import { renderProject } from '../engine/offline.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { restFits } from '../engine/rest.ts';
-import { usableMix } from '../model/ops.ts';
+import { soundSignature, usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { audio, holdTracks, player, syncPlayer, tracksOnly, transport } from './session.ts';
 import { messageOf } from './toast.ts';
 
 interface State {
-  /** The song this belongs to. */
-  projectId: Id | null;
+  /** The version of the song that all of this belongs to; see `versionOf`. */
+  version: string | null;
   working: { text: string; fraction: number } | null;
   /** Our mixer alone. */
   result: Comparison | null;
@@ -24,7 +24,7 @@ interface State {
   side: 'openlab' | 'bandlab';
   playing: boolean;
 }
-export const useComparison = create<State>(() => ({ projectId: null, working: null, result: null, edited: false, kept: null, error: '', side: 'openlab', playing: false }));
+export const useComparison = create<State>(() => ({ version: null, working: null, result: null, edited: false, kept: null, error: '', side: 'openlab', playing: false }));
 
 type Heard = Pick<Comparison, 'loudnessDifferenceDb' | 'correlation' | 'residualDb' | 'worst'>;
 /** Nobody hears a difference that stays below these, in dB against the mix: over the song, and in its worst second. */
@@ -51,17 +51,19 @@ export function stopComparing(): void {
   running = null;
   useComparison.setState({ working: null });
 }
-useStudio.subscribe((s, old) => { if (s.project.id !== old.project.id) stopComparing(); });
+/** What the numbers depend on: the song's sound, and its master fader, which `soundSignature` leaves out. */
+const versionOf = (p: Project): string => `${p.id} ${p.masterVolume} ${soundSignature(p)}`;
+/** Whether what is there, or being measured, belongs to the song as it is now. */
+export const isCurrent = (p: Project): boolean => useComparison.getState().version === versionOf(p);
+// The numbers of a song that has just changed would be of no use. An open report begins again by itself.
+useStudio.subscribe((s, old) => { if (running && s.project !== old.project && !isCurrent(s.project)) stopComparing(); });
 
 /** The untouched song, played as it is after a change. Null as long as nothing keeps BandLab's sound then. */
 const asChanged = (p: Project): Project | null => (
-  p.exactMix && usableMix(p) && restFits(p) ? { ...p, exactMix: { ...p.exactMix, signature: '' } } : null
+  p.exactMix && usableMix(p) && restFits(p) ? { ...p, masterVolume: p.exactMix.masterVolume, exactMix: { ...p.exactMix, signature: '' } } : null
 );
-/** Whether the numbers there are still say something about this song: not if they count changes that are undone. */
-export function isCompared(p: Project): boolean {
-  const { projectId, result, edited } = useComparison.getState();
-  return projectId === p.id && !!result && !(edited && usableMix(p));
-}
+/** Whether there are numbers for this version of the song. */
+export const isCompared = (p: Project): boolean => isCurrent(p) && !!useComparison.getState().result;
 /** Whether there is anything to measure that hasn't been yet. */
 export const uncompared = (p: Project): boolean => (
   !!p.origin?.mixdownAssetId && (!isCompared(p) || (!useComparison.getState().kept && !!asChanged(p)))
@@ -75,7 +77,7 @@ export async function compareWithMixdown(): Promise<void> {
   const { signal } = control;
   const mine = () => running === control;
   const known = isCompared(project);
-  useComparison.setState({ projectId: project.id, error: '', working: { text: 'Loading sounds', fraction: 0 }, ...(known ? {} : { result: null, kept: null }) });
+  useComparison.setState({ version: versionOf(project), error: '', working: { text: 'Loading sounds', fraction: 0 }, ...(known ? {} : { result: null, kept: null }) });
   const release = holdTracks();
   try {
     await syncPlayer();
@@ -86,7 +88,7 @@ export async function compareWithMixdown(): Promise<void> {
     }), theirs, signal);
     if (!useComparison.getState().result) {
       const result = await measure(tracksOnly(project), audio, 'Playing the tracks through our mixer to compare it with BandLab\'s');
-      if (mine()) useComparison.setState({ result, edited: !usableMix(project) });
+      if (mine()) useComparison.setState({ result, edited: !usableMix(project) || project.masterVolume !== project.exactMix!.masterVolume });
     }
     const changed = asChanged(useStudio.getState().project);
     if (changed && !useComparison.getState().kept) {
