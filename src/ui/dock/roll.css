@@ -32,8 +32,8 @@
 .dock-grid-head .first { color: var(--text); font-weight: 600; }
 .dock-grid-row { display: flex; height: 24px; }
 .dock-grid-pad { position: sticky; left: 0; z-index: 2; flex: none; display: flex; align-items: center; width: 150px; padding: 1px 2px 1px 8px; background: var(--panel); }
-.dock-grid-pad button:first-child { flex: 1; min-width: 0; height: 100%; padding: 0 8px; background: var(--raised); border: 0; border-radius: 4px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dock-grid-pad button:first-child:hover { background: #3a332d; }
+.dock-grid-pad > button { flex: 1; min-width: 0; height: 100%; padding: 0 8px; background: var(--raised); border: 0; border-radius: 4px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-grid-pad > button:hover { background: #3a332d; }
 .dock-grid-pad small { color: var(--dim); font-size: 11px; }
 .dock-grid-pad button.dock-lit small { color: var(--ink); }
 .dock-grid-cells { position: relative; flex: 1; display: flex; padding: 1px 0; }
@@ -47,7 +47,7 @@
 .dock-grid-cells b { position: absolute; bottom: 1px; width: 4px; background: var(--text); border-radius: 1px; pointer-events: none; }
 .dock-grid-over { position: absolute; left: 150px; right: 8px; top: 18px; bottom: 8px; pointer-events: none; }
 .dock-grid-playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--lamp); visibility: hidden; }
-.dock-lit, .dock-grid-pad button.dock-lit:first-child, .dock-pads button.dock-lit { background: var(--lamp); color: var(--ink); }
+.dock-lit, .dock-grid-pad > button.dock-lit, .dock-pads button.dock-lit { background: var(--lamp); color: var(--ink); }
 .dock-turn-left svg { transform: rotate(90deg); }
 
 .dock-audio { overflow: hidden auto; }
