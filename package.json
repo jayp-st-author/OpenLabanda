@@ -21,6 +21,8 @@
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
+    "@fontsource-variable/jost": "^5.3.1",
+    "@fontsource/barlow-semi-condensed": "^5.3.1",
     "fflate": "^0.8.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

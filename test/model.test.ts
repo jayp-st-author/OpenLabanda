@@ -1,0 +1,161 @@
+import { beforeEach, describe, expect, test } from 'vitest';
+import * as ops from '../src/model/ops.ts';
+import { useStudio } from '../src/model/store.ts';
+import type { Project, Region } from '../src/model/types.ts';
+import { lane } from '../src/model/types.ts';
+
+/** Where in the content a region is at a timeline moment: the definition of "sounds the same". */
+function contentAt(regions: Region[], time: number): number | null {
+  const r = regions.find((x) => time >= x.start && time < x.start + x.duration);
+  if (!r) return null;
+  const into = r.loopLength ? (time - r.start) % r.loopLength : time - r.start;
+  return r.offset + into * (r.type === 'audio' ? r.playbackRate : 1);
+}
+
+function song(region: Partial<Region> = {}): { p: Project; id: string; track: string } {
+  const track = ops.newTrack('audio', 'Vocals');
+  const r = { ...ops.newAudioRegion('a', 2, 8, 'Take'), offset: 0.5, ...region } as Region;
+  return { p: ops.addRegion(ops.addTrack(ops.newProject(), track), track.id, r), id: r.id, track: track.id };
+}
+
+const only = (p: Project) => p.tracks[0]!.regions;
+
+describe('regions', () => {
+  test.each([
+    ['plain', {}],
+    ['sped up', { playbackRate: 1.5 }],
+    ['looped', { loopLength: 1.5 }],
+    ['looped and slowed', { loopLength: 2.2, playbackRate: 0.8 }],
+    ['negative offset', { offset: -1 }],
+  ])('splitting a %s clip anywhere changes nothing you hear', (_, extra) => {
+    const { p, id } = song(extra);
+    for (const at of [2.3, 3.5, 5, 7.77]) {
+      const after = only(ops.splitRegions(p, new Set([id]), at));
+      expect(after.length).toBeGreaterThan(1);
+      for (let t = 2.01; t < 10; t += 0.0937) expect(contentAt(after, t)).toBeCloseTo(contentAt(only(p), t)!, 6);
+      expect(after.reduce((n, r) => n + r.duration, 0)).toBeCloseTo(8, 9);
+    }
+  });
+
+  test('fades stay at the outer edges of a split', () => {
+    const { p, id } = song({ fadeIn: 1, fadeOut: 2 });
+    const [a, b] = only(ops.splitRegions(p, new Set([id]), 5));
+    expect([a!.fadeIn, a!.fadeOut, b!.fadeIn, b!.fadeOut]).toEqual([1, 0, 0, 2]);
+  });
+
+  test('splitting outside the clip does nothing at all', () => {
+    const { p, id } = song();
+    expect(ops.splitRegions(p, new Set([id]), 20)).toBe(p);
+  });
+
+  test('trimming the left edge keeps the sound in place', () => {
+    const { p } = song({ playbackRate: 2 });
+    const r = only(p)[0]!;
+    expect(contentAt([ops.trimStart(r, 4)], 6)).toBeCloseTo(contentAt([r], 6)!, 9);
+  });
+
+  test('looping, then pulling back, returns the original clip', () => {
+    const r = only(song().p)[0]!;
+    const looped = ops.loopTo(r, 26);
+    expect([looped.loopLength, looped.duration]).toEqual([8, 24]);
+    expect(ops.loopTo(looped, 10)).toEqual(r);
+  });
+
+  test('moves stop at zero together and only land on matching tracks', () => {
+    let { p, id } = song();
+    p = ops.addTrack(p, ops.newTrack('instrument', 'Keys'));
+    expect(only(ops.moveRegions(p, new Set([id]), -99))[0]!.start).toBe(0);
+    expect(ops.moveRegions(p, new Set([id]), 0, 1)).toBe(p);
+    p = ops.addTrack(p, ops.newTrack('audio', 'Double'), 1);
+    expect(ops.moveRegions(p, new Set([id]), 1, 1).tracks[1]!.regions[0]!.start).toBe(3);
+  });
+});
+
+describe('imported tracks', () => {
+  const imported = () => {
+    const s = song();
+    const p = { ...s.p, assets: { render: { id: 'render', name: 'Vocals', kind: 'audio' as const, ext: 'wav', duration: 14 } } };
+    return { ...s, p: ops.updateTrack(p, s.track, { playback: 'exact', exact: { assetId: 'render' } }) };
+  };
+
+  test('mixing keeps the exact sound; editing the content does not', () => {
+    const { p, id, track } = imported();
+    expect(ops.updateTrack(p, track, { volume: 0.5 }).tracks[0]!.playback).toBe('exact');
+    expect(ops.setAutomation(p, track, lane.volume, [{ time: 0, value: 1 }]).tracks[0]!.playback).toBe('exact');
+    expect(ops.moveRegions(p, new Set([id]), 1).tracks[0]!.playback).toBe('editable');
+    expect(ops.addEffect(p, track, { id: 'e', type: 'x', bypass: false, params: {} }).tracks[0]!.playback).toBe('editable');
+  });
+
+  test('turning the render into clips covers all of it, seamlessly', () => {
+    const { p, track } = imported();
+    const t = ops.renderToClips(p, track).tracks[0]!;
+    expect(t.playback).toBe('editable');
+    expect(t.regions.map((r) => [r.start, r.offset, r.duration])).toEqual([[0, 0, 2], [2, 2, 12]]);
+  });
+});
+
+test('a tempo change keeps notes on their beats and comes back without drift', () => {
+  const t = ops.newTrack('instrument', 'Keys');
+  const r = ops.newMidiRegion(4, 4, [{ start: 1, duration: 0.5, pitch: 60, velocity: 0.8 }]);
+  const p = ops.addRegion(ops.addTrack(ops.newProject(), t), t.id, r);
+  const slow = ops.setTempo(p, 60);
+  const moved = only(slow)[0]!;
+  expect([moved.start, moved.duration, moved.type === 'midi' && moved.notes[0]!.start]).toEqual([8, 8, 2]);
+  const back = only(ops.setTempo(ops.setTempo(p, 87.5), 120))[0]!;
+  expect(back.start).toBeCloseTo(4, 12);
+});
+
+test('6/8 bars last three quarter notes', () => {
+  expect(ops.barLength({ ...ops.newProject(), bpm: 120, timeSignature: [6, 8] })).toBe(1.5);
+});
+
+test('notes: quantize, swing, legato, humanize', () => {
+  const n = (start: number, pitch = 60) => ({ start, duration: 0.1, pitch, velocity: 0.5 });
+  expect(ops.quantize([n(0.24), n(0.51)], 0.25).map((x) => x.start)).toEqual([0.25, 0.5]);
+  expect(ops.quantize([n(0.2)], 0.25, 0.5)[0]!.start).toBeCloseTo(0.225);
+  expect(ops.quantize([n(0.25)], 0.25, 1, 1)[0]!.start).toBeCloseTo(0.25 + 0.25 / 3);
+  expect(ops.legato([n(0), n(0, 64), n(1), n(3)]).map((x) => x.duration)).toEqual([1, 1, 2, 0.1]);
+  expect(ops.humanize([n(0)], 0.05, 0.9, () => 0)[0]).toMatchObject({ start: 0, velocity: 0.01 });
+});
+
+test('automation holds at the ends and is straight between points', () => {
+  const pts = [{ time: 1, value: 0 }, { time: 3, value: 1 }];
+  expect([0, 1, 2, 3, 9].map((t) => ops.automationAt(pts, t))).toEqual([0, 0, 0.5, 1, 1]);
+  expect(ops.automationAt([], 1)).toBeUndefined();
+});
+
+test('a duplicated track owns its effects and their automation', () => {
+  const s = song();
+  let p = ops.addEffect(s.p, s.track, { id: 'e1', type: 'delay', bypass: false, params: {} });
+  p = ops.duplicateTrack(ops.setAutomation(p, s.track, lane.effect('e1', 'mix'), [{ time: 0, value: 1 }]), s.track);
+  const copy = p.tracks[1]!;
+  expect(copy.effects[0]!.id).not.toBe('e1');
+  expect(Object.keys(copy.automation)).toEqual([lane.effect(copy.effects[0]!.id, 'mix')]);
+});
+
+describe('undo', () => {
+  beforeEach(() => useStudio.getState().open(ops.newProject()));
+  const s = () => useStudio.getState();
+
+  test('one drag is one step, and undo then redo lands on the same song', () => {
+    const start = s().project;
+    for (const v of [0.9, 0.8, 0.7]) s().edit('Master volume', (p) => ({ ...p, masterVolume: v }), 'master');
+    s().endGesture();
+    s().edit('Master volume', (p) => ({ ...p, masterVolume: 0.2 }), 'master');
+    expect(s().past.length).toBe(2);
+    const end = s().project;
+    s().undo();
+    expect(s().project.masterVolume).toBe(0.7);
+    s().undo();
+    expect(s().project).toBe(start);
+    s().redo();
+    s().redo();
+    expect(s().project).toBe(end);
+  });
+
+  test('an edit that changes nothing leaves no step', () => {
+    s().edit('Nothing', (p) => p);
+    expect(s().past.length).toBe(0);
+    expect(s().dirty).toBe(false);
+  });
+});

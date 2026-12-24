@@ -1,0 +1,72 @@
+# Design
+
+## Feel
+
+A small studio at night: warm dark surfaces, cream lettering, and amber light where something is live. Amber means **now**: the playhead, a lit button, the meter, the focused field. It is never decoration. Track colours carry everything else.
+
+People arrive here from BandLab, many of them on a cheap laptop, with a song they care about. They should find every control where they expect it, and never wonder whether their song is safe.
+
+## Tokens
+
+| Token | Value | Use |
+|---|---|---|
+| `--bg` | `#171412` | Timeline ground |
+| `--panel` | `#211d1a` | Track heads, dock, bars |
+| `--raised` | `#2c2723` | Controls, menus |
+| `--line` | `#3a342f` | Dividers, grid |
+| `--text` | `#f3eadb` | Text |
+| `--dim` | `#b0a493` | Secondary text (4.5:1 on `--panel`) |
+| `--lamp` | `#ffb000` | Live, selected, focused |
+| `--rec` | `#ff5a45` | Recording and clipping, nothing else |
+| `--ok` | `#9db55c` | Finished well |
+
+Type: **Barlow Semi Condensed** (400, 500, 600) for the interface, 13px base, tabular figures for time and values. **Jost** (300, 700) for the wordmark, dialog titles and the start screen. Both are bundled, not fetched.
+
+Corners 4px on clips and controls, 8px on dialogs. No shadows except under menus and dialogs. No gradients except the fade shapes on clips. Motion is only for things that move for a reason: playhead, meters, panel height. Respect `prefers-reduced-motion`.
+
+## Layout
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ ◐ Song name ▾  Saved   │ ⏮ ▶ ● ⟳  1.1.00  0:00.0 │ 120 4/4 Am ♪ │ ↶ ↷  ▮▮ Export│
+├───────────────┬──────────────────────────────────────────────────────────┤
+│ + Track       │ ruler, markers, loop range                                │
+│ track head    │ clips                                                     │
+│ track head    │ clips                                                     │
+├───────────────┴──────────────────────────────────────────────────────────┤
+│ Dock:  Clip · Sound · Effects · Mixer                     (resizable)     │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Top bar**, 48px. Position reads as bars.beats first, minutes second; click to swap.
+- **Track heads**, 248px: colour, name, mute, solo, arm, volume, pan, meter, and for imported tracks the Exact/Editable switch.
+- **Timeline** is drawn on canvas and stays smooth with 32 tracks and 1,000 clips.
+- **Dock** follows the selection. *Clip*: piano roll for notes, step grid for drum patterns, waveform with pitch, speed, gain, fades and reverse for audio. *Sound*: instrument and its controls, sampler pads, vocal tuning. *Effects*: the chain, left to right, in signal order. *Mixer*: every track as a strip, plus buses and master.
+- Below 900px wide, track heads collapse to icons and the dock takes the full height when open.
+
+## Imported tracks
+
+An imported track shows a switch: **Exact** and **Editable**. In Exact its clips have a solid top edge and a small lock; in Editable they look like any other clip.
+
+Nothing is blocked. The first edit to an Exact track goes through, the track switches, and a message says what changed: "Vocals now plays your clips with OpenLab's effects." with **Undo** and **Keep the original sound**, which turns BandLab's render into ordinary clips instead and reapplies nothing.
+
+After an import, the report opens once: how close the song is to BandLab's mixdown, in words first ("Matches BandLab's mix") with the numbers under it, then notes grouped by track. It stays available from the song menu, with a Copy button.
+
+## Start screen
+
+Shown when no song is open: **New song**, **Bring a song from BandLab**, **Open a file**, and recent songs. The BandLab choice explains both ways in, in three steps each, and says plainly that BandLab's free accounts lose Studio on January 22, 2027, so projects should be exported before then.
+
+## Words
+
+- Say what happens: "Export WAV", then "Exported". Buttons use the same word all the way through.
+- Musicians' words: song, track, clip, notes, beat, effects. Not project entity, region, asset or buffer.
+- Errors say what went wrong and what to do. No apologies, no blame.
+- Every destructive action can be undone, so there are few "Are you sure?" dialogs. Deleting a saved song asks.
+
+## Keyboard
+
+Same as BandLab, so habits carry over: Space play/stop · Shift+Space play from loop or start · R record · Enter to start · S slice · Q quantize · Delete · Ctrl/Cmd C X V A Z Shift+Z S · Alt+drag duplicate · A automation · Shift+A arm automation · C loop · V velocity · Shift+M mute · Shift+S solo · Shift+T add track · Shift+D duplicate track · Shift+Delete delete track · L sounds · M metronome · G snap (hold Ctrl/Cmd to disable) · Ctrl/Cmd − + zoom · Alt − + vertical zoom · Up/Down transpose, with Shift an octave · Ctrl/Cmd+/ shows this list.
+
+## Accessibility
+
+Every control is a real button, input or `role="slider"` with a name, value text and arrow keys (Shift for fine steps, double-click or Backspace to reset, type to enter a value). Focus is a 2px amber ring. Colour is never the only signal. Clips can be reached and moved from the keyboard, and the selected clip is announced.

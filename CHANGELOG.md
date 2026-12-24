@@ -7,3 +7,5 @@ Everything added, changed or fixed in OpenLab Studio, newest first. The format f
 ### Added
 
 - Project page, licence, roadmap and contribution guide.
+- Project format, version 1.
+- Editing core: split, trim, loop, stretch, move and duplicate clips; quantize, swing, humanize, legato and transpose notes; automation; tempo changes; undo and redo.

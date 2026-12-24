@@ -17,9 +17,12 @@ A music studio that runs in your browser and belongs to the people who use it. R
 
 ## Why this exists
 
-In December 2026, BandLab told its users that from **January 22, 2027** it is "retiring Studio from our free plan in some territories."
+In December 2026, BandLab [announced](https://help.bandlab.com/hc/en-us/articles/63415042774553-An-update-to-BandLab-s-Free-Plan) that from **January 22, 2027**, Studio "will no longer be included in the free plan."
 
 For a lot of people, that free studio is where they made their first song. It is where their unfinished ones still are.
+
+> [!WARNING]
+> **Export your BandLab projects before January 22, 2027.** After that, free accounts can still download finished mixes and stems, but BandLab says opening a project will need a paid plan.
 
 OpenLab Studio is a place for those songs to go. It is also a promise that this can't happen again: the code is public under a licence that keeps it public, your projects are ordinary files on your own computer, and the app keeps working offline. If this project ever loses its way, anyone can take the code and carry on.
 

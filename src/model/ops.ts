@@ -1,0 +1,349 @@
+/**
+ * Edits. Every function takes a project and returns a new one, sharing whatever didn't change.
+ * Nothing here knows about sound or the screen.
+ */
+import type {
+  AudioRegion, AutomationPoint, Effect, Id, MidiRegion, Note, Project, Region, Track, TrackKind,
+} from './types.ts';
+
+export const newId = (): Id => crypto.randomUUID();
+
+/** Shortest region or note an edit may leave behind. */
+export const MIN_LENGTH = 0.005;
+
+export const TRACK_COLORS = [
+  '#ffb000', '#3fb8a9', '#e8734a', '#9db55c', '#d98cb3', '#6fa8dc', '#c9a27a', '#b79be0',
+] as const;
+
+export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+export const beatLength = (p: Project): number => 60 / p.bpm;
+/** Tempo counts quarter notes, so a bar of 6/8 lasts three beats. */
+export const barLength = (p: Project): number => (p.timeSignature[0] * 4 / p.timeSignature[1]) * beatLength(p);
+export const regionEnd = (r: Region): number => r.start + r.duration;
+const rateOf = (r: Region): number => (r.type === 'audio' ? r.playbackRate : 1);
+
+export function newProject(name = 'Untitled song'): Project {
+  return {
+    format: 'openlab-project', version: 1, id: newId(), name, bpm: 120, timeSignature: [4, 4], key: null,
+    masterVolume: 1, mastering: null, tracks: [], groups: [], buses: [], markers: [],
+    loop: { start: 0, end: 8, enabled: false }, notes: '', assets: {},
+  };
+}
+
+export function newTrack(kind: TrackKind, name: string, color: string = TRACK_COLORS[0]): Track {
+  return {
+    id: newId(), name, kind, color, volume: 1, pan: 0, muted: false, solo: false, groupId: null, regions: [],
+    instrument: null, autoPitch: null, effects: [], fxMix: 1, sends: [], automation: {}, playback: 'editable', exact: null,
+  };
+}
+
+const regionBase = (start: number, duration: number, name: string) => ({
+  id: newId(), name, start, duration, offset: 0, loopLength: 0, gain: 1, fadeIn: 0, fadeOut: 0, muted: false,
+});
+
+export function newAudioRegion(assetId: Id, start: number, duration: number, name: string): AudioRegion {
+  return { ...regionBase(start, duration, name), type: 'audio', assetId, playbackRate: 1, pitchShift: 0, preservePitch: true, reversed: false };
+}
+
+export function newMidiRegion(start: number, duration: number, notes: Note[] = [], name = 'Notes'): MidiRegion {
+  return { ...regionBase(start, duration, name), type: 'midi', notes: sortNotes(notes) };
+}
+
+// --- Tracks ---------------------------------------------------------------------------------
+
+export const findTrack = (p: Project, id: Id): Track | undefined => p.tracks.find((t) => t.id === id);
+
+export function updateTrack(p: Project, id: Id, change: Partial<Track> | ((t: Track) => Track)): Project {
+  return {
+    ...p,
+    tracks: p.tracks.map((t) => (t.id !== id ? t : typeof change === 'function' ? change(t) : { ...t, ...change })),
+  };
+}
+
+/** For changes to what a track is made of. They can't be heard in the original app's render, so it steps aside. */
+export function editTrack(p: Project, id: Id, change: (t: Track) => Track): Project {
+  return updateTrack(p, id, (t) => {
+    const next = change(t);
+    return next === t || next.playback === 'editable' ? next : { ...next, playback: 'editable' };
+  });
+}
+
+export function addTrack(p: Project, track: Track, index = p.tracks.length): Project {
+  return { ...p, tracks: p.tracks.toSpliced(index, 0, track) };
+}
+
+export function removeTracks(p: Project, ids: ReadonlySet<Id>): Project {
+  return { ...p, tracks: p.tracks.filter((t) => !ids.has(t.id)) };
+}
+
+export function moveTrack(p: Project, id: Id, index: number): Project {
+  const track = findTrack(p, id);
+  return track ? { ...p, tracks: p.tracks.filter((t) => t !== track).toSpliced(index, 0, track) } : p;
+}
+
+export function duplicateTrack(p: Project, id: Id): Project {
+  const i = p.tracks.findIndex((t) => t.id === id);
+  const t = p.tracks[i];
+  if (!t) return p;
+  const effects = t.effects.map((e) => ({ ...e, id: newId() }));
+  const automation = Object.fromEntries(Object.entries(t.automation).map(([key, points]) => {
+    const at = t.effects.findIndex((e) => key.startsWith(`fx:${e.id}:`));
+    return [at < 0 ? key : key.replace(t.effects[at]!.id, effects[at]!.id), points];
+  }));
+  return addTrack(p, {
+    ...t, id: newId(), name: `${t.name} copy`, solo: false, effects, automation,
+    regions: t.regions.map((r) => ({ ...r, id: newId() })),
+  }, i + 1);
+}
+
+/**
+ * Keep the original app's sound but make it editable as plain audio: the render becomes clips, cut
+ * where the original clips began. Cuts are seamless, so nothing changes until a clip is moved.
+ */
+export function renderToClips(p: Project, id: Id): Project {
+  return updateTrack(p, id, (t) => {
+    if (!t.exact) return t;
+    const { assetId } = t.exact;
+    const ends = t.regions.map(regionEnd);
+    const length = p.assets[assetId]?.duration ?? Math.max(0, ...ends);
+    const starts = t.regions.map((r) => r.start).filter((s) => s > 0 && s < length);
+    const cuts = [...new Set([0, ...starts, length])].sort((a, b) => a - b);
+    const nameAt = (s: number) => t.regions.find((r) => r.start === s)?.name ?? t.name;
+    const regions = cuts.slice(0, -1).map((s, i): AudioRegion => (
+      { ...newAudioRegion(assetId, s, cuts[i + 1]! - s, nameAt(s)), offset: s }
+    ));
+    const automation = Object.fromEntries(Object.entries(t.automation).filter(([k]) => !k.startsWith('fx:') && k !== 'fxMix'));
+    return { ...t, kind: 'audio', instrument: null, autoPitch: null, effects: [], fxMix: 1, automation, regions, playback: 'editable' };
+  });
+}
+
+// --- Regions --------------------------------------------------------------------------------
+
+/** Replace each chosen region with whatever `change` returns, wherever it is. */
+export function mapRegions(p: Project, ids: ReadonlySet<Id>, change: (r: Region, t: Track) => Region | Region[]): Project {
+  let next = p;
+  for (const t of p.tracks) {
+    if (!t.regions.some((r) => ids.has(r.id))) continue;
+    next = editTrack(next, t.id, (x) => ({ ...x, regions: x.regions.flatMap((r) => (ids.has(r.id) ? change(r, x) : r)) }));
+  }
+  return next;
+}
+
+export function addRegion(p: Project, trackId: Id, region: Region): Project {
+  return editTrack(p, trackId, (t) => ({ ...t, regions: [...t.regions, region] }));
+}
+
+export const removeRegions = (p: Project, ids: ReadonlySet<Id>): Project => mapRegions(p, ids, () => []);
+
+/** The part of a region between two timeline positions, sounding exactly as it did inside the whole. */
+export function sliceRegion(r: Region, from: number, to: number): Region[] {
+  const a = Math.max(from, r.start);
+  const b = Math.min(to, regionEnd(r));
+  if (b - a < MIN_LENGTH) return [];
+  const piece = (start: number, end: number, offset: number, loopLength: number): Region => ({
+    ...r, id: newId(), start, duration: end - start, offset, loopLength, fadeIn: 0, fadeOut: 0,
+  });
+  let out: Region[];
+  const into = a - r.start;
+  if (r.loopLength > 0) {
+    let repeat = Math.floor(into / r.loopLength + 1e-9);
+    let phase = into - repeat * r.loopLength;
+    if (phase < 1e-9) phase = 0;
+    // Starting mid-repeat: that partial repeat becomes its own piece, the rest keeps looping.
+    const partialEnd = phase ? Math.min(b, r.start + ++repeat * r.loopLength) : a;
+    out = [];
+    if (partialEnd - a >= MIN_LENGTH) out.push(piece(a, partialEnd, r.offset + phase * rateOf(r), 0));
+    if (b - partialEnd >= MIN_LENGTH) out.push(piece(partialEnd, b, r.offset, r.loopLength));
+  } else {
+    out = [piece(a, b, r.offset + into * rateOf(r), 0)];
+  }
+  const first = out[0];
+  const last = out.at(-1);
+  if (first && a === r.start) first.fadeIn = Math.min(r.fadeIn, first.duration);
+  if (last && b === regionEnd(r)) last.fadeOut = Math.min(r.fadeOut, last.duration);
+  return out;
+}
+
+export function splitRegions(p: Project, ids: ReadonlySet<Id>, at: number): Project {
+  const hit = new Set(p.tracks.flatMap((t) => t.regions)
+    .filter((r) => ids.has(r.id) && at - r.start >= MIN_LENGTH && regionEnd(r) - at >= MIN_LENGTH).map((r) => r.id));
+  return mapRegions(p, hit, (r) => {
+    const left = sliceRegion(r, r.start, at);
+    if (left[0]) left[0].id = r.id;
+    return [...left, ...sliceRegion(r, at, regionEnd(r))];
+  });
+}
+
+/** Move regions together in time and across tracks. Nothing goes before zero or onto the wrong kind of track. */
+export function moveRegions(p: Project, ids: ReadonlySet<Id>, seconds: number, tracksDown = 0): Project {
+  const chosen = p.tracks.flatMap((t, i) => t.regions.filter((r) => ids.has(r.id)).map((r) => ({ r, i })));
+  if (!chosen.length) return p;
+  const dt = Math.max(seconds, -Math.min(...chosen.map(({ r }) => r.start)));
+  const fits = ({ r, i }: { r: Region; i: number }) => {
+    const to = p.tracks[i + tracksDown];
+    return !!to && (r.type === 'audio') === (to.kind === 'audio');
+  };
+  const dy = chosen.every(fits) ? tracksDown : 0;
+  if (!dt && !dy) return p;
+  if (!dy) return mapRegions(p, ids, (r) => ({ ...r, start: r.start + dt }));
+  let next = removeRegions(p, ids);
+  for (const { r, i } of chosen) next = addRegion(next, p.tracks[i + dy]!.id, { ...r, start: r.start + dt });
+  return next;
+}
+
+/** Copy regions to a new position, keeping their spacing. Returns the new ids so they can be selected. */
+export function duplicateRegions(p: Project, ids: ReadonlySet<Id>, seconds?: number): { project: Project; ids: Set<Id> } {
+  const chosen = p.tracks.flatMap((t) => t.regions).filter((r) => ids.has(r.id));
+  const made = new Set<Id>();
+  if (!chosen.length) return { project: p, ids: made };
+  const dt = seconds ?? Math.max(...chosen.map(regionEnd)) - Math.min(...chosen.map((r) => r.start));
+  const project = mapRegions(p, ids, (r) => {
+    const copy = { ...r, id: newId(), start: Math.max(0, r.start + dt) };
+    made.add(copy.id);
+    return [r, copy];
+  });
+  return { project, ids: made };
+}
+
+/** Drag a region's left edge. The sound stays where it is on the timeline. */
+export function trimStart(r: Region, to: number): Region {
+  const end = regionEnd(r);
+  const start = clamp(to, 0, end - MIN_LENGTH);
+  const offset = r.offset + (start - r.start) * rateOf(r);
+  const duration = end - start;
+  // A looped region begins its first repeat at the new edge.
+  return { ...r, start, duration, offset: r.loopLength ? r.offset : offset, fadeIn: Math.min(r.fadeIn, duration), fadeOut: Math.min(r.fadeOut, duration) };
+}
+
+export function trimEnd(r: Region, to: number): Region {
+  const duration = Math.max(MIN_LENGTH, to - r.start);
+  return { ...r, duration, fadeIn: Math.min(r.fadeIn, duration), fadeOut: Math.min(r.fadeOut, duration) };
+}
+
+/** Drag the loop handle: repeat what the region holds now until `to`. */
+export function loopTo(r: Region, to: number): Region {
+  const loopLength = r.loopLength || r.duration;
+  const duration = Math.max(MIN_LENGTH, to - r.start);
+  return { ...r, duration, loopLength: duration > loopLength + 1e-9 ? loopLength : 0 };
+}
+
+/** Change length by changing speed. */
+export function stretchTo(r: Region, duration: number): Region {
+  const length = Math.max(MIN_LENGTH, duration);
+  const k = length / r.duration;
+  const common = { duration: length, loopLength: r.loopLength * k, fadeIn: r.fadeIn * k, fadeOut: r.fadeOut * k };
+  return r.type === 'audio'
+    ? { ...r, ...common, playbackRate: r.playbackRate / k }
+    : { ...r, ...common, offset: r.offset * k, notes: scaleNotes(r.notes, k) };
+}
+
+// --- Notes ----------------------------------------------------------------------------------
+
+export const sortNotes = (notes: readonly Note[]): Note[] => [...notes].sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+const scaleNotes = (notes: Note[], k: number): Note[] => notes.map((n) => ({ ...n, start: n.start * k, duration: n.duration * k }));
+
+export function setNotes(p: Project, regionId: Id, notes: Note[]): Project {
+  return mapRegions(p, new Set([regionId]), (r) => (r.type === 'midi' ? { ...r, notes: sortNotes(notes) } : r));
+}
+
+/** Pull notes toward a grid. `strength` 0..1; `swing` 0..1 delays every second grid step by up to a third of it. */
+export function quantize(notes: Note[], grid: number, strength = 1, swing = 0): Note[] {
+  return notes.map((n) => {
+    const step = Math.round(n.start / grid);
+    const target = (step + (step % 2 ? swing / 3 : 0)) * grid;
+    return { ...n, start: Math.max(0, n.start + (target - n.start) * strength) };
+  });
+}
+
+export function humanize(notes: Note[], seconds: number, velocity: number, random: () => number = Math.random): Note[] {
+  const wobble = () => random() * 2 - 1;
+  return notes.map((n) => ({
+    ...n, start: Math.max(0, n.start + wobble() * seconds), velocity: clamp(n.velocity + wobble() * velocity, 0.01, 1),
+  }));
+}
+
+/** Stretch each note to meet the next one. Notes of a chord stay together. */
+export function legato(notes: Note[]): Note[] {
+  const starts = [...new Set(notes.map((n) => n.start))].sort((a, b) => a - b);
+  return notes.map((n) => {
+    const next = starts.find((s) => s > n.start + MIN_LENGTH);
+    return next === undefined ? n : { ...n, duration: next - n.start };
+  });
+}
+
+export const transpose = (notes: Note[], semitones: number): Note[] => (
+  notes.map((n) => ({ ...n, pitch: clamp(n.pitch + semitones, 0, 127) }))
+);
+
+// --- Effects and automation -----------------------------------------------------------------
+
+export const addEffect = (p: Project, trackId: Id, effect: Effect, index?: number): Project => (
+  editTrack(p, trackId, (t) => ({ ...t, effects: t.effects.toSpliced(index ?? t.effects.length, 0, effect) }))
+);
+
+export const updateEffect = (p: Project, trackId: Id, effectId: Id, change: Partial<Effect>): Project => (
+  editTrack(p, trackId, (t) => ({ ...t, effects: t.effects.map((e) => (e.id === effectId ? { ...e, ...change } : e)) }))
+);
+
+export const removeEffect = (p: Project, trackId: Id, effectId: Id): Project => (
+  editTrack(p, trackId, (t) => ({
+    ...t,
+    effects: t.effects.filter((e) => e.id !== effectId),
+    automation: Object.fromEntries(Object.entries(t.automation).filter(([k]) => !k.startsWith(`fx:${effectId}:`))),
+  }))
+);
+
+export function moveEffect(p: Project, trackId: Id, effectId: Id, index: number): Project {
+  return editTrack(p, trackId, (t) => {
+    const e = t.effects.find((x) => x.id === effectId);
+    return e ? { ...t, effects: t.effects.filter((x) => x !== e).toSpliced(index, 0, e) } : t;
+  });
+}
+
+export function setAutomation(p: Project, trackId: Id, key: string, points: AutomationPoint[]): Project {
+  const change = (t: Track): Track => {
+    const { [key]: _old, ...rest } = t.automation;
+    return { ...t, automation: points.length ? { ...rest, [key]: [...points].sort((a, b) => a.time - b.time) } : rest };
+  };
+  // Fader, pan and sends also shape the original render; effect settings are baked into it.
+  return key.startsWith('fx') ? editTrack(p, trackId, change) : updateTrack(p, trackId, change);
+}
+
+/** Value of a lane at a time. The engine must agree with this. */
+export function automationAt(points: readonly AutomationPoint[], time: number): number | undefined {
+  const i = points.findIndex((pt) => pt.time > time);
+  if (i === 0 || !points.length) return points[0]?.value;
+  const a = points.at(i < 0 ? -1 : i - 1)!;
+  const b = points[i];
+  return i < 0 || !b ? a.value : a.value + (b.value - a.value) * ((time - a.time) / (b.time - a.time));
+}
+
+// --- Song -----------------------------------------------------------------------------------
+
+/**
+ * Change the tempo and keep everything on its beat. Notes follow. Audio keeps its speed unless
+ * `stretchAudio` is set. Renders from another app only fit the old tempo, so those tracks become editable.
+ */
+export function setTempo(p: Project, bpm: number, stretchAudio = false): Project {
+  const k = p.bpm / bpm;
+  if (k === 1) return p;
+  const scaleRegion = (r: Region): Region => {
+    const moved = { ...r, start: r.start * k };
+    return r.type === 'midi' || stretchAudio ? stretchTo(moved, r.duration * k) : moved;
+  };
+  return {
+    ...p,
+    bpm,
+    loop: { ...p.loop, start: p.loop.start * k, end: p.loop.end * k },
+    markers: p.markers.map((m) => ({ ...m, time: m.time * k })),
+    tracks: p.tracks.map((t) => ({
+      ...t,
+      playback: 'editable',
+      regions: t.regions.map(scaleRegion),
+      automation: Object.fromEntries(Object.entries(t.automation).map(([key, pts]) => [key, pts.map((pt) => ({ ...pt, time: pt.time * k }))])),
+    })),
+  };
+}
+
+/** Nearest grid line. `grid` in seconds; 0 turns snapping off. */
+export const snap = (time: number, grid: number): number => (grid > 0 ? Math.round(time / grid) * grid : time);
