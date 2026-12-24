@@ -9,10 +9,13 @@ jobs:
     runs-on: ubuntu-latest
     strategy: { fail-fast: false, matrix: { task: [check, test, build] } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      # The tests' audio library needs it, even without a sound card.
+      - if: matrix.task == 'test'
+        run: sudo apt-get update -q && sudo apt-get install -yq libpipewire-0.3-0
       - run: npm run ${{ matrix.task }}
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -21,12 +24,12 @@ jobs:
     permissions: { contents: read, pages: write, id-token: write }
     environment: { name: github-pages, url: "${{ steps.pages.outputs.page_url }}" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm run build
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with: { path: dist }
       - id: pages
         uses: actions/deploy-pages@v4
