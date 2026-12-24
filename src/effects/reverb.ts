@@ -90,8 +90,9 @@ const LOOPS = [1499, 1693, 1877, 2083, 2269, 2477, 2683, 2917, 3119, 3343, 3557,
 /**
  * A long tail from sixteen delays that feed each other, for decays where a convolution would need
  * huge responses, and that can change length while playing.
+ * `damping` is the resonance in dB of the low passes that take treble away on every trip; the lower, the gentler.
  */
-function tank(g: Graph, damping = false, burst: { input: AudioNode; output: AudioNode } | null = null, early = 0.5) {
+function tank(g: Graph, damping?: number, burst: { input: AudioNode; output: AudioNode } | null = null, early = 0.5) {
   const sr = g.ctx.sampleRate;
   const input = g.stereo();
   const short = burst ? null : g.convolver(roomResponse(g.ctx, { decay: 0.16, bright: 18000, seed: 7 }));
@@ -106,9 +107,10 @@ function tank(g: Graph, damping = false, burst: { input: AudioNode; output: Audi
   return {
     input,
     output,
-    decay(seconds: number, at: number) {
+    /** `loud` is how loud the tail begins. By default short tails begin louder, so all carry the same energy. */
+    decay(seconds: number, at: number, loud?: number) {
       glide(audioParam(loops, 'decay'), seconds, at, 0.05);
-      glide(level.gain, Math.sqrt((1 - 10 ** (-0.42 / seconds)) / (LOOPS.length / 2)), at, 0.05);
+      glide(level.gain, loud ?? Math.sqrt((1 - 10 ** (-0.42 / seconds)) / (LOOPS.length / 2)), at, 0.05);
     },
     damp: (hz: number, at: number) => glide(audioParam(loops, 'damp'), hz, at),
   };
@@ -134,14 +136,24 @@ const studioReverb = effect({
   about: 'From a small room to an endless hall with three knobs.',
   params: [num('mix', 'Mix', 0, 10, 3), num('size', 'Size', 0, 10, 2), num('color', 'Color', 0, 10, 5)],
   build(g) {
-    const t = tank(g);
-    const tilt = g.biquad('highshelf', 1000, undefined, 0);
-    const mix = dryWet(g, { input: t.input, output: series(t.output, tilt) });
+    // Measured on five songs, from what the sides hold and the middle doesn't: quiet for 10 ms, densest after 30,
+    // and a tail that begins equally loud at any size. Size is its length and Color mostly how much bass is left out.
+    const burst = g.convolver(roomResponse(g.ctx, { decay: 0.24, bright: 18000, gap: 0.006, swell: 0.03, seed: 7 }));
+    const t = tank(g, -6, { input: burst, output: burst }, 0.25);
+    const bass = g.biquad('lowshelf', 200, undefined, 0);
+    const treble = g.biquad('highshelf', 3000, undefined, 0);
+    const mix = dryWet(g, { input: t.input, output: series(t.output, bass, treble) });
     return {
       input: mix.input, output: mix.output,
       on: {
-        size: (at) => t.decay(between([[0, 1.2], [1.5, 3.3], [3.5, 6.9], [4.2, 8.35], [5, 9.7], [7.9, 22.4], [10, 31]], g.n('size')), at),
-        color: (at) => glide(tilt.gain, lerp(-15, 3, g.n('color') / 10), at),
+        size: (at) => t.decay(between([[0, 0.6], [1, 1.45], [2.6, 3.7], [4.5, 7.5], [7.9, 20], [10, 31]], g.n('size')), at, 0.07),
+        color: (at) => {
+          const color = g.n('color');
+          glide(bass.frequency, 110 * Math.exp(0.145 * color), at);
+          glide(bass.gain, -11 - color, at);
+          glide(treble.gain, lerp(-3, 0, color / 10), at);
+          t.damp(lerp(9500, 14500, color / 10), at);
+        },
         mix: (at) => {
           glide(mix.dry, 1 - g.n('mix') / 10, at);
           glide(mix.wet, g.n('mix') / 10, at);
@@ -171,7 +183,7 @@ const hybridReverb = effect({
   ],
   build(g) {
     const space = g.slot();
-    const t = tank(g, true, space, 0.7);
+    const t = tank(g, -3.0103, space, 0.7);
     const w = width(g);
     // The right side comes a little later, which is most of the width.
     const split = g.split();
@@ -264,7 +276,7 @@ const vocalReverb = effect({
   ],
   build(g) {
     const input = g.stereo();
-    const t = tank(g, true);
+    const t = tank(g, -3.0103);
     t.damp(9000, -1);
     const early = g.convolver(roomResponse(g.ctx, { decay: 0.12, bright: 10000, gap: 0.008, early: 0.6, seed: 41 }));
     const earlyGain = g.gain();

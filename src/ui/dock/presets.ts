@@ -53,7 +53,7 @@ export const presets: Preset[] = [
   vocals('Robot Voice', fx('vocoder', { chord: 'minor', pulse: 0.35, saw: 0.7, bands: 30, release: 40, sibilance: 0.6 }),
     curve([0, 'highpass', 90], [5, 'peaking', 2400, 3]), beatEcho('eighthNote', 0.22, 0.1), fx('gain', { gain: 4.5 })),
   vocals('Chamber Choir', fx('vocal-harmonizer', { level1: 0.38, pan1: -0.65, level2: 0.32, pan2: 0.65,
-    level3: 0.24, spread3: 0.65, level4: 0.2, spread4: 0.85 }), fx('studio-reverb', { size: 2.6, mix: 3.5, color: 6 })),
+    level3: 0.24, spread3: 0.65, level4: 0.2, spread4: 0.85 }), fx('studio-reverb', { size: 2.6, mix: 2.5, color: 6 })),
   vocals('Lo-Fi Memo', curve([0, 'highpass', 190], [4, 'peaking', 950, 3], [7, 'lowpass', 3800]),
     fx('lo-fi', { bitDepth: 9, downsample: 5, dryWetMix: 0.75 }), fx('quick-room', { intensity: 14 })),
   vocals('Hard Tune', fx('vocal-tune', { scale: 'major', strength: 1 }), fx('de-esser', { threshold: -12 }),

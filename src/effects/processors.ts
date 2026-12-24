@@ -327,15 +327,16 @@ registerProcessor('ol-cycle', class extends Base {
  * Delays that all feed each other: the long tail of the reverbs. As separate nodes the browser picks a new
  * order for them each time, which moves some by a block, and then the same song never sounds the same twice.
  *   decay  seconds to fall by 60 dB
- *   damp   cutoff of the low-pass in each loop, if the option `damping` is set
- * Option `loops`: frames of each delay. They take turns between left and right.
+ *   damp   cutoff of the low-pass in each loop
+ * Options: `loops`, frames of each delay, which take turns between left and right, and `damping`, the resonance of
+ * those low-passes in dB. Without it there are none.
  */
 defineWorklet('ol-tank', `${base}
 registerProcessor('ol-tank', class extends Base {
   static get parameterDescriptors() { return k({ decay: 1, damp: 8000 }); }
   constructor({ processorOptions: o }) {
     super();
-    this.damping = o.damping; this.longest = Math.max(...o.loops); this.still = this.longest;
+    this.damping = o.damping !== undefined; this.wide = 10 ** (-(o.damping || 0) / 20) / 2; this.longest = Math.max(...o.loops); this.still = this.longest;
     this.lines = o.loops.map((size) => ({ size, ring: new Float32Array(size), at: 0, back: -1, x1: 0, x2: 0, y1: 0, y2: 0 }));
   }
   process([main], [out], p) {
@@ -343,7 +344,7 @@ registerProcessor('ol-tank', class extends Base {
     const n = out[0].length, lines = this.lines, count = lines.length, decay = p.decay[0];
     // Everything has died away and nothing comes in.
     if (!main.length && this.still >= this.longest) return true;
-    const w = 2 * Math.PI * Math.min(0.4999, p.damp[0] / sampleRate), cos = Math.cos(w), alpha = Math.sin(w) * Math.SQRT1_2;
+    const w = 2 * Math.PI * Math.min(0.4999, p.damp[0] / sampleRate), cos = Math.cos(w), alpha = Math.sin(w) * this.wide;
     const b = (1 - cos) / 2 / (1 + alpha), a1 = -2 * cos / (1 + alpha), a2 = (1 - alpha) / (1 + alpha), damping = this.damping;
     const steps = lines.map((l) => {
       const back = 10 ** (-3 * l.size / sampleRate / decay);

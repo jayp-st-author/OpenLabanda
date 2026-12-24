@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { SR, bin, db, fx, gains, impulse, level, near, render, response, samples, sine, type Params } from './effects-helpers.ts';
+import { SR, bin, db, fx, gains, impulse, level, near, rand, render, response, samples, sine, type Params } from './effects-helpers.ts';
 
 describe('measured effects', () => {
   test('compressor is the native one', async () => {
@@ -54,12 +54,21 @@ describe('measured effects', () => {
   });
 
   test('dry sound beside the wet one', async () => {
-    // Both echoes keep the power even; the reverbs simply fade over; the chorus is always 3 dB down.
+    // Both echoes keep the power even; the reverbs simply fade over; the chorus leaves it alone.
     const first = async (id: string, params: Params) => db((await render([impulse(0.05)], fx(id, params)))[0]![0]![0]!);
     near([
       await first('echo', { dryWetMix: 0.3 }), await first('ping-pong-delay', { dryWetMix: 0.5 }), await first('hybrid-reverb', { dryWetMix: 0.4 }),
       await first('studio-reverb', { mix: 2.5 }), await first('spatial-chorus', { preset: '01' }),
-    ], [db(Math.cos(0.15 * Math.PI)), db(Math.SQRT1_2), db(0.6), db(0.75), db(Math.SQRT1_2)], 0.05);
+    ], [db(Math.cos(0.15 * Math.PI)), db(Math.SQRT1_2), db(0.6), db(0.75), 0], 0.05);
+  });
+
+  test('spatial chorus: the middle passes, the sides have little bass', async () => {
+    const x = samples(4, () => rand() * 0.2);
+    const [[left, right]] = await render([x], fx('spatial-chorus', { preset: '03' })) as [[Float32Array, Float32Array]];
+    expect(left.reduce((most, v, i) => Math.max(most, Math.abs((v + right[i]!) / 2 - x[i]!)), 0)).toBeLessThan(1e-4);
+    const side = left.map((v, i) => (v - right[i]!) / 2);
+    const power = (y: Float32Array, hz: number) => { let e = 0; for (let k = 0; k < 40; k++) e += bin(y, hz * 2 ** ((k - 20) / 60), k * 4000, k * 4000 + 4410) ** 2; return 10 * Math.log10(e); };
+    near([120, 350, 3000].map((hz) => power(side, hz) - power(x, hz)), [-25, -15, -7], 4);
   });
 
   test('7-band graphic EQ', async () => {
@@ -98,16 +107,20 @@ describe('measured effects', () => {
     near(await response('gain', { gain: -7.5 }, [1000]), [-7.5], 0.01);
   });
 
-  test('studio reverb length, tilt and dry level', async () => {
+  test('studio reverb length, color and dry level', async () => {
     const make = (p: Params) => fx('studio-reverb', { mix: 10, color: 10, ...p });
-    const sizes: [number, number][] = [[0, 1.2], [1.5, 3.3], [3.5, 6.9], [5, 9.7], [7.9, 22.4], [10, 31]];
+    // Seconds until the tail is 60 dB down.
+    const sizes: [number, number][] = [[0, 0.6], [1, 1.5], [2.5, 3.5], [4.5, 7], [7.9, 18], [10, 27]];
     const outs = await render([impulse(5)], ...sizes.map(([size]) => make({ size })));
-    outs.forEach(([out], i) => {
+    outs.forEach(([wet], i) => {
+      // Without the treble, which dies away sooner.
+      let low = 0;
+      const out = wet!.map((v) => low += (v - low) * 0.1);
       const want = sizes[i]![1];
       const hop = SR / 5;
       const pts: [number, number][] = [];
-      for (let k = 1; (k + 1) * hop < out!.length && k / 5 < want * 0.8; k++) {
-        pts.push([k / 5, 10 * Math.log10(out!.subarray(k * hop, (k + 1) * hop).reduce((s, v) => s + v * v, 0))]);
+      for (let k = 1; (k + 1) * hop < out.length && k / 5 < want * 0.8; k++) {
+        pts.push([k / 5, 10 * Math.log10(out.subarray(k * hop, (k + 1) * hop).reduce((s, v) => s + v * v, 0))]);
       }
       const mx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
       const my = pts.reduce((s, p) => s + p[1], 0) / pts.length;
@@ -118,9 +131,12 @@ describe('measured effects', () => {
     const dry = await render([impulse(0.05)], ...[1, 5, 10].map((mix) => make({ mix, size: 0, color: 5 })));
     near(dry.slice(0, 2).map(([o]) => db(o![0]!)), [db(0.9), db(0.5)], 0.1);
     expect(Math.abs(dry[2]![0]![0]!)).toBeLessThan(0.001);
+    // Short and long tails begin equally loud.
+    const early = (o: Float32Array) => 10 * Math.log10(o.subarray(8820, 13230).reduce((sum, v) => sum + v * v, 0));
+    expect(Math.abs(early(outs[2]![0]!) - early(outs[4]![0]!))).toBeLessThan(2);
+    // Color takes the bass out and keeps the treble longer.
     const [dark, bright] = await render([impulse(1)], make({ color: 0 }), make({ color: 10 }));
     const band = (o: Float32Array, lo: number) => { let e = 0; for (let f = lo; f < lo * 1.3; f += 7) e += bin(o, f, 4410) ** 2; return 10 * Math.log10(e); };
-    const tilt = band(bright![0]!, 6000) - band(dark![0]!, 6000) - (band(bright![0]!, 150) - band(dark![0]!, 150));
-    expect(Math.abs(tilt - 18)).toBeLessThan(1.5);
+    near([150, 6000].map((hz) => band(bright![0]!, hz) - band(dark![0]!, hz)), [-16, 6], 4);
   });
 });

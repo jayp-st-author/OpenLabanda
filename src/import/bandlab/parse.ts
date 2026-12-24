@@ -181,8 +181,8 @@ export function parseRevision(
           // The octaver has four 0–10 knobs. Here they run from 0 to 1.
           case 'octaver.dry': case 'octaver.oct1': case 'octaver.oct2': case 'octaver.tone': return v / 10;
           case 'la2aCompr.threshold': return Math.abs(v);
-          // Set to 9, the sound gets 18 dB louder.
-          case 'bossGE7.level': return 2 * v;
+          // Set to 9, the sound gets 15 dB louder.
+          case 'bossGE7.level': return (v * 5) / 3;
           // Set to 0.018 s it sounds after 0.106 s, so there seems to be a shortest time.
           case 'ddelay.time': return Math.max(0.1057, v);
           // 1 lets the dry sound through about 3 dB quieter.

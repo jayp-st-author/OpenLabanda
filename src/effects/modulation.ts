@@ -74,30 +74,30 @@ const spatial = effect({
   params: [pick('preset', 'Setting', { '01': 'Subtle', '02': 'Open', '03': 'Wide', '04': 'Rich' })],
   build(g) {
     const input = g.stereo();
-    // Measured: the dry sound comes out 3 dB quieter.
-    const output = g.gain(Math.SQRT1_2);
-    const voice = swing(g, 0.012, Math.PI);
-    const wet = g.gain();
+    const output = g.gain();
+    // Measured: the middle passes unchanged, and the sides are the difference of two copies that swing together,
+    // a moment apart. So close to each other they cancel in the lows, which stay in the middle.
+    const voice = swing(g, 0.0056, 0.2);
     const split = g.split();
     const merge = g.merge();
+    const side = g.gain(0.3);
     input.connect(output);
     series(input, voice.input);
-    series(voice.output, g.biquad('highpass', 150, -3), wet, split);
-    // Each side also gets the other one upside down.
-    split.connect(merge, 0, 0);
-    split.connect(merge, 1, 1);
-    for (const side of [0, 1]) {
-      const flip = g.gain(-0.6);
-      split.connect(flip, side);
-      flip.connect(merge, 0, 1 - side);
-    }
+    series(voice.output, g.biquad('lowpass', 9000, -3), split);
+    split.connect(side, 0);
+    const other = g.gain(-1);
+    split.connect(other, 1);
+    series(other, g.delay(0.00024, 0.01), side);
+    side.connect(merge, 0, 0);
+    series(side, g.gain(-1)).connect(merge, 0, 1);
     merge.connect(output);
     return {
       input, output,
       on: {
         preset: (at) => {
-          const [rate, depth, level] = ({ '01': [0.25, 0.0013, 0.45], '02': [0.5, 0.0013, 0.55], '03': [0.25, 0.0026, 0.7], '04': [0.5, 0.0026, 0.85] } as Record<string, [number, number, number]>)[g.s('preset')]!;
-          voice.rate(rate, at); voice.depth(depth, at); glide(wet.gain, level, at);
+          // The third is measured, the others are guesses around it.
+          const [rate, depth] = ({ '01': [0.25, 0.001], '02': [0.4, 0.001], '03': [0.52, 0.001], '04': [0.52, 0.0015] } as Record<string, [number, number]>)[g.s('preset')]!;
+          voice.rate(rate, at); voice.depth(depth, at);
         },
       },
     };
