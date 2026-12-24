@@ -629,6 +629,8 @@ export class Graph {
     const source = new AudioBufferSourceNode(ctx, { buffer: sound });
     const split = new ChannelSplitterNode(ctx, { numberOfOutputs: sound.numberOfChannels });
     source.connect(split);
+    // Renders in workers bring in one piece after another.
+    source.onended = () => split.disconnect();
     [this.dry, ...buses.map((id) => this.buses.get(id)!.input)].forEach((into, i) => {
       const pair = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
       for (const c of [0, 1]) split.connect(pair, i * 2 + c, c);

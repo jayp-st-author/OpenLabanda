@@ -28,6 +28,8 @@ export interface RenderOptions {
   allAtOnce?: boolean;
   /** Most groups of tracks to render side by side; 1 for a single pass. By default as many as pay off. */
   groups?: number;
+  /** Render heavy tracks in Web Workers. By default where there are any and it pays off. */
+  workers?: boolean;
   deps?: GraphDeps;
 }
 
@@ -52,15 +54,16 @@ function workOf(t: Track): number {
 }
 
 /**
- * How many groups there is room for. Each puts out its whole length as 32-bit samples, all of them there at once
- * until the last pass is over: together at most 1 GB, where a computer has 8 or more, and an eighth of its memory
- * elsewhere. Six minutes of stereo are 127 MB, and as much again for every bus. Browsers that don't tell
- * how much memory there is count as a computer, or with a touch screen as a phone with 4 GB.
+ * Bytes a render may take on top of the song: 1 GB where a computer has 8 or more, and an eighth of its memory
+ * elsewhere. Browsers that don't tell how much memory there is count as a computer, or with a touch screen
+ * as a phone with 4 GB.
  */
-function room(bytes: number): number {
-  const { hardwareConcurrency = 1, maxTouchPoints, deviceMemory = maxTouchPoints > 0 ? 4 : 8 } = navigator as Navigator & { deviceMemory?: number };
-  return Math.min(8, hardwareConcurrency - 1, Math.floor((Math.min(8, deviceMemory) / 8) * 2 ** 30 / bytes));
+function room(): number {
+  const { maxTouchPoints, deviceMemory = maxTouchPoints > 0 ? 4 : 8 } = navigator as Navigator & { deviceMemory?: number };
+  return (Math.min(8, deviceMemory) / 8) * 2 ** 30;
 }
+/** Leaves a processor for the app itself. */
+const spare = (): number => (navigator.hardwareConcurrency || 1) - 1;
 
 /** Share tracks out so that all groups have about the same work: the heaviest first, each to who has least. */
 function shareOut(tracks: Track[], count: number): Track[][] {
@@ -178,8 +181,10 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const onProgress = (fraction: number) => { if (fraction > told) options.onProgress?.(told = fraction); };
   const graphs: Graph[] = [];
   let stopped = false;
+  const stopping = new AbortController();
   const stop = () => {
     stopped = true;
+    stopping.abort(signal?.reason);
     for (const g of graphs) g.dispose();
   };
   const build = async (channels: number, part?: GraphOptions['part']) => {
@@ -198,14 +203,31 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const work = async (): Promise<AudioBuffer> => {
     const solo = project.tracks.some((t) => t.solo);
     const heavy = tracks.filter((t) => !t.muted && (t.solo || !solo) && workOf(t) > 0);
-    const busesOf = (some: Track[]) => project.buses.filter((b) => some.some((t) => openSends(t).some((s) => s.busId === b.id))).length;
-    const channels = 2 + 2 * busesOf(heavy);
+    const busesOf = (some: Track[]) => project.buses.filter((b) => some.some((t) => openSends(t).some((s) => s.busId === b.id))).map((b) => b.id);
+    const channels = 2 + 2 * busesOf(heavy).length;
     const pays = heavy.reduce((sum, t) => sum + workOf(t), 0) * (total / sampleRate) > WORTH;
     // A context has at most 32 channels.
-    const count = channels > 32 ? 1 : options.groups ?? (pays ? room(4 * channels * total) : 1);
+    const most = channels > 32 ? 1 : options.groups;
+    if (heavy.length && (options.workers ?? (pays && !most && !deps && !options.allAtOnce && typeof Worker !== 'undefined'))) {
+      try {
+        const { renderInWorkers } = await import('./soft/pool.ts');
+        const heard = tracks.filter((t) => !t.muted && (t.solo || !solo));
+        return await renderInWorkers({
+          project: heardProject, audio, heavy: heard.filter((t) => !isPlain(t)).toSorted((a, b) => workOf(b) - workOf(a)), plain: heard.filter(isPlain), buses: busesOf(heard),
+          sampleRate, start, end, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: room(), signal: stopping.signal,
+          onProgress: (parts, last) => onProgress(Math.min(0.999, (1 - LAST) * parts + LAST * last)),
+        });
+      } catch (error) {
+        if (stopped) throw error;
+        console.warn('Rendering in workers failed, so the browser does it alone.', error);
+      }
+    }
+    // Every group puts out its whole length as 32-bit samples, all of them there at once until the last pass is over.
+    // Six minutes of stereo are 127 MB, and as much again for every bus.
+    const count = most ?? (pays ? Math.min(8, spare(), Math.floor(room() / (4 * channels * total))) : 1);
     const groups = count > 1 && heavy.length > 1 ? shareOut(heavy, count) : [];
 
-    const parts = await Promise.all(groups.map((g) => build(2 + 2 * busesOf(g), { only: new Set(g.map((t) => t.id)) })));
+    const parts = await Promise.all(groups.map((g) => build(2 + 2 * busesOf(g).length, { only: new Set(g.map((t) => t.id)) })));
     // Sound has to reach every effect at the same moment as in a single pass, or some would come out a little different.
     const latency = Math.max(0, ...parts.map((p) => p.graph.trackLatency));
     const done = parts.map(() => 0);
