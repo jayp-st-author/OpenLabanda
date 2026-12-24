@@ -13,7 +13,7 @@
 A music studio that runs in your browser and belongs to the people who use it. Record, arrange, play instruments, mix and export. It is free, without a paid plan and without ads.
 
 > [!IMPORTANT]
-> **This project is brand new.** Development started on December 23, 2026. The [roadmap](ROADMAP.md) shows exactly what works today and what doesn't yet, and nothing is ticked there until it has been tested.
+> **This project is brand new.** Development started on December 23, 2026. The [roadmap](ROADMAP.md) shows exactly what works today and what doesn't yet. Everything ticked there is tested automatically on every change; where someone has also tried it by hand in the studio, it says so.
 
 ## Why this exists
 
