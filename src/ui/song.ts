@@ -5,7 +5,7 @@ import { newProject } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { writeBundle } from '../storage/bundle.ts';
 import { songLock } from '../storage/db.ts';
-import { isRecording, releaseInput } from './recording.ts';
+import { isRecording, type LostRecording, lostRecordings, releaseInput } from './recording.ts';
 import { audio, db, player, syncPlayer, toast, toastError, transport, useTransportState, useView } from './session.ts';
 import { keepFile, soundFile, soundsSaved, unsavedSounds } from './sounds.ts';
 import { choosePoints } from './timeline/points.ts';
@@ -13,13 +13,14 @@ import { choosePoints } from './timeline/points.ts';
 export type SaveState = 'saved' | 'waiting' | 'saving' | 'failed';
 interface App {
   screen: 'start' | 'studio';
+  interrupted: LostRecording[];
   save: SaveState;
   /** Something long is going on: what, and how far (0..1). With `cancel` it takes the whole screen. */
   busy: { text: string; fraction: number; cancel?(): void } | null;
   /** Shown on the start screen until a song opens: why the one on its way isn't here. */
   notice: string;
 }
-export const useApp = create<App>(() => ({ screen: 'start', save: 'saved', busy: null, notice: '' }));
+export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], save: 'saved', busy: null, notice: '' }));
 
 const LAST = 'openlab:last';
 const AUTOSAVE_MS = 1000;
@@ -108,7 +109,7 @@ function lock(id: Id): void {
 }
 
 /** Get the open song ready to make way for another. False, after a message, when that would lose something. */
-async function settled(): Promise<boolean> {
+export async function settled(): Promise<boolean> {
   if (useApp.getState().screen !== 'studio') return true;
   if (isRecording()) {
     toast({ text: 'Stop recording first, so the recording is kept.' });
@@ -128,7 +129,7 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
   useStudio.getState().open(project);
   for (const [id, blob] of sounds ?? []) keepFile(id, blob);
   useView.setState({ scrollX: 0, scrollY: 0, automation: false, armedAutomation: new Set(), automationLane: {} });
-  useApp.setState({ screen: 'studio', save: 'saved', busy: null, notice: '' });
+  useApp.setState({ screen: 'studio', interrupted: [], save: 'saved', busy: null, notice: '' });
   useStudio.getState().selectTrack(project.tracks[0]?.id ?? null);
   localStorage.setItem(LAST, project.id);
   lock(project.id);
@@ -140,7 +141,12 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
 }
 
 export const newSong = (): Promise<void> => openProject(newProject(), new Map());
-export const openSaved = async (id: Id): Promise<void> => openProject(await db.load(id));
+export async function openSaved(id: Id): Promise<void> {
+  await openProject(await db.load(id));
+  if (useStudio.getState().project.id !== id) return;
+  const interrupted = await lostRecordings().catch(toastError);
+  if (interrupted?.length && useStudio.getState().project.id === id) useApp.setState({ interrupted });
+}
 
 export async function closeSong(): Promise<void> {
   if (!await settled()) return;
@@ -150,7 +156,7 @@ export async function closeSong(): Promise<void> {
   const released = held?.release();
   held = null;
   localStorage.removeItem(LAST);
-  useApp.setState({ screen: 'start' });
+  useApp.setState({ screen: 'start', interrupted: [] });
   useStudio.getState().open(newProject());
   // Only now is it certain that undo can't bring back a sound the saved songs no longer use.
   await released;

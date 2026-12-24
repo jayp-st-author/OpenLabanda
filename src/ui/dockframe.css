@@ -8,8 +8,3 @@
 .dock-bar [role='tab']:focus-visible { outline-offset: -2px; }
 .dock-up svg { transform: rotate(180deg); }
 .dock-panel { overflow: hidden; min-height: 0; }
-@media (max-width: 899px) {
-  .dock.open { position: fixed; inset: var(--topbar) 0 0; z-index: 3; display: flex; flex-direction: column; }
-  .dock.open .dock-panel { flex: 1; height: auto !important; }
-  .dock-resize { display: none; }
-}

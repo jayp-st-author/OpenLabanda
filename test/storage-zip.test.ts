@@ -118,6 +118,10 @@ describe('project files', () => {
   test('says which audio is missing', async () => {
     await expect(writeBundle(song(), async () => undefined)).rejects.toThrow('Gitarre.wav');
     await expect(readBundle(await writeZip([{ name: 'project.json', data: JSON.stringify(song()) }]))).rejects.toThrow('Gitarre.wav');
+    // One that nothing plays any more is no reason to refuse.
+    const p = { ...song(), assets: { 'a-1': asset, old: { ...asset, id: 'old' } } };
+    const { project, assets } = await readBundle(await writeBundle(p, async (id) => (id === 'old' ? undefined : wav)));
+    expect([project, [...assets.keys()]]).toEqual([p, ['a-1']]);
     await expect(readBundle(await writeZip([{ name: 'x', data: '' }]))).rejects.toThrow('no project inside');
     await expect(readBundle(await writeZip([{ name: 'project.json', data: '{' }]))).rejects.toThrow('can\'t be read');
   });

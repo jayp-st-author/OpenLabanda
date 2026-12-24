@@ -28,9 +28,3 @@ input.head-name { height: 22px; padding: 0 4px; }
 .head.group { display: flex; align-items: center; gap: 4px; padding-right: 6px; background: #1c1815; }
 .head.group .head-color { width: 10px; height: 100%; flex: none; }
 .head.group .head-name { font-weight: 600; font-size: 13px; }
-
-@media (max-width: 899px) {
-  .head-name, .head-switch, .head-controls .ctl-fader, .head-controls .ctl-value, .head-controls .ctl-knob, .head-lane .ctl-select { display: none; }
-  .head-main { padding: 0 2px 0 4px; }
-  .head-row { flex-wrap: wrap; justify-content: center; }
-}

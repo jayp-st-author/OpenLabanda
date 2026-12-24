@@ -301,7 +301,7 @@ function Counts({ grid, project, first }: { grid: Grid; project: Project; first:
     const inBar = s % grid.perBar;
     if (inBar % beat) continue;
     const left = ((stepStart({ ...grid, swing: 0 }, s) - grid.origin) / (grid.bars * grid.barLength)) * 100;
-    out.push(<span key={s} className={inBar ? '' : 'bar'} style={{ left: `${left}%` }}>{inBar ? `${inBar / beat + 1}` : `${first + Math.floor(s / grid.perBar) + 1}.1`}</span>);
+    out.push(<span key={s} className={inBar ? '' : 'first'} style={{ left: `${left}%` }}>{inBar ? `${inBar / beat + 1}` : `${first + Math.floor(s / grid.perBar) + 1}.1`}</span>);
   }
   return out;
 }
@@ -317,7 +317,7 @@ const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count,
     const inBar = s % grid.perBar;
     // The last step of an odd bar can be shorter than the others.
     const size = Math.min(grid.stepLength, grid.barLength - inBar * grid.stepLength);
-    const look = `dock-step${inBar === 0 ? ' bar' : inBar % count === 0 ? ' beat' : ''}${Math.floor(inBar / count) % 2 ? ' odd' : ''}`;
+    const look = `dock-step${inBar === 0 ? ' first' : inBar % count === 0 ? ' beat' : ''}${Math.floor(inBar / count) % 2 ? ' odd' : ''}`;
     cells.push(
       <div
         key={s} role="gridcell" className={look} data-row={index} data-step={s} tabIndex={cursor === s ? 0 : -1}

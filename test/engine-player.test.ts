@@ -15,6 +15,8 @@ async function open(p: Project) {
   const deps = standIns();
   player = new Player(store, { deps, context: new AudioContext({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions) });
   await player.setProject(p);
+  // Meters are there once somebody looks at them, as the screen does from the start.
+  for (const id of ['master', ...p.tracks.map((t) => t.id)]) player.level(id);
   return deps;
 }
 afterEach(() => player.dispose());
@@ -36,6 +38,12 @@ describe('transport', () => {
     expect(player.position).toBe(5);
     await wait(300);
     expect(player.position).toBeGreaterThan(5.05);
+    // Unwatched, a meter goes, and it is back with the second look.
+    const seen = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5000);
+    await wait(450);
+    expect(player.level('t').peak).toBe(0);
+    seen.mockRestore();
+    await vi.waitFor(() => expect(player.level('t').peak).toBe(0.5));
     player.stop();
     const at = player.position;
     await wait(150);
@@ -158,6 +166,34 @@ describe('transport', () => {
     expect(await watch()).toBeCloseTo(0.51, 5);
     expect(Math.min(...seen)).toBeGreaterThan(0.499);
     expect([deps.played.length, deps.stops]).toEqual([1, 0]);
+  });
+
+  test('a song plays as soon as its mix is there, and a track as soon as its own sound is', async () => {
+    const plain = song(audioTrack('t', [{ assetId: 'first', duration: 6 }]), audioTrack('u', [{ assetId: 'second', duration: 6 }]));
+    const p = { ...plain, exactMix: { assetId: 'late mix', delay: 0, masterVolume: 1, signature: soundSignature(plain) } };
+    const files = new Map<string, AudioBuffer>();
+    let progress = (_: number, __: number) => {};
+    let done = () => {};
+    const slow = Object.assign(files, {
+      loadProject: (_: Project, tell: typeof progress) => { progress = tell; return new Promise<void>((resolve) => { done = resolve; }); },
+    }) as unknown as AudioStore;
+    const put = (id: string, v: number) => { files.set(id, level(v)); progress(files.size, 3); };
+    const heard = (v: number) => vi.waitFor(() => expect(player.level('master').peak).toBeCloseTo(v, 4), 3000);
+    player = new Player(slow, { deps: standIns(), context: new AudioContext({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions) });
+    const opening = player.setProject(p);
+    await vi.waitFor(() => expect(progress).toHaveLength(0));
+    await player.play(0);
+    put('first', 0.25);
+    await heard(0.25);
+    put('late mix', 0.6);
+    await heard(0.6);
+    expect(player.heardMix).toBe(true);
+    const muted = player.setProject({ ...p, tracks: p.tracks.map((t) => ({ ...t, volume: 0.5 })) });
+    await heard(0.125);
+    put('second', 0.5);
+    await heard(0.375);
+    done();
+    await Promise.all([muted, Promise.race([opening, wait(50)])]);
   });
 
   test('plays the finished mix to its end', async () => {

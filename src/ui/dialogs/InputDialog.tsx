@@ -4,6 +4,7 @@ import type { InputDevice } from '../../engine/recorder.ts';
 import { Button, Dialog, Meter, NumberField, Select, Switch } from '../controls.tsx';
 import { closeUnlessArmed, openInput, recorder, setInput, useInput } from '../recording.ts';
 import { messageOf } from '../toast.ts';
+import { holdMicrophone } from '../wake.ts';
 import { closeDialog } from './ask.tsx';
 
 export function InputDialog() {
@@ -12,12 +13,13 @@ export function InputDialog() {
   const [error, setError] = useState('');
   useEffect(() => {
     const wasOpen = recorder.isOpen;
+    holdMicrophone(true);
     (async () => {
       if (!wasOpen) await openInput();
       // Names are only known once the browser has allowed the microphone.
       setDevices(await recorder.devices());
     })().catch((e) => setError(messageOf(e)));
-    return closeUnlessArmed;
+    return () => { closeUnlessArmed(); holdMicrophone(false); };
   }, []);
   const set = (change: Parameters<typeof setInput>[0]) => { setError(''); setInput(change).catch((e) => setError(messageOf(e))); };
   return (
@@ -25,7 +27,7 @@ export function InputDialog() {
       <div className="form">
         <Select
           label="Input" value={input.deviceId} onChange={(deviceId) => set({ deviceId })}
-          options={[{ value: '', label: 'The computer\'s default' }, ...devices.filter((d) => d.id && d.id !== 'default').map((d) => ({ value: d.id, label: d.name }))]}
+          options={[{ value: '', label: 'The default input' }, ...devices.filter((d) => d.id && d.id !== 'default').map((d) => ({ value: d.id, label: d.name }))]}
         />
         <Meter read={() => recorder.level()} label="Input level" />
         <Switch label="Stereo" checked={input.stereo} onChange={(stereo) => set({ stereo })} />

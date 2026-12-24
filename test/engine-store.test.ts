@@ -94,6 +94,13 @@ describe('loading', () => {
     const p = withAssets(song(audioTrack('t', [{ assetId: 'bad' }, { assetId: 'good' }])), 'bad', 'good');
     await expect(store.loadProject(p)).rejects.toThrow(/bad\.wav/);
     expect([store.has('good'), store.has('take')]).toEqual([true, true]);
+    // Told once: the next edit says nothing, another song or a file that turns up starts anew.
+    await store.loadProject({ ...p, name: 'edited' });
+    await store.loadProject({ ...p, id: 'other', tracks: [] });
+    await expect(store.loadProject(p)).rejects.toThrow('"bad.wav"');
+    store.put('bad', wav(noise(50)));
+    await store.loadProject(p);
+    expect(store.has('bad')).toBe(true);
     store.put('take', wav(noise(50)));
     await store.loadProject({ ...p, tracks: [] });
     expect(store.has('take')).toBe(false);

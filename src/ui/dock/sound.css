@@ -55,3 +55,11 @@
   .dock-picker { width: 180px; }
   .dock-sampler { flex-direction: column; overflow: auto; }
 }
+
+.dock-tuner-button.ctl-button { padding: 0 6px; }
+.dock-tuner { display: grid; justify-items: center; gap: 16px; font-size: 20px; }
+.dock-tuner strong { font: 500 76px/1 var(--display); }
+.dock-tuner-scale { position: relative; width: 92%; height: 12px; border-inline: 1px solid var(--dim); }
+.dock-tuner-scale::before, .dock-tuner-scale::after { content: ''; position: absolute; inset: 50% 0 auto; height: 1px; background: var(--dim); }
+.dock-tuner-scale::after { inset: -6px auto -6px 50%; width: 1px; height: auto; }
+.dock-tuner-scale i { position: absolute; z-index: 1; inset-block: -4px; width: 4px; margin-left: -2px; }

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import exporter from '../../exporter/openlab-exporter.js?raw';
 import { Button } from './controls.tsx';
-import { toast, toastError } from './session.ts';
+import { toast, toastError, useView } from './session.ts';
 
 const EXPORTER = 'https://github.com/jayp-st-author/openlab-studio/tree/main/exporter#readme';
 const OPENLAB = /^const OPENLAB = .*;$/m;
@@ -20,6 +20,13 @@ const ownLink = () => bookmarklet(location.origin + location.pathname);
 const setLink = (a: HTMLAnchorElement | null) => { if (a) a.href = ownLink(); };
 
 export function SendToOpenLab() {
+  // Phones have no bookmarks bar to drag it to.
+  return useView((v) => v.size) === 'phone' ? (
+    <p className="send">This way needs a computer. Bring the song over there, choose Export project file in its song menu, and open that file on this device.</p>
+  ) : <Bookmark />;
+}
+
+function Bookmark() {
   const [clicked, setClicked] = useState(false);
   const copy = () => navigator.clipboard.writeText(ownLink()).then(
     () => toast({ text: 'Copied. Add a bookmark in your browser and paste this as its address.' }), toastError,

@@ -1,6 +1,6 @@
 /** The clip area: a scrolling canvas, the playhead over it, and the pointer. */
 import { useEffect, useMemo, useRef } from 'react';
-import type { MouseEvent, PointerEvent } from 'react';
+import type { MouseEvent, PointerEvent, ReactNode } from 'react';
 import type { Id, Project, Region } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { createClip, selectedRegions, song } from '../actions.ts';
@@ -11,7 +11,7 @@ import { divisionSeconds } from '../grid.ts';
 import { type LaneInfo, shownLane } from '../lanes.ts';
 import { gridSeconds, onFrame, showDock, transport, useTransportState, useView } from '../session.ts';
 import { liveTakes } from '../recording.ts';
-import { type Box, clipGesture, type Gesture, type Keys, laneGesture, marqueeGesture, type Point, pointAt } from './gestures.ts';
+import { type Box, clipGesture, type Gesture, type Keys, laneGesture, marqueeGesture, type Point, pointAt, tap } from './gestures.ts';
 import { type ClipHit, contentEnd, hitClip, layoutRows, type Row, rowAt, rowsHeight, type TrackRow } from './layout.ts';
 import { clipMenu, emptyMenu, laneMenu, takeMenu } from './menus.ts';
 import { paintTimeline } from './paint.ts';
@@ -20,15 +20,18 @@ import { usePoints } from './points.ts';
 import { useRedraw } from './redraw.ts';
 import { Ruler } from './Ruler.tsx';
 import { usePinch } from './pinch.ts';
-import { zoomTo } from '../view.ts';
+import { type ViewState, zoomTo } from '../view.ts';
 import './timeline.css';
+
+export const viewRows = (p: Project, v: Pick<ViewState, 'rowScale' | 'automation' | 'size'>): Row[] => layoutRows(p, v.rowScale, v.automation, v.size === 'phone');
 
 /** The rows of the open song, shared by the timeline and the track heads. */
 export function useRows(): Row[] {
   const project = useStudio((s) => s.project);
   const rowScale = useView((s) => s.rowScale);
   const automation = useView((s) => s.automation);
-  return useMemo(() => layoutRows(project, rowScale, automation), [project, rowScale, automation]);
+  const size = useView((s) => s.size);
+  return useMemo(() => viewRows(project, { rowScale, automation, size }), [project, rowScale, automation, size]);
 }
 
 /** Room to work after the last clip. */
@@ -37,6 +40,10 @@ const widthOf = (p: Project, pps: number, visible: number, scrollX: number): num
 );
 
 const CURSORS = { body: 'default', left: 'ew-resize', right: 'ew-resize', fadeIn: 'ew-resize', fadeOut: 'ew-resize', loop: 'cell', takes: 'pointer' } as const;
+
+/** A finger that moves less than this has tapped. */
+const TAP = 10;
+const apart = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** Takes of each clip, worked out once per version of the song. */
 let known: { project: Project | null; labels: Map<Id, string> } = { project: null, labels: new Map() };
@@ -55,14 +62,17 @@ function takeLabels(p: Project): Map<Id, string> {
   return labels;
 }
 
-export function Timeline() {
+/** `children` lie over the clips and scroll with the finger that starts on them. */
+export function Timeline({ children }: { children?: ReactNode }) {
   const rows = useRows();
   const scroller = useRef<HTMLDivElement>(null);
   const sizer = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const box = useRef<Box>(null);
-  const gesture = useRef<{ run: Gesture; at: { x: number; y: number }; keys: Keys } | null>(null);
+  const gesture = useRef<{ run: Gesture; at: { x: number; y: number }; keys: Keys; still: { x: number; y: number } | null } | null>(null);
+  /** Where a finger came down that may turn out to tap. The browser cancels it when it scrolls instead. */
+  const finger = useRef<{ x: number; y: number } | null>(null);
   const latest = useRef(rows);
   latest.current = rows;
   const lane = (row: TrackRow): LaneInfo | null => (
@@ -76,7 +86,7 @@ export function Timeline() {
     const labels = takeLabels(project);
     paintTimeline({
       ctx, width, height, scrollX: v.scrollX, scrollY: v.scrollY, pps: v.pps, project, selected: selection.regionIds, trackId: selection.trackId,
-      rows: layoutRows(project, v.rowScale, v.automation), snapSeconds: gridSeconds(project), peaks: peaksOf, lane,
+      rows: viewRows(project, v), touch: v.size === 'phone', snapSeconds: gridSeconds(project), peaks: peaksOf, lane,
       takeLabel: (r: Region) => labels.get(r.id) ?? null,
       pointSelected: (trackId, key, time) => chosen?.trackId === trackId && chosen.key === key && chosen.times.has(time),
       box: box.current, live: liveTakes(),
@@ -105,7 +115,7 @@ export function Timeline() {
     apply();
     return () => { resize.disconnect(); for (const stop of off) stop(); };
   }, []);
-  usePinch(scroller);
+  usePinch(scroller, (at) => { const hit = find(locate(at).point, true); return !!hit && isChosen(hit); });
 
   useEffect(() => {
     let shown = NaN;
@@ -131,7 +141,7 @@ export function Timeline() {
       if (recording) draw();
 
       const g = gesture.current;
-      if (g) {
+      if (g && !g.still) {
         const past = (at: number, size: number) => (at < 16 ? at - 16 : at > size - 16 ? at - size + 16 : 0) * 0.35;
         const [dx, dy] = [past(g.at.x, v.width), past(g.at.y, v.height)];
         const next = { scrollX: Math.max(0, v.scrollX + dx), scrollY: Math.max(0, Math.min(v.scrollY + dy, scroller.current!.scrollHeight - v.height)) };
@@ -162,8 +172,9 @@ export function Timeline() {
     const point: Point = { x: at.x + v.scrollX, y: at.y + v.scrollY };
     return { at, point, time: Math.max(0, point.x / v.pps), row: rowAt(rows, point.y) };
   };
-  const find = (point: Point): ClipHit | null => (
-    hitClip(rows, point.x, point.y, useView.getState().pps, { selected: useStudio.getState().selection.regionIds, takes: new Set(takeLabels(song()).keys()) })
+  const isChosen = (hit: ClipHit) => useStudio.getState().selection.regionIds.has(hit.region.id);
+  const find = (point: Point, touch: boolean): ClipHit | null => (
+    hitClip(rows, point.x, point.y, useView.getState().pps, { selected: useStudio.getState().selection.regionIds, takes: new Set(takeLabels(song()).keys()), touch })
   );
   /** The row whose automation lane is at `y`, if one is. */
   const laneRow = (row: Row | undefined, y: number): TrackRow | null => (row?.type === 'track' && y - row.y >= row.clipHeight ? row : null);
@@ -171,47 +182,61 @@ export function Timeline() {
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     const { at, point, row } = locate(e);
-    const hit = find(point);
+    const touch = e.pointerType === 'touch';
+    if (touch && !e.isPrimary) {
+      // A second finger: they zoom, and what the first one began didn't happen.
+      drop();
+      return;
+    }
+    const hit = find(point, touch);
     if (hit?.part === 'takes') {
       useStudio.getState().selectRegions([hit.region.id], hit.row.track.id);
       openMenu({ x: e.clientX, y: e.clientY }, takeMenu(hit.region), 'Takes');
       return;
     }
-    // A finger scrolls; it moves only a clip that was tapped first.
-    if (e.pointerType === 'touch' && !(hit && useStudio.getState().selection.regionIds.has(hit.region.id))) {
-      if (hit) useStudio.getState().selectRegions([hit.region.id], hit.row.track.id);
-      else if (row?.type === 'track') useStudio.getState().selectTrack(row.track.id);
-      return;
-    }
+    // A finger scrolls; it moves only a clip that was tapped before.
+    if (touch) finger.current = at;
+    if (touch && !(hit && isChosen(hit))) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const over = laneRow(row, point.y);
     const run = over ? laneGesture(over, lane(over)!, point, e, showBox)
       : hit ? clipGesture(hit, point, e, rows) : marqueeGesture(point, e, rows, showBox);
-    gesture.current = { run, at, keys: e };
+    gesture.current = { run, at, keys: e, still: touch ? at : null };
   };
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
     const { at, point, row } = locate(e);
     const g = gesture.current;
     if (g) {
+      if (g.still && apart(g.still, at) < TAP) return;
+      g.still = null;
       g.at = at;
       g.keys = { ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey };
       g.run.move(point, e);
       return;
     }
-    const hit = find(point);
+    const hit = find(point, false);
     const over = laneRow(row, point.y);
     e.currentTarget.style.cursor = over ? (pointAt(over, lane(over)!, point) ? 'grab' : 'crosshair') : hit ? CURSORS[hit.part] : 'default';
   };
-  const finish = () => { gesture.current?.run.end(); gesture.current = null; };
+  const finish = () => { gesture.current?.run.end(); gesture.current = null; finger.current = null; };
+  const drop = () => { gesture.current?.run.cancel(); gesture.current = null; finger.current = null; };
+  const onPointerUp = (e: PointerEvent) => {
+    const { at, point, row } = locate(e);
+    const tapped = finger.current && apart(finger.current, at) < TAP && gesture.current?.still !== null;
+    finish();
+    if (tapped) tap(point, find(point, true), row);
+  };
 
   const onDoubleClick = (e: MouseEvent) => {
     const { point, time, row } = locate(e);
     if (laneRow(row, point.y)) return;
-    if (find(point)) showDock('clip');
+    if (find(point, false)) showDock('clip');
     else if (row?.type === 'track' && row.track.kind !== 'audio') createClip(row.track.id, time);
   };
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
+    // A long press, which must not also count as a tap or go on as a drag.
+    drop();
     const { point, time, row } = locate(e);
     const at = { x: e.clientX, y: e.clientY };
     const over = laneRow(row, point.y);
@@ -220,7 +245,7 @@ export function Timeline() {
       openMenu(at, laneMenu(over.track.id, info, pointAt(over, info, point)?.time ?? null), info.label);
       return;
     }
-    const hit = find(point);
+    const hit = find(point, false);
     const studio = useStudio.getState();
     if (hit) {
       if (!studio.selection.regionIds.has(hit.region.id)) studio.selectRegions([hit.region.id], hit.row.track.id);
@@ -252,10 +277,13 @@ export function Timeline() {
         }}
       >
         <div ref={sizer} className="tl-sizer">
-          <canvas
-            ref={canvas} className="tl-canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={finish}
-            onPointerCancel={finish} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
-          />
+          <div className="tl-view">
+            <canvas
+              ref={canvas} className="tl-canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
+              onPointerCancel={finish} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
+            />
+            {children}
+          </div>
         </div>
       </div>
       <div ref={playhead} className="tl-playhead" />

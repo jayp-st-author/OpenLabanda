@@ -36,7 +36,22 @@ registerProcessor('capture', class extends AudioWorkletProcessor {
   }
 });`);
 
-interface Block { frame: number; data: Float32Array<ArrayBuffer>[] }
+/** Sound as it came in: one array per channel, from this frame of the context's clock on. */
+export interface Block { frame: number; data: Float32Array<ArrayBuffer>[] }
+
+/** Seconds of sound handed out at a time for safe keeping, which is about what a crash can cost. */
+const PIECE = 2;
+
+/** Put blocks together. They carry their position, so a gap stays a gap and never shifts what follows. */
+export function joinBlocks(ctx: BaseAudioContext, blocks: readonly Block[]): { audio: AudioBuffer; startedAt: number } | null {
+  const first = blocks[0];
+  const last = blocks.at(-1);
+  if (!first || !last) return null;
+  const channels = Math.max(...blocks.map((b) => b.data.length));
+  const audio = ctx.createBuffer(channels, last.frame + last.data[0]!.length - first.frame, ctx.sampleRate);
+  for (const b of blocks) for (let c = 0; c < channels; c++) audio.copyToChannel(b.data[c] ?? b.data[0]!, c, b.frame - first.frame);
+  return { audio, startedAt: first.frame / ctx.sampleRate };
+}
 
 export interface Take {
   audio: AudioBuffer;
@@ -96,8 +111,10 @@ export class Recorder {
   private monitor: GainNode | null = null;
   private listening = false;
   private blocks: Block[] | null = null;
-  /** What `stop` could not turn into a take yet. */
-  private unfinished: { blocks: Block[]; latency: number } | null = null;
+  /** What `stop` has not turned into a take yet. */
+  private ended: { blocks: Block[]; latency: number } | null = null;
+  /** Hands out what has come in since the last time. */
+  private keepRest = () => {};
   /** Counts `open` and `close`, so an input that is allowed too late can tell it is no longer wanted. */
   private request = 0;
 
@@ -113,7 +130,10 @@ export class Recorder {
   }
 
   get isOpen(): boolean { return this.stream !== null; }
+  get input(): AudioNode | null { return this.source; }
   get recording(): boolean { return this.blocks !== null; }
+  /** A recording has ended and waits to be finished with `stop` or given up with `discard`. */
+  get unfinished(): boolean { return this.ended !== null; }
 
   /**
    * Ask for the input and start measuring its level. When it is closed or another one is asked for in the
@@ -179,20 +199,35 @@ export class Recorder {
     return Math.max(0, (this.ctx.outputLatency || this.ctx.baseLatency || 0) + (settings?.latency ?? 0) + this.calibration);
   }
 
-  start(): void {
+  /**
+   * `keep` gets the sound every two seconds and what is left at the end, for a copy that outlives a crash.
+   * It is not waited for.
+   */
+  start(keep?: (blocks: Block[]) => void): void {
+    if (this.unfinished) throw new Error('The last recording is still waiting. Finish it or discard it, then record again.');
     if (!this.capture) throw new Error('Choose an input before recording.');
     if (this.recording) return;
     const blocks: Block[] = this.blocks = [];
-    this.unfinished = null;
-    this.capture.port.onmessage = ({ data }) => { blocks.push(data); };
+    let kept = 0;
+    this.keepRest = () => {
+      if (blocks.length > kept) keep?.(blocks.slice(kept));
+      kept = blocks.length;
+    };
+    this.capture.port.onmessage = ({ data }) => {
+      blocks.push(data);
+      if (data.frame - blocks[kept]!.frame >= PIECE * this.ctx.sampleRate) this.keepRest();
+    };
     this.capture.port.postMessage('start');
   }
 
-  /** Finish the recording. If that fails for lack of memory the sound is kept, and calling it again tries again. */
+  /**
+   * Finish the recording. If that fails for lack of memory the sound is kept (`unfinished`), and calling it
+   * again tries again.
+   */
   async stop(): Promise<Take> {
     const { capture, ctx, blocks: recorded } = this;
     if (capture && recorded) {
-      this.unfinished = { blocks: recorded, latency: this.latency };
+      this.ended = { blocks: recorded, latency: this.latency };
       await new Promise<void>((resolve) => {
         capture.port.onmessage = ({ data }) => { if (data === 'done') resolve(); else recorded.push(data); };
         capture.port.postMessage('stop');
@@ -201,27 +236,23 @@ export class Recorder {
       });
       // Unless the input was closed meanwhile.
       if (this.blocks === recorded) this.blocks = null;
+      if (this.ended?.blocks === recorded) this.keepRest();
     }
-    if (!this.unfinished) throw new Error('Nothing is being recorded.');
-    const { blocks, latency } = this.unfinished;
-    const first = blocks[0];
-    const last = blocks.at(-1);
-    if (!first || !last) {
-      this.unfinished = null;
-      throw new Error('No sound arrived from the input. Check that it is connected and try again.');
-    }
-    const channels = Math.max(...blocks.map((b) => b.data.length));
-    let audio: AudioBuffer;
+    if (!this.ended) throw new Error('Nothing is being recorded.');
+    const { blocks, latency } = this.ended;
+    let sound: ReturnType<typeof joinBlocks>;
     try {
-      audio = ctx.createBuffer(channels, last.frame + last.data[0]!.length - first.frame, ctx.sampleRate);
+      sound = joinBlocks(ctx, blocks);
     } catch (cause) {
       throw new Error('There isn\'t enough memory to finish this recording. It is still here: close other tabs and apps, then stop it again.', { cause });
     }
-    // Blocks carry their position, so a gap would stay a gap and never shift what follows.
-    for (const b of blocks) for (let c = 0; c < channels; c++) audio.copyToChannel(b.data[c] ?? b.data[0]!, c, b.frame - first.frame);
-    this.unfinished = null;
-    return { audio, startedAt: first.frame / ctx.sampleRate, latency };
+    this.ended = null;
+    if (!sound) throw new Error('No sound arrived from the input. Check that it is connected and try again.');
+    return { ...sound, latency };
   }
+
+  /** Give up the recording that waits to be finished, and free its memory. */
+  discard(): void { this.ended = null; }
 
   /** Let go of the input, so the browser stops showing it as in use. */
   close(): void {

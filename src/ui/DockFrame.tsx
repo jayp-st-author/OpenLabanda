@@ -7,9 +7,11 @@ import { IconButton } from './controls.tsx';
 import { Dock } from './dock/Dock.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import { Mixer } from './Mixer.tsx';
+import { TrackSheet } from './phone/TrackSheet.tsx';
 import { type DockTab, showDock, useView } from './view.ts';
 import './dockframe.css';
 
+const TRACK = { id: 'track', label: 'Track', icon: 'wave' } as const;
 const TABS: { id: DockTab; label: string; icon: IconName }[] = [
   { id: 'clip', label: 'Clip', icon: 'pencil' }, { id: 'sound', label: 'Sound', icon: 'keys' },
   { id: 'effects', label: 'Effects', icon: 'effects' }, { id: 'mixer', label: 'Mixer', icon: 'mixer' },
@@ -18,14 +20,17 @@ const MIN = 160;
 const most = () => Math.max(MIN, innerHeight - 260);
 
 export function DockFrame() {
-  const { dockTab, dockOpen, dockHeight } = useView(useShallow(({ dockTab, dockOpen, dockHeight }) => ({ dockTab, dockOpen, dockHeight })));
+  const { shown, phone, dockOpen, dockHeight } = useView(useShallow((v) => ({ shown: v.dockTab, phone: v.size === 'phone', dockOpen: v.dockOpen, dockHeight: v.dockHeight })));
+  const tabs = phone ? [TRACK, ...TABS] : TABS;
+  // The window may have grown since.
+  const dockTab = shown === 'track' && !phone ? 'clip' : shown;
   const drag = useRef<{ y: number; height: number } | null>(null);
   const resize = (height: number) => useView.setState({ dockHeight: clamp(height, MIN, most()) });
   const onTabKey = (e: KeyboardEvent) => {
     const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!by) return;
     e.preventDefault();
-    const next = TABS[(TABS.findIndex((t) => t.id === dockTab) + by + TABS.length) % TABS.length]!;
+    const next = tabs[(tabs.findIndex((t) => t.id === dockTab) + by + tabs.length) % tabs.length]!;
     showDock(next.id);
     document.getElementById(`dock-tab-${next.id}`)?.focus();
   };
@@ -46,12 +51,12 @@ export function DockFrame() {
       )}
       <div className="dock-bar">
         <div role="tablist" aria-label="Dock" onKeyDown={onTabKey}>
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id} id={`dock-tab-${t.id}`} type="button" role="tab" aria-selected={dockOpen && dockTab === t.id} aria-controls="dock-panel"
               tabIndex={dockTab === t.id ? 0 : -1} onClick={() => (dockOpen && dockTab === t.id ? useView.setState({ dockOpen: false }) : showDock(t.id))}
             >
-              <Icon name={t.icon} size={14} />{t.label}
+              <Icon name={t.icon} size={phone ? 18 : 14} />{t.label}
             </button>
           ))}
         </div>
@@ -59,7 +64,7 @@ export function DockFrame() {
       </div>
       {dockOpen && (
         <div id="dock-panel" className="dock-panel" role="tabpanel" aria-labelledby={`dock-tab-${dockTab}`} style={{ height: dockHeight }}>
-          {dockTab === 'mixer' ? <Mixer /> : <Dock tab={dockTab} onTab={showDock} />}
+          {dockTab === 'mixer' ? <Mixer /> : dockTab === 'track' ? <TrackSheet /> : <Dock tab={dockTab} onTab={showDock} />}
         </div>
       )}
     </section>

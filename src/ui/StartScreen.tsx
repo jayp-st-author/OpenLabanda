@@ -9,13 +9,14 @@ import { DEADLINE, openBandlabDialog } from './dialogs/ImportDialogs.tsx';
 import { chooseFiles } from './files.ts';
 import { formatWhen } from './format.ts';
 import { Icon } from './icons.tsx';
-import { db, toastError } from './session.ts';
+import { db, toastError, useView } from './session.ts';
 import { newSong, openSaved, useApp } from './song.ts';
 import './start.css';
 
 export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
   const [songs, setSongs] = useState<ProjectInfo[] | null>(null);
   const notice = useApp((s) => s.notice);
+  const phone = useView((v) => v.size === 'phone');
   const refresh = useCallback(() => { db.list().then(setSongs, (e) => { setSongs([]); toastError(e); }); }, []);
   useEffect(refresh, [refresh]);
   const then = (job: Promise<unknown>) => run(job.then(refresh));
@@ -38,8 +39,8 @@ export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
           <Button large icon="bring" onClick={openBandlabDialog}>Bring a song from BandLab</Button>
           <Button large icon="folder" onClick={() => void chooseFiles().then(openFiles)}>Open a file</Button>
         </div>
-        <p className="dim">You can also drop files anywhere: songs, BandLab exports, audio and MIDI.</p>
-        <p className="dim">Songs stay in this browser, on this computer. Nothing is uploaded.</p>
+        {!phone && <p className="dim">You can also drop files anywhere: songs, BandLab exports, audio and MIDI.</p>}
+        <p className="dim">Songs stay in this browser, on this {phone ? 'device' : 'computer'}. Nothing is uploaded.</p>
       </div>
       {songs?.length === 0 ? <Invitation /> : (
         <section className="start-songs" aria-label="Recent songs">
@@ -60,12 +61,13 @@ export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
 
 /** Fills the place of the song list while there are no songs. */
 export function Invitation() {
+  const phone = useView((v) => v.size === 'phone');
   return (
     <section className="start-songs start-invite" aria-labelledby="start-invite">
       <h2 id="start-invite">Your BandLab songs can move in</h2>
       <p>Tracks, clips, notes, effects and mixer settings come along. {DEADLINE}</p>
       <SendToOpenLab />
-      <p>If your browser blocks the new tab, choose "Save as a file instead" on BandLab's page and drop the ZIP file here.</p>
+      {!phone && <p>If your browser blocks the new tab, choose "Save as a file instead" on BandLab's page and drop the ZIP file here.</p>}
       <Button onClick={openBandlabDialog}>Use files instead</Button>
     </section>
   );

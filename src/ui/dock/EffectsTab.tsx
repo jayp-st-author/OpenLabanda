@@ -9,7 +9,7 @@ import type { EffectCategory } from '../../effects/types.ts';
 import { writeAutomation } from '../actions.ts';
 import { formatPercent, plural } from '../format.ts';
 import { Button, IconButton, Knob, openMenu } from '../controls.tsx';
-import { toast, transport } from '../session.ts';
+import { toast, transport, useView } from '../session.ts';
 import { type Chain, appendChain, effectName, putPoint, replaceChain, toChain, toEffect } from './chain.ts';
 import { EffectCard } from './EffectCard.tsx';
 import { showBus } from './fxBus.ts';
@@ -148,7 +148,7 @@ function EffectBrowser({ onPick }: { onPick(type: string): void }) {
   });
   return (
     <div className="dock-browser">
-      <input className="ctl-input" type="search" aria-label="Search effects" placeholder="Search effects" autoFocus value={search} onChange={(e) => setSearch(e.target.value)} />
+      <input className="ctl-input" type="search" aria-label="Search effects" placeholder="Search effects" autoFocus={useView.getState().size !== 'phone'} value={search} onChange={(e) => setSearch(e.target.value)} />
       <div className="dock-browser-list">
         {Object.entries(CATEGORIES).map(([id, title]) => {
           const list = found.filter((e) => e.category === id);

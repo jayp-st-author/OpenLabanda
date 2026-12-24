@@ -7,6 +7,7 @@ import { Knob, Select, Switch, openMenu } from '../controls.tsx';
 import { Icon } from '../icons.tsx';
 import { transport } from '../session.ts';
 import { formatValue } from './chain.ts';
+import { tonics } from './music.ts';
 import { useFrame } from './shared.tsx';
 
 export interface Automation {
@@ -82,7 +83,11 @@ export function Params({ defs, values, onChange, onCommit, automation }: {
         return (
           <div key={def.key} className="dock-param wide">
             {def.type === 'choice'
-              ? <Select label={def.label} value={String(value)} options={def.options} onChange={(v) => { onChange(def, v); onCommit(); }} />
+              ? <Select
+                label={def.label} value={String(value)}
+                options={def.key === 'tonic' ? def.options.map((o) => ({ ...o, label: tonics(String(values.scale))[Number(o.value)] ?? o.label })) : def.options}
+                onChange={(v) => { onChange(def, v); onCommit(); }}
+              />
               : <Switch label={def.label} checked={value === true} onChange={(v) => { onChange(def, v); onCommit(); }} />}
           </div>
         );

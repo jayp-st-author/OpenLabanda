@@ -1,0 +1,200 @@
+/*
+ * Phones, and small tablets used with a finger. view.ts sets data-size, and data-side for a phone on its side;
+ * keyboard.ts sets --keyboard and --pan while the on-screen keyboard is open. Nothing here reaches other sizes.
+ */
+.foot { display: none; }
+.clipbar, .track-sheet { display: flex; }
+
+html[data-size='phone'] {
+  --up: env(safe-area-inset-top, 0px);
+  --down: env(safe-area-inset-bottom, 0px);
+  --left: env(safe-area-inset-left, 0px);
+  --right: env(safe-area-inset-right, 0px);
+  /* What the browser shows between its own bars and the keyboard. */
+  --room: calc(100dvh - var(--keyboard, 0px) - var(--pan, 0px));
+
+  body { touch-action: manipulation; }
+  .app { position: fixed; inset: var(--pan, 0px) 0 var(--keyboard, 0px); height: auto; }
+  .studio { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  /* Smaller letters make iPhones zoom the page when a field gets the focus. */
+  input, select, textarea { font-size: 16px; -webkit-user-select: text; user-select: text; }
+
+  /* Every control at the size of a finger: 44 pixels. */
+  .ctl-button, .ctl-button.large, .ctl-input, .ctl-select, .ctl-switch, .choices button, .dock-choice button, .dock-picker-row > button:first-child { min-height: 44px; }
+  .ctl-button { min-width: 44px; }
+  .ctl-icon, .ctl-icon.small, .toast-close, .head-letter { width: 44px; height: 44px; }
+  .ctl-icon svg { width: 20px; height: 20px; }
+  .ctl-switch { padding: 8px 0; gap: 12px; }
+  .ctl-knob { width: 64px; }
+  .ctl-knob.bare { width: auto; }
+  .ctl-knob-dial { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+  .ctl-knob .ctl-value { position: relative; }
+  .ctl-knob .ctl-value::after { content: ''; position: absolute; inset: -2px -14px -26px; }
+  .ctl-fader { height: 44px; touch-action: pan-y; }
+  .ctl-fader-thumb { top: 9px; bottom: 9px; width: 12px; margin-left: -6px; }
+  .ctl-fader.vertical { width: 44px; height: 100%; touch-action: pan-x; }
+  .ctl-fader.vertical .ctl-fader-thumb { left: 8px; right: 8px; height: 16px; margin-bottom: -8px; }
+  .ctl-type { width: 84px; height: 44px; }
+
+  /* Menus, panels and dialogs come from below, clear of the keyboard. */
+  .ctl-menu, .dock-pop {
+    inset: auto 0 var(--keyboard, 0px) !important; width: auto; min-width: 0; max-width: none; max-height: calc(var(--room) - var(--up) - 48px);
+    padding: 8px calc(8px + var(--right)) calc(8px + var(--down)) calc(8px + var(--left)); border-width: 1px 0 0; border-radius: 8px 8px 0 0;
+  }
+  .dock-pop:popover-open { align-items: stretch; }
+  .ctl-menu { max-height: min(70dvh, 560px); }
+  .ctl-menu button { min-height: 44px; font-size: 15px; }
+  .ctl-menu kbd { display: none; }
+  .ctl-dialog, .ctl-dialog.wide {
+    inset: var(--pan, 0px) 0 var(--keyboard, 0px); margin: auto; width: min(760px, calc(100vw - 16px - var(--left) - var(--right)));
+    max-height: calc(var(--room) - var(--up) - var(--down) - 16px);
+  }
+  .ctl-dialog-head { padding: 12px 8px 0 16px; }
+  .ctl-dialog-body { padding: 12px 16px 16px; }
+  .choices { flex-wrap: wrap; }
+  .choices button { flex: 1 0 30%; }
+  .toasts { inset: calc(var(--up) + var(--topbar) + 8px) calc(8px + var(--right)) auto calc(8px + var(--left)); width: auto; max-width: none; transform: none; }
+  .toast { flex-wrap: wrap; }
+  .toast > span { flex: 1 1 60%; }
+
+  /* Start screen */
+  .start { grid-template: auto 1fr / minmax(0, 1fr); overflow: auto; }
+  .start-side { justify-content: flex-start; gap: 12px; padding: calc(20px + var(--up)) calc(20px + var(--right)) 20px calc(20px + var(--left)); border-right: 0; border-bottom: 1px solid var(--line); }
+  .start h1 { margin-bottom: 8px; }
+  .start-actions { max-width: none; margin-bottom: 0; }
+  .start-songs { padding: 20px calc(20px + var(--right)) calc(20px + var(--down)) calc(20px + var(--left)); overflow: visible; }
+
+  /* Studio, upright: the song above, the thumb's things below. */
+  .studio { grid-template: 'bar' auto 'main' minmax(0, 1fr) 'dock' auto 'foot' auto / minmax(0, 1fr); }
+  .bar { grid-area: bar; height: auto; min-height: calc(48px + var(--up)); gap: 0; padding: var(--up) calc(2px + var(--right)) 0 calc(2px + var(--left)); }
+  .bar-song { position: relative; min-width: 0; }
+  .bar-song > img { display: none; }
+  .bar-name { height: 48px; padding: 0 8px 14px; font-size: 16px; }
+  .bar-save:not(.failed) { position: absolute; left: 8px; bottom: 5px; font-size: 12px; line-height: 1; pointer-events: none; }
+  .bar-save.failed { flex: none; width: 82px; height: 44px; line-height: 1.15; white-space: normal; }
+  .bar-mix .dock-pop-button { width: 66px; min-width: 0; height: 44px; line-height: 1.15; white-space: normal; text-align: center; }
+  .bar-mix-about { max-width: none; }
+
+  .foot {
+    grid-area: foot; display: flex; align-items: center; justify-content: space-between; gap: 4px; background: var(--panel); border-top: 1px solid var(--line);
+    padding: 6px calc(6px + var(--right)) calc(6px + var(--down)) calc(6px + var(--left));
+  }
+  .bar-play.ctl-icon { width: 60px; height: 52px; background: var(--raised); }
+  .bar-play.ctl-icon svg { width: 26px; height: 26px; }
+  .bar-record.ctl-icon svg { width: 24px; height: 24px; }
+  .bar-position { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; width: 84px; height: 44px; padding: 0 8px; line-height: 1.1; }
+  .bar-position span:first-child { flex: none; }
+  .more .dock-row > .ctl-input { width: 84px !important; }
+  .more-master .ctl-fader, .more-master .ctl-meter { width: 100%; }
+  .more-master .ctl-value { align-self: flex-end; margin-top: -8px; }
+
+  .studio-main { position: relative; grid-area: main; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0 var(--right) 0 var(--left); }
+  .studio-main > .tl { grid-area: 1 / 1; }
+  .tl { grid-template-rows: 44px minmax(0, 1fr); }
+  .tl-ruler { height: 44px; }
+  .tl-playhead { top: 18px; }
+  .tl-zoom { display: none; }
+
+  .lanes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .lanes > div { position: relative; }
+  .lane-name {
+    position: absolute; left: 0; display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 64px; height: 30px; padding: 0 12px 0 10px;
+    background: none; border: 0; border-left: 5px solid var(--track); font-size: 15px; font-weight: 500; pointer-events: auto;
+  }
+  /* 44 pixels high, reaching over the end of the lane above. */
+  .lane-name::after { content: ''; position: absolute; inset: -13px 0 -1px; }
+  .lane-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lane-name.selected > span { text-decoration: underline; text-decoration-color: var(--lamp); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+  .lane-name.muted > span { color: var(--dim); }
+  .lane-name b { padding: 0 4px; border: 1px solid var(--dim); border-radius: 3px; color: var(--dim); font-size: 11px; line-height: 14px; }
+  .lane-name b.on { background: var(--lamp); border-color: var(--lamp); color: var(--ink); }
+  .lane-armed { flex: none; color: var(--rec); }
+  .lane-group { position: absolute; left: 0; right: 0; pointer-events: auto; }
+  .lane-group .ctl-fader { display: none; }
+  .lane-add { position: absolute; left: 8px; pointer-events: auto; }
+
+  .clipbar {
+    position: absolute; left: calc(8px + var(--left)); right: calc(8px + var(--right)); bottom: 8px; width: fit-content; max-width: calc(100% - 16px); margin: 0 auto;
+    background: var(--raised); border: 1px solid #5a5048; border-radius: 4px;
+  }
+  .clipbar button { display: flex; flex: 1 1 60px; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 44px; height: 50px; padding: 0 6px; background: none; border: 0; font-size: 12px; }
+
+  /* One sheet at a time, above its tabs. */
+  .dock { grid-area: dock; display: flex; flex-direction: column-reverse; }
+  .dock-resize { display: none; }
+  .dock-bar { flex: none; height: 50px; padding: 0 var(--right) 0 var(--left); border-bottom: 0; }
+  .dock.open .dock-bar { border-top: 1px solid var(--line); }
+  .dock-bar [role='tablist'] { flex: 1; min-width: 0; }
+  .dock-bar [role='tab'] { flex: 1; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; padding: 0; border: 0; font-size: 12px; }
+  .dock-panel { height: min(46dvh, 400px) !important; padding: 0 var(--right) 0 var(--left); }
+
+  .track-sheet { flex-direction: column; gap: 6px; height: 100%; padding: 8px 12px 16px; overflow: auto; }
+  .track-sheet > *, .track-sheet section > * { flex: none; }
+  .track-sheet > .ctl-button { align-self: flex-start; }
+  .track-sheet section { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 10px; }
+  .track-sheet-row { display: flex; align-items: center; gap: 8px; }
+  .track-sheet-row h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+  .track-sheet-row.toggles > * { flex: 1; }
+  .track-sheet-row .ctl-button[aria-pressed='true'] { background: var(--lamp); border-color: var(--lamp); color: var(--ink); }
+  .track-sheet-row .ctl-button.rec > svg { color: var(--rec); }
+  .track-sheet-row .ctl-button.rec[aria-pressed='true'] { background: var(--rec); border-color: var(--rec); }
+  .track-sheet-row .ctl-button.rec[aria-pressed='true'] > svg { color: var(--ink); }
+  .track-sheet-label { flex: none; width: 48px; color: var(--dim); }
+  .track-sheet-row .ctl-value { display: grid; place-items: center end; flex: none; width: 60px; min-height: 44px; }
+  .head-switch button { height: 44px; padding: 0 10px; font-size: 13px; }
+
+  .strip { width: 104px; }
+  .strip-level { grid-template-columns: 44px 8px; }
+  .strip-effects { min-height: 44px; }
+  .strip-effects .dim { margin: auto; }
+  .strip-sends .ctl-knob { width: 44px; }
+  .strip-sends { max-height: none; }
+
+  .dock-tools { min-height: 52px; }
+  .dock-push { flex: 1 0 0; }
+  .dock-fx header { height: 46px; }
+  .dock-grip { width: 44px; height: 44px; }
+  /* Shown on hover only, so on a phone just where there is automation. */
+  .dock-param .dock-automate { display: none; }
+  .dock-param.automated .dock-automate { display: block; width: 44px; height: 44px; right: -14px; top: -14px; }
+  .dock-browser { width: 100%; }
+  .dock-browser-list { height: min(380px, calc(var(--room) * .5)); }
+  .dock-browser-list button:not(.ctl-icon) { grid-template-columns: 1fr; gap: 0; min-height: 44px; }
+  .dock-browser .dock-choice { max-width: 100%; overflow-x: auto; }
+  .dock-choice button { flex: none; }
+  .dock-wave { flex: none; height: 130px; }
+  .dock-handle::before { content: ''; position: absolute; inset: 0 -16px; }
+  .dock-handle-fade-in::before, .dock-handle-fade-out::before { inset: -8px -18px -26px; }
+  .dock-sound { flex-direction: column; overflow: auto; }
+  .dock-picker { width: auto; height: 220px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .dock-instrument { flex: none; }
+  .mastering { width: auto; }
+}
+
+/* On its side: one row above, and tabs and sheet beside the timeline, so the clips get the height. */
+html[data-size='phone'][data-side] {
+  .studio { grid-template: 'bar foot foot' auto 'main main dock' minmax(0, 1fr) / minmax(0, 1fr) auto auto; padding-bottom: var(--down); }
+  .studio:has(.dock.open) { grid-template-columns: minmax(0, 1fr) 0 auto; }
+  .bar { padding-right: 2px; }
+  .foot { gap: 2px; padding: var(--up) calc(2px + var(--right)) 0 2px; border-top: 0; border-bottom: 1px solid var(--line); }
+  .bar-play.ctl-icon { height: 44px; }
+  .studio-main { padding-right: 0; }
+  .dock { flex-direction: row-reverse; border-top: 0; border-left: 1px solid var(--line); }
+  .dock-bar { flex-direction: column; width: calc(56px + var(--right)); height: auto; padding: 0 var(--right) 0 0; }
+  .dock.open .dock-bar { border-top: 0; border-left: 1px solid var(--line); }
+  .dock-bar [role='tablist'] { flex-direction: column; width: 100%; min-height: 0; }
+  .dock-bar [role='tab'] { min-height: 44px; }
+  .dock-bar > .ctl-icon { display: none; }
+  .dock-panel { width: min(46vw, 380px); height: auto !important; padding: 0; }
+  .start { grid-template: minmax(100%, auto) / minmax(0, 5fr) minmax(0, 6fr); }
+  .start-side { border-right: 1px solid var(--line); border-bottom: 0; }
+}
+
+/* While typing, the bars make way for the field. */
+html[data-size='phone'][data-keyboard] {
+  .dock-bar, .clipbar { display: none; }
+  /* Not display: none, because the panel being typed in may have been opened from it. */
+  .foot { height: 0; min-height: 0; padding-block: 0; border: 0; overflow: hidden; }
+  .dock-panel { height: calc((var(--room) - 48px) * .75) !important; }
+}
+html[data-size='phone'][data-side][data-keyboard] .dock-panel { height: auto !important; }

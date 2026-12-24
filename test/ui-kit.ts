@@ -45,6 +45,7 @@ beforeAll(async () => {
     load: async (id: string) => disk.songs.get(id)!,
     list: async () => [...disk.songs.values()].map((p) => ({ id: p.id, name: p.name, savedAt: 0 })),
     asset: async (id: string) => disk.sounds.get(id),
+    lostTakes: async () => [],
     collect: async () => {},
   });
 });

@@ -2,13 +2,27 @@ import { describe, expect, test } from 'vitest';
 import type { Note } from '../src/model/types.ts';
 import { newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import {
-  arpeggiate, chordById, diatonicChords, noteLength, noteName, parseKey, scaleById, scaleName, stampChord, toScale,
+  arpeggiate, chordById, diatonicChords, keyName, keyOptions, noteLength, noteName, parseKey, scaleById, scaleName, stampChord, toScale,
 } from '../src/ui/dock/music.ts';
 import { drawVelocity, moveNotes, onSongGrid, putNotes, resizeNotes, stepPitch, toContent } from '../src/ui/dock/noteEdits.ts';
 
 const note = (start: number, pitch = 60, duration = 0.5, velocity = 0.8): Note => ({ start, pitch, duration, velocity });
 
 describe('music', () => {
+  test('key labels use the usual spellings without changing or duplicating the stored key', () => {
+    const names = 'C D♭ D E♭ E F F# G A♭ A B♭ B Cm C#m Dm E♭m Em Fm F#m Gm G#m Am B♭m Bm'.split(' ');
+    for (const key of ['A#m', 'Bbm', 'B♭ minor', 'D#m', 'G♭', 'D♭']) {
+      const choices = keyOptions(key);
+      expect(choices.map((o) => o.label)).toEqual(names);
+      expect(choices.find((o) => o.value === key)?.label).toBe(keyName(key));
+    }
+    expect(keyName('A#m')).toBe('B♭m');
+    expect(keyName('B♭ minor')).toBe('B♭m');
+    expect(keyName('C#')).toBe('D♭');
+    expect(keyName('C#m')).toBe('C#m');
+    expect(diatonicChords(10, scaleById('minor')).map((c) => c.name)).toEqual(['B♭m', 'Cdim', 'D♭', 'E♭m', 'Fm', 'G♭', 'A♭']);
+  });
+
   test('names and keys', () => {
     expect(noteName(60)).toBe('C4');
     expect(noteName(21)).toBe('A0');

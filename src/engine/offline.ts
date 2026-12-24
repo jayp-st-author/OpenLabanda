@@ -62,7 +62,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const bare = { ...project, tracks: [], buses: [], mastering: null };
   const heardProject = finished
     ? { ...bare, exactMix: { ...finished.mix, signature: soundSignature(bare) } } : { ...project, exactMix: null };
-  const graph = await createGraph(ctx, heardProject, audio, { deps, onlyTracks, includeMaster });
+  const graph = await createGraph(ctx, heardProject, audio, { deps, onlyTracks, includeMaster, render: true });
   // Firefox can't pause a render, so there everything is scheduled up front.
   const pausable = !options.allAtOnce && typeof ctx.suspend === 'function';
   const seconds = total / sampleRate;

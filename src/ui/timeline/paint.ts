@@ -45,6 +45,8 @@ export interface Scene {
   /** Marquee, in timeline pixels. */
   box: { x0: number; y0: number; x1: number; y1: number } | null;
   live: readonly LiveTake[];
+  /** Handles for fingers on the chosen clips. */
+  touch?: boolean;
 }
 
 export function paintTimeline(s: Scene): void {
@@ -145,10 +147,13 @@ function paintClip(s: Scene, row: TrackRow, r: Region): void {
       ctx.fill();
     }
   }
-  paintFades(s, r, left, right - 1, top + CLIP_HEADER, h - CLIP_HEADER, selected);
+  paintFades(s, r, left, right - 1, top + CLIP_HEADER, h - CLIP_HEADER, selected, s.touch ? 6 : 3.5);
   if (exact) { ctx.fillStyle = row.track.color; ctx.fillRect(left, top, w, 3); }
   paintHeader(s, r, Math.max(left, 0), right, top + (exact ? 1 : 0), exact);
-  if (selected && w > 40) {
+  if (selected && s.touch) {
+    ctx.fillStyle = INK.text;
+    for (const x of w > 24 ? [left + 4, right - 8] : []) ctx.fillRect(x, top + h - 22, 3, 16);
+  } else if (selected && w > 40) {
     // Loop handle: a turned-back corner.
     ctx.fillStyle = INK.text;
     ctx.beginPath();
@@ -253,7 +258,7 @@ function paintNotes({ ctx, pps, scrollX, width }: Scene, r: MidiRegion, top: num
   }
 }
 
-function paintFades({ ctx, pps }: Scene, r: Region, left: number, right: number, top: number, height: number, handles: boolean): void {
+function paintFades({ ctx, pps }: Scene, r: Region, left: number, right: number, top: number, height: number, handles: boolean, radius: number): void {
   if (r.type !== 'audio') return;
   const edges = [[left, r.fadeIn * pps, 1], [right, r.fadeOut * pps, -1]] as const;
   for (const [x, w, dir] of edges) {
@@ -271,7 +276,7 @@ function paintFades({ ctx, pps }: Scene, r: Region, left: number, right: number,
     if (handles && right - left > 40) {
       ctx.fillStyle = INK.text;
       ctx.beginPath();
-      ctx.arc(x + Math.max(w, 5) * dir, top + 6, 3.5, 0, Math.PI * 2);
+      ctx.arc(x + Math.max(w, radius + 1.5) * dir, top + radius + 2.5, radius, 0, Math.PI * 2);
       ctx.fill();
     }
   }

@@ -1,0 +1,167 @@
+/** Phones and small windows: which layout, what it offers, and what phones do to sound, keyboards and recordings. */
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { hitClip, layoutRows, NAME_HEIGHT, rowAt, type TrackRow } from '../src/ui/timeline/layout.ts';
+import { covered } from '../src/ui/phone/keyboard.ts';
+import { studio, ui } from './ui-kit.ts';
+
+const html = (component: unknown, props: object = {}) => renderToString(createElement(component as never, props as never)).replaceAll('<!-- -->', '').replaceAll('&#x27;', '\'');
+const size = (to: 'wide' | 'narrow' | 'phone') => ui.session.useView.setState({ size: to });
+const toasts = () => ui.toast.useToasts.getState().toasts;
+beforeEach(() => size('phone'));
+afterEach(() => size('wide'));
+
+/** Answers the three kinds of question `sizeOf` asks, for a screen. */
+const screen = (width: number, height: number, finger: boolean) => async () => {
+  const { sizeOf } = await import('../src/ui/view.ts');
+  return sizeOf((query) => query.split(/,\s*/).some((one) => one.split(' and ').every((part) => {
+    const [, what, sign, px] = /\((\w+) (<=?|>=) (\d+)px\)/.exec(part) ?? [];
+    if (!what) { expect(part).toBe('(pointer: coarse)'); return finger; }
+    const value = what === 'width' ? width : height;
+    return sign === '<' ? value < +px! : sign === '<=' ? value <= +px! : value >= +px!;
+  })));
+};
+it.each([
+  [360, 640, true, 'phone'], [480, 900, true, 'phone'], [800, 360, true, 'phone'], [820, 1180, true, 'phone'], [500, 700, false, 'phone'],
+  [700, 800, false, 'narrow'], [850, 700, false, 'narrow'], [1100, 800, false, 'narrow'], [1101, 800, false, 'wide'], [1440, 900, false, 'wide'], [1180, 820, true, 'wide'],
+])('%i x %i, finger %s: %s', async (width, height, finger, expected) => {
+  expect(await screen(width, height, finger)()).toBe(expected);
+});
+
+describe('lanes', () => {
+  const rows = () => layoutRows(studio().project, 1, false, true).filter((r) => r.type === 'track') as TrackRow[];
+  it('keep a place for each name above its clips', () => {
+    const all = rows();
+    const [a, b] = all;
+    expect(a!.y).toBe(NAME_HEIGHT);
+    expect(b!.y - a!.y - a!.height).toBe(NAME_HEIGHT);
+    expect(rowAt(all, b!.y - 5)).toBe(b);
+    expect(hitClip(all, 50, a!.y - 5, 100)).toBeNull();
+  });
+  it('give a finger wide edges on a chosen clip, outside it too, and none on the others', () => {
+    const [row] = rows();
+    const clip = row!.track.regions[1]!; // 400 to 600 pixels
+    const at = (x: number, dy: number, selected = true, touch = true) => hitClip(rows(), x, row!.y + dy, 100, { touch, selected: new Set(selected ? [clip.id] : []) })?.part;
+    expect(['left', 'left', 'body', 'right', 'right']).toEqual([385, 418, 500, 585, 615].map((x) => at(x, 50)));
+    expect([at(410, 10), at(590, 10), at(500, 10)]).toEqual(['fadeIn', 'fadeOut', 'body']);
+    expect([at(402, 50, false), at(385, 50, false), at(385, 50, true, false)]).toEqual(['body', undefined, undefined]);
+  });
+});
+
+describe('screens', () => {
+  it('offer listening, recording and small edits', async () => {
+    const { Lanes } = await import('../src/ui/phone/Lanes.tsx');
+    const { ClipBar } = await import('../src/ui/phone/ClipBar.tsx');
+    const { TransportBar } = await import('../src/ui/TopBar.tsx');
+    const [track] = studio().project.tracks;
+    studio().selectTrack(track!.id);
+    expect(html(Lanes)).toMatch(/Vocals\. Open the track.*Guitar\. Open the track.*aria-label="Add track"/s);
+    const foot = html(TransportBar);
+    for (const name of ['Go to start', 'Play', 'Record', 'Loop on', 'More controls']) expect(foot).toContain(`aria-label="${name}"`);
+    const top = html(ui.top.TopBar, { openFiles: () => {} });
+    for (const name of ['Song menu, Test song', 'Nothing to undo', 'Export']) expect(top).toContain(`aria-label="${name}"`);
+    expect(top).not.toContain('aria-label="Play"');
+    ui.session.useView.setState({ dockTab: 'track', dockOpen: true });
+    const sheet = html(ui.dock.DockFrame);
+    for (const text of ['Volume of Vocals', 'Pan of Vocals', '>Mute<', '>Solo<', '>Arm<', 'Choose the input', 'use headphones', 'Metronome', 'Count in']) expect(sheet).toContain(text);
+    expect(html(ClipBar)).toBe('');
+    studio().selectRegions([track!.regions[0]!.id]);
+    for (const text of ['Split', 'Duplicate', 'Delete', 'Edit', 'More']) expect(html(ClipBar)).toContain(`<span>${text}</span>`);
+  });
+  it('have no Track tab on a computer, also after a phone layout showed it', () => {
+    ui.session.useView.setState({ dockTab: 'track', dockOpen: true, size: 'wide' });
+    expect(html(ui.dock.DockFrame)).not.toContain('dock-tab-track');
+    expect(html(ui.dock.DockFrame)).toMatch(/aria-selected="true"[^>]*><svg.*?<\/svg>Clip/s);
+  });
+  it('fold the finer points of the tempo away in a small window, and nothing in a big one', () => {
+    const bar = () => html(ui.top.TopBar, { openFiles: () => {} });
+    size('narrow');
+    expect(bar()).toContain('aria-label="Tempo"');
+    expect(bar()).not.toContain('aria-label="Key"');
+    expect(bar()).toContain('More controls');
+    size('wide');
+    expect(bar()).toContain('aria-label="Key"');
+    expect(bar()).not.toContain('More controls');
+  });
+  it('send people to a computer for the bookmark, which phones can\'t have', () => {
+    expect(html(ui.bookmark.SendToOpenLab)).toContain('needs a computer');
+    size('wide');
+    expect(html(ui.bookmark.SendToOpenLab)).toContain('bookmarks bar');
+  });
+});
+
+it('tells the keyboard from the browser\'s own bar and from zooming in', () => {
+  const at = (height: number, offsetTop = 0, scale = 1) => covered(800, { height, offsetTop, scale });
+  expect(at(800)).toEqual({ keyboard: 0, pan: 0 });
+  expect(at(744)).toEqual({ keyboard: 0, pan: 0 });
+  expect(at(400, 100, 2)).toEqual({ keyboard: 0, pan: 0 });
+  expect(at(500)).toEqual({ keyboard: 300, pan: 0 });
+  expect(at(500, 120)).toEqual({ keyboard: 180, pan: 120 });
+});
+
+it('offers to record again from the same place, until something else is edited', async () => {
+  const { watchRetakes } = await import('../src/ui/phone/retake.ts');
+  const { useTransportState, transport } = ui.session;
+  const stop = watchRetakes();
+  const record = () => {
+    useTransportState.setState({ recording: true });
+    ui.actions.edit('Record', (p) => ({ ...p, name: `${p.name}.` }));
+    useTransportState.setState({ recording: false });
+  };
+  studio().selectTrack(studio().project.tracks[0]!.id);
+  transport.seek(2);
+  const before = studio().project;
+  record();
+  expect(toasts().map((t) => t.text)).toEqual(['Keep this recording?']);
+  ui.actions.edit('Rename song', (p) => ({ ...p, name: 'Other' }));
+  expect(toasts()).toEqual([]);
+  studio().undo(); studio().undo();
+  record();
+  transport.seek(9);
+  const again = toasts()[0]!.actions!.find((a) => a.label === 'Record again')!;
+  again.run();
+  expect(studio().project).toBe(before);
+  expect(transport.position()).toBe(2);
+  // Nothing was kept, so there is nothing to ask about.
+  ui.toast.useToasts.setState({ toasts: [] });
+  useTransportState.setState({ recording: true });
+  useTransportState.setState({ recording: false });
+  expect(toasts().filter((t) => t.text === 'Keep this recording?')).toEqual([]);
+  stop();
+});
+
+it('tells Safari what the sound is for before the microphone or the song starts, and wakes it on every tap', async () => {
+  const page = new EventTarget();
+  Object.assign(globalThis, { document: page });
+  const session = { type: 'auto' };
+  Object.defineProperty(navigator, 'audioSession', { value: session, configurable: true });
+  const { holdMicrophone, watchSound } = await import('../src/ui/wake.ts');
+  const { player, useTransportState } = ui.session;
+  const { unlock } = player;
+  let woken = 0;
+  player.unlock = async () => { woken++; if (woken === 1) throw new Error('A call is going on'); };
+  const stop = watchSound();
+  try {
+    page.dispatchEvent(new Event('pointerup'));
+    page.dispatchEvent(new Event('pointerup'));
+    expect(woken).toBe(2);
+    useTransportState.setState({ playing: true });
+    expect(session.type).toBe('playback');
+    ui.recording.useInput.setState({ armedId: studio().project.tracks[0]!.id });
+    expect(session.type).toBe('play-and-record');
+    ui.recording.useInput.setState({ armedId: studio().project.tracks[2]!.id });
+    expect(session.type).toBe('playback');
+    useTransportState.setState({ playing: false });
+    expect(session.type).toBe('auto');
+    holdMicrophone(true);
+    expect(session.type).toBe('play-and-record');
+    holdMicrophone(false);
+    expect(session.type).toBe('auto');
+  } finally {
+    stop();
+    player.unlock = unlock;
+    ui.recording.useInput.setState({ armedId: null });
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+});

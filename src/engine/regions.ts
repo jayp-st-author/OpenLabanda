@@ -5,7 +5,7 @@
  * between two processing blocks with fractional arithmetic, which changes the last bits of the sound;
  * doing it here gives the same samples everywhere, live and in an export.
  */
-import type { AudioRegion, Id, MidiRegion, Note } from '../model/types.ts';
+import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note } from '../model/types.ts';
 import { regionEnd } from '../model/ops.ts';
 
 /** Audio with long silences left out. Everything outside the segments is silent. */
@@ -91,6 +91,20 @@ export function addClip(
   const count = Math.floor(Math.max(p0, last)) + 3 - base;
   if (base + count <= 0 || base >= clip.length) return;
   const mono = clip.channels.length === 1;
+  if (plain && !reversed && !level) {
+    // By far the most common case, so without a copy.
+    const [a, b] = [p0, p0 + hi - lo];
+    const shift = lo - w.from - p0;
+    for (const s of clip.segments) {
+      const from = Math.max(a, s.at);
+      const to = Math.min(b, s.at + s.frames);
+      w.channels.forEach((out, c) => {
+        const source = clip.channels[mono ? 0 : c]!;
+        for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += source[i + k]!;
+      });
+    }
+    return;
+  }
   let data: Float32Array | undefined;
   w.channels.forEach((out, c) => {
     if (!mono || !data) data = read(clip, mono ? 0 : c, base, count);
@@ -108,6 +122,23 @@ export function envelope(r: AudioRegion | MidiRegion): ((t: number) => number) |
   const { start, duration, gain, fadeIn, fadeOut } = r;
   if (!(fadeIn > 0) && !(fadeOut > 0)) return gain === 1 ? undefined : () => gain;
   return (t) => gain * Math.max(0, Math.min(1, fadeIn > 0 ? (t - start) / fadeIn : 1, fadeOut > 0 ? (start + duration - t) / fadeOut : 1));
+}
+
+/** An automation lane as one value for each timeline frame of a window. */
+export function laneValues(points: AutomationPoint[], from: number, frames: number, sampleRate: number): Float32Array {
+  const out = new Float32Array(frames);
+  let i = 0;
+  for (let n = points.findIndex((p) => p.time * sampleRate > from); i < frames; n++) {
+    const next = n < 0 ? undefined : points[n];
+    const before = n < 0 ? points.at(-1) : points[n - 1];
+    const end = next ? Math.min(frames, Math.ceil(next.time * sampleRate) - from) : frames;
+    if (!next || !before) out.fill((next ?? before)!.value, i, i = Math.max(i, end));
+    else {
+      const slope = (next.value - before.value) / (next.time - before.time);
+      for (; i < end; i++) out[i] = before.value + ((from + i) / sampleRate - before.time) * slope;
+    }
+  }
+  return out;
 }
 
 /** Speed already built into the stretched copy a region plays from; the rest is done while reading. */

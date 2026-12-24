@@ -4,7 +4,7 @@ import { useStudio } from '../../model/store.ts';
 import { formatPercent } from '../format.ts';
 import { Button, IconButton, Knob, NumberField, Select, Switch } from '../controls.tsx';
 import { view } from '../session.ts';
-import { ARP_PATTERNS, CHORDS, NOTE_LENGTHS, NOTE_NAMES, SCALES, diatonicChords, parseKey, scaleById } from './music.ts';
+import { ARP_PATTERNS, CHORDS, NOTE_LENGTHS, SCALES, diatonicChords, keyName, parseKey, scaleById, tonics } from './music.ts';
 import {
   type RollTarget, arpeggiateNotes, chordOnNotes, humanizeNotes, insertChord, legatoNotes, quantizeNotes, randomizeNotes, setVelocity,
   transposeNotes, zoomRoll,
@@ -104,7 +104,7 @@ function EditPop({ target, s, none }: { target: RollTarget; s: RollState; none: 
 }
 
 function ChordPop({ target, s, some }: { target: RollTarget; s: RollState; some: boolean }) {
-  const songKey = useStudio((st) => st.project.key);
+  const songKey = keyName(useStudio((st) => st.project.key) ?? '');
   const key = parseKey(songKey);
   const inKey = key ? diatonicChords(key.tonic, scaleById(key.scale)) : [];
   const stamps = [
@@ -131,19 +131,20 @@ function ChordPop({ target, s, some }: { target: RollTarget; s: RollState; some:
 function ScalePop({ s }: { s: RollState }) {
   const project = useStudio((st) => st.project);
   const active = activeScale(s, project);
+  const names = tonics(s.scale === 'key' ? parseKey(project.key)?.scale ?? null : s.scale);
   return (
     <Pop label="Scale" on={s.lock}>
       <Select
         label="Highlight" value={s.scale}
         options={[
-          { value: 'key', label: project.key ? `The song's key, ${project.key}` : "The song's key (not set)" }, { value: 'off', label: 'Nothing' },
+          { value: 'key', label: project.key ? `The song's key, ${keyName(project.key)}` : "The song's key (not set)" }, { value: 'off', label: 'Nothing' },
           ...SCALES.map((x) => ({ value: x.id as string, label: x.name })),
         ]}
         onChange={(scale) => set({ scale })}
       />
       <Select
         label="Root" value={s.tonic === null ? 'key' : String(s.tonic)} disabled={s.scale === 'off'}
-        options={[{ value: 'key', label: "Same as the song's key" }, ...NOTE_NAMES.map((n, i) => ({ value: String(i), label: n }))]}
+        options={[{ value: 'key', label: "Same as the song's key" }, ...names.map((label, i) => ({ value: String(i), label }))]}
         onChange={(v) => set({ tonic: v === 'key' ? null : Number(v) })}
       />
       <Switch label="Lock to scale" checked={s.lock} disabled={!active} onChange={(lock) => set({ lock })} />

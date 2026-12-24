@@ -1,9 +1,10 @@
 /** Recording with a made-up microphone and a player clock that jumps like the real one. */
-import { expect, it } from 'vitest';
-import { findTrack } from '../src/model/ops.ts';
+import { describe, expect, it } from 'vitest';
+import { findTrack, updateTrack } from '../src/model/ops.ts';
+import type { LostTake } from '../src/storage/db.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { takesOf } from '../src/ui/edits.ts';
-import { studio, ui } from './ui-kit.ts';
+import { disk, studio, ui } from './ui-kit.ts';
 
 interface Options {
   loop?: { start: number; end: number };
@@ -74,6 +75,66 @@ it('follows a loop that is moved while recording, and keeps the way there', asyn
   expect(regions.map((r) => [r.start, r.duration])).toEqual([[0, 1], [1, 2]]);
   expect(heard(regions[0]!)).toEqual([0.5]);
   expect(takesOf(studio().project, regions[1]!).map((t) => clicksIn(t.assetId).map((c) => +c.toFixed(3)))).toEqual([[], [0.5], []]);
+});
+describe('after a crash', () => {
+  const RATE = 44100;
+  const id = crypto.randomUUID();
+  /** Storage that holds one cut-off recording: 0.1 s late, begun 2 s before the song. Clicks are seconds after the song began. */
+  function crashed(clicks: number[], seconds: number, more: Partial<LostTake> = {}) {
+    const { db, player } = ui.session;
+    const sound = new Float32Array(Math.round((2 + seconds + 0.1) * RATE));
+    for (const at of clicks) sound[Math.round((2 + at + 0.1) * RATE)] = 1;
+    const size = 50_000;
+    const pieces = Array.from({ length: Math.ceil(sound.length / size) }, (_, i) => [{ frame: 10 * RATE + i * size, data: [sound.slice(i * size, (i + 1) * size)] }]);
+    const track = studio().project.tracks[1]!;
+    const take: LostTake = { id, projectId: studio().project.id, trackId: track.id, trackName: 'Guitar', startedAt: Date.now(), latency: 0.1, from: 0, began: 12, loop: null, ...more };
+    const dropped: string[] = [];
+    Object.defineProperty(player.ctx, 'sampleRate', { value: RATE, configurable: true });
+    Object.assign(db, { lostTakes: async (id: string) => (id === take.projectId ? [take] : []), takePieces: async () => pieces, dropTake: async (id: string) => { dropped.push(id); } });
+    return { track, dropped };
+  }
+  const regions = (id: string) => findTrack(studio().project, id)!.regions as AudioRegion[];
+
+  it('offers the recording and puts it where it was played', async () => {
+    const { track, dropped } = crashed([0.5], 3, { from: 4 });
+    const project = studio().project;
+    disk.songs.set(project.id, project);
+    await ui.song.openSaved(project.id);
+    const [lost] = ui.song.useApp.getState().interrupted;
+    expect(lost!.text).toMatch(/^A recording from .+ wasn't finished\.$/);
+    await lost!.keep();
+    const [r] = regions(track.id);
+    expect([r!.start, r!.duration, heard(r!)]).toEqual([4, expect.closeTo(3, 3), [4.5]]);
+    // The stored copy stays until the song has been saved with it.
+    expect(dropped).toEqual([]);
+    await lost!.discard();
+    expect(dropped).toEqual([id]);
+  });
+  it('cuts one over the loop into takes', async () => {
+    const { track } = crashed([0.5, 2 + 1.5], 4, { loop: { start: 0, end: 2 } });
+    await (await ui.recording.lostRecordings())[0]!.keep();
+    const [r] = regions(track.id);
+    expect(takesOf(studio().project, r!).map((t) => clicksIn(t.assetId).map((c) => +c.toFixed(3)))).toEqual([[0.5], [1.5]]);
+  });
+  it('makes a new track when the old one is gone, and fills the pad it was for', async () => {
+    crashed([0.5], 3, { trackId: 'gone' });
+    await (await ui.recording.lostRecordings())[0]!.keep();
+    expect(studio().project.tracks.at(-1)).toMatchObject({ name: 'Guitar', kind: 'audio', regions: [{ duration: expect.closeTo(3, 3) }] });
+    const pads = studio().project.tracks[2]!;
+    studio().edit('Sampler', (p) => updateTrack(p, pads.id, { instrument: { id: 'sampler', params: {}, pads: [] } }));
+    crashed([0.5], 3, { trackId: pads.id, pad: 40, began: undefined });
+    await (await ui.recording.lostRecordings())[0]!.keep();
+    expect(findTrack(studio().project, pads.id)!.instrument!.pads).toMatchObject([{ pitch: 40, assetId: id }]);
+  });
+  it('keeps the whole pad recording when its sampler is gone', async () => {
+    crashed([0.5], 3, { trackId: 'gone', pad: 36, began: undefined });
+    await (await ui.recording.lostRecordings())[0]!.keep();
+    const track = studio().project.tracks.at(-1)!;
+    expect(track).toMatchObject({ kind: 'audio', regions: [{ assetId: id, start: 0, offset: 0 }] });
+    expect(track.regions[0]!.duration).toBeCloseTo(5.1);
+    studio().undo();
+    expect(findTrack(studio().project, track.id)).toBeUndefined();
+  });
 });
 it('keeps the tempo, the place and the song until the recording is over', async () => {
   const { project } = studio();

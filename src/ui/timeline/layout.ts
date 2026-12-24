@@ -5,6 +5,9 @@ import { regionEnd } from '../../model/ops.ts';
 export const TRACK_HEIGHT = 72;
 export const GROUP_HEIGHT = 32;
 export const LANE_HEIGHT = 56;
+/** On phones each track's name stands above its clips, and the clips are a little lower. */
+export const NAME_HEIGHT = 30;
+const PHONE = { track: 60, group: 44 };
 /** The strip at the top of a clip that holds its name. */
 export const CLIP_HEADER = 15;
 
@@ -17,13 +20,15 @@ export type TrackRow = Extract<Row, { type: 'track' }>;
  * Tracks in song order. A group's header goes above its first track and its other tracks follow it,
  * so a group always reads as one block even if its tracks are apart in the song.
  */
-export function layoutRows(p: Project, rowScale: number, automation: boolean): Row[] {
+export function layoutRows(p: Project, rowScale: number, automation: boolean, phone = false): Row[] {
   const rows: Row[] = [];
   const done = new Set<Id>();
-  const clipHeight = Math.round(TRACK_HEIGHT * rowScale);
+  const clipHeight = Math.round((phone ? PHONE.track : TRACK_HEIGHT) * rowScale);
   const height = clipHeight + (automation ? LANE_HEIGHT : 0);
   let y = 0;
+  const groupHeight = phone ? PHONE.group : GROUP_HEIGHT;
   const push = (track: Track, inGroup: boolean) => {
+    if (phone) y += NAME_HEIGHT;
     rows.push({ type: 'track', track, index: p.tracks.indexOf(track), y, height, clipHeight, inGroup });
     y += height;
   };
@@ -33,15 +38,16 @@ export function layoutRows(p: Project, rowScale: number, automation: boolean): R
     if (done.has(group.id)) continue;
     done.add(group.id);
     const tracks = p.tracks.filter((t) => t.groupId === group.id);
-    rows.push({ type: 'group', group, tracks, y, height: GROUP_HEIGHT });
-    y += GROUP_HEIGHT;
+    rows.push({ type: 'group', group, tracks, y, height: groupHeight });
+    y += groupHeight;
     if (!group.collapsed) for (const t of tracks) push(t, true);
   }
   return rows;
 }
 
 export const rowsHeight = (rows: readonly Row[]): number => { const r = rows.at(-1); return r ? r.y + r.height : 0; };
-export const rowAt = (rows: readonly Row[], y: number): Row | undefined => rows.find((r) => y >= r.y && y < r.y + r.height);
+/** The space for a name belongs to the row under it. */
+export const rowAt = (rows: readonly Row[], y: number): Row | undefined => (y < 0 ? undefined : rows.find((r) => y < r.y + r.height));
 
 export type ClipPart = 'body' | 'left' | 'right' | 'fadeIn' | 'fadeOut' | 'loop' | 'takes';
 export interface ClipHit { region: Region; row: TrackRow; part: ClipPart }
@@ -51,16 +57,41 @@ export interface HitOptions {
   takes?: ReadonlySet<Id>;
   /** Handles show on chosen clips only, so small clips stay easy to grab. */
   selected?: ReadonlySet<Id>;
+  /** A finger: chosen clips get wide edges, and the others only a body. */
+  touch?: boolean;
 }
 
 const EDGE = 6;
+/** Half of a 44 px target. */
+const FINGER = 22;
 export const TAKES_WIDTH = 30;
+
+/** Edges reach outside the clip, so that even a short one keeps a middle to move it by. */
+function fingerPart(r: Region, x: number, top: number, clipHeight: number, pps: number): ClipPart | null {
+  const left = r.start * pps;
+  const right = regionEnd(r) * pps;
+  const width = right - left;
+  if (x < left - FINGER || x > right + FINGER) return null;
+  if (r.type === 'audio' && width > 120 && top < clipHeight * 0.45) {
+    if (Math.abs(x - left - Math.max(r.fadeIn * pps, 5)) <= FINGER) return 'fadeIn';
+    if (Math.abs(right - Math.max(r.fadeOut * pps, 5) - x) <= FINGER) return 'fadeOut';
+  }
+  const inside = Math.min(FINGER, width / 4);
+  return x < left + inside ? 'left' : x > right - inside ? 'right' : 'body';
+}
 
 /** `x`, `y` in timeline pixels: scroll included, zero at bar 1. The clip drawn last wins. */
 export function hitClip(rows: readonly Row[], x: number, y: number, pps: number, options: HitOptions = {}): ClipHit | null {
   const row = rowAt(rows, y);
   if (row?.type !== 'track' || y - row.y >= row.clipHeight) return null;
   const top = y - row.y;
+  if (top < 0) return null;
+  if (options.touch) {
+    for (const region of row.track.regions) {
+      const part = options.selected?.has(region.id) && fingerPart(region, x, top, row.clipHeight, pps);
+      if (part) return { region, row, part };
+    }
+  }
   for (let i = row.track.regions.length - 1; i >= 0; i--) {
     const region = row.track.regions[i]!;
     const left = region.start * pps;
@@ -68,6 +99,7 @@ export function hitClip(rows: readonly Row[], x: number, y: number, pps: number,
     if (x < left - 2 || x > right + 2) continue;
     const width = right - left;
     const hit = (part: ClipPart): ClipHit => ({ region, row, part });
+    if (options.touch) return hit('body');
     if (width > 40 && options.selected?.has(region.id)) {
       const fadeY = top >= CLIP_HEADER && top < CLIP_HEADER + 13;
       if (region.type === 'audio' && fadeY) {

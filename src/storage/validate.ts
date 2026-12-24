@@ -1,5 +1,5 @@
 /** Checks a project from outside before the rest of the app trusts it. */
-import { lane, type Project } from '../model/types.ts';
+import { lane, type Id, type Project } from '../model/types.ts';
 
 type Check = (v: unknown, path: string) => void;
 
@@ -89,6 +89,13 @@ const project = object({
     notes: list(object({ level: oneOf('info', 'approximate', 'missing'), trackId: orNull(str), text: str })),
   })),
 });
+
+/** Sounds that clips, pads and renders of the project play. Others are only listed, such as those of deleted clips. */
+export function usedAssets(p: Project): Set<Id> {
+  return new Set([p.exactMix?.assetId, ...p.tracks.flatMap((t) => [
+    t.exact?.assetId, ...t.regions.map((r) => (r.type === 'audio' ? r.assetId : undefined)), ...(t.instrument?.pads ?? []).map((x) => x.assetId),
+  ])].filter((id) => id !== undefined));
+}
 
 /** Returns the project, or throws a sentence saying what is wrong with it. */
 export function validateProject(value: unknown): Project {

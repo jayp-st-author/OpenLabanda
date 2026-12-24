@@ -84,7 +84,7 @@
 .dock-browser-list { height: min(380px, 55vh); overflow: auto; }
 .dock-browser-list h3 { position: sticky; top: 0; padding: 6px 8px; background: var(--raised); }
 .dock-browser-list button:not(.ctl-icon) {
-  display: grid; grid-template-columns: 170px 1fr; gap: 10px; width: 100%; padding: 6px 8px; background: none; border: 0; border-radius: 4px; text-align: left;
+  display: grid; grid-template-columns: 170px 1fr; gap: 10px; width: 100%; padding: 6px 8px; background: none; border: 0; border-radius: 4px; text-align: left; white-space: normal;
 }
 .dock-browser-list button:not(.ctl-icon):hover { background: #40382f; }
 .dock-browser-list button:focus-visible { outline-offset: -2px; }

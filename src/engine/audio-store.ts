@@ -35,8 +35,10 @@ export function packSilence(clip: Clip): Clip {
     segments.push({ at: start, from: kept, frames: lastSound + 1 - start });
     kept += lastSound + 1 - start;
   };
+  const left = channels[0]!;
+  const right = channels.at(-1)!;
   for (let i = 0; i < length; i++) {
-    if (channels[0]![i] === 0 && (channels.length === 1 || channels[1]![i] === 0)) continue;
+    if (left[i] === 0 && right[i] === 0) continue;
     if (start < 0) start = i;
     else if (i - lastSound > min) {
       close();
@@ -77,7 +79,9 @@ function dropTwin(buffer: AudioBuffer): AudioBuffer {
   if (buffer.numberOfChannels !== 2) return buffer;
   const left = buffer.getChannelData(0);
   const right = buffer.getChannelData(1);
-  return left.every((v, i) => v === right[i]) ? part(buffer, 1, 0, buffer.length) : buffer;
+  // A plain loop, because this looks at millions of samples while the page waits.
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return buffer;
+  return part(buffer, 1, 0, buffer.length);
 }
 
 /**
@@ -134,6 +138,9 @@ export class AudioStore implements AudioSource {
   /** Recordings with no file behind them. They can't be decoded again, so they stay. */
   private readonly keep = new Set<Id>();
   private wanted: ReadonlySet<Id> | null = null;
+  /** What the open song has lost. Told once, and not tried again until it is put here or the song is opened anew. */
+  private readonly lost = new Set<Id>();
+  private song: Id | null = null;
 
   /** `fetchBytes` finds the file of an asset, normally in the project storage. */
   constructor(fetchBytes: (id: Id) => Promise<AudioBytes | undefined> = async () => undefined, sampleRate = 44100) {
@@ -162,6 +169,7 @@ export class AudioStore implements AudioSource {
 
   /** Add a file, or a finished recording. A file replaces the recording it was saved from. */
   put(id: Id, audio: AudioBytes | AudioBuffer): void {
+    this.lost.delete(id);
     if (audio instanceof AudioBuffer) {
       this.loaded.set(id, dropTwin(audio));
       this.keep.add(id);
@@ -173,9 +181,11 @@ export class AudioStore implements AudioSource {
 
   /**
    * Load what the project needs and release everything else. Files that can't be read don't stop the
-   * others; the error names them afterwards.
+   * others; the error names them afterwards, once for as long as the song stays open.
    */
   async loadProject(project: Project, onProgress: LoadProgress = () => {}): Promise<void> {
+    if (project.id !== this.song) this.lost.clear();
+    this.song = project.id;
     const ids = neededAssets(project);
     this.wanted = new Set(ids);
     for (const id of this.loaded.keys()) if (!this.wanted.has(id) && !this.keep.has(id)) this.loaded.delete(id);
@@ -184,6 +194,7 @@ export class AudioStore implements AudioSource {
       ...project, exactMix: null, tracks: project.tracks.map((t) => (t.playback === 'exact' && t.exact ? { ...t, exact: null, regions: [] } : t)),
     }));
     const queue = ids.filter((id) => {
+      if (this.lost.has(id)) return false;
       const x = this.loaded.get(id);
       return !x || (whole.has(id) && 'segments' in x);
     });
@@ -196,14 +207,15 @@ export class AudioStore implements AudioSource {
         try {
           await this.ensure(id, !whole.has(id));
         } catch {
-          failed.push(project.assets[id]?.name ?? id);
+          this.lost.add(id);
+          failed.push(`"${project.assets[id]?.name ?? id}"`);
         }
         onProgress(++done, ids.length);
       }
     };
     // Two at a time: each needs room for the file, the decoded audio and a copy.
     await Promise.all([next(), next()]);
-    if (failed.length) throw new Error(`Could not read this audio: ${failed.join(', ')}. The files may be missing or damaged; import them again.`);
+    if (failed.length) throw new Error(`This audio is missing or damaged: ${failed.join(', ')}. Its clips stay where they are, without sound; everything else plays. If you still have the files, add them again.`);
   }
 
   private async ensure(id: Id, pack: boolean): Promise<void> {

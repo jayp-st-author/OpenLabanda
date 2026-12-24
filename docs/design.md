@@ -42,7 +42,9 @@ Corners 4px on clips and controls, 8px on dialogs. No shadows except under menus
 - **Track heads**, 248px: colour, name, mute, solo, arm, volume, pan, meter, and for imported tracks the Exact/Editable switch.
 - **Timeline** is drawn on canvas and stays smooth with 32 tracks and 1,000 clips.
 - **Dock** follows the selection. *Clip*: piano roll for notes, step grid for drum patterns, waveform with pitch, speed, gain, fades and reverse for audio. *Sound*: instrument and its controls, sampler pads, vocal tuning. *Effects*: the chain, left to right, in signal order. *Mixer*: every track as a strip, plus buses and master.
-- Below 900px wide, track heads collapse to icons and the dock takes the full height when open.
+- From 700 to 1100 px with a mouse, tracks keep their names. The top bar puts extra settings under More controls.
+- Below 700 px, and up to 1100 px on a touch screen or when the window is under 500 px high, track names sit in the lanes. Tap a name to open its controls. Tap a clip to select it and place the playhead, then drag to move it. One finger scrolls and two zoom.
+- On a phone, playback and recording stay at the bottom. One panel opens above the tabs. In landscape below 500 px high and at least 640 px wide, the controls move to the top and the panel opens beside the timeline.
 
 ## Imported tracks
 

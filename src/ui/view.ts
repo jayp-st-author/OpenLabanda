@@ -4,10 +4,14 @@ import type { Id, Project } from '../model/types.ts';
 import { clamp } from '../model/ops.ts';
 import { divisionSeconds, MAX_PPS, MIN_PPS, scrollForZoom, type SnapDivision } from './grid.ts';
 
-export type DockTab = 'clip' | 'sound' | 'effects' | 'mixer';
+/** `track` is only offered on phones, where the track heads have no room. */
+export type DockTab = 'track' | 'clip' | 'sound' | 'effects' | 'mixer';
 export type Tool = 'select' | 'stretch';
+/** Phones, and small tablets used with a finger, get the layout for touch. `narrow` is a small window on a computer. */
+export type Size = 'wide' | 'narrow' | 'phone';
 
 export interface ViewState {
+  size: Size;
   /** Zoom, in pixels per second. */
   pps: number;
   scrollX: number;
@@ -39,16 +43,37 @@ export interface ViewState {
   stretchWithTempo: boolean;
 }
 
+export const sizeOf = (matches: (query: string) => boolean): Size => (
+  matches('(width < 700px), (width <= 1100px) and (height < 500px), (width <= 1100px) and (pointer: coarse)') ? 'phone'
+    : matches('(width <= 1100px)') ? 'narrow' : 'wide'
+);
+/** A phone on its side: too low for bars above and below the timeline, so they go beside it. */
+const SIDE = '(height < 500px) and (width >= 640px)';
+const matches = (query: string): boolean => typeof matchMedia === 'function' && matchMedia(query).matches;
+
 const screen = typeof innerWidth === 'number' ? { width: innerWidth, height: innerHeight } : { width: 1440, height: 900 };
 
 export const useView = create<ViewState>(() => ({
+  size: sizeOf(matches),
   pps: 40, scrollX: 0, scrollY: 0, width: 1000, height: 400, rowScale: 1, snap: 'auto', snapOn: true, tool: 'select',
-  automation: false, armedAutomation: new Set(), automationLane: {}, follow: true, dockTab: 'clip', dockOpen: screen.width >= 900,
+  automation: false, armedAutomation: new Set(), automationLane: {}, follow: true, dockTab: sizeOf(matches) === 'phone' ? 'track' : 'clip', dockOpen: sizeOf(matches) !== 'phone' && screen.width >= 900,
   dockHeight: Math.round(Math.max(200, Math.min(300, screen.height * 0.36))), positionAs: 'bars',
   velocityLane: true, typingNotes: false, stretchWithTempo: false,
 }));
 /** The same store under the name the dock uses. */
 export const view = useView;
+
+// The styles read the size from <html>, so where the layouts change is written down once, in `sizeOf`.
+if (typeof matchMedia === 'function') {
+  const measure = () => {
+    const size = sizeOf(matches);
+    document.documentElement.dataset.size = size;
+    document.documentElement.toggleAttribute('data-side', size === 'phone' && matches(SIDE));
+    if (size !== useView.getState().size) useView.setState({ size });
+  };
+  window.addEventListener('resize', measure);
+  measure();
+}
 
 /** Seconds between snap points right now; 0 when snapping is off. */
 export function gridSeconds(project: Project): number {

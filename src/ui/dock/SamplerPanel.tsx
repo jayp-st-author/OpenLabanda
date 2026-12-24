@@ -1,20 +1,23 @@
 /** The sampler: sixteen pads, and the chosen pad's sound. */
 import { useEffect, useRef, useState } from 'react';
 import type { Asset, ParamValue, SamplerPad, Track } from '../../model/types.ts';
-import { editTrack, findTrack, newId } from '../../model/ops.ts';
+import type { TakeCopy } from '../../storage/db.ts';
+import { editTrack, findTrack } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { sampler } from '../../instruments/sampler.ts';
 import { formatDb, formatPan, plural } from '../format.ts';
 import { Button, IconButton, Knob, Select } from '../controls.tsx';
-import { openInput, recorder, useInput } from '../recording.ts';
-import { audio, toast, toastError, useTransportState } from '../session.ts';
+import { keepPadAsTrack, openInput, recorder, useInput } from '../recording.ts';
+import { audio, db, toast, toastError, useTransportState } from '../session.ts';
 import { readSound, storeSound } from '../sounds.ts';
+import { holdMicrophone } from '../wake.ts';
 import { PADS, clearPad, newPad, padPart, setPad, setPadEdge, slicePads } from './padEdits.ts';
 import { PadGrid } from './PadGrid.tsx';
 import { Params } from './Params.tsx';
 import { evenSlices, findHits } from './sound.ts';
 import { Choice, Pop, edit, endGesture } from './shared.tsx';
 import { Waveform } from './Waveform.tsx';
+import { messageOf } from '../toast.ts';
 import { noteName } from './music.ts';
 
 let copied: SamplerPad | null = null;
@@ -58,22 +61,35 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
   const opened = useRef(false);
   /** Let go of the microphone if it was opened here, unless an audio track has been armed with it since. */
   const release = () => {
-    if (opened.current && !audioArmed()) recorder.close();
+    if (!opened.current) return;
     opened.current = false;
+    if (!audioArmed()) recorder.close();
+    holdMicrophone(false);
   };
+  const copy = useRef<TakeCopy | null>(null);
   const begin = async () => {
-    if (recorder.recording) { toast({ text: 'Stop recording the song first' }); return; }
+    if (recorder.recording || useTransportState.getState().recording) { toast({ text: 'Stop recording the song first' }); return; }
     take.current = 'opening';
+    copy.current = null;
     opened.current = !recorder.isOpen;
     try {
-      if (opened.current) await openInput();
+      if (opened.current) {
+        holdMicrophone(true);
+        await openInput();
+      }
       // The panel may have closed while the browser was asking for the microphone.
       if (take.current !== 'opening') return;
-      recorder.start();
+      const guard = copy.current = db.copyTake({
+        projectId: useStudio.getState().project.id, trackId: track.id, trackName: `Recording ${noteName(chosen)}`, latency: recorder.latency, pad: chosen,
+      });
+      recorder.start((blocks) => guard.write(blocks));
       take.current = 'running';
+      // Keep the pad chosen at the start, even if someone selects another one.
+      useTransportState.setState({ padTake: finish });
       setRecording(true);
     } catch (e) {
       take.current = 'none';
+      copy.current?.drop();
       release();
       toastError(e);
     }
@@ -81,24 +97,61 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
   const finish = async () => {
     take.current = 'none';
     setRecording(false);
-    try {
-      const { audio: sound } = await recorder.stop();
-      release();
-      const asset = await storeSound(newId(), `Recording ${noteName(chosen)}`, sound);
-      // By now the track may have another instrument, or be gone.
-      if (findTrack(useStudio.getState().project, track.id)?.instrument?.id === 'sampler') fill(chosen, asset);
-    } catch (e) {
-      release();
-      toastError(e);
-    }
+    const guard = copy.current!;
+    let sound: AudioBuffer | undefined;
+    let settle = () => {};
+    const keep = async () => {
+      settle();
+      useTransportState.setState({ padTake: async () => {} });
+      try {
+        sound ??= (await recorder.stop()).audio;
+        release();
+        const asset = await storeSound(guard.id, `Recording ${noteName(chosen)}`, sound);
+        // By now the track may have another instrument, or be gone.
+        if (findTrack(useStudio.getState().project, track.id)?.instrument?.id === 'sampler') fill(chosen, asset);
+        else keepPadAsTrack(asset);
+        useTransportState.setState({ padTake: null });
+      } catch (e) {
+        release();
+        if (!sound && !recorder.unfinished) {
+          useTransportState.setState({ padTake: null });
+          guard.drop();
+          toastError(e);
+          return;
+        }
+        console.error(e);
+        useTransportState.setState({ padTake: keep });
+        const discard = () => {
+          if (useTransportState.getState().padTake !== keep) return;
+          useTransportState.setState({ padTake: null });
+          recorder.discard();
+          guard.drop();
+          toast({ text: 'The recording was discarded.' });
+        };
+        settle = toast({
+          text: sound ? `${messageOf(e)} The recording is still here: press Record to try again.` : messageOf(e), tone: 'error',
+          actions: [{ label: 'Try again', run: () => { if (useTransportState.getState().padTake === keep) void keep(); } }, { label: 'Discard the recording', run: discard }],
+        });
+      }
+    };
+    await keep();
   };
-  const record = () => { if (take.current === 'running') void finish(); else if (take.current === 'none') void begin(); };
+  const record = () => {
+    const { padTake } = useTransportState.getState();
+    if (padTake) void padTake();
+    else if (take.current === 'none') void begin();
+  };
   /** Leaving the panel ends its recording as the button does, so nothing sung is lost. */
   const leave = useRef(() => {});
   leave.current = () => {
     if (take.current === 'opening') { take.current = 'none'; release(); }
     // A song recording that began on the same input since then goes on, and ends the take itself.
-    else if (take.current === 'running' && !(audioArmed() && useTransportState.getState().recording)) void finish();
+    else if (take.current === 'running') {
+      if (audioArmed() && useTransportState.getState().recording) {
+        useTransportState.setState({ padTake: null });
+        release();
+      } else void useTransportState.getState().padTake?.();
+    }
   };
   useEffect(() => () => leave.current(), []);
 

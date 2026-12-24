@@ -1,6 +1,7 @@
 /** Keys, scales, chords, arpeggios and note lengths. Pure music theory; nothing here knows the screen. */
 import type { Note } from '../../model/types.ts';
 import { MIN_LENGTH, sortNotes } from '../../model/ops.ts';
+import { KEYS } from '../music.ts';
 
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 const mod12 = (n: number): number => ((n % 12) + 12) % 12;
@@ -33,13 +34,34 @@ export const scaleName = (steps: readonly number[]): string | null => (
   SCALES.find((s) => s.steps.length === steps.length && s.steps.every((n, i) => n === steps[i]))?.id ?? null
 );
 
+const NATURALS: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
 /** "F#m" to { tonic: 6, scale: 'minor' }. */
 export function parseKey(key: string | null): { tonic: number; scale: 'major' | 'minor' } | null {
-  const m = /^\s*([A-Ga-g])([#b♯♭]?)\s*(m(?!aj)|min(?:or)?)?/.exec(key ?? '');
+  const m = /^\s*([A-G])([#b♯♭]?)\s*(?:(m|min(?:or)?)|maj(?:or)?)?\s*$/i.exec(key ?? '');
   if (!m) return null;
-  const natural = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]!.toUpperCase()]!;
+  const natural = NATURALS[m[1]!.toUpperCase()]!;
   const shift = m[2] === '#' || m[2] === '♯' ? 1 : m[2] ? -1 : 0;
   return { tonic: mod12(natural + shift), scale: m[3] ? 'minor' : 'major' };
+}
+
+const MAJOR = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 'B'];
+const MINOR = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'G#', 'A', 'B♭', 'B'];
+export const tonics = (scale: string | null) => scale?.includes('minor') ? MINOR : MAJOR;
+
+export function keyName(key: string): string {
+  const found = parseKey(key);
+  return found ? tonics(found.scale)[found.tonic]! + (found.scale === 'minor' ? 'm' : '') : key;
+}
+
+export function keyOptions(current: string) {
+  const selected = keyName(current);
+  const options = KEYS.map((key) => {
+    const label = keyName(key);
+    return { value: label === selected ? current : key, label };
+  });
+  if (current && !options.some((o) => o.value === current)) options.unshift({ value: current, label: selected });
+  return options;
 }
 
 export const inScale = (pitch: number, tonic: number, steps: readonly number[]): boolean => steps.includes(mod12(pitch - tonic));
@@ -72,12 +94,18 @@ export const chordById = (id: string): readonly number[] => (CHORDS.find((c) => 
 /** The triad on each note of a seven-note scale, e.g. C, Dm, Em, F, G, Am, Bdim in C major. */
 export function diatonicChords(tonic: number, steps: readonly number[]): { name: string; root: number; steps: number[] }[] {
   if (steps.length !== 7) return [];
+  const first = tonics(scaleName(steps))[mod12(tonic)]![0]!;
+  const letters = 'CDEFGAB';
   return steps.map((step, i) => {
     const above = (n: number) => steps[(i + n) % 7]! + (i + n >= 7 ? 12 : 0) - step;
     const chord = [0, above(2), above(4)];
     const kind = CHORDS.find((c) => c.steps.length === 3 && c.steps.every((s, j) => s === chord[j]));
     const root = mod12(tonic + step);
-    return { name: NOTE_NAMES[root]! + (kind?.suffix ?? '*'), root, steps: chord };
+    // Each degree has its own letter, e.g. G♭ rather than F# in B♭ minor.
+    const letter = letters[(letters.indexOf(first) + i) % 7]!;
+    const shift = mod12(root - NATURALS[letter]!);
+    const name = shift === 0 ? letter : shift === 1 ? letter + '#' : shift === 11 ? letter + '♭' : pitchClass(root);
+    return { name: name + (kind?.suffix ?? '*'), root, steps: chord };
   });
 }
 

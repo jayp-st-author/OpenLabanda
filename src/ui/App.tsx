@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { song } from './actions.ts';
 import { snap } from '../model/ops.ts';
-import { Button, MenuHost, openMenu, Progress } from './controls.tsx';
+import { Button, Dialog, MenuHost, openMenu, Progress } from './controls.tsx';
 import { DialogHost, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
@@ -15,13 +15,20 @@ import { gridSeconds, toastError, useView } from './session.ts';
 import { handleKey, openers } from './shortcuts.ts';
 import { reopenLast, useApp, watchLeaving } from './song.ts';
 import { StartScreen } from './StartScreen.tsx';
-import { Timeline } from './timeline/Timeline.tsx';
-import { layoutRows, rowAt } from './timeline/layout.ts';
-import { dismissToast, useToasts } from './toast.ts';
-import { TimelineTools, TopBar } from './TopBar.tsx';
+import { Timeline, viewRows } from './timeline/Timeline.tsx';
+import { rowAt } from './timeline/layout.ts';
+import { dismissToast, messageOf, useToasts } from './toast.ts';
+import { TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
 import { addTrackMenu, TrackHeads } from './TrackHeads.tsx';
+import { watchUpdates } from './updates.ts';
+import { watchSound } from './wake.ts';
+import { ClipBar } from './phone/ClipBar.tsx';
+import { watchKeyboard } from './phone/keyboard.ts';
+import { Lanes } from './phone/Lanes.tsx';
+import { watchRetakes } from './phone/retake.ts';
 import './app.css';
 import './dialogs/dialogs.css';
+import './phone/phone.css';
 
 const openFiles = (files: File[], place?: DropPlace): void => void takeFiles(files, askStems, openReport, place);
 
@@ -32,7 +39,7 @@ function dropPlace(e: DragEvent): DropPlace | undefined {
   const box = el.getBoundingClientRect();
   const v = useView.getState();
   const p = song();
-  const row = rowAt(layoutRows(p, v.rowScale, v.automation), e.clientY - box.top + v.scrollY);
+  const row = rowAt(viewRows(p, v), e.clientY - box.top + v.scrollY);
   return { time: Math.max(0, snap((e.clientX - box.left + v.scrollX) / v.pps, gridSeconds(p))), trackId: row?.type === 'track' ? row.track.id : null };
 }
 
@@ -47,15 +54,16 @@ function keepFocus(e: MouseEvent): void {
 export function App() {
   const screen = useApp((s) => s.screen);
   const receiving = useApp((s) => !!s.busy?.cancel);
+  const phone = useView((s) => s.size === 'phone');
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
     openers.shortcuts = () => showDialog(<ShortcutsDialog />);
-    openers.addTrack = () => { const at = document.querySelector('.tools-add'); if (at) openMenu(at, addTrackMenu(), 'Add track'); };
+    openers.addTrack = () => { const at = document.querySelector('.tools-add, .lane-add button'); if (at) openMenu(at, addTrackMenu(), 'Add track'); };
     const onKey = (e: KeyboardEvent) => { if (useApp.getState().screen === 'studio') handleKey(e); };
     window.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', keepFocus);
-    const off = [watchLeaving(), watchExact(), watchMix()];
+    const off = [watchLeaving(), watchExact(), watchMix(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
     if (location.hash === '#receive') {
       void receiveSong(openReport);
       setReady(true);
@@ -78,19 +86,51 @@ export function App() {
         <div className="studio">
           <TopBar openFiles={openFiles} />
           <main className="studio-main">
-            <TimelineTools />
-            <TrackHeads />
-            <Timeline />
+            {!phone && <TimelineTools />}
+            {!phone && <TrackHeads />}
+            <Timeline>{phone && <Lanes />}</Timeline>
+            {phone && <ClipBar />}
           </main>
           <DockFrame />
+          {phone && <TransportBar />}
         </div>
       ))}
       {dragging && <div className="app-drop">Drop to open</div>}
       <Busy />
+      <Interrupted />
       <DialogHost />
       <MenuHost />
       <Toasts />
     </div>
+  );
+}
+
+function Interrupted() {
+  const interrupted = useApp((s) => s.interrupted);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const take = interrupted[0];
+  if (!take) return null;
+  const next = () => {
+    setError('');
+    if (useApp.getState().interrupted === interrupted) useApp.setState({ interrupted: interrupted.slice(1) });
+  };
+  const finish = async (action: () => Promise<void>) => {
+    setSaving(true);
+    try { await action(); next(); }
+    catch (e) { setError(messageOf(e)); }
+    finally { setSaving(false); }
+  };
+  return (
+    <Dialog title="Interrupted recording" onClose={() => { if (!saving) next(); }}>
+      <p>{take.text}</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="ctl-dialog-actions">
+        <Button primary disabled={saving} onClick={() => void finish(take.keep)}>Keep it</Button>
+        <Button disabled={saving} onClick={next}>Later</Button>
+        <Button danger disabled={saving} onClick={() => void finish(take.discard)}>Discard</Button>
+      </div>
+    </Dialog>
   );
 }
 

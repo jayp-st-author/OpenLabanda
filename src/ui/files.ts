@@ -37,7 +37,8 @@ export function chooseFiles(accept = ACCEPT, multiple = true): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = accept;
+    // iPhones grey out files whose ending they don't know, .olab among them. What can't be opened says so.
+    if (!matchMedia('(pointer: coarse)').matches) input.accept = accept;
     input.multiple = multiple;
     input.onchange = () => resolve([...input.files ?? []]);
     input.oncancel = () => resolve([]);

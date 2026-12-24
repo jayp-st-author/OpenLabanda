@@ -6,11 +6,12 @@ import { lane } from '../model/types.ts';
 import { TRACK_COLORS } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import {
-  changeTrack, copyTrack, createGroup, createTrack, deleteTrack, edit, endGesture, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
+  changeTrack, copyTrack, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
 } from './actions.ts';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
 import { InputDialog } from './dialogs/InputDialog.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
+import { showBus } from './dock/fxBus.ts';
 import { dropTrack, groupVolume, setGroup, setGroupVolume, ungroup, updateGroup } from './edits.ts';
 import { formatDb, formatPan } from './format.ts';
 import type { IconName } from './icons.tsx';
@@ -24,6 +25,11 @@ import { useRows } from './timeline/Timeline.tsx';
 import './heads.css';
 
 export const KIND_ICON: Record<TrackKind, IconName> = { audio: 'wave', instrument: 'keys', drums: 'drums' };
+/** Also from the bus whose effects the dock shows, when the track was chosen all along. */
+export function chooseTrack(id: Id): void {
+  if (useStudio.getState().selection.trackId === id) showBus(null); else useStudio.getState().selectTrack(id);
+}
+
 const COLOR_NAMES = ['Amber', 'Teal', 'Orange', 'Green', 'Pink', 'Blue', 'Tan', 'Violet'];
 
 export const addTrackMenu = (): MenuItem[] => [
@@ -136,7 +142,7 @@ const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }
   return (
     <div
       className={`head${selected ? ' selected' : ''}${row.inGroup ? ' in-group' : ''}${small ? ' small' : ''}`} role="group" aria-label={t.name}
-      style={{ height: row.height }} onPointerDown={() => { if (!selected) useStudio.getState().selectTrack(t.id); }}
+      style={{ height: row.height }} onPointerDown={() => chooseTrack(t.id)}
       onContextMenu={(e) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, trackMenu(t), t.name); }}
     >
       <div className="head-color" style={{ background: t.color }}><Grip id={t.id} dragging={dragging} /></div>
@@ -181,11 +187,11 @@ function LaneChooser({ track }: { track: Track }) {
   );
 }
 
-function GroupHead({ row }: { row: Extract<Row, { type: 'group' }> }) {
+export function GroupHead({ row }: { row: Extract<Row, { type: 'group' }> }) {
   const { group, tracks } = row;
   const muted = tracks.every((t) => t.muted);
   const solo = tracks.every((t) => t.solo);
-  const from = useRef<Track[] | null>(null);
+  const key = `group ${group.id}`;
   const all = (label: string, change: Partial<Track>) => edit(label, (p) => ({ ...p, tracks: p.tracks.map((t) => (t.groupId === group.id ? { ...t, ...change } : t)) }));
   const change = (label: string, to: Parameters<typeof updateGroup>[2]) => edit(label, (p) => updateGroup(p, group.id, to));
   const items = (): MenuItem[] => [
@@ -202,8 +208,8 @@ function GroupHead({ row }: { row: Extract<Row, { type: 'group' }> }) {
       <LetterButton letter="S" label="Solo group" on={solo} onClick={() => all(solo ? 'Unsolo group' : 'Solo group', { solo: !solo })} />
       <Fader
         label={`Volume of group ${group.name}`} value={groupVolume(tracks)} min={0} max={2} defaultValue={1} curve="gain" format={formatDb}
-        onChange={(v) => { from.current ??= tracks; const base = from.current; edit('Change group volume', (p) => setGroupVolume(p, group.id, base, v), `group ${group.id}`); }}
-        onCommit={() => { from.current = null; endGesture(); }}
+        onChange={(v) => edit('Change group volume', (p) => setGroupVolume(p, group.id, gestureBase(key).tracks.filter((t) => t.groupId === group.id), v), key)}
+        onCommit={endGesture}
       />
       <Menu label={`More for group ${group.name}`} items={items} className="ctl-icon small"><Icon name="more" /></Menu>
     </div>

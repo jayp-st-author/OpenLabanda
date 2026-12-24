@@ -112,13 +112,19 @@ export function Ruler() {
   const drag = useRef<Drag | null>(null);
   /** The menu key was pressed, and not the right mouse button. */
   const byKey = useRef(false);
-  useRedraw(canvas, (ctx, width) => paint(ctx, width, song()));
+  useRedraw(canvas, (ctx, width, height) => {
+    // Phones make it taller, for the finger; what it shows stays at the bottom.
+    ctx.fillStyle = '#211d1a';
+    ctx.fillRect(0, 0, width, height);
+    ctx.translate(0, height - HEIGHT);
+    paint(ctx, width, song());
+  });
   const locate = (e: MouseEvent) => {
     const box = canvas.current!.getBoundingClientRect();
     const x = e.clientX - box.left;
     const { pps, scrollX } = useView.getState();
     const time = Math.max(0, (x + scrollX) / pps);
-    return { x, y: e.clientY - box.top, time, at: snap(time, e.ctrlKey || e.metaKey ? 0 : gridSeconds(song())), pps, scrollX };
+    return { x, y: e.clientY - box.top - Math.max(0, box.height - HEIGHT), time, at: snap(time, e.ctrlKey || e.metaKey ? 0 : gridSeconds(song())), pps, scrollX };
   };
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -129,10 +135,12 @@ export function Ruler() {
     const base = { x, moved: false, key: `ruler ${++count}` };
     const marker = markerAt(x, y);
     const { loop } = song();
-    const near = (t: number) => Math.abs(t * pps - scrollX - x) < 6;
+    const touch = e.pointerType === 'touch';
+    const near = (t: number) => Math.abs(t * pps - scrollX - x) < (touch ? 20 : 6);
+    const onLoop = y < LOOP_BAND || (touch && loop.enabled);
     if (marker) drag.current = { ...base, kind: 'marker', marker };
-    else if (y < LOOP_BAND && near(loop.end)) drag.current = { ...base, kind: 'loop', anchor: loop.start, label: 'Move loop end' };
-    else if (y < LOOP_BAND && near(loop.start)) drag.current = { ...base, kind: 'loop', anchor: loop.end, label: 'Move loop start' };
+    else if (onLoop && near(loop.end)) drag.current = { ...base, kind: 'loop', anchor: loop.start, label: 'Move loop end' };
+    else if (onLoop && near(loop.start)) drag.current = { ...base, kind: 'loop', anchor: loop.end, label: 'Move loop start' };
     else if (y < LOOP_BAND && time > loop.start && time < loop.end) drag.current = { ...base, kind: 'band', start: loop.start, end: loop.end };
     else drag.current = { ...base, kind: 'range', anchor: at };
   };

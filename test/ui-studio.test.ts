@@ -14,6 +14,17 @@ const grab = (x: number, y: number, keys = none) => {
 };
 
 describe('dragging clips', () => {
+  it.each([false, true])('keeps incoming changes through a drag and Escape (copy %s)', (altKey) => {
+    const keys = { ...none, altKey };
+    const g = grab(50, 40, keys);
+    g.move({ x: 150, y: 40 }, keys);
+    studio().receive((p) => ({ ...p, name: 'New title' }));
+    g.move({ x: 250, y: 40 }, keys);
+    expect(studio().project.name).toBe('New title');
+    g.cancel();
+    expect(studio().project.name).toBe('New title');
+    expect(studio().project.tracks[0]!.regions.map((r) => r.start)).toEqual([0, 4]);
+  });
   it('moves on the grid, across tracks, and undoes as one step', () => {
     const before = studio().project;
     const g = grab(50, 40);
@@ -59,8 +70,10 @@ describe('automation', () => {
     const row = rows()[0] as Extract<ReturnType<typeof rows>[number], { type: 'track' }>;
     const info = ui.lanes.shownLane(studio().project, row.track, {});
     const g = ui.gestures.laneGesture(row, info, { x: 100, y: row.clipHeight + 28 }, none, () => {});
+    studio().receive((p) => ({ ...p, name: 'New title' }));
     g.move({ x: 200, y: row.clipHeight + 48 }, none);
     g.end();
+    expect(studio().project.name).toBe('New title');
     expect(studio().project.tracks[0]!.automation.volume).toEqual([{ time: 2, value: 0 }]);
     expect(studio().past).toHaveLength(1);
     ui.actions.deleteSelection();

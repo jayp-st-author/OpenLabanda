@@ -9,7 +9,7 @@ import { effectById } from '../src/effects/registry.ts';
 
 const now = vi.hoisted(() => ({
   position: 0, on: [] as number[], off: [] as number[], menu: [] as { label: string; run(): void }[],
-  mic: { isOpen: false, recording: false, takes: 0, closed: 0, allow: null as null | (() => void), armedId: null as string | null },
+  mic: { isOpen: false, recording: false, takes: 0, closed: 0, refusals: 0, unfinished: false, allow: null as null | (() => void), armedId: null as string | null },
 }));
 vi.mock('../src/ui/session.ts', async (load) => {
   const real = await load<typeof import('../src/ui/session.ts')>();
@@ -27,7 +27,15 @@ vi.mock('../src/ui/recording.ts', () => {
     openInput: () => new Promise<void>((done) => { mic.allow = () => { mic.isOpen = true; done(); }; }),
     recorder: {
       get isOpen() { return mic.isOpen; }, get recording() { return mic.recording; },
-      start() { mic.recording = true; }, stop: async () => { mic.recording = false; mic.takes++; return { audio: {} }; },
+      get unfinished() { return mic.unfinished; }, discard() { mic.unfinished = false; },
+      start() { mic.recording = true; },
+      stop: async () => {
+        mic.recording = false;
+        mic.unfinished = mic.refusals-- > 0;
+        if (mic.unfinished) throw new Error('There isn\'t enough memory. Stop it again.');
+        mic.takes++;
+        return { audio: {} };
+      },
       // As in the real one, an input that is still being asked for is let go of too.
       close() { mic.closed++; mic.isOpen = mic.recording = false; const done = mic.allow; mic.allow = () => {}; done?.(); mic.isOpen = false; },
     },
@@ -53,12 +61,13 @@ const live = (draw: (t: Track) => unknown) => show(() => draw(useStudio((s) => s
 const kit = (...regions: MidiRegion[]) => open({ ...newTrack('drums', 'Beat'), instrument: { id: 'studio-kit', params: {} }, regions });
 
 const { audio, useTransportState } = await import('../src/ui/session.ts');
+const { useToasts } = await import('../src/ui/toast.ts');
 for (const id of ['a', 'b']) audio.put(id, new AudioBuffer({ length: 44100 * 2, numberOfChannels: 1, sampleRate: 44100 }));
 
 beforeEach(() => {
   closeAll();
   Object.assign(now, { position: 0, on: [], off: [], menu: [] });
-  Object.assign(now.mic, { isOpen: false, recording: false, takes: 0, closed: 0, allow: null, armedId: null });
+  Object.assign(now.mic, { isOpen: false, recording: false, takes: 0, closed: 0, refusals: 0, unfinished: false, allow: null, armedId: null });
 });
 
 describe('keys on handles stay away from the clip', () => {
@@ -85,14 +94,19 @@ describe('recording a pad', () => {
     return live((t) => SamplerPanel({ track: t, onParam: (key: string, value: unknown) => studio().edit('Change sound', (p) => ({ ...p, notes: `${key} ${value}` }), `sound-${key}`) } as never));
   };
   test('leaving while it records keeps the take and closes the microphone', async () => {
+    const session = { type: 'auto' };
+    vi.stubGlobal('navigator', { audioSession: session });
     const ui = sampler();
     fire(ui.get('Record'), 'onClick');
+    expect(session.type).toBe('play-and-record');
     now.mic.allow!();
     await settle();
     expect(now.mic).toMatchObject({ isOpen: true, recording: true });
     ui.close();
     await settle();
     expect(now.mic).toMatchObject({ isOpen: false, recording: false, takes: 1 });
+    expect(session.type).toBe('auto');
+    vi.unstubAllGlobals();
     expect(track().instrument!.pads![0]!.name).toMatch(/^Recording/);
   });
   test('leaving before the microphone is allowed never starts', async () => {
@@ -125,6 +139,34 @@ describe('recording a pad', () => {
     await settle();
     useTransportState.setState({ recording: false });
     expect(now.mic).toMatchObject({ isOpen: true, recording, takes, closed: 0 });
+  });
+  test('a take that could not be finished can be tried again or discarded', async () => {
+    const toasts = () => useToasts.getState().toasts.flatMap((t) => t.actions ?? []);
+    const press = async (ui: ReturnType<typeof sampler>, name: string) => { fire(ui.get(name), 'onClick'); await settle(); refresh(); };
+    for (const [refusals, answer, takes] of [[1, 'Record', 1], [1, 'Try again', 1], [9, 'Discard the recording', 0]] as const) {
+      const ui = sampler();
+      Object.assign(now.mic, { isOpen: true, refusals, takes: 0 });
+      await press(ui, 'Record');
+      await press(ui, 'Stop recording');
+      expect(track().instrument!.pads![0]!.name).toBe('Kick');
+      if (answer === 'Record') await press(ui, 'Record');
+      else { toasts().find((a) => a.label === answer)!.run(); await settle(); }
+      expect([now.mic.takes, now.mic.unfinished, now.mic.recording]).toEqual([takes, false, false]);
+      expect(track().instrument!.pads![0]!.name).toMatch(takes ? /^Recording/ : 'Kick');
+      ui.close();
+    }
+  });
+  test('the pad can be finished after leaving its panel and a failed stop', async () => {
+    const ui = sampler();
+    Object.assign(now.mic, { isOpen: true, refusals: 1 });
+    fire(ui.get('Record'), 'onClick');
+    await settle();
+    ui.close();
+    await settle();
+    expect(now.mic.unfinished).toBe(true);
+    await useTransportState.getState().padTake!();
+    expect(useTransportState.getState().padTake).toBeNull();
+    expect(track().instrument!.pads![0]!.name).toMatch(/^Recording/);
   });
   test('leaving without recording touches nothing', async () => {
     now.mic.isOpen = now.mic.recording = true;

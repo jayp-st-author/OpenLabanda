@@ -126,8 +126,10 @@ export function flash(el: Element | null | undefined): void {
 // --- Layout pieces --------------------------------------------------------------------------
 
 /** A button that opens a panel of controls. Escape or a click elsewhere closes it. */
-export function Pop({ label, icon, children, title, on }: {
+export function Pop({ label, icon, children, title, on, bare }: {
   label: string; icon?: IconName; children: ReactNode | ((close: () => void) => ReactNode); title?: string; on?: boolean;
+  /** Only the icon is written on the button. */
+  bare?: boolean;
 }) {
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -143,10 +145,10 @@ export function Pop({ label, icon, children, title, on }: {
   return (
     <>
       <button
-        ref={button} type="button" className={`ctl-button dock-pop-button${on ? ' on' : ''}`} popoverTarget={id} aria-expanded={open}
-        aria-haspopup="dialog" title={title}
+        ref={button} type="button" className={`${bare ? 'ctl-icon' : 'ctl-button dock-pop-button'}${on ? ' on' : ''}`} popoverTarget={id} aria-expanded={open}
+        aria-haspopup="dialog" aria-label={bare ? label : undefined} title={title ?? (bare ? label : undefined)}
       >
-        {icon && <Icon name={icon} />}{label}<Icon name="chevron" size={12} />
+        {icon && <Icon name={icon} />}{!bare && <>{label}<Icon name="chevron" size={12} /></>}
       </button>
       <div
         ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dock-pop"

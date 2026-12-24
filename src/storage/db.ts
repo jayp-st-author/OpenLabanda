@@ -4,8 +4,11 @@
  *   info      small facts about each project and version, enough to show a list
  *   projects  the projects themselves; versions are stored the same way under their own id
  *   assets    audio files, shared by every project and version that mentions them
+ *   takes     recordings that aren't part of a saved song yet: where they belong
+ *   pieces    their sound, a few seconds each, under `<take>/<number>`
  */
-import type { Id, Project } from '../model/types.ts';
+import type { Asset, Id, Project } from '../model/types.ts';
+import { usedAssets } from './validate.ts';
 
 export interface ProjectInfo {
   id: Id;
@@ -26,7 +29,46 @@ interface Info extends ProjectInfo {
   assets: Id[];
 }
 
-type StoreName = 'info' | 'projects' | 'assets';
+/** Where a recording belongs, so it can be put there after a crash. */
+export interface TakeInfo {
+  projectId: Id;
+  trackId: Id;
+  trackName: string;
+  /** Seconds the performance comes in late; see `Take` in src/engine/recorder.ts. */
+  latency: number;
+  /** For a sampler pad: its note. */
+  pad?: number;
+  /** For the timeline: where the song was, at which second of the audio clock, and the loop that was on. */
+  from?: number;
+  began?: number;
+  loop?: { start: number; end: number } | null;
+}
+
+/** A recording that was cut off by a crash. */
+export interface LostTake extends TakeInfo {
+  id: Id;
+  /** When it was started, in milliseconds since 1970. */
+  startedAt: number;
+}
+
+/** A piece of a recording, in whatever form the recorder hands it out. */
+type Piece = object;
+
+/** The stored copy of a recording that is going on. All of it returns at once; a failing storage only costs the copy. */
+export interface TakeCopy {
+  /** Use it in the ids of the assets made from the recording: once those are saved, the copy goes by itself. */
+  id: Id;
+  write(piece: Piece): void;
+  /** Add what wasn't known at the start. */
+  note(more: Partial<TakeInfo>): void;
+  /** The recording was given up. */
+  drop(): void;
+}
+
+type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces';
+type Stores = (name: StoreName) => IDBObjectStore;
+const SONGS: StoreName[] = ['info', 'projects', 'assets'];
+const TAKES: StoreName[] = ['takes', 'pieces'];
 
 const newId = (): Id => crypto.randomUUID();
 const result = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
@@ -44,17 +86,24 @@ function explain(error: unknown): Error {
 /** Every tab holds the lock of this name while it has the song open. */
 export const songLock = (id: Id): string => `openlab-song-${id}`;
 
-/** Songs that other tabs have open, or are waiting to have for themselves. */
-async function openElsewhere(): Promise<Set<Id>> {
+/** A tab holds it while a recording isn't safe in a saved song. It goes with the tab, also in a crash. */
+const takeLock = (id: Id): string => `openlab-take-${id}`;
+
+/** What locks with this prefix are for, held or waited for: by other tabs, or also by this one. */
+async function locked(prefix: string, ours = false): Promise<Set<Id>> {
   const locks = globalThis.navigator?.locks;
   if (!locks) return new Set();
   // A lock of our own shows which entries are ours.
   const probe = `openlab-probe-${newId()}`;
   const { held = [], pending = [] } = await locks.request(probe, () => locks.query());
   const me = held.find((l) => l.name === probe)?.clientId;
-  const prefix = songLock('');
-  return new Set([...held, ...pending].flatMap(({ name, clientId }) => (clientId !== me && name?.startsWith(prefix) ? [name.slice(prefix.length)] : [])));
+  return new Set([...held, ...pending].flatMap(({ name, clientId }) => ((ours || clientId !== me) && name?.startsWith(prefix) ? [name.slice(prefix.length)] : [])));
 }
+/** Songs that other tabs have open, or are waiting to have for themselves. */
+const openElsewhere = () => locked(songLock(''));
+
+/** Whether one of these assets was made from the recording. */
+const madeInto = (take: Id, assets: Id[]): boolean => assets.some((id) => id === take || id.startsWith(`take-${take}-`));
 
 const gone = () => new Error('This project is no longer stored in this browser.');
 
@@ -62,6 +111,8 @@ export class ProjectDb {
   private readonly name: string;
   private db: Promise<IDBDatabase> | null = null;
   private asked = false;
+  /** Copies of recordings made in this tab that aren't saved in a song yet. */
+  private readonly copies = new Map<Id, TakeCopy>();
 
   constructor(name = 'openlab-studio') {
     this.name = name;
@@ -69,9 +120,9 @@ export class ProjectDb {
 
   private open(): Promise<IDBDatabase> {
     return this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(this.name, 1);
-      request.onupgradeneeded = () => {
-        for (const store of ['info', 'projects', 'assets'] satisfies StoreName[]) request.result.createObjectStore(store);
+      const request = indexedDB.open(this.name, 2);
+      request.onupgradeneeded = ({ oldVersion }) => {
+        for (const store of [...(oldVersion < 1 ? SONGS : []), ...TAKES]) request.result.createObjectStore(store);
       };
       request.onsuccess = () => {
         // Let another tab with a newer version of the app upgrade the storage.
@@ -83,14 +134,15 @@ export class ProjectDb {
       };
       request.onerror = () => {
         this.db = null;
-        reject(new Error('This browser doesn\'t allow storing projects here. Private windows often don\'t; use a normal window, or save project files instead.', { cause: request.error }));
+        if (request.error?.name === 'VersionError') reject(new Error('The studio was updated in another tab. Reload this page to go on.'));
+        else reject(new Error('This browser doesn\'t allow storing projects here. Private windows often don\'t; use a normal window, or save project files instead.', { cause: request.error }));
       };
     });
   }
 
   /** Everything in `work` is saved together or not at all. */
-  private async transact<T>(mode: IDBTransactionMode, work: (store: (name: StoreName) => IDBObjectStore) => Promise<T>): Promise<T> {
-    const tx = (await this.open()).transaction(['info', 'projects', 'assets'], mode);
+  private async transact<T>(mode: IDBTransactionMode, work: (store: Stores) => Promise<T>, stores = SONGS, options?: IDBTransactionOptions): Promise<T> {
+    const tx = (await this.open()).transaction(stores, mode, options);
     const done = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
@@ -107,7 +159,7 @@ export class ProjectDb {
     return value;
   }
 
-  private async infos(store: (name: StoreName) => IDBObjectStore): Promise<Info[]> {
+  private async infos(store: Stores): Promise<Info[]> {
     return await result(store('info').getAll()) as Info[];
   }
 
@@ -129,27 +181,30 @@ export class ProjectDb {
   }
 
   /**
-   * Save a project with any audio that isn't stored yet. Refuses when audio is neither stored nor given:
-   * the last save is worth more than a song that can't be played.
+   * Save a project with any audio that isn't stored yet. Returns what its clips, pads and renders play that
+   * is neither stored nor given; the project keeps its place for them.
    */
-  async save(project: Project, assets: ReadonlyMap<Id, Blob> = new Map()): Promise<void> {
+  async save(project: Project, assets: ReadonlyMap<Id, Blob> = new Map()): Promise<Asset[]> {
     if (!this.asked) {
       this.asked = true;
       // Without this, the browser may throw projects away when the disk fills up.
       void globalThis.navigator?.storage?.persist?.().catch(() => false);
     }
-    await this.transact('readwrite', async (s) => {
+    const lost = await this.transact('readwrite', async (s) => {
       const stored = new Set(await result(s('assets').getAllKeys()));
-      const lost = Object.entries(project.assets).filter(([id]) => !stored.has(id) && !assets.has(id)).map(([, a]) => `"${a.name}"`);
-      if (lost.length) {
-        throw new Error(`The song was not saved, because this browser no longer has the audio of ${lost.join(', ')}. Another tab may have deleted it. Keep this tab open and export the mix and the stems now, while the song still plays.`);
-      }
       for (const [id, blob] of assets) s('assets').put(blob, id);
       this.write(s, project, null, '');
+      return [...usedAssets(project)].filter((id) => !stored.has(id) && !assets.has(id)).flatMap((id) => project.assets[id] ?? []);
     });
+    // Recordings that are now part of the song need no copy any more.
+    if (assets.size || this.copies.size) {
+      const saved = Object.keys(project.assets);
+      await this.dropTakes((id, take) => take.projectId === project.id && madeInto(id, saved)).catch(console.warn);
+    }
+    return lost;
   }
 
-  private write(s: (name: StoreName) => IDBObjectStore, project: Project, of: Id | null, label: string, id = project.id): void {
+  private write(s: Stores, project: Project, of: Id | null, label: string, id = project.id): void {
     const info: Info = { id, name: project.name, savedAt: Date.now(), of, label, assets: Object.keys(project.assets) };
     s('info').put(info, id);
     s('projects').put(project, id);
@@ -187,6 +242,7 @@ export class ProjectDb {
       }
       if (!open.size) await this.sweep(s);
     });
+    await this.dropTakes((_, take) => take.projectId === id);
   }
 
   /** Keep the project as it was last saved, to come back to. */
@@ -228,8 +284,96 @@ export class ProjectDb {
     await this.transact('readwrite', (s) => this.sweep(s));
   }
 
-  private async sweep(s: (name: StoreName) => IDBObjectStore): Promise<void> {
+  private async sweep(s: Stores): Promise<void> {
     const used = new Set((await this.infos(s)).flatMap((i) => i.assets));
     for (const key of await result(s('assets').getAllKeys())) if (!used.has(key as Id)) s('assets').delete(key);
+  }
+
+  // --- Recordings that aren't safe yet --------------------------------------------------------
+
+  /** Begin a copy of a recording, which survives when the tab doesn't. */
+  copyTake(info: TakeInfo): TakeCopy {
+    const id = newId();
+    let take: LostTake = { ...info, id, startedAt: Date.now() };
+    let pieces = 0;
+    let over = false;
+    let release = () => {};
+    // One after the other, and never in anyone's way.
+    let queue = new Promise<void>((locked) => {
+      const locks = globalThis.navigator?.locks;
+      if (!locks) { locked(); return; }
+      locks.request(takeLock(id), () => {
+        locked();
+        return new Promise<void>((done) => { release = done; });
+      }).catch(() => locked());
+    });
+    const change = (work: (s: Stores) => void) => {
+      queue = queue.then(async () => {
+        // Written through to the disk, because a dead battery leaves no time for that.
+        if (!over) await this.transact('readwrite', async (s) => work(s), TAKES, { durability: 'strict' });
+      }).catch((e) => {
+        over = true;
+        console.warn('This recording has no copy that would survive a crash.', e);
+      });
+    };
+    const copy: TakeCopy = {
+      id,
+      write: (piece) => { const key = `${id}/${pieces++}`; change((s) => { s('pieces').put(piece, key); }); },
+      note: (more) => { take = { ...take, ...more }; const now = take; change((s) => { s('takes').put(now, id); }); },
+      drop: () => {
+        over = true;
+        this.copies.delete(id);
+        queue = queue.then(() => this.erase([id])).catch(console.warn).finally(() => release());
+      },
+    };
+    this.copies.set(id, copy);
+    copy.note({});
+    return copy;
+  }
+
+  /** Recordings that a crash cut off, the newest first. Those still going on, here or in another tab, are not among them. */
+  async lostTakes(projectId?: Id): Promise<LostTake[]> {
+    const busy = await locked(takeLock(''), true);
+    const [takes, begun, saved] = await this.transact('readonly', (s) => Promise.all([
+      result(s('takes').getAll()), result(s('pieces').getAllKeys()), this.infos(s),
+    ]), [...SONGS, ...TAKES]) as [LostTake[], string[], Info[]];
+    const left = takes.filter((t) => !busy.has(t.id) && !this.copies.has(t.id));
+    // Over before anything was written, or in a song already.
+    const done = left.filter(({ id, projectId }) => !begun.some((key) => key.startsWith(`${id}/`)) ||
+      saved.some((s) => s.id === projectId && madeInto(id, s.assets))).map((t) => t.id);
+    if (done.length) await this.erase(done);
+    return left.filter((t) => !done.includes(t.id) && (!projectId || t.projectId === projectId)).sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  /** What was written of a recording, in order. */
+  takePieces<T extends Piece>(id: Id): Promise<T[]> {
+    return this.transact('readonly', async (s) => {
+      const number = (key: IDBValidKey) => Number((key as string).slice(id.length + 1));
+      const keys = (await result(s('pieces').getAllKeys())).filter((key) => (key as string).startsWith(`${id}/`)).sort((a, b) => number(a) - number(b));
+      return Promise.all(keys.map((key) => result(s('pieces').get(key)))) as Promise<T[]>;
+    }, TAKES);
+  }
+
+  /** Forget a recording that a crash cut off. */
+  dropTake = (id: Id): Promise<void> => this.erase([id]);
+
+  private async dropTakes(which: (id: Id, take: LostTake) => boolean): Promise<void> {
+    const takes = await this.transact('readonly', (s) => result(s('takes').getAll()), TAKES) as LostTake[];
+    const old: Id[] = [];
+    for (const t of takes.filter((x) => which(x.id, x))) {
+      const copy = this.copies.get(t.id);
+      if (copy) copy.drop(); else old.push(t.id);
+    }
+    if (old.length) await this.erase(old);
+  }
+
+  private async erase(ids: Id[]): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      const keys = await result(s('pieces').getAllKeys()) as string[];
+      for (const id of ids) {
+        s('takes').delete(id);
+        for (const key of keys) if (key.startsWith(`${id}/`)) s('pieces').delete(key);
+      }
+    }, TAKES);
   }
 }

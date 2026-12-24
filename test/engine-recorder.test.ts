@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { Recorder } from '../src/engine/recorder.ts';
+import { type Block, joinBlocks, Recorder } from '../src/engine/recorder.ts';
 import { SR } from './engine-kit.ts';
 
 let ctx: AudioContext;
@@ -95,6 +95,42 @@ test('a take survives closing the input, and a failure to finish it', async () =
   recorder.close();
   expect((await recorder.stop()).audio.duration).toBeGreaterThan(0.1);
   await expect(recorder.stop()).rejects.toThrow('Nothing is being recorded');
+});
+
+test('a take that waits is not lost to the next one, and can be given up', async () => {
+  await recorder.open();
+  recorder.start();
+  await new Promise((r) => setTimeout(r, 200));
+  expect(recorder.unfinished).toBe(false);
+  const full = vi.spyOn(ctx, 'createBuffer').mockImplementation(() => { throw new RangeError('out of memory'); });
+  await expect(recorder.stop()).rejects.toThrow('still here');
+  full.mockRestore();
+  expect(recorder.unfinished).toBe(true);
+  expect(() => recorder.start()).toThrow('still waiting');
+  expect([recorder.recording, recorder.unfinished]).toEqual([false, true]);
+  recorder.discard();
+  expect(recorder.unfinished).toBe(false);
+  await expect(recorder.stop()).rejects.toThrow('Nothing is being recorded');
+  // Stopped before anything came in: nothing to finish either.
+  (recorder as unknown as { capture: AudioWorkletNode }).capture.port.postMessage = () => {};
+  recorder.start();
+  await expect(recorder.stop()).rejects.toThrow('No sound arrived');
+  expect(recorder.unfinished).toBe(false);
+});
+
+test('hands out the sound while it records, all of it by the end', async () => {
+  await recorder.open();
+  const pieces: Block[][] = [];
+  recorder.start((blocks) => pieces.push(blocks));
+  await vi.waitFor(() => expect(pieces.length).toBe(1), 5000);
+  // What a crash at this moment would leave.
+  expect(joinBlocks(ctx, pieces.flat())!.audio.duration).toBeGreaterThan(1.9);
+  await new Promise((r) => setTimeout(r, 300));
+  const { audio, startedAt } = await recorder.stop();
+  const copy = joinBlocks(ctx, pieces.flat())!;
+  expect([pieces.length, copy.startedAt, copy.audio.length]).toEqual([2, startedAt, audio.length]);
+  const [a, b] = [audio.getChannelData(0), copy.audio.getChannelData(0)];
+  expect(a.every((v, i) => v === b[i])).toBe(true);
 });
 
 test('explains what went wrong', async () => {

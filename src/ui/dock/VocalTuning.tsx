@@ -3,10 +3,8 @@ import type { AutoPitch, Track } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { formatPercent } from '../format.ts';
 import { Button, Knob, Select, Switch } from '../controls.tsx';
-import { NOTE_NAMES, SCALES, isBlackKey, parseKey, scaleById, scaleName } from './music.ts';
+import { SCALES, isBlackKey, keyName, parseKey, scaleById, scaleName, tonics } from './music.ts';
 import { changeTrack, endGesture } from './shared.tsx';
-
-const TONICS = NOTE_NAMES.map((n, i) => ({ value: String(i), label: n }));
 
 /** Tuning for a song's key; every note is allowed while the key is unknown, so nothing is pulled far off. */
 export function tuningFor(key: string | null): AutoPitch {
@@ -30,6 +28,7 @@ export function VocalTuning({ track }: { track: Track }) {
     changeTrack(label, track.id, (t) => ({ ...t, autoPitch: run(t.autoPitch ?? tuningFor(key)) }), drag && `tuning-${drag}-${track.id}`)
   );
   const named = scaleName(tuning.scale);
+  const names = tonics(named);
   return (
     <div className="dock-tuning">
       <div className="dock-stack">
@@ -39,7 +38,7 @@ export function VocalTuning({ track }: { track: Track }) {
       </div>
       <div className="dock-stack">
         <div className="dock-row">
-          <Select label="Key" value={String(tuning.tonic)} options={TONICS} onChange={(v) => change('Change tuning key', (a) => ({ ...a, tonic: Number(v) }))} />
+          <Select label="Key" value={String(tuning.tonic)} options={names.map((label, i) => ({ value: String(i), label }))} onChange={(v) => change('Change tuning key', (a) => ({ ...a, tonic: Number(v) }))} />
           <Select
             label="Scale" value={named ?? 'custom'} options={[...SCALES.map((s) => ({ value: s.id as string, label: s.name })), ...(named ? [] : [{ value: 'custom', label: 'Your own' }])]}
             onChange={(id) => { if (id !== 'custom') change('Change tuning scale', (a) => ({ ...a, scale: [...scaleById(id)] })); }}
@@ -49,13 +48,13 @@ export function VocalTuning({ track }: { track: Track }) {
           disabled={!parseKey(key)} title={key ? undefined : 'Set the key of the song in the top bar first'}
           onClick={() => change("Use the song's key", (a) => ({ ...a, tonic: tuningFor(key).tonic, scale: tuningFor(key).scale }))}
         >
-          Use the song's key{key ? `, ${key}` : ''}
+          Use the song's key{key ? `, ${keyName(key)}` : ''}
         </Button>
       </div>
       <div className="dock-stack">
         <span className="dim">Notes to tune to</span>
         <div className="dock-scale" role="group" aria-label="Notes to tune to">
-          {NOTE_NAMES.map((n, i) => {
+          {names.map((n, i) => {
             const root = i === tuning.tonic;
             const used = tuning.scale.includes((i - tuning.tonic + 12) % 12);
             return (

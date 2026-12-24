@@ -111,7 +111,7 @@ export class Player {
     const old = this.project;
     this.project = project;
     this.opening ??= prepareWorklets(this.ctx).then(() => {
-      this.graph = new Graph(this.ctx, this.project!, this.audio, { deps: this.deps, meters: true });
+      this.graph = new Graph(this.ctx, this.project!, this.audio, { deps: this.deps });
       this.graph.onMixHeard = () => this.onHeardMix?.(this.heardMix);
       if (this.heardMix) this.onHeardMix?.(true);
     });
@@ -126,7 +126,8 @@ export class Player {
     // A quick series of edits only needs the last one loaded.
     if (this.project !== project) return;
     try {
-      await this.audio.loadProject(project);
+      // The finished mix is the first to be loaded, so it can play while the tracks are still on their way.
+      await this.audio.loadProject(project, () => { if (this.project === project) this.graph!.arrived(); });
     } catch (e) {
       this.onError?.(e as Error);
     }
@@ -225,8 +226,9 @@ export class Player {
       run.advance(horizon);
       this.enter(run);
     }
-    while (this.runs.length > 1 && this.runs[0]!.end + graph.latency + this.outputLatency < now - 0.1) graph.runs.delete(this.runs.shift()!);
+    while (this.runs.length > 1 && this.runs[0]!.end + graph.latency + this.outputLatency < now - 0.1) this.runs.shift()!.finish();
     this.click(horizon);
+    graph.restMeters();
 
     const { end } = graph;
     if (this.stopAtEnd && run.until === Infinity && this.from < end && this.position >= end) {

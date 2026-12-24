@@ -10,6 +10,7 @@ import { loudest } from '../timeline/peaks.ts';
 import { MAX_SPEED, MIN_SPEED, heardAt, resetClip, setFade, setLoop, setPart, setSpeed, splitPitch } from './audioEdits.ts';
 import { edit, endGesture } from './shared.tsx';
 import { Waveform, usePeaks } from './Waveform.tsx';
+import { ClipAnalysis } from './ClipAnalysis.tsx';
 
 const signed = (n: number, unit: string) => `${n > 0 ? '+' : ''}${n} ${unit}`;
 
@@ -33,6 +34,7 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
 
   return (
     <div className="dock-audio">
+      <ClipAnalysis track={track} clip={clip} />
       <Waveform
         key={clip.assetId} assetId={clip.assetId} length={length} color={track.color} gain={clip.gain} reversed={clip.reversed} label={clip.name}
         start={from} end={to} onCommit={endGesture}

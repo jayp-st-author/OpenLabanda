@@ -57,7 +57,10 @@ function useRange(props: RangeProps, travel: () => number, axis: 'x' | 'y') {
 
   const at = (e: PointerEvent) => (axis === 'x' ? e.clientX : -e.clientY);
   const end = () => { if (drag.current) { drag.current = null; latest.current.onCommit?.(); } };
-  const handlers = props.disabled ? {} : {
+  /** Delete never means the chosen clip while a control has the focus, also when the control is locked. */
+  const swallow = (e: KeyboardEvent) => { e.preventDefault(); e.stopPropagation(); };
+  const isDelete = (e: KeyboardEvent) => e.key === 'Delete' || e.key === 'Backspace';
+  const handlers = props.disabled ? { onKeyDown: (e: KeyboardEvent) => { if (isDelete(e)) swallow(e); } } : {
     onPointerDown(e: PointerEvent<HTMLDivElement>) {
       if (e.button !== 0) return;
       e.stopPropagation();
@@ -75,15 +78,14 @@ function useRange(props: RangeProps, travel: () => number, axis: 'x' | 'y') {
     onPointerCancel: end,
     onDoubleClick: reset,
     onKeyDown(e: KeyboardEvent) {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) { if (isDelete(e)) swallow(e); return; }
       const next = keyStep(e.key, toPosition(props.value, props), e.shiftKey);
       if (next !== null) setPosition(next);
       else if (e.key === 'Backspace') reset();
       else if (/^[-\d.]$/.test(e.key)) setTyping(e.key);
       else if (e.key === 'Enter') setTyping('');
-      else return;
-      e.preventDefault();
-      e.stopPropagation();
+      else if (!isDelete(e)) return;
+      swallow(e);
     },
     onKeyUp(e: KeyboardEvent) {
       if (keyStep(e.key, 0, false) !== null) latest.current.onCommit?.();

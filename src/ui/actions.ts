@@ -22,6 +22,11 @@ import { deletePoints } from './timeline/points.ts';
 const studio = () => useStudio.getState();
 export const edit = (label: string, change: (p: Project) => Project, mergeKey?: string): void => studio().edit(label, change, mergeKey);
 export const endGesture = (): void => studio().endGesture();
+/** Undo history includes incoming edits even while a drag is in progress. */
+export function gestureBase(key: string): Project {
+  const { project, mergeKey, past } = studio();
+  return mergeKey === key ? past.at(-1)?.project ?? project : project;
+}
 export const song = (): Project => studio().project;
 export const selectedIds = (): ReadonlySet<Id> => studio().selection.regionIds;
 export const selectedRegions = (): Region[] => allRegions(song()).filter((r) => selectedIds().has(r.id));

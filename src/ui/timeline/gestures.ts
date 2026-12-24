@@ -1,10 +1,10 @@
 /** Everything a pointer can do on the clip area. A gesture starts on pointer down and hears every move until it ends. */
 import type { AutomationPoint, Id, Project, Region } from '../../model/types.ts';
 import {
-  clamp, duplicateRegions, loopTo, mapRegions, moveRegions, regionEnd, setAutomation, snap, stretchTo, trimEnd, trimStart,
+  clamp, loopTo, mapRegions, moveRegions, newId, regionEnd, setAutomation, snap, stretchTo, trimEnd, trimStart,
 } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
-import { edit, endGesture, selectedIds, song } from '../actions.ts';
+import { edit, endGesture, gestureBase, selectedIds, song } from '../actions.ts';
 import { trimWithin } from '../edits.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { fromPosition, toPosition } from '../range.ts';
@@ -30,17 +30,16 @@ let count = 0;
 
 /** A drag that edits: every move starts again from the song as it was, and all of it undoes as one step. */
 function editing(label: string, apply: (base: Project, to: Point, keys: Keys) => Project, from: Point, onClick?: () => void): Gesture {
-  const base = song();
   const key = `drag ${++count}`;
   let moved = false;
   return {
     move(to, keys) {
       if (!moved && Math.abs(to.x - from.x) < DRAG && Math.abs(to.y - from.y) < DRAG) return;
       moved = true;
-      edit(label, () => apply(base, to, keys), key);
+      edit(label, () => apply(gestureBase(key), to, keys), key);
     },
     end() { if (moved) endGesture(); else onClick?.(); },
-    cancel() { if (moved && useStudio.getState().past.at(-1)?.project === base) useStudio.getState().undo(); },
+    cancel() { if (useStudio.getState().mergeKey === key) useStudio.getState().undo(); },
   };
 }
 
@@ -93,15 +92,16 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
   };
   const shift = (to: Point, k: Keys) => snap(region.start + seconds(to.x - from.x), grid(k)) - region.start;
   // The copies keep their ids through the whole drag, so they can stay selected.
-  let copies: ReturnType<typeof duplicateRegions> | null = null;
   const ids = selectedIds();
+  const copies = keys.altKey ? new Map([...ids].map((id) => [id, newId()])) : null;
+  const moving = copies ? new Set(copies.values()) : ids;
   const deselectOthers = () => { if (wasSelected && !keys.shiftKey) studio.selectRegions([id], row.track.id); };
   return editing(keys.altKey ? 'Duplicate clip' : 'Move clip', (p, to, k) => {
-    if (keys.altKey && !copies) {
-      copies = duplicateRegions(p, ids, 0);
-      queueMicrotask(() => studio.selectRegions(copies!.ids));
+    if (copies) {
+      p = mapRegions(p, ids, (r) => [r, { ...r, id: copies.get(r.id)! }]);
+      if (selectedIds().has(id)) queueMicrotask(() => studio.selectRegions(moving));
     }
-    return moveRegions(copies?.project ?? p, copies?.ids ?? ids, shift(to, k), down(to));
+    return moveRegions(p, moving, shift(to, k), down(to));
   }, from, deselectOthers);
 }
 
@@ -131,6 +131,18 @@ export function marqueeGesture(from: Point, keys: Keys, rows: readonly Row[], sh
     },
     cancel() { show(null); studio.selectRegions(before); },
   };
+}
+
+/**
+ * A finger's tap: the playhead goes there, also while the song plays, and what is there is chosen.
+ * So a tap inside a clip is all it takes before Split.
+ */
+export function tap(at: Point, hit: ClipHit | null, row: Row | undefined): void {
+  const studio = useStudio.getState();
+  choosePoints(null);
+  if (hit) studio.selectRegions([hit.region.id], hit.row.track.id);
+  else studio.selectTrack(row?.type === 'track' ? row.track.id : null);
+  transport.seek(snap(seconds(at.x), gridSeconds(song())));
 }
 
 const REACH = 8;
@@ -169,19 +181,17 @@ export function laneGesture(row: TrackRow, info: LaneInfo, from: Point, keys: Ke
     };
   }
 
-  let time = hit?.time;
+  const time = hit?.time ?? Math.max(0, snap(seconds(from.x), grid(keys)));
   const mergeKey = `point ${++count}`;
-  if (time === undefined) {
-    time = Math.max(0, snap(seconds(from.x), grid(keys)));
-    const value = fromPosition(lanePosition(row, from.y - row.y), info);
-    const added = { time, value };
-    edit('Add point', (p) => setAutomation(p, trackId, key, [...pointsOf(p, trackId, key).filter((pt) => pt.time !== added.time), added]), mergeKey);
-  }
+  const added = { time, value: fromPosition(lanePosition(row, from.y - row.y), info) };
+  const initial = (p: Project) => {
+    const points = pointsOf(p, trackId, key);
+    return hit ? points : [...points.filter((pt) => pt.time !== time), added];
+  };
+  if (!hit) edit('Add point', (p) => setAutomation(p, trackId, key, initial(p)), mergeKey);
   const times = hit && kept.has(hit.time) ? kept : new Set([...(hit && keys.shiftKey ? kept : []), time]);
   choosePoints({ trackId, key, times });
 
-  const base = song();
-  const points = pointsOf(base, trackId, key);
   const start = time;
   let moved = false;
   return {
@@ -190,7 +200,8 @@ export function laneGesture(row: TrackRow, info: LaneInfo, from: Point, keys: Ke
       moved = true;
       const dt = snap(start + seconds(to.x - from.x), grid(k)) - start;
       const dv = lanePosition(row, to.y - row.y) - lanePosition(row, from.y - row.y);
-      const next = movePoints(points, times, dt, (v) => fromPosition(toPosition(v, info) + dv, info));
+      const base = gestureBase(mergeKey);
+      const next = movePoints(initial(base), times, dt, (v) => fromPosition(toPosition(v, info) + dv, info));
       edit(hit ? 'Move point' : 'Add point', () => setAutomation(base, trackId, key, next.points), mergeKey);
       choosePoints({ trackId, key, times: next.times });
     },

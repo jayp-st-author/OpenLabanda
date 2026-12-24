@@ -1,12 +1,13 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Project } from '../src/model/types.ts';
-import { newProject } from '../src/model/ops.ts';
-import { ProjectDb, songLock } from '../src/storage/db.ts';
+import { newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
+import { ProjectDb, songLock, type TakeInfo } from '../src/storage/db.ts';
 
 /** The little of IndexedDB that ProjectDb uses: stores with keys, and transactions that undo themselves. */
 class FakeDb {
   stores = new Map<string, Map<IDBValidKey, unknown>>();
   full = false;
+  version = 0;
   createObjectStore(name: string) { this.stores.set(name, new Map()); }
   close() {}
   transaction(names: string[]) {
@@ -66,9 +67,13 @@ beforeEach(() => {
   persist.mockClear();
   vi.stubGlobal('navigator', { storage: { persist } });
   vi.stubGlobal('indexedDB', {
-    open: () => {
-      const r = { result: fake, onupgradeneeded: null as (() => void) | null, onsuccess: null as (() => void) | null };
-      setTimeout(() => { r.onupgradeneeded?.(); r.onsuccess?.(); });
+    open: (_: string, version: number) => {
+      const r = { result: fake, onupgradeneeded: null as ((e: { oldVersion: number }) => void) | null, onsuccess: null as (() => void) | null };
+      setTimeout(() => {
+        if (fake.version < version) r.onupgradeneeded?.({ oldVersion: fake.version });
+        fake.version = version;
+        r.onsuccess?.();
+      });
       return r;
     },
   });
@@ -177,12 +182,102 @@ describe('with other tabs', () => {
   });
 });
 
-test('a song whose audio is gone is not saved over the last good one', async () => {
-  const a = song('A', 'x');
-  await db.save(a, files('x'));
-  const lost = { ...a, name: 'Later', assets: song('', 'x', 'kick', 'snare', 'new').assets };
-  await expect(db.save(lost, files('new'))).rejects.toThrow('"kick", "snare"');
-  expect([(await db.load(a.id)).name, stored()]).toEqual(['A', ['x']]);
+test('a song whose audio is partly gone is saved as it is, and the save says what is missing', async () => {
+  const a = song('A', 'x', 'kick', 'unused', 'new');
+  a.tracks = [{ ...newTrack('audio', 'T'), regions: ['x', 'kick', 'new'].map((id) => newAudioRegion(id, 0, 1, id)) }];
+  expect((await db.save(a, files('x', 'new'))).map((x) => x.name)).toEqual(['kick']);
+  expect([await db.load(a.id), stored()]).toEqual([a, ['new', 'x']]);
+  // Without its clips, nobody misses the sound.
+  expect(await db.save({ ...a, tracks: [] })).toEqual([]);
+});
+
+describe('recordings', () => {
+  const info: TakeInfo = { projectId: 'song', trackId: 't', trackName: 'Vocals', latency: 0.01, from: 4 };
+  const written = () => [...fake.stores.get('pieces')!.keys()];
+  /** The next start of the studio: nothing in memory, and the locks of the old tab are gone. */
+  const restart = () => new ProjectDb();
+  beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}); });
+
+  test('what was written survives a crash, in order, and can be given up', async () => {
+    const copy = db.copyTake(info);
+    for (let i = 0; i < 12; i++) copy.write([{ frame: i, data: [new Float32Array([i])] }]);
+    copy.note({ began: 12.5 });
+    await expect.poll(() => written().length).toBe(12);
+    // Still being recorded, as far as this tab knows.
+    expect(await db.lostTakes()).toEqual([]);
+    const next = restart();
+    const [take, ...more] = await next.lostTakes('song');
+    expect(take).toMatchObject({ ...info, id: copy.id, began: 12.5, startedAt: expect.closeTo(Date.now(), -4) });
+    expect([more, await next.lostTakes('other')]).toEqual([[], []]);
+    expect((await next.takePieces<{ frame: number }[]>(take!.id)).flat().map((b) => b.frame)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    await next.dropTake(take!.id);
+    expect([await next.lostTakes(), written()]).toEqual([[], []]);
+  });
+
+  test('the copy goes once the song has been saved with the recording, not before', async () => {
+    const copies = [db.copyTake(info), db.copyTake(info)];
+    copies.forEach((c) => c.write([{}]));
+    await db.save(song('Other'), files('x'));
+    await expect.poll(() => written().length).toBe(2);
+    // Cut into takes, its assets carry its id inside theirs.
+    const ids = [copies[0]!.id, `take-${copies[1]!.id}-1`];
+    await db.save({ ...song('A'), id: info.projectId }, files(...ids));
+    expect(await restart().lostTakes()).toHaveLength(2);
+    await db.save({ ...song('A', ...ids), id: info.projectId });
+    await expect.poll(written).toEqual([]);
+    expect(fake.stores.get('takes')!.size).toBe(0);
+  });
+
+  test('one that was given up, or never got any sound, is not offered', async () => {
+    const [a] = [db.copyTake(info), db.copyTake(info)];
+    a!.write([{}]);
+    a!.drop();
+    a!.write([{}]);
+    await expect.poll(() => fake.stores.get('takes')?.size).toBe(1);
+    expect(await restart().lostTakes()).toEqual([]);
+    expect([fake.stores.get('takes')!.size, written()]).toEqual([0, []]);
+  });
+
+  test('they go with their song, and sweeping leaves the others', async () => {
+    const a = song('A');
+    await db.save(a);
+    db.copyTake({ ...info, projectId: a.id }).write([{}]);
+    db.copyTake(info).write([{}]);
+    await expect.poll(() => written().length).toBe(2);
+    const next = restart();
+    await next.collect();
+    expect((await next.lostTakes()).length).toBe(2);
+    await next.delete(a.id);
+    expect((await next.lostTakes()).map((t) => t.projectId)).toEqual(['song']);
+  });
+
+  test('another tab that is still recording keeps its own', async () => {
+    const copy = db.copyTake(info);
+    copy.write([{}]);
+    await expect.poll(() => written().length).toBe(1);
+    const held = [{ name: `openlab-take-${copy.id}`, clientId: 'other' }];
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, work: () => unknown) => work(), query: async () => ({ held, pending: [] }) } });
+    expect(await restart().lostTakes()).toEqual([]);
+    held.pop();
+    expect((await restart().lostTakes()).length).toBe(1);
+  });
+
+  test('a storage that fails never reaches the recording', async () => {
+    await db.list();
+    fake.full = true;
+    const copy = db.copyTake(info);
+    for (let i = 0; i < 3; i++) copy.write([{}]);
+    await expect.poll(() => vi.mocked(console.warn).mock.calls.length).toBe(1);
+    expect(written()).toEqual([]);
+  });
+
+  test('a storage from before there were any gets a place for them', async () => {
+    for (const name of ['info', 'projects', 'assets']) fake.createObjectStore(name);
+    fake.version = 1;
+    fake.stores.get('assets')!.set('x', new Blob(['x']));
+    expect(await db.lostTakes()).toEqual([]);
+    expect(stored()).toEqual(['x']);
+  });
 });
 
 test('a full disk is explained and leaves the last save alone', async () => {

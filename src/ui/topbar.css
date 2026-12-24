@@ -33,12 +33,23 @@
   .bar-master { width: 76px; }
   .bar-mix .dock-pop-button svg { display: none; }
 }
-@media (max-width: 1060px) { .bar-save:not(.failed) { display: none; } }
-@media (max-width: 899px) {
-  .bar { overflow-x: auto; }
-  .bar-tap, .bar-master > :not(.bar-mix) { display: none; }
-  .bar-master { width: auto; }
-  .tools > *:not(.tools-add) { display: none; }
-  .tools-add { margin: auto; padding: 0 8px; }
-  .tools-add span { display: none; }
+.more { display: flex; flex-direction: column; gap: 14px; }
+.more section { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.more-master .ctl-fader { flex: none; width: 200px; }
+.more-master .ctl-meter { width: 200px; }
+
+/* Small windows on a computer: what doesn't fit is behind the three dots. */
+html[data-size='narrow'] .more-master { display: none; }
+@media (width < 900px) {
+  html[data-size='narrow'] .more-master { display: flex; }
+  html[data-size='narrow'] .bar-master { width: auto; }
+  html[data-size='narrow'] .bar-master > :not(.bar-mix) { display: none; }
+  /* The gap of an empty box would still show. */
+  html[data-size='narrow'] .bar-master:not(:has(.bar-mix)) { display: none; }
+}
+@media (width < 800px) {
+  html[data-size='narrow'] .bar { gap: 4px; }
+  html[data-size='narrow'] .bar-song > img, html[data-size='narrow'] .bar-save:not(.failed) { display: none; }
+  html[data-size='narrow'] .bar-position { width: 92px; }
+  html[data-size='narrow'] .bar-position .dim { display: none; }
 }
