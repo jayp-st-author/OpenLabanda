@@ -1,0 +1,240 @@
+/**
+ * The OpenLab project format, version 1.
+ *
+ * Units, everywhere, without exception:
+ *   time   seconds (float). Changing the tempo rescales positions; see `setTempo` in ops.ts.
+ *   gain   linear (1 = unchanged). Never dB.
+ *   pan    -1 (left) to 1 (right)
+ *   pitch  semitones
+ *
+ * A project is plain JSON. Audio lives beside it, addressed by asset id.
+ */
+
+export type Id = string;
+
+export interface Project {
+  format: 'openlab-project';
+  version: 1;
+  id: Id;
+  name: string;
+  bpm: number;
+  /** [beats per bar, beat unit], e.g. [6, 8]. */
+  timeSignature: [number, number];
+  /** e.g. "C", "F#m"; null when unknown. */
+  key: string | null;
+  masterVolume: number;
+  mastering: Mastering | null;
+  tracks: Track[];
+  groups: TrackGroup[];
+  buses: Bus[];
+  markers: Marker[];
+  loop: { start: number; end: number; enabled: boolean };
+  notes: string;
+  assets: Record<Id, Asset>;
+  /** Where an imported project came from. Absent for songs started here. */
+  origin?: Origin;
+}
+
+export interface Origin {
+  app: 'bandlab';
+  revisionId: string;
+  importedAt: string;
+  /** The other app's own finished mix, for comparison. */
+  mixdownAssetId: Id | null;
+  /** Anything that could not be carried over exactly, in plain words. */
+  notes: ImportNote[];
+}
+
+export interface ImportNote {
+  level: 'info' | 'approximate' | 'missing';
+  trackId: Id | null;
+  text: string;
+}
+
+export interface Asset {
+  id: Id;
+  name: string;
+  kind: 'audio' | 'midi';
+  /** File extension without the dot; decides the name inside a project file. */
+  ext: string;
+  /** Seconds, when known. */
+  duration?: number;
+}
+
+export interface Mastering {
+  preset: string;
+  /** 0..1 */
+  intensity: number;
+  bypass: boolean;
+}
+
+export interface TrackGroup {
+  id: Id;
+  name: string;
+  color: string;
+  collapsed: boolean;
+}
+
+export interface Bus {
+  id: Id;
+  name: string;
+  returnLevel: number;
+  effects: Effect[];
+}
+
+export interface Marker {
+  id: Id;
+  time: number;
+  name: string;
+}
+
+export type TrackKind = 'audio' | 'instrument' | 'drums';
+
+export interface Track {
+  id: Id;
+  name: string;
+  kind: TrackKind;
+  /** CSS hex colour. */
+  color: string;
+  /** Fader, 0..2. */
+  volume: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+  groupId: Id | null;
+  regions: Region[];
+  /** Instrument and drum tracks only. */
+  instrument: InstrumentRef | null;
+  autoPitch: AutoPitch | null;
+  effects: Effect[];
+  /** Wet/dry of the whole effect chain, 0..1. */
+  fxMix: number;
+  sends: Send[];
+  /** Keys come from `lane` below. */
+  automation: Record<string, AutomationPoint[]>;
+  /**
+   * `exact` plays `exact.assetId`, the original app's own render of this track with instrument,
+   * tuning and effects already in it, straight into the fader. Regions, instrument, autoPitch and
+   * effects are then silent but stay editable; the first edit to any of them switches the track to
+   * `editable`. Volume, pan, mute, solo and sends work the same way in both modes.
+   */
+  playback: 'exact' | 'editable';
+  exact: { assetId: Id } | null;
+}
+
+/** Names of automation lanes. */
+export const lane = {
+  volume: 'volume',
+  pan: 'pan',
+  fxMix: 'fxMix',
+  send: (busId: Id) => `send:${busId}`,
+  effect: (effectId: Id, param: string) => `fx:${effectId}:${param}`,
+} as const;
+
+export interface AutomationPoint {
+  time: number;
+  /** In the unit of the thing being automated. */
+  value: number;
+}
+
+export interface Send {
+  busId: Id;
+  level: number;
+}
+
+export type Region = AudioRegion | MidiRegion;
+
+interface RegionBase {
+  id: Id;
+  name: string;
+  /** Position on the timeline. */
+  start: number;
+  /** Length on the timeline, always > 0. */
+  duration: number;
+  /**
+   * Where in the content playback begins, in content time. May be negative, which means silence
+   * until the content starts.
+   */
+  offset: number;
+  /** Timeline length of one repeat; 0 means the region does not loop. */
+  loopLength: number;
+  gain: number;
+  fadeIn: number;
+  fadeOut: number;
+  muted: boolean;
+}
+
+export interface AudioRegion extends RegionBase {
+  type: 'audio';
+  assetId: Id;
+  /** Speed. 2 = twice as fast. */
+  playbackRate: number;
+  /** Semitones, applied without changing the length. */
+  pitchShift: number;
+  /** When true, `playbackRate` changes speed but not pitch. */
+  preservePitch: boolean;
+  reversed: boolean;
+}
+
+export interface MidiRegion extends RegionBase {
+  type: 'midi';
+  /** Sorted by `start`. */
+  notes: Note[];
+}
+
+export interface Note {
+  /** Seconds from the start of the content (not of the region). */
+  start: number;
+  duration: number;
+  /** MIDI note number. On drum tracks, the pad. */
+  pitch: number;
+  /** 0..1 */
+  velocity: number;
+}
+
+export interface InstrumentRef {
+  /** Id in the instrument registry. */
+  id: string;
+  params: Record<string, ParamValue>;
+  /** Sampler pads: MIDI note to audio. */
+  pads?: SamplerPad[];
+  /** The other app's sound that this stands in for. */
+  importedName?: string;
+}
+
+export interface SamplerPad {
+  pitch: number;
+  name: string;
+  assetId: Id;
+  gain: number;
+  pan: number;
+  /** Semitones. */
+  tune: number;
+  /** Seconds into the sample, and how much of it to play (0 = to the end). */
+  offset: number;
+  length: number;
+  /** Pads sharing a non-zero group cut each other off, like open and closed hi-hats. */
+  chokeGroup: number;
+  oneShot: boolean;
+}
+
+export type ParamValue = number | string | boolean;
+
+export interface Effect {
+  id: Id;
+  /** Id in the effect registry. Unknown types are kept, shown as unavailable, and pass sound through. */
+  type: string;
+  bypass: boolean;
+  params: Record<string, ParamValue>;
+}
+
+export interface AutoPitch {
+  bypass: boolean;
+  /** Tonic, 0 = C .. 11 = B. */
+  tonic: number;
+  /** Semitones above the tonic that belong to the scale, sorted, starting at 0. */
+  scale: number[];
+  /** 0 = natural and slow, 1 = instant and hard. */
+  strength: number;
+  mix: number;
+}

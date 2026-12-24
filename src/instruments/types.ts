@@ -1,0 +1,32 @@
+import type { ParamValue, SamplerPad } from '../model/types.ts';
+import type { ParamDef } from '../effects/types.ts';
+
+export type InstrumentCategory = 'keys' | 'synth' | 'bass' | 'pad' | 'pluck' | 'strings' | 'brass' | 'guitar' | 'drums' | 'sampler';
+
+/** A playing instrument. Works the same on a live and on an offline context. */
+export interface InstrumentNode {
+  output: AudioNode;
+  /**
+   * Play a note at context time `at`. `duration` null means "until the returned function is called",
+   * which is how live keys work. The function takes the context time to release at.
+   */
+  play(pitch: number, velocity: number, at: number, duration: number | null): (at: number) => void;
+  set(key: string, value: ParamValue): void;
+  /** Silence everything immediately. */
+  stopAll(): void;
+  dispose(): void;
+}
+
+export interface InstrumentDef {
+  id: string;
+  name: string;
+  category: InstrumentCategory;
+  params: ParamDef[];
+  /** Drum kits: what each pad is, in display order. */
+  pads?: { pitch: number; name: string }[];
+  create(
+    ctx: BaseAudioContext,
+    params: Record<string, ParamValue>,
+    env: { bpm: number; pads: SamplerPad[]; getAudio(assetId: string): AudioBuffer | undefined },
+  ): InstrumentNode;
+}
