@@ -260,8 +260,8 @@ export function createClip(trackId: Id, time: number): void {
 
 const KIND_NAMES: Record<TrackKind, string> = { audio: 'Audio', instrument: 'Instrument', drums: 'Drums' };
 
-/** `made` is what it has from the start. The second track of a name gets a number. */
-export function createTrack(kind: TrackKind, name = KIND_NAMES[kind], made: Partial<Track> = {}): Id {
+/** `made` is what it has from the start. The second track of a name gets a number. Without `index` it goes last. */
+export function createTrack(kind: TrackKind, name = KIND_NAMES[kind], made: Partial<Track> = {}, label = 'Add track', index?: number): Id {
   const p = song();
   const taken = new Set(p.tracks.map((t) => t.name));
   let free = name;
@@ -271,7 +271,7 @@ export function createTrack(kind: TrackKind, name = KIND_NAMES[kind], made: Part
     const def = fallbackInstrument(kind);
     track.instrument = { id: def.id, params: defaultInstrumentParams(def) };
   }
-  edit('Add track', (x) => addTrack(x, track));
+  edit(label, (x) => addTrack(x, track, index));
   studio().selectTrack(track.id);
   return track.id;
 }

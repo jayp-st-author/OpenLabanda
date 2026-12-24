@@ -19,7 +19,7 @@ export const dismissToast = (id: number): void => useToasts.setState((s) => ({ t
 export function toast(message: Toast): () => void {
   const id = ++count;
   useToasts.setState((s) => {
-    const others = s.toasts.filter((t) => t.text !== message.text);
+    const others = s.toasts.filter((t) => t.progress || t.text !== message.text);
     const newest = others.filter((t) => !t.closed).slice(-2);
     return { toasts: [...others.filter((t) => t.closed || newest.includes(t)), { ...message, id }] };
   });

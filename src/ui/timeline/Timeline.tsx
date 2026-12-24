@@ -5,7 +5,7 @@ import type { Id, Project, Region } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { createClip, selectedRegions, song } from '../actions.ts';
 import { IconButton, openMenu } from '../controls.tsx';
-import { takesOf } from '../edits.ts';
+import { originalId, takesOf } from '../edits.ts';
 import { formatBars } from '../format.ts';
 import { divisionSeconds } from '../grid.ts';
 import { type LaneInfo, shownLane } from '../lanes.ts';
@@ -57,7 +57,7 @@ function takeLabels(p: Project): Map<Id, string> {
     for (const t of p.tracks) {
       for (const r of t.regions) {
         const takes = takesOf(p, r);
-        if (takes.length) labels.set(r.id, `${takes.find((x) => r.type === 'audio' && x.assetId === r.assetId)?.number}/${takes.length}`);
+        if (takes.length) labels.set(r.id, `${takes.find((x) => r.type === 'audio' && x.assetId === originalId(p, r.assetId))?.number}/${takes.length}`);
       }
     }
   }

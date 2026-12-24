@@ -1,6 +1,7 @@
 /** Draws the clip area. Only what is on screen, straight from the song. */
 import type { AudioRegion, Id, MidiRegion, Project, Region } from '../../model/types.ts';
 import { automationAt, regionEnd, straightPoints } from '../../model/ops.ts';
+import { originalId } from '../edits.ts';
 import { gridLines } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { toPosition } from '../range.ts';
@@ -322,7 +323,7 @@ function paintTakes(s: Scene, row: TrackRow, comp: Comp): void {
     ctx.fillStyle = mix('#7a7067', INK.bg, 0.4);
     paintWave(s, wave, y + 4, h - 9);
     for (const r of comp.clips) {
-      if (r.assetId !== take.assetId) continue;
+      if (originalId(s.project, r.assetId) !== take.assetId) continue;
       const left = Math.max(0, r.start * pps - scrollX);
       const right = Math.min(width, regionEnd(r) * pps - scrollX);
       if (right <= left) continue;

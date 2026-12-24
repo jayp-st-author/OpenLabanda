@@ -6,10 +6,10 @@ import {
   normaliseSelection, nudgeMs, paste, renameClip, reverseSelection, run, selectedRegions, song, splitAt, toggleClipMute, trimToPlayhead,
 } from '../actions.ts';
 import { askText } from '../dialogs/ask.tsx';
-import { backToOriginal, clipIntoNotes, exportSelection, guessDrums, originalOf, removeNoise, STRENGTHS, type Strength } from '../clip-work.ts';
+import { backToOriginal, clipIntoNotes, exportSelection, guessDrums, removeNoise, STRENGTHS, type Strength, withNoise } from '../clip-work.ts';
 import { type MenuItem, openMenu } from '../controls.tsx';
 import { withoutEdits } from '../dock/audioEdits.ts';
-import { loopAround, takesOf, trackOf } from '../edits.ts';
+import { loopAround, originalId, originalOf, takesOf, trackOf } from '../edits.ts';
 import type { IconName } from '../icons.tsx';
 import { showKeys } from '../keys.ts';
 import type { LaneInfo } from '../lanes.ts';
@@ -41,11 +41,11 @@ export function takeMenu(region: Region): MenuItem[] {
   return [
     { heading: 'Takes' },
     ...takesOf(song(), region).map(({ assetId, number }): MenuItem => ({
-      label: `Take ${number}`, checked: region.type === 'audio' && region.assetId === assetId,
+      label: `Take ${number}`, checked: region.type === 'audio' && originalId(song(), region.assetId) === assetId,
       // Only for this clip, so that splitting and choosing puts takes together without a mouse.
       run: () => edit(`Choose take ${number}`, (p) => {
         const now = compOf(p, trackId, region.id);
-        return now ? chooseTake(p, now, assetId, region.start, regionEnd(region)) : mapRegions(p, new Set([region.id]), (r) => (r.type === 'audio' && r.assetId !== assetId ? { ...withoutEdits(r), assetId } : r));
+        return now ? chooseTake(p, now, assetId, region.start, regionEnd(region)) : mapRegions(p, new Set([region.id]), (r) => (r.type === 'audio' && originalId(p, r.assetId) !== assetId ? { ...withoutEdits(withNoise(p, r)), assetId } : r));
       }),
     })),
     ...(comp ? [
@@ -113,7 +113,7 @@ export function clipMenu(region: Region, time: number): MenuItem[] {
       { label: 'Reverse', icon: 'reverse' as const, run: () => run(reverseSelection()) },
       submenu('Remove noise', () => Object.keys(STRENGTHS).map((s) => ({ label: s, run: () => run(removeNoise(s as Strength)) }))),
     ] : []),
-    ...(chosen.some((r) => originalOf(song(), r)) ? [{ label: 'Back to the original', run: () => run(backToOriginal()) }] : []),
+    ...(chosen.some((r) => r.type === 'audio' && originalOf(song(), r.assetId)) ? [{ label: 'Back to the original', run: () => run(backToOriginal()) }] : []),
     { label: 'Merge', disabled: chosen.length < 2, run: () => run(mergeSelection()) },
     { label: 'Loop around', icon: 'loop', run: () => edit('Loop clips', (p) => loopAround(p, new Set(chosen.map((r) => r.id)))) },
     'line',

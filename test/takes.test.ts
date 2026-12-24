@@ -104,6 +104,30 @@ test('a deleted take leaves the song and gives its place to the others', () => {
   expect(Object.keys(deleteTake(used, comp(used), B).assets).sort()).toEqual([A, B].sort());
 });
 
+test.each([false, true])('a take without its noise is still that take (reversed %s)', (reversed) => {
+  const C = 'clean';
+  const noted = [{ start: 0.5, end: 0.7, shift: 2 }];
+  // What A has from 0.5 to 2.5 seconds, playing at the moment A would.
+  const start = mapRegions({ ...p, assets: { ...p.assets, [C]: { id: C, name: 'Vox', kind: 'audio', ext: 'wav', duration: 2, cleaned: { assetId: A, at: 0.5 } } } }, new Set([p.tracks[0]!.regions[0]!.id]), (r) => (
+    { ...r, assetId: C, start: 11, duration: 1.5, offset: reversed ? 0.3 : 0.4, reversed, pitchEdits: noted }) as AudioRegion);
+  const { takes, zero } = comp(start);
+  expect(takes.map((t) => t.assetId)).toEqual([A, B]);
+  // The sound of A that is heard first is at 0.9 s, or turned around at 2.2 s.
+  expect(zero).toBeCloseTo(reversed ? 11 + 2.2 : 11 - 0.9);
+  const q = chooseTake(start, comp(start), B, 11.5, 12);
+  expect(comp(q).zero).toBeCloseTo(zero);
+  expect(new Set(clips(q).map((r) => r.assetId))).toEqual(new Set([C, B]));
+  const back = clips(chooseTake(q, comp(q), A, 11.4, 12.1));
+  expect(back).toMatchObject([{ assetId: C, start: 11, duration: 1.5, offset: expect.closeTo(reversed ? 0.3 : 0.4), pitchEdits: noted }]);
+  // Deleted, it takes both its sounds along.
+  expect(Object.keys(deleteTake(q, comp(q), A).assets)).toEqual([B]);
+  // Heard by itself further than the sound without noise reaches, its notes stay where they were sung.
+  const longer = mapRegions(q, new Set(clips(q).filter((r) => r.assetId === B).map((r) => r.id)), (r) => ({ ...r, duration: 2.2 }) as AudioRegion);
+  const [alone] = clips(onlyTake(longer, comp(longer), A));
+  expect(alone!.assetId).toBe(A);
+  expect(alone!.pitchEdits![0]).toMatchObject({ start: 1, end: 1.2 });
+});
+
 test('flattening keeps the sound and lets go of the takes', () => {
   const q = chooseTake(p, comp(), B, 11.5, 12.5);
   const flat = flattenComp(q, comp(q), newAudioRegion('flat', 10, 4, 'Vox'), { id: 'flat', name: 'Vox', kind: 'audio', ext: 'wav', duration: 4, takeAt: 0 });

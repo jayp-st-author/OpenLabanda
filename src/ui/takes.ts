@@ -8,7 +8,7 @@
 import type { Asset, AudioRegion, Id, Project, Track } from '../model/types.ts';
 import { clamp, editTrack, findTrack, newId, regionEnd } from '../model/ops.ts';
 import { usedAssets } from '../storage/validate.ts';
-import { familyOf, takeNumber } from './edits.ts';
+import { originalId, originalOf, soundsOf, takeNumber } from './edits.ts';
 
 /** Seconds that two takes overlap where they meet, unless it is changed. */
 export const JOIN = 0.01;
@@ -34,6 +34,8 @@ export interface Comp {
   zero: number;
   /** In the order they were recorded. */
   takes: Take[];
+  /** What its clips can play: the takes, and those of them without their noise, which are often shorter. */
+  sounds: Take[];
   /** From left to right. */
   clips: AudioRegion[];
   start: number;
@@ -42,19 +44,21 @@ export interface Comp {
 /** What finds a comp again after an edit. */
 export type CompKey = Pick<Comp, 'trackId' | 'family' | 'zero'>;
 
-const startOf = (a: Asset | undefined): number => a?.takeAt ?? 0;
+function startOf(p: Project, assetId: Id): number {
+  const original = originalOf(p, assetId);
+  return (p.assets[original?.assetId ?? assetId]?.takeAt ?? 0) + (original?.at ?? 0);
+}
 
 /** Turned-around clips count from the end of their sound. */
 function zeroOf(p: Project, r: AudioRegion): number {
-  const asset = p.assets[r.assetId];
-  if (r.reversed) return r.start + ((asset?.duration ?? 0) - r.offset + startOf(asset)) / r.playbackRate;
-  return r.start - (r.offset + startOf(asset)) / r.playbackRate;
+  const from = startOf(p, r.assetId);
+  if (r.reversed) return r.start + ((p.assets[r.assetId]?.duration ?? 0) - r.offset + from) / r.playbackRate;
+  return r.start - (r.offset + from) / r.playbackRate;
 }
 /** The offset with which a clip of another take plays the same moment of the performance. */
 function offsetAt(p: Project, assetId: Id, start: number, zero: number, like: AudioRegion): number {
-  const asset = p.assets[assetId];
   const time = (start - zero) * like.playbackRate;
-  return like.reversed ? (asset?.duration ?? 0) + startOf(asset) + time : time - startOf(asset);
+  return like.reversed ? (p.assets[assetId]?.duration ?? 0) + startOf(p, assetId) + time : time - startOf(p, assetId);
 }
 
 /** A clip and the others on its track that play takes of the same recording in the same place, also when there is only one take yet. */
@@ -66,12 +70,13 @@ export function groupOf(p: Project, track: Track, r: AudioRegion): Comp | null {
     x.type === 'audio' && !x.loopLength && x.playbackRate === r.playbackRate && x.reversed === r.reversed
     && takeNumber(p, x.assetId)?.family === family && Math.abs(zeroOf(p, x) - zero) < SAME
   )).sort((a, b) => a.start - b.start);
-  const takes = familyOf(p, family).map((t): Take => {
-    const asset = p.assets[t.assetId];
-    const [a, b] = [startOf(asset), startOf(asset) + (asset?.duration ?? 0)].map((s) => zero + (r.reversed ? -s : s) / r.playbackRate) as [number, number];
+  const sounds = soundsOf(p, family).map((t): Take => {
+    const first = startOf(p, t.assetId);
+    const [a, b] = [first, first + (p.assets[t.assetId]?.duration ?? 0)].map((s) => zero + (r.reversed ? -s : s) / r.playbackRate) as [number, number];
     return { ...t, from: Math.min(a, b), to: Math.max(a, b) };
   });
-  return { trackId: track.id, family, zero, takes, clips, start: clips[0]!.start, end: Math.max(...clips.map(regionEnd)) };
+  const takes = sounds.filter((t) => !originalOf(p, t.assetId));
+  return { trackId: track.id, family, zero, takes, sounds, clips, start: clips[0]!.start, end: Math.max(...clips.map(regionEnd)) };
 }
 
 /** All comps on a track, from left to right. */
@@ -96,7 +101,7 @@ export function findComp(p: Project, { trackId, family, zero }: CompKey): Comp |
 // --- Parts ----------------------------------------------------------------------------------
 
 /** The stretch of timeline that a clip of this sound can play. */
-const soundOf = (comp: Comp, assetId: Id): Pick<Take, 'from' | 'to'> => comp.takes.find((t) => t.assetId === assetId) ?? { from: -Infinity, to: Infinity };
+const soundOf = (comp: Comp, assetId: Id): Pick<Take, 'from' | 'to'> => comp.sounds.find((t) => t.assetId === assetId) ?? { from: -Infinity, to: Infinity };
 /** Where two takes meet and don't overlap, the one ends and the other begins with a fade as short as this. */
 const softly = JOIN / 2;
 
@@ -181,6 +186,17 @@ function build(p: Project, comp: Comp, parts: readonly Part[]): Project {
   });
 }
 
+const clipsOf = (p: Project, comp: Comp, take: Id): AudioRegion[] => comp.clips.filter((r) => originalId(p, r.assetId) === take);
+/** What plays a take from one moment to another: as in the clips that do so already, without its noise where that sound reaches, and with the notes that were moved. */
+function playing(p: Project, comp: Comp, take: Id, from: number, to: number): Pick<AudioRegion, 'assetId' | 'pitchEdits'> {
+  const own = clipsOf(p, comp, take);
+  const like = own.find((r) => { const has = soundOf(comp, r.assetId); return has.from < from + SAME && has.to > to - SAME; });
+  const assetId = like?.assetId ?? take;
+  const { assetId: source, pitchEdits } = like ?? own[0] ?? { assetId };
+  const by = startOf(p, source) - startOf(p, assetId);
+  return { assetId, ...(pitchEdits && { pitchEdits: by ? pitchEdits.map((e) => ({ ...e, start: e.start + by, end: e.end + by })) : pitchEdits }) };
+}
+
 /** Play a take from one moment to another, whatever was there. `as` is the clip to use for it, for a new recording. */
 export function putTake(p: Project, comp: Comp, assetId: Id, from: number, to: number, as?: AudioRegion): Project {
   const parts = partsOf(comp);
@@ -199,11 +215,10 @@ export function putTake(p: Project, comp: Comp, assetId: Id, from: number, to: n
   const under = covered ?? parts.find((x) => x.to > from) ?? parts.at(-1)!;
   // Notes that were moved belong to the sound of one take.
   const { pitchEdits: _, ...bare } = under.clip;
-  const moved = comp.clips.find((r) => r.assetId === assetId)?.pitchEdits;
-  const clip = as ?? { ...bare, id: covered?.clip.id ?? newId(), assetId, ...(moved && { pitchEdits: moved }) };
+  const clip = as ? { ...as, assetId } : { ...bare, id: covered?.clip.id ?? newId(), ...playing(p, comp, assetId, from, to) };
   const last = parts.find((x) => Math.abs(x.to - to) < EPS);
   return build(p, comp, [...kept, {
-    from, to, clip: { ...clip, assetId }, join: last?.join || JOIN,
+    from, to, clip, join: last?.join || JOIN,
     fadeIn: parts.find((x) => Math.abs(x.from - from) < EPS)?.fadeIn ?? 0, fadeOut: last?.fadeOut ?? 0,
   }]);
 }
@@ -217,7 +232,7 @@ export function chooseTake(p: Project, comp: Comp, assetId: Id, from = comp.star
   const end = Math.min(to, comp.end, take.to < comp.end - SAME ? take.to - SPARE : comp.end);
   let next = p;
   // Where the take plays already, its clips stay as they are, with the notes that were moved in each.
-  for (const own of [...partsOf(comp).filter((x) => x.clip.assetId === assetId), null]) {
+  for (const own of [...partsOf(comp).filter((x) => originalId(p, x.clip.assetId) === assetId), null]) {
     const stop = Math.min(end, own?.from ?? end);
     const now = stop - at >= SHORTEST && findComp(next, comp);
     if (now) next = putTake(next, now, assetId, at, stop);
@@ -231,9 +246,8 @@ export function onlyTake(p: Project, comp: Comp, assetId: Id): Project {
   const take = comp.takes.find((t) => t.assetId === assetId);
   const [from, to] = [Math.max(comp.start, take?.from ?? 0), Math.min(comp.end, take?.to ?? 0)];
   if (to - from < SHORTEST) return build(p, comp, []);
-  const { pitchEdits: _, ...bare } = comp.clips[0]!;
-  const own = comp.clips.find((r) => r.assetId === assetId);
-  return build(p, comp, [{ from, to, clip: { ...(own ?? bare), assetId, muted: false }, fadeIn: 0, fadeOut: 0, join: 0 }]);
+  const { pitchEdits: _, ...bare } = clipsOf(p, comp, assetId)[0] ?? comp.clips[0]!;
+  return build(p, comp, [{ from, to, clip: { ...bare, ...playing(p, comp, assetId, from, to), muted: false }, fadeIn: 0, fadeOut: 0, join: 0 }]);
 }
 
 // --- Joins ----------------------------------------------------------------------------------
@@ -260,9 +274,8 @@ export function moveJoin(p: Project, comp: Comp, index: number, to: number): Pro
   const parts = partsOf(comp);
   const [a, b] = [parts[index], parts[index + 1]];
   if (!a || !b) return p;
-  const take = (x: Part) => comp.takes.find((t) => t.assetId === x.clip.assetId);
-  const lo = Math.max(a.from + SHORTEST, take(b)?.from ?? 0);
-  const hi = Math.min(b.to - SHORTEST, take(a)?.to ?? Infinity);
+  const lo = Math.max(a.from + SHORTEST, soundOf(comp, b.clip.assetId).from);
+  const hi = Math.min(b.to - SHORTEST, soundOf(comp, a.clip.assetId).to);
   if (lo > hi) return p;
   const at = clamp(to, lo, hi);
   return build(p, comp, parts.map((x) => (x === a ? { ...x, to: at } : x === b ? { ...x, from: at } : x)));
@@ -275,9 +288,9 @@ export function setJoin(p: Project, comp: Comp, index: number, seconds: number):
 
 // --- Fewer takes ----------------------------------------------------------------------------
 
-/** Drop sounds from the song that nothing in it plays any more. Undo brings them back; the files stay until the song is closed. */
-function dropUnused(p: Project, ids: readonly Id[]): Project {
-  const used = usedAssets(p);
+/** Drop sounds from the song that nothing in it plays or can go back to any more. Undo brings them back; the files stay until the song is closed. */
+export function dropUnused(p: Project, ids: readonly Id[]): Project {
+  const used = new Set([...usedAssets(p)].flatMap((id) => [id, originalId(p, id)]));
   const gone = new Set(ids.filter((id) => !used.has(id)));
   return gone.size ? { ...p, assets: Object.fromEntries(Object.entries(p.assets).filter(([id]) => !gone.has(id))) } : p;
 }
@@ -290,7 +303,7 @@ export function deleteTake(p: Project, comp: Comp, assetId: Id): Project {
   const others = comp.takes.filter((t) => t.assetId !== assetId).reverse();
   if (!others.length) return p;
   let next = p;
-  for (const part of partsOf(comp).filter((x) => x.clip.assetId === assetId)) {
+  for (const part of partsOf(comp).filter((x) => originalId(p, x.clip.assetId) === assetId)) {
     let open = [[part.from, part.to] as const];
     for (const t of others) {
       open = open.flatMap(([a, b]) => {
@@ -304,8 +317,8 @@ export function deleteTake(p: Project, comp: Comp, assetId: Id): Project {
   }
   // What is left of it has nothing to take over from it.
   const left = findComp(next, comp);
-  if (left) next = build(next, left, partsOf(left).filter((x) => x.clip.assetId !== assetId));
-  return dropUnused(next, [assetId]);
+  if (left) next = build(next, left, partsOf(left).filter((x) => originalId(p, x.clip.assetId) !== assetId));
+  return dropUnused(next, comp.sounds.map((t) => t.assetId).filter((id) => originalId(p, id) === assetId));
 }
 
 /** Keep what is heard as one clip and drop the takes. */
@@ -314,7 +327,7 @@ export function flattenComp(p: Project, comp: Comp, region: AudioRegion, asset?:
   const next = editTrack(asset ? { ...p, assets: { ...p.assets, [asset.id]: asset } } : p, comp.trackId, (t) => (
     { ...t, regions: [...t.regions.filter((r) => !old.has(r.id)), region] }
   ));
-  return dropUnused(next, comp.takes.map((t) => t.assetId));
+  return dropUnused(next, comp.sounds.map((t) => t.assetId));
 }
 
 // --- Recording over a recording -------------------------------------------------------------

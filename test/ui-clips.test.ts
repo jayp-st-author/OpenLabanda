@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { addRegion, addTrack, newAudioRegion, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
+import { addRegion, addTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, regionEnd } from '../src/model/ops.ts';
 import type { AudioRegion, Project } from '../src/model/types.ts';
 import { readMidi } from '../src/midi/file.ts';
 import { openZip } from '../src/storage/zip.ts';
 import { validateProject } from '../src/storage/validate.ts';
+import { encodeWav } from '../src/export/wav.ts';
 import type { MenuItem } from '../src/ui/controls.tsx';
+import { originalOf, takeAssetId, takesOf } from '../src/ui/edits.ts';
 import { countLength } from '../src/ui/format.ts';
-import { none, studio, ui } from './ui-kit.ts';
+import { chooseTake, compsOn, joinsOf, moveJoin } from '../src/ui/takes.ts';
+import { disk, none, studio, ui } from './ui-kit.ts';
 
 type Item = Extract<MenuItem, { label: string }>;
 const work = () => import('../src/ui/clip-work.ts');
@@ -17,6 +20,7 @@ const rows = () => ui.layout.layoutRows(studio().project, 1, false);
 const grab = (x: number, y: number, keys = none) => (
   ui.gestures.clipGesture(ui.layout.hitClip(rows(), x, y, 100, { selected: studio().selection.regionIds })!, { x, y }, keys, rows()));
 const drag = (from: number, to: number, keys = none) => { const g = grab(from, 40); for (const x of [(from + to) / 2, to]) g.move({ x, y: 40 }, keys); g.end(); };
+const told = () => ui.toast.useToasts.getState().toasts.map((t) => t.text).join();
 const items = async (name: string) => (await menus()).clipMenu(named(name), 1).filter((i): i is Item => i !== 'line' && 'label' in i);
 
 /** What `download` was given, caught where the browser would take it. */
@@ -29,6 +33,8 @@ function downloads(): { name: string; blob: Blob }[] {
   return files;
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+/** A copy, because here a view of a buffer's samples goes bad once nothing holds the buffer. */
+const samples = (buffer: AudioBuffer) => { const data = new Float32Array(buffer.length); buffer.copyFromChannel(data, 0); return data; };
 const sound = async (blob: Blob) => new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer());
 
 describe('trimming several clips', () => {
@@ -63,15 +69,35 @@ describe('trimming several clips', () => {
     drag(198, 148);
     expect([named('One').duration, named('Two').duration]).toEqual([1.5, 2]);
   });
+  it('trims takes that meet as well when several are chosen, and moves their join when only one is', async () => {
+    const first = newId();
+    const second = takeAssetId(first, 2, newId());
+    for (const id of [first, second]) ui.session.audio.put(id, ui.session.audio.get('tone')!);
+    const asset = (id: string) => ({ id, name: id, kind: 'audio' as const, ext: 'wav', duration: 4, takeAt: 0 });
+    let p = addTrack(newProject(), newTrack('audio', 'Vox'));
+    const trackId = p.tracks[0]!.id;
+    p = addRegion({ ...p, assets: { [first]: asset(first), [second]: asset(second) } }, trackId, newAudioRegion(first, 0, 4, 'Vox'));
+    p = chooseTake(p, compsOn(p, trackId)[0]!, second, 2, 4);
+    const ends = () => (all() as AudioRegion[]).map((r) => [+r.start.toFixed(2), +regionEnd(r).toFixed(2)]);
+    studio().open(p);
+    studio().selectRegions(all().slice(0, 1).map((r) => r.id));
+    drag(198, 148);
+    expect(ends()).toEqual([[0, 1.5], [1.5, 4]].map(([a, b]) => [expect.closeTo(a!, 1), expect.closeTo(b!, 1)]));
+    expect(studio().past.map((s) => s.label)).toEqual(['Move join']);
+    studio().open(p);
+    studio().selectRegions(all().map((r) => r.id));
+    drag(201, 251);
+    expect(studio().past.map((s) => s.label)).toEqual(['Trim 2 clips']);
+    expect(ends()).toEqual([[0.5, 2], [2.5, 4]].map(([a, b]) => [expect.closeTo(a!, 1), expect.closeTo(b!, 1)]));
+  });
   it('trims to the playhead from the menu, for the keyboard', async () => {
     both();
     ui.session.transport.seek(0.75);
-    const open = vi.spyOn(ui.toast, 'toast');
     ui.actions.trimToPlayhead(named('One'), 'left');
     expect([named('One').start, named('Two').start]).toEqual([0.75, 4.75]);
     ui.actions.trimToPlayhead(named('Two'), 'right');
     expect(studio().past).toHaveLength(1);
-    open.mockRestore();
+    expect(told()).toContain('Move the playhead over the clip');
     expect((await items('One')).find((i) => i.label === 'Trim')!.more).toBe(true);
   });
 });
@@ -139,7 +165,7 @@ describe('noise removal', () => {
     const source = noisy();
     const before = source.getChannelData(0);
     for (const [strength, least] of [['Light', 7.5], ['Medium', 15], ['Strong', 27]] as const) {
-      const out = await withoutNoise(source, [0, 4 * RATE], [0, 4 * RATE], strength);
+      const out = (await withoutNoise(source, [0, 4 * RATE], [0, 4 * RATE], strength))!;
       expect([out.length, out.numberOfChannels]).toEqual([4 * RATE, 1]);
       const after = out.getChannelData(0);
       const hiss = db(rms(before, 3.2, 3.9) / rms(after, 3.2, 3.9));
@@ -155,9 +181,9 @@ describe('noise removal', () => {
   });
 
   it.each([false, true])('replaces the clip\'s sound in one step, and goes back (reversed %s)', async (reversed) => {
-    const { removeNoise, backToOriginal, originalOf } = await work();
+    const { removeNoise, backToOriginal } = await work();
     ui.session.audio.put('noisy', noisy());
-    const clip = { ...newAudioRegion('noisy', 5, 1, 'Hum'), offset: 1.5, reversed, gain: 0.5, fadeIn: 0.1, pitchEdits: [{ start: 1.6, end: 1.8, shift: 0 }] };
+    const clip = { ...newAudioRegion('noisy', 5, 2, 'Hum'), offset: reversed ? 0.5 : 1.5, reversed, gain: 0.5, fadeIn: 0.1, pitchEdits: [{ start: 1.6, end: 1.8, shift: 0 }] };
     studio().edit('add', (p) => addRegion({ ...p, assets: { ...p.assets, noisy: { id: 'noisy', name: 'noisy', kind: 'audio', ext: 'wav', duration: 4 } } }, p.tracks[0]!.id, clip));
     const before = studio().project;
     const steps = studio().past.length;
@@ -165,7 +191,7 @@ describe('noise removal', () => {
     await removeNoise('Medium');
     const now = named('Hum') as AudioRegion;
     expect(studio().past).toHaveLength(steps + 1);
-    expect(now).toMatchObject({ start: 5, duration: 1, gain: 0.5, fadeIn: 0.1, reversed, offset: 0.5 });
+    expect(now).toMatchObject({ start: 5, duration: 2, gain: 0.5, fadeIn: 0.1, reversed, offset: 0.5 });
     expect(now.assetId).not.toBe('noisy');
     expect(now.pitchEdits![0]).toEqual({ start: expect.closeTo(0.6, 6), end: expect.closeTo(0.8, 6), shift: 0 });
     expect(studio().project.assets.noisy).toBeDefined();
@@ -173,7 +199,7 @@ describe('noise removal', () => {
     // The very same moment of the tone: the loud part correlates sample for sample.
     const sums = [before, studio().project].map(async (p) => {
       const { renderClip } = await import('../src/export/clip.ts');
-      return (await renderClip(p.tracks[0]!.regions.find((r) => r.id === clip.id) as AudioRegion, ui.session.audio)).getChannelData(0);
+      return samples(await renderClip(p.tracks[0]!.regions.find((r) => r.id === clip.id) as AudioRegion, ui.session.audio));
     });
     const [a, b] = await Promise.all(sums);
     expect(b!.length).toBe(a!.length);
@@ -181,29 +207,189 @@ describe('noise removal', () => {
     expect(Math.sqrt(off.reduce((s, v) => s + v * v, 0) / off.length)).toBeLessThan(0.004);
     // Once more, and it still knows the first sound.
     await removeNoise('Light');
-    expect(originalOf(studio().project, named('Hum'))!.assetId).toBe('noisy');
+    expect(originalOf(studio().project, (named('Hum') as AudioRegion).assetId)!.assetId).toBe('noisy');
     await backToOriginal();
     const back = named('Hum') as AudioRegion;
-    expect(back).toMatchObject({ assetId: 'noisy', offset: expect.closeTo(1.5, 9), duration: 1 });
-    expect(originalOf(studio().project, back)).toBeNull();
+    expect(back).toMatchObject({ assetId: 'noisy', offset: expect.closeTo(clip.offset, 9), duration: 2 });
+    expect(back.pitchEdits![0]).toEqual({ start: expect.closeTo(1.6, 6), end: expect.closeTo(1.8, 6), shift: 0 });
+    expect(originalOf(studio().project, back.assetId)).toBeNull();
     for (let i = 0; i < 3; i++) studio().undo();
     expect(studio().project).toBe(before);
   });
 
+  /** A clip of a sound that is in the song's files, on the second track. */
+  function put(id: string, sound: AudioBuffer, clip: Partial<AudioRegion> = {}, takeAt?: number): AudioRegion {
+    ui.session.audio.put(id, sound);
+    disk.sounds.set(id, encodeWav(sound, 32));
+    const region = { ...newAudioRegion(id, 5, sound.duration, 'Hum'), ...clip };
+    studio().edit('add', (p) => addRegion({ ...p, assets: { ...p.assets, [id]: { id, name: id, kind: 'audio', ext: 'wav', duration: sound.duration, ...(takeAt !== undefined && { takeAt }) } } }, p.tracks[1]!.id, region));
+    studio().selectRegions([region.id]);
+    return region;
+  }
+  const sounds = () => Object.keys(studio().project.assets);
+
+  /** Two takes of four seconds at 5 s. The second one is heard from 7 s on. */
+  function twoTakes(): { first: string; second: string; trackId: string } {
+    const first = newId();
+    const second = takeAssetId(first, 2, newId());
+    put(first, noisy(), {}, 0);
+    const trackId = studio().project.tracks[1]!.id;
+    ui.session.audio.put(second, noisy());
+    studio().edit('take', (p) => {
+      const q = { ...p, assets: { ...p.assets, [second]: { id: second, name: 'Hum', kind: 'audio' as const, ext: 'wav', duration: 4, takeAt: 0 } } };
+      return chooseTake(q, compsOn(q, trackId)[0]!, second, 7, 9);
+    });
+    return { first, second, trackId };
+  }
+  const comp = (trackId: string) => compsOn(studio().project, trackId)[0]!;
+
+  it('keeps the takes of a clip and what was put together', async () => {
+    const { removeNoise } = await work();
+    const { first, second, trackId } = twoTakes();
+    const [left] = comp(trackId).clips;
+    studio().selectRegions([left!.id]);
+    await removeNoise('Medium');
+    const now = comp(trackId);
+    const clean = now.clips[0]!.assetId;
+    expect(originalOf(studio().project, clean)!.assetId).toBe(first);
+    expect(takesOf(studio().project, now.clips[0]!)).toEqual([{ assetId: first, number: 1 }, { assetId: second, number: 2 }]);
+    expect(now.takes.map((t) => [t.assetId, t.from, t.to])).toEqual([[first, 5, 9], [second, 5, 9]]);
+    expect(now.clips.map((r) => r.assetId)).toEqual([clean, second]);
+    // The join moves as far as the sound without noise goes: half a second further than the clip did.
+    const moved = (to: number) => joinsOf(compsOn(moveJoin(studio().project, now, 0, to), trackId)[0]!)[0]!.at;
+    expect(moved(6)).toBeCloseTo(6);
+    expect(moved(7.3)).toBeCloseTo(7.3);
+    expect(moved(8.5)).toBeCloseTo(7.5, 1);
+    // A piece of the other take in it and back again: without the noise as before, in one clip.
+    const swiped = chooseTake(studio().project, now, second, 5.5, 6);
+    expect(compsOn(swiped, trackId)[0]!.clips.map((r) => r.assetId)).toEqual([clean, second, clean, second]);
+    const back = chooseTake(swiped, compsOn(swiped, trackId)[0]!, first, 5.4, 6.1);
+    expect(compsOn(back, trackId)[0]!.clips.map((r) => r.assetId)).toEqual([clean, second]);
+    // Where that sound doesn't reach, the take itself plays, at the same moment of the performance.
+    const all = compsOn(chooseTake(studio().project, now, first), trackId)[0]!;
+    expect(all.clips.map((r) => r.assetId)).toEqual([clean, first]);
+    expect(all.clips[1]!.offset).toBeCloseTo(all.clips[1]!.start - 5);
+    const { clipMenu } = await menus();
+    studio().selectRegions([now.clips[0]!.id]);
+    const checked = clipMenu(now.clips[0]!, 5).filter((i): i is Item => i !== 'line' && 'label' in i && !!i.checked);
+    expect(checked.map((i) => i.label)).toEqual(['Take 1']);
+  });
+  it('can still go back when the takes were flattened, or the clip was pasted in another song', async () => {
+    const { removeNoise, backToOriginal } = await work();
+    const { first, trackId } = twoTakes();
+    studio().edit('all', (p) => chooseTake(p, compsOn(p, trackId)[0]!, first));
+    studio().selectRegions(comp(trackId).clips.map((r) => r.id));
+    await removeNoise('Medium');
+    await (await import('../src/ui/takes-view.ts')).flatten(comp(trackId));
+    const [flat] = studio().project.tracks[1]!.regions as AudioRegion[];
+    expect(sounds().sort()).toEqual(['tone', first, flat!.assetId].sort());
+
+    studio().selectRegions([flat!.id]);
+    ui.actions.copy();
+    // Read from the storage, which then loses it with its song.
+    await new Promise((done) => setTimeout(done, 20));
+    disk.sounds.delete(first);
+    studio().open(addTrack(newProject('Other'), newTrack('audio', 'Vox')));
+    studio().selectTrack(studio().project.tracks[0]!.id);
+    ui.actions.paste(0);
+    expect(sounds()).toContain(first);
+    expect((await import('../src/ui/sounds.ts')).unsavedSounds().has(first)).toBe(true);
+    await backToOriginal();
+    expect((all()[0] as AudioRegion).assetId).toBe(first);
+  });
+  it('begins again from the original for another strength, and lets go of the last one', async () => {
+    const { removeNoise } = await work();
+    const clip = put('noisy', noisy());
+    const hiss = async (strength: 'Light' | 'Strong') => {
+      studio().selectRegions([clip.id]);
+      await removeNoise(strength);
+      const { assetId } = all().find((r) => r.id === clip.id) as AudioRegion;
+      return { assetId, level: rms(samples(ui.session.audio.get(assetId)!), 3.2, 3.9) };
+    };
+    const once = await hiss('Light');
+    const strong = await hiss('Strong');
+    expect(sounds()).toEqual(['tone', 'noisy', strong.assetId]);
+    const again = await hiss('Light');
+    expect(db(again.level / once.level)).toBeCloseTo(0, 3);
+    expect(sounds()).toEqual(['tone', 'noisy', again.assetId]);
+    // The other half of a split clip still plays it.
+    ui.actions.splitAt(7);
+    const half = (all() as AudioRegion[]).find((r) => r.start === 7)!;
+    studio().selectRegions([half.id]);
+    await removeNoise('Strong');
+    expect(sounds()).toHaveLength(4);
+    expect(sounds()).toContain(again.assetId);
+  });
+  it('changes nothing when there is no quiet moment to learn from', async () => {
+    const { removeNoise } = await work();
+    // A shaker on every eighth note, without a pause.
+    const shaker = new AudioBuffer({ length: 4 * RATE, numberOfChannels: 1, sampleRate: RATE });
+    const data = shaker.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = 0.3 * (Math.random() * 2 - 1) * Math.exp(-(i % (RATE / 4)) / 2000);
+    put('shaker', shaker);
+    const before = studio().project;
+    await removeNoise('Strong');
+    expect(studio().project).toBe(before);
+    expect(told()).toContain('no quiet moment');
+  });
+  it('takes the first two channels of a sound with more, as playback does', async () => {
+    const { removeNoise } = await work();
+    const mono = samples(noisy());
+    const three = new AudioBuffer({ length: mono.length, numberOfChannels: 3, sampleRate: RATE });
+    for (const c of [0, 1, 2]) three.copyToChannel(mono.map((v) => v * (1 - c / 4)), c);
+    put('three', three);
+    await removeNoise('Light');
+    const { assetId } = named('Hum') as AudioRegion;
+    expect(assetId).not.toBe('three');
+    expect(ui.session.audio.get(assetId)!.numberOfChannels).toBe(2);
+  });
+  it('works through a long clip in pieces that nobody hears', async () => {
+    const { withoutNoise } = await work();
+    const long = new AudioBuffer({ length: 18 * RATE, numberOfChannels: 1, sampleRate: RATE });
+    const four = samples(noisy());
+    // The tone sounds at 1 to 3 seconds, and where one piece goes over into the next, at 9 to 15.
+    const data = Float32Array.from({ length: long.length }, (_, i) => (i >= 9 * RATE && i < 15 * RATE ? four[RATE + (i - 9 * RATE) % (2 * RATE)]! : four[i % (4 * RATE)]!));
+    long.copyToChannel(data, 0);
+    const Real = OfflineAudioContext;
+    let most = 0;
+    vi.stubGlobal('OfflineAudioContext', class extends Real { constructor(channels: number, length: number, rate: number) { super(channels, length, rate); most = Math.max(most, length); } });
+    const told: number[] = [];
+    const out = samples((await withoutNoise(long, [0, long.length], [0, long.length], 'Medium', undefined, (f) => told.push(f), 12))!);
+    // Without pieces it would be 18.5 and more.
+    expect(most / RATE).toBeLessThan(15);
+    expect(out.length).toBe(long.length);
+    expect(told).toEqual([...told].sort((a, b) => a - b));
+    expect(told.at(-1)).toBeCloseTo(1);
+    const [a, b] = [parts(data, 11, 13), parts(out, 11, 13)];
+    expect(Math.abs(db(b.tone / a.tone))).toBeLessThan(0.1);
+    expect(Math.abs(b.phase - a.phase)).toBeLessThan(0.005);
+    // Beside the seam as much noise is left in the tone as before it.
+    expect(Math.abs(db(b.rest / parts(out, 10, 11).rest))).toBeLessThan(1);
+    // And no click at the seam: nothing there but the tone and what is left of the noise.
+    const jump = Math.max(...Array.from({ length: RATE / 5 }, (_, i) => Math.abs(out[11.9 * RATE + i]! - 2 * out[11.9 * RATE + i - 1]! + out[11.9 * RATE + i - 2]!)));
+    expect(jump).toBeLessThan(0.02);
+  });
+  it('doesn\'t take a name every object has for a sound of the song', () => {
+    const p = studio().project;
+    const odd = { ...p, assets: { ...p.assets, tone: { ...p.assets.tone!, cleaned: { assetId: 'constructor', at: 0 } } } };
+    expect(originalOf(odd, 'tone')).toBeNull();
+  });
+
   it('can be cancelled from its message, and then changes nothing', async () => {
     const { removeNoise } = await work();
-    studio().selectRegions([named('One').id]);
+    put('noisy', noisy());
+    const before = studio().project;
     const done = removeNoise('Strong');
     const [shown] = ui.toast.useToasts.getState().toasts;
     expect(shown!.progress!()).toBe(0);
     shown!.actions![0]!.run();
     await done;
-    expect(studio().past).toHaveLength(0);
+    expect(studio().project).toBe(before);
     expect(ui.toast.useToasts.getState().toasts).toHaveLength(0);
   });
   it('says so when the clip was changed meanwhile', async () => {
     const { removeNoise } = await work();
-    studio().selectRegions([named('One').id]);
+    put('noisy', noisy());
     const done = removeNoise('Light');
     ui.actions.reverseSelection();
     await done;
@@ -211,7 +397,39 @@ describe('noise removal', () => {
   });
 });
 
+describe('messages about work in progress', () => {
+  it('stay apart when they say the same, each with its own Cancel', async () => {
+    const shown = () => ui.toast.useToasts.getState().toasts;
+    const job = () => ui.toast.inBackground('Removing noise from Voice', (signal) => new Promise<string>((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); }));
+    const jobs = [job(), job()];
+    ui.toast.toast({ text: 'Removing noise from Voice' });
+    expect(shown().filter((t) => t.progress)).toHaveLength(2);
+    for (const t of shown()) t.actions?.[0]!.run();
+    expect(await Promise.all(jobs)).toEqual([undefined, undefined]);
+    expect(shown().filter((t) => t.progress)).toHaveLength(0);
+  });
+});
+
 describe('exporting clips', () => {
+  it('goes on when the clips are deleted meanwhile', async () => {
+    const files = downloads();
+    const { exportSelection } = await work();
+    const { audio } = ui.session;
+    const { keepFile } = await import('../src/ui/sounds.ts');
+    for (const id of ['a', 'b']) keepFile(id, encodeWav(audio.get('tone')!, 32));
+    studio().edit('x', (p) => ({ ...p, assets: { ...p.assets, ...Object.fromEntries(['a', 'b'].map((id) => [id, { ...p.assets.tone!, id }])) }, tracks: p.tracks.map((t) => ({
+      ...t, regions: t.regions.map((r) => (r.type === 'audio' ? { ...r, assetId: r.name === 'One' ? 'a' : 'b' } : r)),
+    })) }));
+    studio().selectRegions([named('One').id, named('Two').id]);
+    const load = audio.load.bind(audio);
+    vi.spyOn(audio, 'load').mockImplementation(async (id) => {
+      const sound = await load(id);
+      if (id === 'b') { ui.actions.deleteSelection(); await audio.loadProject(studio().project); expect(audio.has('a')).toBe(false); }
+      return sound;
+    });
+    await exportSelection();
+    expect((await openZip(files[0]!.blob)).names).toEqual(['01 One.wav', '02 Two.wav']);
+  });
   it('gives the sound of one clip with its gain and fades, and nothing of the track', async () => {
     const files = downloads();
     const { exportSelection } = await work();
@@ -302,6 +520,20 @@ describe('turning a recording into notes', () => {
     notes.forEach((n, i) => expect(Math.abs(n.start - i / 2)).toBeLessThan(0.01));
     studio().undo();
     expect(studio().project).toBe(before);
+  });
+  it('makes a drum track like the Drum machine entry does, with a number when the name is taken', async () => {
+    const { turnIntoNotes } = await work();
+    ui.session.audio.put('beat', beat());
+    const clip = newAudioRegion('beat', 0, 4, 'Vocals');
+    studio().edit('add', (p) => addRegion({ ...p, assets: { ...p.assets, beat: { id: 'beat', name: 'beat', kind: 'audio', ext: 'wav', duration: 4 } } }, p.tracks[1]!.id, clip));
+    ui.actions.createDrums();
+    const machine = studio().project.tracks.at(-1)!;
+    expect(await turnIntoNotes('drums', clip, new AbortController().signal)).toBe(true);
+    const made = studio().project.tracks[2]!;
+    expect(made.name).toBe('Vocals 2');
+    const { id: _1, name: _2, color: _3, regions: _4, ...like } = machine;
+    expect(made).toMatchObject(like);
+    expect([...studio().selection.regionIds]).toEqual([made.regions[0]!.id]);
   });
   it('says so when there is nothing to find', async () => {
     const { clipIntoNotes } = await work();

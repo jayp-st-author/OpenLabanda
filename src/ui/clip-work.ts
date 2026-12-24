@@ -5,17 +5,17 @@ import { addRegionAudio, clipOf, needsStretch } from '../engine/regions.ts';
 import { spanOf, stretched } from '../engine/stretch.ts';
 import { bareSong, exportClips, zipClips } from '../export/clip.ts';
 import { exportMidi } from '../export/midi.ts';
-import { defaultInstrumentParams, fallbackInstrument } from '../instruments/registry.ts';
-import { addTrack, mapRegions, newAudioRegion, newId, newMidiRegion, newTrack, TRACK_COLORS } from '../model/ops.ts';
+import { mapRegions, newAudioRegion, newId, newMidiRegion } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import type { Asset, AudioRegion, Id, Note, Project, Region, Track } from '../model/types.ts';
-import { edit, selectedRegions, song } from './actions.ts';
+import { createTrack, edit, selectedRegions, song } from './actions.ts';
 import { keyName } from './dock/music.ts';
-import { usedContent } from './edits.ts';
+import { originalId, originalOf, usedContent } from './edits.ts';
 import { plural } from './format.ts';
 import { audio, toast } from './session.ts';
 import { download, fileName } from './song.ts';
 import { storeSound } from './sounds.ts';
+import { dropUnused } from './takes.ts';
 import { inBackground } from './toast.ts';
 
 const isAudio = (r: Region): r is AudioRegion => r.type === 'audio';
@@ -31,44 +31,70 @@ export type Strength = keyof typeof STRENGTHS;
 
 /** Seconds that are enough to learn a noise from. */
 const LEARN = 0.5;
+/** How many times weaker than the rest the quietest moment must be: 10 dB. Otherwise it is probably part of the sound that is wanted. */
+const QUIETER = 10;
 
-/** Where the quietest half second between two frames begins. Digital silence teaches nothing, so it doesn't count. */
-export function quietest(sound: AudioBuffer, from: number, to: number): { at: number; frames: number } {
+/** Where the quietest half second between two frames begins, or null when none is clearly quieter than the rest. Digital silence teaches nothing, so it doesn't count. */
+async function quietest(sound: AudioBuffer, [from, to]: [number, number], signal?: AbortSignal): Promise<{ at: number; frames: number } | null> {
   const step = Math.round(sound.sampleRate * LEARN / 10);
-  const frames = Math.min(to - from, step * 10);
-  const steps = Math.floor((to - from) / step);
-  const power = new Float64Array(steps);
-  for (let c = 0; c < sound.numberOfChannels; c++) {
-    const data = sound.getChannelData(c);
-    for (let s = 0; s < steps; s++) for (let i = from + s * step, end = i + step; i < end; i++) power[s]! += data[i]! ** 2;
+  const { channels } = clipOf(sound);
+  const power = new Float64Array(Math.max(0, Math.floor((to - from) / step)));
+  for (let s = 0; s < power.length; s++) {
+    // Give the page a turn now and then.
+    if (s % 1000 === 999) { await new Promise((done) => setTimeout(done, 0)); signal?.throwIfAborted(); }
+    for (const data of channels) for (let i = from + s * step, end = i + step; i < end; i++) power[s]! += data[i]! ** 2;
   }
+  const sounds = (v: number) => v > 1e-12 * step;
+  const sum = (all: Float64Array) => all.reduce((a, b) => a + b, 0);
   let best = { at: from, power: Infinity };
-  for (let s = 0; s + 10 <= steps; s++) {
+  for (let s = 0; s + 10 <= power.length; s++) {
     const part = power.subarray(s, s + 10);
-    const sum = part.reduce((a, b) => a + b, 0);
-    if (sum < best.power && part.every((v) => v > 1e-12 * step)) best = { at: from + s * step, power: sum };
+    if (part.every(sounds) && sum(part) < best.power) best = { at: from + s * step, power: sum(part) };
   }
-  return { at: best.at, frames };
+  const heard = power.filter(sounds);
+  const rest = (sum(heard) - best.power) / (heard.length - 10);
+  return best.power / 10 * QUIETER < rest ? { at: best.at, frames: step * 10 } : null;
 }
 
-/** The part of a sound between two frames without its noise, exactly as long. `heard` is what the clip plays of it, where the noise is learned. */
+/** Seconds each piece hears of what comes before it, to have settled when it begins. */
+const WARM = 5;
+/** Seconds in which one piece goes over into the next. */
+const BLEND = 0.05;
+
+/**
+ * The part of a sound between two frames without its noise, exactly as long, with at most two channels as in playback.
+ * `heard` is what the clip plays of it, where the noise is learned. Null when it has no quiet moment for that.
+ * Rendered `piece` seconds at a time, so that a long clip isn't in memory once more than needed.
+ */
 export async function withoutNoise(
-  sound: AudioBuffer, [from, to]: [number, number], heard: [number, number], strength: Strength, signal?: AbortSignal, onProgress?: (fraction: number) => void,
-): Promise<AudioBuffer> {
-  const { sampleRate, numberOfChannels } = sound;
-  const quiet = quietest(sound, ...heard);
+  sound: AudioBuffer, [from, to]: [number, number], heard: [number, number], strength: Strength, signal?: AbortSignal, onProgress?: (fraction: number) => void, piece = 60,
+): Promise<AudioBuffer | null> {
+  const { sampleRate } = sound;
+  const quiet = await quietest(sound, heard, signal);
+  if (!quiet) return null;
   const seconds = (frames: number) => frames / sampleRate;
-  const piece = (start: number, at: number, frames: number) => ({ ...newAudioRegion('sound', seconds(start), seconds(frames), ''), offset: seconds(at) });
-  // The effect learns from what it hears first. So it hears the quiet part, which is then cut off.
-  const before = quiet.frames;
-  const project = bareSong([piece(0, quiet.at, before), piece(before, from, to - from)], {
-    effects: [{ id: newId(), type: 'noise-removal', bypass: false, params: { release: 55, ...STRENGTHS[strength] } }],
-  });
-  const all = await renderProject(project, new Map([['sound', sound]]), {
-    sampleRate, start: 0, end: seconds(before + to - from), tail: 0, includeMaster: false, signal, onProgress,
-  });
-  const out = new AudioBuffer({ length: to - from, numberOfChannels, sampleRate });
-  for (let c = 0; c < numberOfChannels; c++) out.copyToChannel(all.getChannelData(c).subarray(before, before + to - from), c);
+  const clip = (start: number, at: number, frames: number) => ({ ...newAudioRegion('sound', seconds(start), seconds(frames), ''), offset: seconds(at) });
+  const out = new AudioBuffer({ length: to - from, numberOfChannels: Math.min(2, sound.numberOfChannels), sampleRate });
+  for (let start = from; start < to; start += piece * sampleRate) {
+    const end = Math.min(to, start + piece * sampleRate);
+    const warm = Math.max(from, start - WARM * sampleRate);
+    const blend = start > from ? Math.round(BLEND * sampleRate) : 0;
+    // The effect learns from what it hears first. So it hears the quiet part, which is then cut off.
+    const project = bareSong([clip(0, quiet.at, quiet.frames), clip(quiet.frames, warm, end - warm)], {
+      effects: [{ id: newId(), type: 'noise-removal', bypass: false, params: { release: 55, ...STRENGTHS[strength] } }],
+    });
+    const frames = quiet.frames + end - warm;
+    const all = await renderProject(project, new Map([['sound', sound]]), {
+      sampleRate, start: 0, end: seconds(frames), tail: 0, includeMaster: false, signal,
+      onProgress: (f) => onProgress?.((start - from + f * (end - start)) / (to - from)),
+    });
+    for (let c = 0; c < out.numberOfChannels; c++) {
+      const made = all.getChannelData(c).subarray(quiet.frames + start - blend - warm, frames);
+      const before = out.getChannelData(c).subarray(start - blend - from, end - from);
+      for (let i = 0; i < blend; i++) made[i] = before[i]! + (made[i]! - before[i]!) * i / blend;
+      before.set(made);
+    }
+  }
   return out;
 }
 
@@ -87,70 +113,69 @@ function heardFrames(r: AudioRegion, { length, sampleRate }: { length: number; s
   return [Math.max(0, from), Math.min(length, to)];
 }
 
-/** Take the noise out of the chosen clips. Their sound is copied, so the original stays with the song. */
+/** The clip on the sound from before its noise was removed, which is `whole` seconds long. Everything else about it stays. */
+export function withNoise(p: Project, r: AudioRegion, whole = p.assets[originalId(p, r.assetId)]?.duration ?? 0): AudioRegion {
+  const was = originalOf(p, r.assetId);
+  return was ? movedTo(r, was.assetId, -was.at, was.at + (p.assets[r.assetId]?.duration ?? 0) - whole) : r;
+}
+
+/** Take the noise out of the chosen clips, always out of the original, which stays with the song. */
 export async function removeNoise(strength: Strength): Promise<void> {
   const chosen = selectedRegions().filter(isAudio);
   if (!chosen.length) return;
-  const { id: songId } = song();
+  const was = song();
   const made = await inBackground(chosen.length > 1 ? `Removing noise from ${plural(chosen.length, 'clip')}` : `Removing noise from ${chosen[0]!.name}`, async (signal, tell) => {
-    const out = new Map<Id, { from: AudioRegion; asset: Asset; sound: AudioBuffer; at: number; after: number }>();
-    for (const [i, r] of chosen.entries()) {
-      const sound = await audio.load(r.assetId);
+    const out = new Map<Id, { from: AudioRegion; to: AudioRegion; asset: Asset; sound: AudioBuffer }>();
+    for (const [i, from] of chosen.entries()) {
+      const assetId = originalId(was, from.assetId);
+      const sound = await audio.load(assetId);
       const { length, sampleRate, duration } = sound;
+      const r = withNoise(was, from, duration);
       const heard = heardFrames(r, sound);
-      if (heard[1] - heard[0] < 1) continue;
       // Half a second more on either side: a change of speed or pitch listens that far, and so does a small trim later.
       let part: [number, number] = [Math.max(0, heard[0] - Math.round(sampleRate / 2)), Math.min(length, heard[1] + Math.round(sampleRate / 2))];
       // Note edits stay whole.
       for (const e of r.pitchEdits ?? []) part = [Math.min(part[0], Math.floor(e.start * sampleRate)), Math.max(part[1], Math.min(length, Math.ceil(e.end * sampleRate)))];
       const clean = await withoutNoise(sound, part, heard, strength, signal, (f) => tell((i + f) / chosen.length));
+      if (!clean) continue;
       const at = part[0] / sampleRate;
-      const known = song().assets[r.assetId];
-      // Cleaned once more, it still goes back to the very first one.
-      const cleaned = known?.cleaned ? { assetId: known.cleaned.assetId, at: known.cleaned.at + at } : { assetId: r.assetId, at };
-      const asset: Asset = { id: newId(), name: r.name, kind: 'audio', ext: 'wav', duration: clean.duration, cleaned };
-      out.set(r.id, { from: r, asset, sound: clean, at, after: duration - at - clean.duration });
+      const asset: Asset = { id: newId(), name: from.name, kind: 'audio', ext: 'wav', duration: clean.duration, cleaned: { assetId, at } };
+      out.set(from.id, { from, to: movedTo(r, asset.id, at, duration - at - clean.duration), asset, sound: clean });
     }
     return out;
   });
   if (!made) return;
-  if (!made.size) { toast({ text: 'This clip is silent, so there is no noise to remove.' }); return; }
+  const left = chosen.length - made.size;
+  if (left) toast({ text: `${chosen.length > 1 ? `${plural(left, 'clip')} stayed as before` : 'Nothing was changed'}: there is no quiet moment to learn the noise from.` });
+  if (!made.size) return;
   // Moving a clip meanwhile is fine; playing other sound in it is not.
-  const same = (r: Region | undefined, was: AudioRegion): boolean => (
-    !!r && isAudio(r) && r.assetId === was.assetId && r.reversed === was.reversed && r.pitchEdits === was.pitchEdits && usedContent(r).every((t, i) => t === usedContent(was)[i])
+  const same = (r: Region | undefined, before: AudioRegion): boolean => (
+    !!r && isAudio(r) && r.assetId === before.assetId && r.reversed === before.reversed && r.pitchEdits === before.pitchEdits && usedContent(r).every((t, i) => t === usedContent(before)[i])
   );
   const now = new Map(song().tracks.flatMap((t) => t.regions.map((r) => [r.id, r])));
-  if (song().id !== songId || [...made].some(([id, m]) => !same(now.get(id), m.from))) {
+  if (song().id !== was.id || [...made].some(([id, m]) => !same(now.get(id), m.from))) {
     toast({ text: 'The clip changed while its noise was being removed. Try it again.' });
     return;
   }
   for (const { asset, sound } of made.values()) await storeSound(asset.id, asset.name, sound);
-  edit('Remove noise', (p) => mapRegions(
+  edit('Remove noise', (p) => dropUnused(mapRegions(
     { ...p, assets: { ...p.assets, ...Object.fromEntries([...made.values()].map(({ asset }) => [asset.id, asset])) } }, new Set(made.keys()),
-    (r) => { const m = made.get(r.id)!; return isAudio(r) ? movedTo(r, m.asset.id, m.at, m.after) : r; },
-  ));
+    (r) => { const { assetId, offset, pitchEdits } = made.get(r.id)!.to; return isAudio(r) ? { ...r, assetId, offset, ...(pitchEdits && { pitchEdits }) } : r; },
+  ), cleanedOnes(was, chosen)));
 }
 
-/** The sound a clip had before its noise was removed, while the song still has it. */
-export function originalOf(p: Project, r: Region): { assetId: Id; at: number } | null {
-  const cleaned = isAudio(r) ? p.assets[r.assetId]?.cleaned : undefined;
-  return cleaned && p.assets[cleaned.assetId] ? cleaned : null;
-}
+/** The sounds without noise that clips play. */
+const cleanedOnes = (p: Project, regions: readonly Region[]): Id[] => regions.flatMap((r) => (isAudio(r) && originalOf(p, r.assetId) ? r.assetId : []));
 
 /** Give the chosen clips back the sound they had with the noise in it. Everything else about them stays. */
 export async function backToOriginal(): Promise<void> {
   const lengths = new Map<Id, number>();
-  for (const r of selectedRegions()) {
-    const was = originalOf(song(), r);
-    if (was) for (const id of [was.assetId, (r as AudioRegion).assetId]) lengths.set(id, (await audio.load(id)).duration);
-  }
+  for (const id of cleanedOnes(song(), selectedRegions())) lengths.set(id, (await audio.load(originalId(song(), id))).duration);
   if (!lengths.size) return;
   const ids = new Set(selectedRegions().map((r) => r.id));
-  edit('Back to the original', (p) => mapRegions(p, ids, (r) => {
-    const was = originalOf(p, r);
-    const [whole, part] = was ? [lengths.get(was.assetId), lengths.get((r as AudioRegion).assetId)] : [];
-    return was && whole !== undefined && part !== undefined ? movedTo(r as AudioRegion, was.assetId, -was.at, -(whole - was.at - part)) : r;
-  }));
+  edit('Back to the original', (p) => dropUnused(
+    mapRegions(p, ids, (r) => (isAudio(r) && lengths.has(r.assetId) ? withNoise(p, r, lengths.get(r.assetId)) : r)), [...lengths.keys()],
+  ));
 }
 
 // --- Files ----------------------------------------------------------------------------------
@@ -160,8 +185,10 @@ export async function exportSelection(): Promise<void> {
   if (!chosen.length) return;
   const p = song();
   const files = await inBackground(chosen.length > 1 ? `Exporting ${plural(chosen.length, 'clip')}` : `Exporting ${chosen[0]!.name}`, async (signal, onProgress) => {
-    for (const r of chosen) if (isAudio(r)) await audio.load(r.assetId);
-    return exportClips(p, chosen, audio, { signal, onProgress });
+    // Held here, because the song lets go of the sounds of clips that are deleted meanwhile.
+    const sounds = new Map<Id, AudioBuffer>();
+    for (const r of chosen) if (isAudio(r)) sounds.set(r.assetId, await audio.load(r.assetId));
+    return exportClips(p, chosen, sounds, { signal, onProgress });
   });
   if (!files) return;
   const [only] = files;
@@ -231,14 +258,9 @@ function placeNotes(kind: NoteKind, clip: AudioRegion, notes: Note[]): void {
   if (!track) { toast({ text: 'The clip changed while it was being turned into notes. Try it again.' }); return; }
   const name = clip.name || track.name;
   const region = newMidiRegion(clip.start, clip.duration, notes, name);
-  const trackKind = kind === 'drums' ? 'drums' : 'instrument';
-  const added = newTrack(trackKind, name, TRACK_COLORS[song().tracks.length % TRACK_COLORS.length]);
-  const def = fallbackInstrument(trackKind);
-  added.instrument = { id: def.id, params: defaultInstrumentParams(def) };
-  added.groupId = track.groupId;
-  added.regions = [region];
-  edit(kind === 'drums' ? 'Turn into drums' : 'Turn into notes', (p) => addTrack(p, added, index + 1));
-  useStudio.getState().selectRegions([region.id], added.id);
+  const [trackKind, label] = kind === 'drums' ? ['drums', 'Turn into drums'] as const : ['instrument', 'Turn into notes'] as const;
+  const id = createTrack(trackKind, name, { groupId: track.groupId, regions: [region] }, label, index + 1);
+  useStudio.getState().selectRegions([region.id], id);
 }
 
 /** From the menu, where there is no panel to show how it goes. */

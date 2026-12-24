@@ -68,8 +68,10 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
   };
   const stretching = useView.getState().tool === 'stretch';
   // Where it meets another take, the two change together, so that no hole and no bump appears between them.
+  // Several chosen clips are trimmed together instead.
+  const together = (part === 'left' || part === 'right') && selectedIds().size > 1;
   const comp = compOf(song(), row.track.id, id);
-  const join = stretching ? null : joinAt(comp, id, part === 'left' || part === 'fadeIn' ? 'left' : 'right');
+  const join = stretching || together ? null : joinAt(comp, id, part === 'left' || part === 'fadeIn' ? 'left' : 'right');
   if (comp && join && part !== 'body' && part !== 'loop') {
     const fade = part === 'fadeIn' || part === 'fadeOut';
     return editing(fade ? 'Change crossfade' : 'Move join', (p, to) => {

@@ -41,11 +41,11 @@ export function trimTogether(p: Project, ids: ReadonlySet<Id>, id: Id, edge: 'le
   return mapRegions(p, ids, (r) => trimWithin(r, edge, r === led ? to : edgeOf(r) + by, contentLength(r)));
 }
 
-/** Copied clips, with the sounds they need in a song that doesn't have them: their own and their other takes. */
+/** Copied clips, with the sounds they need in a song that doesn't have them: their own, the one from before its noise was removed, and their other takes. */
 export interface Clipboard { items: { region: Region; trackIndex: number; assets: Asset[] }[] }
 
 export function copyRegions(p: Project, ids: ReadonlySet<Id>): Clipboard {
-  const assetsOf = (r: Region) => (r.type === 'audio' ? [r.assetId, ...takesOf(p, r).map((t) => t.assetId)].flatMap((id) => p.assets[id] ?? []) : []);
+  const assetsOf = (r: Region) => (r.type === 'audio' ? [...new Set([r.assetId, originalId(p, r.assetId), ...takesOf(p, r).map((t) => t.assetId)])].flatMap((id) => p.assets[id] ?? []) : []);
   return {
     items: p.tracks.flatMap((t, trackIndex) => t.regions.filter((r) => ids.has(r.id)).map((region) => ({ region, trackIndex, assets: assetsOf(region) }))),
   };
@@ -85,12 +85,22 @@ export function replaceRegions(p: Project, trackId: Id, ids: ReadonlySet<Id>, re
 // always be found again. Rounds of a loop are `take-<recording>-<number>`. A recording made over an earlier one is
 // `take-<earlier recording>-<number>-<recording>`, and the earlier one itself is the first take.
 // What can be done with takes is in takes.ts.
+// The sound of a take without its noise counts as that take, and isn't listed as another one.
 
 const TAKE = /^take-([0-9a-f-]{36})-(\d+)(?:-[0-9a-f-]{36})?$/;
 export const takeAssetId = (family: Id, number: number, recording?: Id): Id => `take-${family}-${number}${recording ? `-${recording}` : ''}`;
 
+/** The sound that one without its noise was made from, and at which second of it that begins, while the song still has it. */
+export function originalOf(p: Project, assetId: Id): { assetId: Id; at: number } | null {
+  const cleaned = p.assets[assetId]?.cleaned;
+  return cleaned && Object.hasOwn(p.assets, cleaned.assetId) ? cleaned : null;
+}
+/** The same for any sound: itself when it has its noise. */
+export const originalId = (p: Project, assetId: Id): Id => originalOf(p, assetId)?.assetId ?? assetId;
+
 /** The recording that a sound is a take of, and which one it is. Null for sounds that can't have takes. */
 export function takeNumber(p: Project, assetId: Id): { family: Id; number: number } | null {
+  assetId = originalId(p, assetId);
   const m = TAKE.exec(assetId);
   if (m) return { family: m[1]!, number: Number(m[2]) };
   return p.assets[assetId]?.takeAt === undefined ? null : { family: assetId, number: 1 };
@@ -103,7 +113,10 @@ export function takesOf(p: Project, r: Region): { assetId: Id; number: number }[
   const found = familyOf(p, family);
   return found.length > 1 ? found : [];
 }
-export function familyOf(p: Project, family: Id): { assetId: Id; number: number }[] {
+/** The takes of a recording, in order. */
+export const familyOf = (p: Project, family: Id) => soundsOf(p, family).filter((t) => !originalOf(p, t.assetId));
+/** The takes of a recording, and those of them without their noise. */
+export function soundsOf(p: Project, family: Id): { assetId: Id; number: number }[] {
   return Object.keys(p.assets).flatMap((assetId) => {
     const take = takeNumber(p, assetId);
     return take?.family === family ? [{ assetId, number: take.number }] : [];

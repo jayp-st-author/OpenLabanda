@@ -5,6 +5,7 @@ import type { Id } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { run, song } from '../actions.ts';
 import { Button, IconButton, Menu, type MenuItem, openMenu } from '../controls.tsx';
+import { originalId } from '../edits.ts';
 import { audio, useView } from '../session.ts';
 import { chooseTake, type Comp, findComp, joinsOf, moveJoin, setJoin, type Take } from '../takes.ts';
 import { closeTakes, flatten, openComp, pickTake, removeTake, toggleOnly, useTakes } from '../takes-view.ts';
@@ -34,7 +35,7 @@ export function TakeHeads({ row }: { row: TrackRow }) {
     <div className="head-takes" role="group" aria-label={`Takes of ${row.track.name}`}>
       {comp.takes.map((take) => (
         <div key={take.assetId} className="head-take" style={{ height: row.takeHeight }}>
-          <button type="button" className="head-take-name" title="Use all of this take" aria-pressed={comp.clips.every((r) => r.assetId === take.assetId)} onClick={() => pickTake(comp, take)}>Take {take.number}</button>
+          <button type="button" className="head-take-name" title="Use all of this take" aria-pressed={comp.clips.every((r) => originalId(song(), r.assetId) === take.assetId)} onClick={() => pickTake(comp, take)}>Take {take.number}</button>
           <IconButton small icon="headphones" label={`Hear only take ${take.number}`} on={only === take.assetId} onClick={() => toggleOnly(comp, take)} />
           <IconButton small icon="trash" label={`Delete take ${take.number}`} onClick={() => removeTake(comp, take)} />
         </div>
