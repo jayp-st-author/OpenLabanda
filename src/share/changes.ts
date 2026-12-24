@@ -6,6 +6,7 @@
  * What is personal stays out: `loop`. Sounds never leave the list of `assets`, because someone else may
  * have used one in the meantime.
  */
+import { setTempo, soundSignature, usableMix } from '../model/ops.ts';
 import { lane, type AutomationPoint, type Id, type Note, type Project, type Region, type Track } from '../model/types.ts';
 
 type Key = string | number;
@@ -18,6 +19,7 @@ interface Place { after: Key | null; before?: Key }
  * `['regions', id]`, whichever track they are on. After `'instrument'` comes the id of the instrument that is meant.
  */
 export type Change = { at: Key[] } & (
+  | { tempo: number; stretch: boolean }
   | { set: Record<string, unknown> }
   | { unset: string[] }
   /** Add one thing to a list, or replace the one with its id. */
@@ -39,32 +41,62 @@ const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) =
 
 // --- Finding changes ------------------------------------------------------------------------
 
-/** Quick when the two share what is equal, as edits do. */
-export function diff(before: Project, after: Project): Change[] {
+const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+const scaled = new Set(['start', 'duration', 'fadeIn', 'fadeOut', 'offset', 'loopLength', 'playbackRate']);
+
+/** Speed distinguishes a tempo stretch from a trim. With no shared audio clips there is no evidence for stretching. */
+export function stretches(before: Project, after: Project): boolean {
+  const rates = new Map<Id, number>();
+  for (const t of before.tracks) for (const r of t.regions) if (r.type === 'audio') rates.set(r.id, r.playbackRate);
+  let votes = 0;
+  for (const t of after.tracks) for (const r of t.regions) {
+    const rate = rates.get(r.id);
+    if (rate && r.type === 'audio') {
+      if (near(rate, r.playbackRate)) votes--;
+      else if (near(rate * after.bpm / before.bpm, r.playbackRate)) votes++;
+    }
+  }
+  return votes > 0;
+}
+
+/** Quick when the two share what is equal, as edits do. A drag can end back at the same tempo. */
+export function diff(before: Project, after: Project, rounded = false): Change[] {
   const out: Change[] = [];
   if (before === after) return out;
+  if (before.bpm !== after.bpm) {
+    const stretch = stretches(before, after);
+    out.push({ at: [], tempo: after.bpm, stretch });
+    before = setTempo(before, after.bpm, stretch);
+    rounded = true;
+  }
   const { tracks: a, loop: _a, assets: had, ...songA } = before;
   const { tracks: b, loop: _b, assets, ...songB } = after;
   if (had !== assets) {
     for (const [id, asset] of Object.entries(assets)) if (!same(had[id], asset)) out.push({ at: ['assets'], set: { [id]: asset } });
   }
   // Buses and groups come before the tracks that use them.
-  diffFields([], songA, songB, out);
-  if (a !== b) diffTracks(a, b, out);
+  diffFields([], songA, songB, out, rounded);
+  if (a !== b) diffTracks(a, b, out, rounded);
+  // A tempo undo can restore the original mix with slightly different last bits in its times.
+  if (out[0] && 'tempo' in out[0] && usableMix(after)) {
+    const signature = soundSignature(apply(before, out.slice(1)));
+    if (signature !== after.exactMix?.signature) out.push({ at: ['exactMix'], set: { signature } });
+  }
   return out;
 }
 
-function diffFields(at: Key[], a: Json, b: Json, out: Change[]): void {
+function diffFields(at: Key[], a: Json, b: Json, out: Change[], rounded = false): void {
   const set: Json = {};
   const unset = Object.keys(a).filter((k) => a[k] !== undefined && b[k] === undefined);
   const inside: (() => void)[] = [];
   for (const [k, to] of Object.entries(b)) {
     const from = a[k];
     if (from === to || to === undefined) continue;
-    if (k === 'automation' && isObject(from) && isObject(to)) inside.push(() => diffLanes([...at, k], from, to, out));
-    else if (Array.isArray(from) && Array.isArray(to) && k === 'notes') inside.push(() => diffTimed([...at, k], from, to, out));
+    if (rounded && ((at[0] === 'regions' && scaled.has(k)) || (at[0] === 'markers' && k === 'time')) && near(from, to)) continue;
+    if (k === 'automation' && isObject(from) && isObject(to)) inside.push(() => diffLanes([...at, k], from, to, out, rounded));
+    else if (Array.isArray(from) && Array.isArray(to) && k === 'notes') inside.push(() => diffTimed([...at, k], from, to, out, rounded));
     else if (Array.isArray(from) && Array.isArray(to) && LISTS.has(k) && distinct(from) && distinct(to)) {
-      inside.push(() => diffList([...at, k], from, to, out));
+      inside.push(() => diffList([...at, k], from, to, out, rounded));
     } else if (isObject(from) && isObject(to) && k === 'instrument' && from.id === to.id) inside.push(() => diffFields([...at, k, to.id], from, to, out));
     else if (isObject(from) && isObject(to) && PARTS.has(k) && keepsOrder(from, to)) inside.push(() => diffFields([...at, k], from, to, out));
     else if (!same(from, to)) set[k] = to;
@@ -85,7 +117,7 @@ function keepsOrder(a: Json, b: Json): boolean {
   return [...Object.keys(a).filter((k) => k in b), ...keys.filter((k) => !(k in a))].every((k, i) => k === keys[i]);
 }
 
-function diffTracks(a: Track[], b: Track[], out: Change[]): void {
+function diffTracks(a: Track[], b: Track[], out: Change[], rounded: boolean): void {
   const old = new Map(a.map((t) => [t.id, t]));
   const now = new Map(b.map((t) => [t.id, t]));
   const changed = (list: Track[], other: Map<Id, Track>) => list.filter((t) => other.get(t.id)?.regions !== t.regions);
@@ -99,12 +131,12 @@ function diffTracks(a: Track[], b: Track[], out: Change[]): void {
     if (from === t) return;
     const { regions: before, ...rest } = from;
     const { regions, ...fields } = t;
-    diffFields(['tracks', t.id], rest, fields, out);
+    diffFields(['tracks', t.id], rest, fields, out, rounded);
     if (before === regions) return;
     place(before, regions, (r, spot) => {
       const source = was.get(r.id);
       if (spot) out.push({ at: ['tracks', t.id, 'regions'], ...(source ? { move: r.id } : { put: r }), ...spot });
-      if (source && source !== r) diffFields(['regions', r.id], source, r, out);
+      if (source && source !== r) diffFields(['regions', r.id], source, r, out, rounded);
     });
   });
   const drop = a.filter((t) => now.has(t.id)).flatMap((t) => t.regions.filter((r) => was.has(r.id) && !kept.has(r.id)).map((r) => r.id));
@@ -112,12 +144,12 @@ function diffTracks(a: Track[], b: Track[], out: Change[]): void {
   if (left.length) out.push({ at: ['tracks'], drop: left });
 }
 
-function diffList(at: Key[], a: Json[], b: Json[], out: Change[]): void {
+function diffList(at: Key[], a: Json[], b: Json[], out: Change[], rounded: boolean): void {
   const old = new Map(a.map((x) => [keyOf(x), x]));
   const drop = place(a, b, (x, to) => {
     const from = old.get(keyOf(x));
     if (to) out.push({ at, ...(from ? { move: keyOf(x) } : { put: x }), ...to });
-    if (from && from !== x) diffFields([...at, keyOf(x)], from, x, out);
+    if (from && from !== x) diffFields([...at, keyOf(x)], from, x, out, rounded);
   });
   if (drop.length) out.push({ at, drop });
 }
@@ -150,25 +182,26 @@ function longestRise(values: number[]): Set<number> {
   return out;
 }
 
-function diffLanes(at: Key[], a: Track['automation'], b: Track['automation'], out: Change[]): void {
+function diffLanes(at: Key[], a: Track['automation'], b: Track['automation'], out: Change[], rounded: boolean): void {
   const keys = Object.keys(b);
-  for (const k of Object.keys(a)) if (!b[k]) diffTimed([...at, k], a[k]!, [], out);
-  keys.forEach((k, i) => { if (a[k] !== b[k]) diffTimed([...at, k], a[k] ?? [], b[k]!, out, a[k] ? undefined : keys[i - 1] ?? null); });
+  for (const k of Object.keys(a)) if (!b[k]) diffTimed([...at, k], a[k]!, [], out, rounded);
+  keys.forEach((k, i) => { if (a[k] !== b[k]) diffTimed([...at, k], a[k] ?? [], b[k]!, out, rounded, a[k] ? undefined : keys[i - 1] ?? null); });
 }
 
 const timeOf = (x: Timed): number => ('time' in x ? x.time : x.start);
-const byTime = (a: Timed, b: Timed): number => timeOf(a) - timeOf(b) || ('pitch' in a && 'pitch' in b ? a.pitch - b.pitch : 0);
+export const byTime = (a: Timed, b: Timed): number => timeOf(a) - timeOf(b) || ('pitch' in a && 'pitch' in b ? a.pitch - b.pitch : 0);
 const text = (x: Timed): string => ('time' in x ? `${x.time} ${x.value}` : `${x.start} ${x.pitch} ${x.duration} ${x.velocity}`);
 
 /** Things at the same time (and pitch) are taken together, because their order counts too. */
-function diffTimed(at: Key[], a: Timed[], b: Timed[], out: Change[], previous?: string | null): void {
+function diffTimed(at: Key[], a: Timed[], b: Timed[], out: Change[], rounded: boolean, previous?: string | null): void {
   let from = 0;
   let endA = a.length;
   let endB = b.length;
   while (from < endA && from < endB && a[from] === b[from]) from++;
   while (endA > from && endB > from && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
   if (from === endA && from === endB) return;
-  const meets = (x: Timed | undefined, y: Timed | undefined) => !!x && !!y && byTime(x, y) === 0;
+  const meets = (x: Timed | undefined, y: Timed | undefined) => !!x && !!y && (x === y || byTime(x, y) === 0 ||
+    (rounded && near(timeOf(x), timeOf(y)) && (!('pitch' in x) || ('pitch' in y && x.pitch === y.pitch))));
   while (from > 0 && (meets(a[from - 1], a[from]) || meets(b[from - 1], b[from]))) from--;
   while (endA < a.length && (meets(a[endA - 1], a[endA]) || meets(b[endB - 1], b[endB]))) { endA++; endB++; }
   const cut: Timed[] = [];
@@ -179,7 +212,12 @@ function diffTimed(at: Key[], a: Timed[], b: Timed[], out: Change[], previous?: 
     while (i < endA && meets(a[i], first)) i++;
     while (j < endB && meets(b[j], first)) j++;
     let equal = i - i0 === j - j0;
-    for (let n = i0; equal && n < i; n++) equal = a[n] === b[n - i0 + j0] || text(a[n]!) === text(b[n - i0 + j0]!);
+    for (let n = i0; equal && n < i; n++) {
+      const x = a[n]!, y = b[n - i0 + j0]!;
+      if (x === y) continue;
+      if ('time' in x) equal = 'time' in y && x.value === y.value;
+      else equal = 'pitch' in y && x.velocity === y.velocity && (x.duration === y.duration || (rounded && near(x.duration, y.duration)));
+    }
     if (equal) continue;
     cut.push(...a.slice(i0, i));
     add.push(...b.slice(j0, j));
@@ -193,6 +231,10 @@ function diffTimed(at: Key[], a: Timed[], b: Timed[], out: Change[], previous?: 
 export const apply = (project: Project, changes: readonly Change[]): Project => changes.reduce(applyOne, project);
 
 function applyOne(p: Project, c: Change): Project {
+  if ('tempo' in c) {
+    const next = setTempo(p, c.tempo, c.stretch);
+    return next === p ? p : { ...next, loop: p.loop };
+  }
   let { at } = c;
   let start = p;
   let change = changing(c);
@@ -232,7 +274,7 @@ function inside(node: any, path: readonly Key[], change: (x: any) => any): any {
   return next === node[step] ? node : { ...node, [step]: next };
 }
 
-function changing(c: Change): (x: any) => any {
+function changing(c: Exclude<Change, { tempo: number }>): (x: any) => any {
   if ('set' in c) return (x) => (isObject(x) && Object.entries(c.set).some(([k, v]) => !same(x[k], v)) ? { ...x, ...c.set } : x);
   if ('unset' in c) return (x) => (isObject(x) && c.unset.some((k) => k in x) ? without(x, (k) => c.unset.includes(k)) : x);
   return (list) => {

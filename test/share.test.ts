@@ -8,6 +8,7 @@ import * as ops from '../src/model/ops.ts';
 import { reuse, useStudio, type StudioState } from '../src/model/store.ts';
 import { lane, type Asset, type Id, type MidiRegion, type Note, type Project, type Region, type SamplerPad, type Track } from '../src/model/types.ts';
 import { apply, diff, type Change } from '../src/share/changes.ts';
+import { applyBatch, firstBatch } from '../src/share/batch.ts';
 import { People, type Presence } from '../src/share/presence.ts';
 import { SharedSong, type Batch, type FromServer, type Numbered, type Transport } from '../src/share/session.ts';
 import { validateProject } from '../src/storage/validate.ts';
@@ -133,7 +134,7 @@ const actions: ((p: Project, c: Chance) => Project)[] = (() => {
     (p, c) => { const b = c.pick(p.buses); return b ? ops.updateTrack(p, someTrack(p, c), sendTo(b.id, c.next())) : p; },
     (p) => ({ ...p, buses: [...p.buses, { id: ops.newId(), name: 'Bus', returnLevel: 1, effects: [effect(ops.newId())] }] }),
     (p, c) => { const b = c.pick(p.buses); return b ? removeBus(p, b.id) : p; },
-    (p, c) => (c.chance(0.3) ? ops.setTempo(p, 60 + c.upTo(120), c.chance(0.5)) : p),
+    (p, c) => ops.setTempo(p, 60 + c.upTo(120), c.chance(0.5)),
     (p, c) => ({ ...p, markers: [...p.markers, { id: ops.newId(), time: time(c), name: 'Marker' }].sort((a, b) => a.time - b.time) }),
     (p, c) => ({ ...p, markers: p.markers.filter(() => c.chance(0.6)) }),
     (p, c) => { const g = { id: ops.newId(), name: 'Group', color: '#ffffff', collapsed: false }; return ops.updateTrack({ ...p, groups: [...p.groups, g] }, someTrack(p, c), { groupId: g.id }); },
@@ -148,6 +149,7 @@ const actions: ((p: Project, c: Chance) => Project)[] = (() => {
 // --- People and a server ---------------------------------------------------------------------
 
 const wire = <T>(message: T): T => JSON.parse(JSON.stringify(message)) as T;
+const bytes = (x: unknown) => Buffer.byteLength(JSON.stringify(x));
 
 /** What a real server has to do: number batches, know the last answer to each client, and keep the song. */
 class Server {
@@ -169,7 +171,8 @@ class Server {
     if (isNew) {
       if (this.refuse) last = { n: batch.n, refused: this.refuse };
       else {
-        this.bytes.push(JSON.stringify(batch).length);
+        this.bytes.push(bytes(batch));
+        if (this.bytes.at(-1)! > 1_000_000) throw new Error('The batch is larger than one megabyte.');
         const numbered = { ...batch, number: this.batches.length + 1 };
         this.batches.push(numbered);
         last = { n: batch.n, batch: numbered };
@@ -284,14 +287,24 @@ beforeAll(async () => {
 }, 30_000);
 
 describe('changes', () => {
+  // Only a chain of tempo conversions can round times. Single forward operations and agreement stay exact.
+  const times = new Set(['start', 'time', 'duration', 'offset', 'loopLength', 'fadeIn', 'fadeOut', 'playbackRate']);
+  const rounded = (p: Project) => JSON.parse(JSON.stringify(p, (k, v) => times.has(k) && typeof v === 'number' ? +v.toPrecision(10) : v));
   /** There and back, over the wire. Sound signatures count too: they decide whether the original mix plays. */
   function check(before: Project, after: Project, name = ''): Change[] {
     const there = wire(diff(before, after));
     const loop = { loop: before.loop };
-    expect(apply(before, there), name).toEqual({ ...after, ...loop });
-    const back = apply(apply(before, there), wire(diff(after, before)));
-    expect(back, name).toEqual({ ...before, assets: { ...before.assets, ...after.assets } });
-    expect(ops.soundSignature(back), name).toBe(ops.soundSignature(before));
+    const arrived = apply(before, there);
+    const tempo = before.bpm !== after.bpm;
+    const compare = tempo && name.startsWith('seed') ? rounded : (p: Project) => p;
+    expect(compare(arrived), name).toEqual(compare({ ...after, ...loop }));
+    const back = apply(arrived, wire(diff(arrived, before)));
+    const expected = { ...before, assets: { ...before.assets, ...after.assets } };
+    if (tempo) expect(rounded(back), name).toEqual(rounded(expected));
+    else {
+      expect(back, name).toEqual(expected);
+      expect(ops.soundSignature(back), name).toBe(ops.soundSignature(before));
+    }
     expect(apply(before, [])).toBe(before);
     expect(diff(after, after)).toEqual([]);
     expect(diff(after, structuredClone(after))).toEqual([]);
@@ -342,6 +355,18 @@ describe('changes', () => {
     }
   });
 
+  test.each([false, true])('merged tempo steps keep only real edits (stretch %s)', (stretch) => {
+    const p = smallSong();
+    const dragged = ops.setTempo(ops.setTempo(p, 121, stretch), 122, stretch);
+    const tempo = { at: [], tempo: 122, stretch };
+    expect(diff(p, dragged)).toEqual([tempo]);
+    const tiny = 1 + 1e-11;
+    const extra = ops.mapRegions(dragged, only('r2'), (r) => ({ ...r, gain: tiny }));
+    expect(diff(p, extra)).toEqual([tempo, { at: ['regions', 'r2'], set: { gain: tiny } }]);
+    const reverse = diff(dragged, p);
+    expect(reverse).toEqual([{ at: [], tempo: 120, stretch }, { at: ['tracks', 'vox'], set: { playback: 'exact' } }]);
+  });
+
   test('a moved clip is a move, and one track dragged is one change', () => {
     const p = smallSong();
     expect(diff(p, ops.moveRegions(p, only('r1'), 1, 1))).toEqual([
@@ -388,6 +413,18 @@ describe('two people', () => {
     return { ...s, song: s.server.song() };
   }
   const alter = (id: Id, change: Partial<Region>) => (p: Project) => ops.mapRegions(p, only(id), (r) => ({ ...r, ...change }) as Region);
+
+  test.each([true, false])('tempo scales edits numbered before it, later edits set seconds directly (tempo last %s)', (last) => {
+    const slow = (p: Project) => ops.setTempo(p, 60);
+    const edits = (p: Project) => {
+      const moved = ops.moveRegions(p, only('r1'), 3);
+      const added = ops.addRegion(moved, 'double', { ...ops.newAudioRegion('a1', 3, 1, 'Take'), id: 'added' });
+      return ops.setNotes(added, 'n1', [...(clip(p, 'n1') as MidiRegion).notes, note(3, 72)]);
+    };
+    const { song } = last ? collide(edits, slow) : collide(slow, edits);
+    const drawn = (clip(song, 'n1') as MidiRegion).notes.find((n) => n.pitch === 72)!;
+    expect([clip(song, 'r1')!.start, clip(song, 'added')!.start, drawn.start]).toEqual(last ? [6, 6, 6] : [3, 3, 3]);
+  });
 
   test('different settings of one clip both count, and for the same one the later counts', () => {
     const { song } = collide(alter('r1', { gain: 0.5, fadeIn: 1 }), alter('r1', { start: 7, fadeIn: 2 }));
@@ -439,6 +476,41 @@ describe('two people', () => {
 });
 
 describe('undo with others around', () => {
+  test('undoing tempo keeps later additions by someone else on their beat', () => {
+    const { a, b, sync, people, server } = studio(2);
+    a.edit((p) => ops.setTempo(p, 60));
+    sync();
+    b.edit((p) => ops.addRegion(p, 'keys', { ...ops.newMidiRegion(4, 1, [note(0.5)]), id: 'new' }));
+    sync();
+    a.undo();
+    sync();
+    expectAgreement(server, people);
+    expect(clip(a.project, 'new')).toMatchObject({ start: 2, duration: 0.5, notes: [{ start: 0.25 }] });
+    expect(server.batches.at(-1)!.changes).toEqual([{ at: [], tempo: 120, stretch: false }, { at: ['tracks', 'vox'], set: { playback: 'exact' } }]);
+  });
+
+  test('a tempo drag, later edit, undo and redo all use the numbered times, including history', () => {
+    const { a, net, sync, server, people } = studio(2);
+    for (const bpm of [121, 122, 127]) a.edit((p) => ops.setTempo(p, bpm, true), 'tempo');
+    a.edit((p) => ({ ...p, name: 'After' }));
+    a.act(() => a.song.tick(net.now));
+    expect(a.project.tracks).toEqual(ops.setTempo(server.start, 127, true).tracks);
+    expect(a.state.past.at(-1)!.project.tracks).toBe(a.project.tracks);
+    sync();
+    expectAgreement(server, people);
+    expect(a.state.past.at(-1)!.project.tracks).toBe(a.project.tracks);
+    a.undo();
+    sync();
+    expect(server.batches.at(-1)!.changes).toEqual([{ at: [], set: { name: 'Song' } }]);
+    a.undo();
+    sync();
+    expect(server.batches.at(-1)!.changes[0]).toEqual({ at: [], tempo: 120, stretch: true });
+    expectAgreement(server, people);
+    a.redo();
+    sync();
+    expectAgreement(server, people);
+  });
+
   test('takes back my last step and keeps what others did since', () => {
     const { a, b, sync, server, people } = studio(2);
     a.edit((p) => ops.updateTrack(p, 'vox', { volume: 0.5 }));
@@ -500,7 +572,7 @@ describe('undo with others around', () => {
   test('the original app\'s mix is back for everyone after an undo', () => {
     const p = smallSong();
     const { a, b, sync, net, people } = studio(2, { ...p, exactMix: { assetId: 'a1', delay: 0, signature: ops.soundSignature(p), masterVolume: 1 } });
-    for (const change of [(x: Project) => ops.removeEffect(x, 'vox', 'e1'), (x: Project) => removeBus(x, 'b1'), (x: Project) => ops.updateEffect(x, 'vox', 'e1', { params: { time: 1 } })]) {
+    for (const change of [(x: Project) => ops.removeEffect(x, 'vox', 'e1'), (x: Project) => removeBus(x, 'b1'), (x: Project) => ops.updateEffect(x, 'vox', 'e1', { params: { time: 1 } }), (x: Project) => ops.setTempo(x, 101)]) {
       a.edit(change);
       net.pass(500, people);
       expect(ops.usableMix(b.project)).toBeNull();
@@ -568,6 +640,89 @@ describe('the store takes in others\' changes', () => {
 });
 
 describe('a bad line', () => {
+  test('a damaged edit to a deleted track cannot poison the undo step that brings it back', () => {
+    const { a, sync } = studio(1);
+    a.edit((p) => ops.removeTracks(p, only('vox')));
+    sync();
+    a.act(() => a.song.hear({ type: 'batches', batches: [{
+      client: 'other', n: 1, number: 2, changes: [{ at: ['tracks', 'vox'], unset: ['regions'] }],
+    }] }));
+    a.undo();
+    expect(validateProject(a.project)).toEqual(smallSong());
+  });
+
+  test('damaged numbered batches are skipped as a unit, including on the sender, and later numbers still apply', () => {
+    const { a, b, people, net } = studio(2);
+    a.edit((p) => ({ ...p, name: 'Mine' }));
+    a.act(() => a.song.tick(net.now));
+    const bad: Change[] = [
+      { at: ['tracks', 'vox'], set: { volume: 1e9 } }, { at: ['regions', 'r1'], set: { duration: 1e30 } },
+      { at: ['tracks', 'vox'], unset: ['regions'] }, { at: ['regions', 'r1'], set: { assetId: 'gone' } },
+      { at: [], set: { masterVolume: NaN } }, { at: [], tempo: 0, stretch: true },
+      { at: ['regions', 'n1', 'notes'], cut: [], add: [note(1, 64, 2)] },
+    ];
+    const batches: Numbered[] = bad.map((c, i) => ({
+      client: a.name, n: i + 1, number: i + 1, changes: [{ at: [], set: { name: 'Bad' } }, c],
+    }));
+    batches.push({ client: 'other', number: batches.length + 1, n: 1, changes: [{ at: [], set: { notes: 'Good' } }] });
+    for (const person of people) {
+      person.act(() => person.song.hear({ type: 'batches', batches: batches.toReversed() }));
+      expect(person.project).toEqual({ ...smallSong(), notes: 'Good' });
+      expect(person.state.past).toEqual([]);
+      expect(person.song.settled).toBe(true);
+    }
+    expect(a.refusals).toMatchObject([{ reason: expect.stringContaining('skipped'), mine: { name: 'Mine' } }]);
+    expect(b.refusals).toEqual([]);
+  });
+
+  test('the limit includes UTF-8 and the batch envelope', () => {
+    const c = { at: [], set: { notes: '' } };
+    const left = 1_000_000 - bytes({ client: 'p', n: 10, changes: [c] });
+    c.set.notes = 'é'.repeat(Math.floor(left / 2)) + 'a'.repeat(left % 2);
+    expect(bytes(firstBatch('p', 10, [c, c]))).toBe(1_000_000);
+    c.set.notes += 'a';
+    expect(firstBatch('p', 10, [c]) === null).toBe(true);
+  });
+
+  test('pasting and quantizing 20,000 notes in one clip, undo and importing all fit in numbered batches', () => {
+    const { a, sync, server, people } = studio(2, ops.newProject());
+    const notes = Array.from({ length: 20_000 }, (_, i) => note(i / 8 + 0.013, i % 70 + 30));
+    const r = ops.newMidiRegion(0, 2501, notes);
+    const track = { ...ops.newTrack('instrument', 'Piano'), regions: [r] };
+    const step = (name: string, run: () => void) => {
+      const before = a.project;
+      const count = server.bytes.length;
+      run();
+      const after = a.project;
+      const raw = bytes({ client: a.name, n: count + 1, changes: diff(before, after) });
+      sync(3000);
+      const sizes = server.bytes.slice(count);
+      console.log(`${name}: ${raw} bytes before splitting, sent ${sizes.join(', ')}`);
+      if (raw > 1_000_000) expect(sizes.length).toBeGreaterThan(1);
+      expect(a.refusals).toEqual([]);
+      expect(isDeepStrictEqual(wire(after), wire(a.project))).toBe(true);
+      expectAgreement(server, people);
+    };
+    step('paste', () => a.edit((p) => ops.addTrack(p, track)));
+    step('quantize', () => a.edit((p) => ops.setNotes(p, r.id, ops.quantize(notes, 0.125))));
+    step('undo quantize', () => a.undo());
+    step('undo paste', () => a.undo());
+    step('BandLab import', () => a.edit(() => big));
+  });
+
+  test('the next piece waits for confirmation and undo cancels the unsent remainder', () => {
+    const { a, net, server, sync, people } = studio(2);
+    a.edit((p) => ops.setNotes(p, 'n1', Array.from({ length: 20_000 }, (_, i) => note(i / 10))));
+    a.act(() => a.song.tick(net.now));
+    a.act(() => a.song.tick(net.now + 500));
+    net.pass(100, people);
+    expect(server.batches).toHaveLength(1);
+    a.undo();
+    sync(3000);
+    expectAgreement(server, people);
+    expect(server.song()).toEqual(server.start);
+  });
+
   test('one drag is a few batches, not one for each step of the mouse', () => {
     const { a, sync, server, net, people } = studio(2);
     for (let i = 0; i < 100; i++) {
@@ -663,7 +818,12 @@ describe('a bad line', () => {
           for (let n = c.upTo(3); n > 0; n--) {
             if (c.chance(0.15)) p.undo();
             else if (c.chance(0.08)) p.redo();
-            else p.edit((x) => c.pick(actions)!(x, c));
+            else if (c.chance(0.04)) {
+              const stretch = c.chance(0.5);
+              for (let bpm = 100 + c.upTo(50), end = bpm + 3; bpm < end; bpm++) p.edit((x) => ops.setTempo(x, bpm, stretch), 'tempo');
+              p.act(() => useStudio.getState().endGesture());
+              if (c.chance(0.3)) p.undo();
+            } else p.edit((x) => c.pick(actions)!(x, c));
           }
         }
         if (c.chance(0.05)) server.forgotten = server.batches.length;
@@ -691,6 +851,7 @@ describe('a bad line', () => {
 
 test('speed on a song of 32 tracks, 600 clips and 20,000 notes', () => {
   let p = ops.newProject('Large');
+  p.assets.a = asset('a');
   for (let t = 0; t < 32; t++) {
     const track = { ...ops.newTrack(t < 16 ? 'instrument' : 'audio', `Track ${t}`), effects: [effect(`e${t}`)] };
     track.regions = Array.from({ length: t < 24 ? 19 : 18 }, (_, i): Region => (t >= 16 ? ops.newAudioRegion('a', i * 4, 4, 'Clip')
@@ -707,13 +868,14 @@ test('speed on a song of 32 tracks, 600 clips and 20,000 notes', () => {
       const t0 = performance.now();
       const changes = diff(q, after);
       const t1 = performance.now();
-      const made = apply(q, changes);
+      const made = applyBatch(q, changes);
+      if (!made) throw new Error('The batch failed validation.');
       make += performance.now() - t1;
       find += t1 - t0;
       size = JSON.stringify({ client: ops.newId(), n: i, changes }).length;
       q = made;
     }
-    console.log(`${name}: diff ${(find / times).toFixed(4)} ms, apply ${(make / times).toFixed(4)} ms, ${size} bytes`);
+    console.log(`${name}: diff ${(find / times).toFixed(4)} ms, apply and validate ${(make / times).toFixed(4)} ms, ${size} bytes`);
     return (find + make) / times;
   };
   const notes = (r: Region) => (r as MidiRegion).notes;
@@ -722,6 +884,9 @@ test('speed on a song of 32 tracks, 600 clips and 20,000 notes', () => {
   measure('clip to another track', (i) => (q) => ops.moveRegions(q, only(middle.regions[3]!.id), 0.01, i % 2 ? -1 : 1));
   measure('note drawn', (i) => (q) => ops.setNotes(q, first.regions[0]!.id, [...notes(clip(q, first.regions[0]!.id)!), note(i / 100)]), 100);
   measure('tempo', (i) => (q) => ops.setTempo(q, 100 + i), 5);
+  const drag = ops.setTempo(ops.setTempo(p, 121), 122);
+  expect(diff(p, drag)).toEqual([{ at: [], tempo: 122, stretch: false }]);
+  expect(diff(drag, p)).toEqual([{ at: [], tempo: 120, stretch: false }]);
   expect(knob).toBeLessThan(1);
 
   // Others' changes also go into every undo step.
