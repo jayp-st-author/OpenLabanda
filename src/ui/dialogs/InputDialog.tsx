@@ -84,10 +84,10 @@ export function HearYourself({ trackId }: { trackId: string }) {
     <div className="hear">
       <span>Hear yourself (use headphones, or it howls)</span>
       <Choice label="Hear yourself" value={monitoring} options={MONITORING} onChange={(value) => setMonitoring([trackId], value)} />
-      {audio.some((id) => id !== trackId) && (
+      {audio.length > 1 && audio.includes(trackId) && (
         <>
           <Button onClick={() => setMonitoring(audio, monitoring)}>Use this for all {audio.length} armed tracks</Button>
-          {audio.every((id) => (every[id] ?? 'off') === monitoring) && <p className="dim" role="status">All armed tracks are set to this.</p>}
+          <p className="dim" role="status">{audio.every((id) => (every[id] ?? 'off') === monitoring) && 'All armed tracks are set to this.'}</p>
         </>
       )}
       {monitoring !== 'off' && !delay && !armed.includes(trackId) && <p className="dim">You hear yourself once the track is armed.</p>}

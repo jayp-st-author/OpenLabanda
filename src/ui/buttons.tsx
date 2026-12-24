@@ -1,6 +1,6 @@
 /** Buttons, switches, choices, typed numbers and the meter. */
 import { useEffect, useRef, useState } from 'react';
-import type { ButtonHTMLAttributes, MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import { clamp } from '../model/ops.ts';
 import { toDb } from './format.ts';
 import { onFrame } from './frame.ts';
@@ -8,7 +8,7 @@ import { Icon, type IconName } from './icons.tsx';
 import { Tooltip } from './overlays.tsx';
 import { readNumber } from './range.ts';
 
-type NativeButton = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'>;
+type NativeButton = Omit<ComponentProps<'button'>, 'children'>;
 
 export function Button({ children, icon, primary, danger, large, className = '', ...rest }: NativeButton & {
   children: ReactNode; icon?: IconName; primary?: boolean; danger?: boolean; large?: boolean;

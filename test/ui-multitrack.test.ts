@@ -220,6 +220,11 @@ it('hears each track its own way, and leaves the others alone when one is change
   const { HearYourself } = await import('../src/ui/dialogs/InputDialog.tsx');
   const shown = renderToStaticMarkup(createElement(HearYourself, { trackId: a!.id }));
   for (const text of ['Use this for all 2 armed tracks', 'All armed tracks are set to this.', 'aria-pressed="true">Direct']) expect(shown).toContain(text);
+  // The place of the message is there before the message, or screen readers miss it.
+  inputs.setMonitoring([b!.id], 'effects');
+  expect(renderToStaticMarkup(createElement(HearYourself, { trackId: a!.id }))).toContain('role="status"></p>');
+  inputs.setMonitoring([b!.id], 'direct');
+  expect(renderToStaticMarkup(createElement(HearYourself, { trackId: 'not armed' }))).not.toContain('Use this for all');
   let loud: Monitor | undefined;
   const latency = vi.spyOn(Monitor.prototype, 'latency', 'get').mockImplementation(function (this: Monitor) { loud = this; return 0; });
   inputs.monitorDelay(b!.id);
