@@ -44,12 +44,13 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 ### Changed
 
 - The default WAV for a song using the original BandLab mix is 32-bit float. With normalization off, a whole-song export keeps the original decoded samples.
-- Additional amp, cabinet and room choices for imported tracks. Their editable sound is an approximation.
+- Additional amp, cabinet and room choices for imported tracks, a large hall among them. Their editable sound is an approximation.
 - Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
 - Clips from BandLab start on the exact sample BandLab starts them on, and the learned mastering also learns delays. On its own, our mixer now leaves -17.2, -19.8 and -13.4 dB of difference in three test songs, instead of -16.7, -17.5 and -12.3 dB.
 
 ### Fixed
 
+- Studio Reverb, Hybrid Reverb and Vocal Reverb sound the same every time. In Chrome each playback and export came out a little different, and an imported song with a shared reverb lost some of BandLab's sound after an edit.
 - Imported volume changes sit at the right moment. They were read as beats and ended up too early or too late at any tempo but 60, so an edit could change the song's sound.
 - Short drum hits, keys like G sharp and spaces in names survive the import, and an untouched song keeps the very start and end of BandLab's mix.
 - A song whose drums sound different in BandLab's mix than in BandLab's own file of them keeps its sound after an edit as well.

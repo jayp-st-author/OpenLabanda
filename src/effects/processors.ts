@@ -281,6 +281,61 @@ registerProcessor('ol-cycle', class extends Base {
 });`);
 
 /**
+ * Delays that all feed each other: the long tail of the reverbs. As separate nodes the browser picks a new
+ * order for them each time, which moves some by a block, and then the same song never sounds the same twice.
+ *   decay  seconds to fall by 60 dB
+ *   damp   cutoff of the low-pass in each loop, if the option `damping` is set
+ * Option `loops`: frames of each delay. They take turns between left and right.
+ */
+defineWorklet('ol-tank', `${base}
+registerProcessor('ol-tank', class extends Base {
+  static get parameterDescriptors() { return k({ decay: 1, damp: 8000 }); }
+  constructor({ processorOptions: o }) {
+    super();
+    this.damping = o.damping; this.longest = Math.max(...o.loops); this.still = this.longest;
+    this.lines = o.loops.map((size) => ({ size, ring: new Float32Array(size), at: 0, back: -1, x1: 0, x2: 0, y1: 0, y2: 0 }));
+  }
+  process([main], [out], p) {
+    if (this.dead) return false;
+    const n = out[0].length, lines = this.lines, count = lines.length, decay = p.decay[0];
+    // Everything has died away and nothing comes in.
+    if (!main.length && this.still >= this.longest) return true;
+    const w = 2 * Math.PI * Math.min(0.4999, p.damp[0] / sampleRate), cos = Math.cos(w), alpha = Math.sin(w) * Math.SQRT1_2;
+    const b = (1 - cos) / 2 / (1 + alpha), a1 = -2 * cos / (1 + alpha), a2 = (1 - alpha) / (1 + alpha), damping = this.damping;
+    const steps = lines.map((l) => {
+      const back = 10 ** (-3 * l.size / sampleRate / decay);
+      if (l.back < 0) l.back = back;
+      return (back - l.back) / n;
+    });
+    let loud = 0;
+    for (let i = 0; i < n; i++) {
+      let left = 0, right = 0, sum = 0;
+      for (let j = 0; j < count; j++) {
+        const l = lines[j], x = l.ring[l.at];
+        if (j & 1) right += x; else left += x;
+        let y = x;
+        if (damping) {
+          y = quiet(b * (x + 2 * l.x1 + l.x2) - a1 * l.y1 - a2 * l.y2);
+          l.x2 = l.x1; l.x1 = x; l.y2 = l.y1; l.y1 = y;
+        }
+        l.back += steps[j];
+        sum += l.feed = y * l.back;
+      }
+      const mix = -2 / count * sum;
+      for (let j = 0; j < count; j++) {
+        const l = lines[j], from = main[j & 1] || main[0], v = quiet(ok(from ? from[i] : 0) + l.feed + mix);
+        l.ring[l.at] = v;
+        if (v !== 0) loud = 1;
+        if (++l.at === l.size) l.at = 0;
+      }
+      out[0][i] = left; out[1][i] = right;
+    }
+    this.still = loud ? 0 : this.still + n;
+    return true;
+  }
+});`);
+
+/**
  * Plays each stretch of sound backwards as soon as it has been heard. Stretches begin where the
  * cycle does, see `Graph.tempo`. After a move the current one goes on until the next begins.
  */

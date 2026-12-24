@@ -1,4 +1,4 @@
-import { between, db, dryWet, effect, glide, lerp, num, flag, pick, random, series, type Graph } from './kit.ts';
+import { audioParam, between, db, dryWet, effect, glide, lerp, num, flag, pick, random, series, type Graph } from './kit.ts';
 import { gainComputer } from './dynamics.ts';
 
 interface Room {
@@ -91,39 +91,20 @@ function tank(g: Graph, damping = false) {
   const sr = g.ctx.sampleRate;
   const input = g.stereo();
   const burst = g.convolver(roomResponse(g.ctx, { decay: 0.16, bright: 18000, seed: 7 }));
-  const split = g.split();
-  const merge = g.merge();
   const level = g.gain();
   const output = g.gain();
-  const mix = g.mono(-2 / LOOPS.length);
-  series(input, burst, split);
+  const sizes = LOOPS.map((frames) => Math.round((frames * sr) / 44100));
+  const loops = g.worklet('ol-tank', { loops: sizes, damping });
+  series(input, burst, loops, level, output);
   series(burst, g.gain(0.5), output);
-  series(merge, level, output);
-  const lines = LOOPS.map((frames, i) => {
-    const seconds = Math.round((frames * sr) / 44100) / sr;
-    const enter = g.mono(1);
-    const delay = g.delay(seconds);
-    const feed = g.gain(0);
-    const damp = damping ? g.biquad('lowpass', 8000, -3.0103) : undefined;
-    split.connect(enter, i % 2);
-    series(enter, delay, ...(damp ? [damp] : []), feed);
-    feed.connect(enter);
-    feed.connect(mix);
-    mix.connect(enter);
-    delay.connect(merge, 0, i % 2);
-    return { seconds, feed, damp };
-  });
   return {
     input,
     output,
     decay(seconds: number, at: number) {
-      const back = (s: number) => 10 ** ((-3 * s) / seconds);
-      lines.forEach((l) => glide(l.feed.gain, back(l.seconds), at, 0.05));
-      glide(level.gain, Math.sqrt((1 - back(0.07) ** 2) / (LOOPS.length / 2)), at, 0.05);
+      glide(audioParam(loops, 'decay'), seconds, at, 0.05);
+      glide(level.gain, Math.sqrt((1 - 10 ** (-0.42 / seconds)) / (LOOPS.length / 2)), at, 0.05);
     },
-    damp(hz: number, at: number) {
-      lines.forEach((l) => { if (l.damp) glide(l.damp.frequency, hz, at); });
-    },
+    damp: (hz: number, at: number) => glide(audioParam(loops, 'damp'), hz, at),
   };
 }
 
@@ -169,6 +150,7 @@ const SPACES: Record<string, { label: string; room: Room }> = {
   chamberShort: { label: 'Short Chamber', room: { decay: 0.8, bright: 7000, gap: 0.006, early: 0.2, seed: 12 } },
   longPlateShort: { label: 'Plate', room: { decay: 1.2, bright: 14000, seed: 13 } },
   basic: { label: 'Neutral', room: { decay: 0.6, bright: 11000, early: 0.2, seed: 14 } },
+  largeHallShort: { label: 'Large Hall', room: { decay: 1.8, bright: 8000, gap: 0.02, early: 0.15, seed: 16 } },
   mediumAmbienceShort: { label: 'Medium Ambience', room: { decay: 0.55, bright: 8500, gap: 0.004, early: 0.4, seed: 15 } },
 };
 
