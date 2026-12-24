@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { renderProject, type RenderOptions } from '../src/engine/offline.ts';
 import { type Effect, lane, type Project, type Track } from '../src/model/types.ts';
 import { audio, audioTrack, midiTrack, noise, song, SR } from './engine-kit.ts';
-import { apart } from './soft-kit.ts';
+import { apart, likeChromium } from './soft-kit.ts';
 import { NodeWorker, started } from './workers.ts';
 
 const SECONDS = 6;
@@ -59,7 +59,7 @@ async function same(p: Project, options: RenderOptions = {}): Promise<void> {
   expect(warned).not.toHaveBeenCalled();
   expect(mixers().length).toBeGreaterThan(1);
   expect(mixers().every((w) => w.ended)).toBe(true);
-  const { level, off } = apart(ours, await render(p, { ...options, groups: 1 }));
+  const { level, off } = apart(ours, await likeChromium(() => render(p, { ...options, groups: 1 })));
   expect(level).toBeGreaterThan(-40);
   expect(off).toBeLessThan(-90);
 }

@@ -51,18 +51,18 @@ export class DelayNode extends AudioNode {
     this.delayTime = this.param(0, 0, max);
     if (options.delayTime) this.delayTime.value = options.delayTime;
     this.size = 2 ** Math.ceil(Math.log2(max * ctx.sampleRate + 2 * BLOCK + 2));
-    this.early = { process: () => this.read() };
   }
 
   override process(): void {
     this.write();
-    if (!this.looped) this.read();
+    this.read();
   }
 
   private write(): void {
     let x = this.inputs[0]!.pull();
     const { rings, size } = this;
-    if (this.looped && !x.silent && !x.ch.some((data, c) => c < x.count && data.some((v) => v > RUNG_OUT || v < -RUNG_OUT))) x = silence(x.count);
+    // Loops would go on for ever.
+    if (!x.silent && !x.ch.some((data, c) => c < x.count && data.some((v) => v > RUNG_OUT || v < -RUNG_OUT))) x = silence(x.count);
     this.idle = x.silent ? this.idle + BLOCK : 0;
     if (this.idle > size) return;
     while (rings.length < x.count) rings.push(rings.length ? rings[0]!.slice() : new Float32Array(size));
@@ -72,21 +72,18 @@ export class DelayNode extends AudioNode {
   }
 
   private read(): void {
-    const { rings, size, delayTime, looped, context: { frame, sampleRate } } = this;
+    const { rings, size, delayTime, idle, context: { frame, sampleRate } } = this;
     const moving = delayTime.tick();
     const d = delayTime.data;
-    // Inside a loop, this block's input isn't known yet. The specification asks for at least a block of delay there.
-    const least = looped ? BLOCK : 0;
-    const still = Math.max(least, d[0]! * sampleRate);
-    const past = this.idle + (looped ? BLOCK : 0);
-    if (past > size || (!moving && past - BLOCK > still + 1)) { this.outputs[0]!.bus = silence(rings.length || 1); return; }
+    const still = d[0]! * sampleRate;
+    if (idle > size || (!moving && idle - BLOCK > still + 1)) { this.outputs[0]!.bus = silence(rings.length || 1); return; }
     const mask = size - 1;
     const out = this.own.use(rings.length);
     for (let c = 0; c < rings.length; c++) {
       const ring = rings[c]!, to = out.ch[c]!;
       if (moving) {
         for (let i = 0; i < BLOCK; i++) {
-          const at = i - Math.max(least, d[i]! * sampleRate), whole = Math.floor(at), f = at - whole, p = frame + whole;
+          const at = i - d[i]! * sampleRate, whole = Math.floor(at), f = at - whole, p = frame + whole;
           to[i] = ring[p & mask]! * (1 - f) + ring[(p + 1) & mask]! * f;
         }
       } else {

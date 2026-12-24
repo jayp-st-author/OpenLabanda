@@ -100,9 +100,6 @@ export class AudioNode implements Step {
   get shut(): boolean { return false; }
   /** All of its settings, for the order in which nodes run. */
   readonly params: AudioParam[] = [];
-  /** In a loop, what has to run before its own input is known. Only delays have it. */
-  early: Step | null = null;
-  looped = false;
   channelCount: number;
   channelCountMode: ChannelCountMode;
   channelInterpretation: ChannelInterpretation;
@@ -149,6 +146,16 @@ export class AudioNode implements Step {
   }
 
   process(): void {}
+
+  /** For loops, which read this in the next block: by then, sound that was only passed on would have been written over. */
+  keep(): void {
+    for (const out of this.outputs) {
+      const { bus } = out;
+      if (bus.silent || bus === this.own) continue;
+      out.bus = new Bus().use(bus.count);
+      for (let c = 0; c < bus.count; c++) out.bus.ch[c]!.set(bus.ch[c]!);
+    }
+  }
 }
 
 /** Reach `value` at `time`: at once, in a straight line from the event before, or ever closer from then on. */

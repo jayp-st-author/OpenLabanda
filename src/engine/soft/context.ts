@@ -75,50 +75,28 @@ export class OfflineAudioContext {
 }
 
 /**
- * All that `last` can hear, everything after what it needs. Loops are cut at their delays, which read before
- * anything else in the loop and write after it. This is Tarjan's search for strongly connected parts.
+ * All that `last` can hear, everything after what it needs. In a loop someone asks a node that is itself still waiting,
+ * and gets its block before this one. That is what Chromium does, so a round takes a block longer than its delays; the
+ * specification has no such block. Songs have to sound the same in a file as in the app. Where a loop starts matters,
+ * so it may be heard in one place only: test/effects-loops.test.ts.
  */
 function order(last: AudioNode): Step[] {
   const steps: Step[] = [];
-  const seen = new Map<AudioNode, { at: number; low: number; open: boolean }>();
-  const open: AudioNode[] = [];
-  const needs = (n: AudioNode): AudioNode[] => (n.shut ? [] : [...n.inputs, ...n.params]).flatMap(({ from }) => from.map((o) => o.node));
-
-  const loop = (nodes: AudioNode[]): void => {
-    const delays = nodes.filter((n) => n.early);
-    const left = new Set(nodes.filter((n) => !n.early));
-    const run = (n: AudioNode): void => {
-      if (!left.delete(n)) return;
-      needs(n).forEach(run);
-      steps.push(n);
-    };
-    for (const d of delays) {
-      d.looped = true;
-      steps.push(d.early!);
-    }
-    nodes.forEach(run);
-    steps.push(...delays);
-  };
-  const visit = (n: AudioNode): { at: number; low: number; open: boolean } => {
-    const me = { at: seen.size, low: seen.size, open: true };
-    seen.set(n, me);
-    open.push(n);
-    const all = needs(n);
-    for (const other of all) {
-      const it = seen.get(other);
-      if (!it) me.low = Math.min(me.low, visit(other).low);
-      else if (it.open) me.low = Math.min(me.low, it.at);
-    }
-    if (me.low === me.at) {
-      const nodes = open.splice(open.indexOf(n));
-      for (const x of nodes) seen.get(x)!.open = false;
-      if (nodes.length > 1 || all.includes(n)) loop(nodes);
-      else {
-        n.looped = false;
-        steps.push(n);
+  /** Whether a node has had its turn, once it has been asked. */
+  const done = new Map<AudioNode, boolean>();
+  const loops = new Set<AudioNode>();
+  const visit = (n: AudioNode): void => {
+    done.set(n, false);
+    for (const { from } of n.shut ? [] : [...n.inputs, ...n.params]) {
+      for (const { node } of from) {
+        const state = done.get(node);
+        if (state === undefined) visit(node);
+        else if (!state) loops.add(node);
       }
     }
-    return me;
+    steps.push(n);
+    if (loops.has(n)) steps.push({ process: () => n.keep() });
+    done.set(n, true);
   };
   visit(last);
   return steps;

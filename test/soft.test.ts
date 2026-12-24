@@ -36,6 +36,22 @@ async function play(def: (typeof effects)[number]): Promise<Float32Array[]> {
   return [0, 1].map((c) => out.getChannelData(c).slice());
 }
 
+test('a loop is a block longer than its delay, as in Chromium', async () => {
+  const [ours] = await both(async () => {
+    const ctx = new OfflineAudioContext(1, 2048, SR);
+    const source = new AudioBufferSourceNode(ctx, { buffer: audio(Float32Array.of(1)) });
+    // Shorter than a block, which the specification would make a whole one.
+    const line = new DelayNode(ctx, { delayTime: 100 / SR }), out = new GainNode(ctx), back = new GainNode(ctx, { gain: 0.5 });
+    source.connect(line).connect(out).connect(ctx.destination);
+    // The way out passes sound on as it is.
+    out.connect(back).connect(line);
+    source.start();
+    return (await ctx.startRendering()).getChannelData(0).slice();
+  });
+  for (let n = 0; n < 5; n++) expect(ours[100 + n * 228]).toBeCloseTo(0.5 ** n, 4);
+  expect(ours.reduce((sum, v) => sum + v, 0)).toBeCloseTo(2, 1);
+});
+
 // The library's compressor is another one than the browsers', which ours is made after; it has a test of its own.
 const others = effects.filter((e) => e.id !== 'compressor');
 describe('effects sound the same', () => {
