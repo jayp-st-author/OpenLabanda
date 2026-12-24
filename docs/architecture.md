@@ -58,13 +58,13 @@ after an edit:  tracks -> mastering --(+)-> limiter -> master
 ```
 
 - With nothing changed, tracks and rest add up to the finished mix again, below -80 dB.
-- Whose part is whose can't be known, but estimated. For every block of 2,048 frames, 16 bands and both sides, a track owns as much of the rest as its loudness and its unlikeness to the finished mix suggest. `src/import/rest.ts` measures this in the background after an import, about 15 to 30 seconds for a song. The shares travel inside the WAV file of the rest, as a chunk other programs skip.
+- Whose part is whose can't be known, but estimated. For every block of 2,048 frames, 16 bands and both sides, a track owns as much of the rest as its loudness and its unlikeness to the finished mix suggest. `src/import/rest.ts` measures this in the background after an import, in workers (`src/import/lanes.ts`): about 5 seconds for a song of four minutes on a computer with eight cores to spare, and longer with fewer or after a reload. The shares travel inside the WAV file of the rest, as a chunk other programs skip.
 - `keptParts` compares every track with how it was: clips, effects, sends, buses, fader and pan. A quieter track takes its part along; a changed clip loses its part only for as long as it sounds.
 - The mastering step joins tracks and rest, because both have to meet before the limiter. Its spectra are taken at fixed places in the song, so it sounds the same wherever playback starts.
 - Another mastering, or none, doesn't fit the rest any more. Then our mixer plays alone, and the app says so.
 - `exactMix.untouched` holds the song as it was imported until the rest is measured, in case it is edited and closed before that.
 
-The mastering itself is learned from the finished mix: gains and delays for 16 bands, by level (`learnMastering`).
+The mastering itself is learned from the finished mix: gains and delays for 16 bands, by level (`learnMastering`). Its sums, and those that line the two mixes up, are done in the same workers, one part of the song each. They are always added up in the same order, so the result doesn't depend on how many workers there are.
 
 ## BandLab import
 

@@ -8,40 +8,11 @@ import { pacer } from '../engine/pacer.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { addShares, describeTrack } from '../engine/rest.ts';
 import { dryMixes } from './finish.ts';
-import { BLOCK, CHECK, createParts, type Fader, PART, type Parts, type Sound, STRIDE } from './rest-parts.ts';
+import { type Lane, openLanes } from './lanes.ts';
+import { BLOCK, CHECK, type Fader, PART, type Sound, STRIDE } from './rest-parts.ts';
 
 /** What even a track that sounds the same adds to the rest, because mastering and compression aren't exact. */
 const ALWAYS = 0.02;
-
-/** Does jobs one after the other, in a worker or on this page. Sounds given to it are gone afterwards. */
-type Lane = <J extends keyof Parts>(job: J, ...args: Parameters<Parts[J]>) => Promise<ReturnType<Parts[J]>>;
-
-/** As many as there are cores to spare. They end with `control`, and end it when one of them fails. */
-function openLanes(settings: Parameters<typeof createParts>, control: AbortController): Lane[] {
-  const { signal } = control;
-  if (typeof Worker === 'undefined') {
-    const parts = createParts(...settings);
-    return [async (job, ...args) => (parts[job] as (...args: unknown[]) => never)(...args)];
-  }
-  // What can be touched is most likely a phone, with less memory to go round.
-  const most = navigator.maxTouchPoints > 0 ? 4 : 8;
-  return Array.from({ length: Math.max(1, Math.min(most, (navigator.hardwareConcurrency || 2) - 1)) }, () => {
-    const worker = new Worker(new URL('./rest-worker.ts', import.meta.url), { type: 'module' });
-    const waiting: { resolve(answer: never): void; reject(reason: unknown): void }[] = [];
-    signal.addEventListener('abort', () => {
-      worker.terminate();
-      for (const { reject } of waiting) reject(signal.reason);
-    }, { once: true });
-    worker.onmessage = ({ data }) => waiting.shift()!.resolve(data as never);
-    worker.onerror = () => control.abort(new Error('Measuring the song in the background failed.'));
-    worker.postMessage(settings);
-    return (job, ...args) => new Promise((resolve, reject) => {
-      signal.throwIfAborted();
-      waiting.push({ resolve, reject });
-      worker.postMessage([job, ...args], [...new Set(args.flat().flatMap((x) => (x instanceof Float32Array ? [x.buffer] : [])))]);
-    });
-  });
-}
 
 /** One WAV file out of several of the same kind. The size in its first line is left to `addShares`. */
 function joined(files: Blob[]): Blob {
@@ -74,7 +45,7 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
   const { sampleRate } = mix;
   const { delay, masterVolume, untouched } = project.exactMix!;
   const finished = sidesOf(mix);
-  const learned = project.mastering?.preset === 'learned' && !project.mastering.bypass ? project.mastering.learned! : null;
+  const learned = project.mastering?.preset === 'learned' && !project.mastering.bypass ? project.mastering : null;
   const shift = Math.round(delay * sampleRate);
   const length = mix.length - shift;
   const blocks = Math.ceil(length / BLOCK);

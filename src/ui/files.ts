@@ -85,7 +85,7 @@ async function openBandlab(source: File | BandlabExport, tell: OnProgress = (fra
   const result = await importBandlab(source, importDeps, tell);
   const project = await finishImport(result, tell);
   signal?.throwIfAborted();
-  await openProject(project, result.assets);
+  await openProject(project, result.assets, result.audio);
 }
 
 /**

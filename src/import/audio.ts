@@ -1,8 +1,9 @@
-import { AudioStore } from '../engine/audio-store.ts';
+import type { AudioStore } from '../engine/audio-store.ts';
+import type { Id } from '../model/types.ts';
 
-/** Seconds of sound in a file, or undefined when it can't be read as audio. */
-export async function audioDuration(blob: Blob): Promise<number | undefined> {
-  return (await wavDuration(blob)) ?? decodedDuration(blob);
+/** Seconds of sound in a file, or undefined when it can't be read as audio. If it has to be decoded for that, `audio` keeps it as `id`. */
+export async function audioDuration(blob: Blob, audio: AudioStore, id: Id): Promise<number | undefined> {
+  return (await wavDuration(blob)) ?? decodedDuration(blob, audio, id);
 }
 
 /** Reads headers only, so a song's worth of renders costs nothing. */
@@ -27,11 +28,10 @@ async function wavDuration(blob: Blob): Promise<number | undefined> {
 }
 
 /** Decodes the way playback does, so the padding inside M4A files isn't counted here either. */
-async function decodedDuration(blob: Blob): Promise<number | undefined> {
-  const store = new AudioStore();
-  store.put('file', blob);
+async function decodedDuration(blob: Blob, audio: AudioStore, id: Id): Promise<number | undefined> {
+  audio.put(id, blob);
   try {
-    return (await store.load('file')).duration || undefined;
+    return await audio.duration(id) || undefined;
   } catch {
     return undefined;
   }

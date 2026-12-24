@@ -1,4 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { AudioStore, neededAssets } from '../src/engine/audio-store.ts';
+import { finishImport } from '../src/import/finish.ts';
 import { importStems } from '../src/import/stems.ts';
 import type { MidiRegion } from '../src/model/types.ts';
 import { midiFile, paddedFile, wavFile, zipOf } from './fixtures/make-song.ts';
@@ -61,4 +63,18 @@ test('a single file named like a mix is still a track, and no sound at all is an
   expect(project.origin!.mixdownAssetId).toBeNull();
   await expect(importStems([file('notes.txt', new Uint8Array(3))], options, deps)).rejects.toThrow('There are no stems');
   await expect(importStems([file('bad.zip', new Uint8Array(30))], options, deps)).rejects.toThrow('There are no stems');
+});
+
+test('no sound is decoded twice on the way into the studio', async () => {
+  const decode = vi.spyOn(OfflineAudioContext.prototype, 'decodeAudioData');
+  const wave = Float32Array.from({ length: 44100 }, (_, i) => Math.sin(i / 9) * 0.3);
+  const result = await importStems([file('Vox.m4a', paddedFile(wave, 2048)), file('Mixdown.m4a', paddedFile(wave, 2048))], options, deps);
+  const project = await finishImport(result);
+  expect(project.exactMix).toBeTruthy();
+  const studio = new AudioStore(async (id) => result.assets.get(id));
+  studio.adopt(result.audio!, [...result.assets.keys()].map((id) => [id, id]));
+  await studio.loadProject(project);
+  expect(neededAssets(project).every(studio.has)).toBe(true);
+  expect(decode).toHaveBeenCalledTimes(2);
+  decode.mockRestore();
 });

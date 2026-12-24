@@ -2,13 +2,14 @@
  * The long sums of measuring the rest (see rest.ts), one part of the song at a time. They run in workers, or on the
  * page where there are none, so nothing in here needs Web Audio.
  */
+import { matches } from '../engine/compare.ts';
 import { fft, twiddles } from '../engine/fft.ts';
-import { BANDS, binBands } from '../engine/mastering.ts';
+import { BANDS, binBands, learnPart, masterSpectrum, plan } from '../engine/mastering.ts';
 import { laneValues } from '../engine/regions.ts';
 import { side } from '../engine/rest.ts';
 import { encodeWav } from '../export/wav.ts';
 import { straightPoints } from '../model/ops.ts';
-import { lane, type LearnedMastering, type RestTrack } from '../model/types.ts';
+import { lane, type Mastering, type RestTrack } from '../model/types.ts';
 
 /** Frames for which a share holds; also the length of the spectra, so each block needs only one. */
 export const BLOCK = 2048;
@@ -85,29 +86,16 @@ function analyser(sampleRate: number) {
 
 /** Frames from one spectrum to the next while mastering. */
 const HOP = 512;
-/** Steps in dB between the levels of a learned table, and how much higher those of a band are read. */
-const [LEVEL_STEP, BAND_BOOST] = [6, 9];
 
 /**
  * What the processor in src/engine/mastering.ts makes of a stretch of sound, without its limiter. That one can only go
- * through a song from start to end. Nobody has touched the mastering of a song that was just imported, so its
- * table applies as it is. The numbers are worked out in the same order, so they are the same to the last bit.
+ * through a song from start to end.
  */
-function master(sampleRate: number, { table, delays }: LearnedMastering) {
+function master(sampleRate: number, mastering: Mastering) {
   const { cos, sin } = twiddles(BLOCK);
   const bins = binBands(sampleRate);
+  const by = plan(mastering, sampleRate);
   const window = Float64Array.from({ length: BLOCK }, (_, i) => Math.sin((Math.PI * i) / BLOCK));
-  const levels = table.length / BANDS / 2;
-  const angles = delays?.length === BANDS ? bins.map((x, k) => {
-    const b = Math.floor(x);
-    return (2 * Math.PI * k * sampleRate / BLOCK) * (delays[b]! * (b + 1 - x) + (delays[b + 1] ?? 0) * (x - b));
-  }) : bins.map(() => 0);
-  const turn = [angles.map(Math.cos), angles.map(Math.sin)] as const;
-  const gainAt = (power: number, boost: number, at: number) => {
-    const x = Math.min(levels - 1, Math.max(0, (10 * Math.log10(power + 1e-12) + boost) / LEVEL_STEP + levels - 1));
-    const i = Math.min(levels - 2, Math.floor(x));
-    return table[at + i]! * (i + 1 - x) + table[at + i + 1]! * (x - i);
-  };
   const [re, im] = [new Float64Array(BLOCK), new Float64Array(BLOCK)];
   const [power, gains] = [new Float64Array(BANDS), new Float64Array(BANDS)];
   // Used again for every part: memory that is thrown away stays taken for a while.
@@ -122,34 +110,7 @@ function master(sampleRate: number, { table, delays }: LearnedMastering) {
       for (let i = first; i < last; i++) sum[start + i]! += window[i]! * window[i]! * scale;
       if (!windowed(l!, r!, from + start, window, re, im)) continue;
       fft(re, im, cos, sin);
-      power.fill(0);
-      for (let k = 0; k <= BLOCK / 2; k++) {
-        const m = (BLOCK - k) % BLOCK;
-        const p = (re[k]! * re[k]! + im[k]! * im[k]! + (m === k ? 0 : re[m]! * re[m]! + im[m]! * im[m]!)) * (2 / (BLOCK * BLOCK));
-        const b = Math.floor(bins[k]!);
-        const x = bins[k]!;
-        power[b]! += p * (b + 1 - x);
-        if (x > b) power[b + 1]! += p * (x - b);
-      }
-      let total = 0;
-      for (const p of power) total += p;
-      for (let b = 0; b < BANDS; b++) {
-        gains[b] = Math.max(1e-3, gainAt(total, 0, b * 2 * levels) + gainAt(power[b]!, BAND_BOOST, (b * 2 + 1) * levels));
-      }
-      for (let k = 0; k <= BLOCK / 2; k++) {
-        const m = (BLOCK - k) % BLOCK;
-        const x = bins[k]!;
-        const b = Math.floor(x);
-        const g = gains[b]! * (b + 1 - x) + (x > b ? gains[b + 1]! * (x - b) : 0);
-        const c = turn[0][k]! * g, s = m === k ? 0 : turn[1][k]! * g;
-        const kr = re[k]!, ki = im[k]!;
-        re[k] = kr * c + ki * s;
-        im[k] = ki * c - kr * s;
-        if (m === k) continue;
-        const mr = re[m]!, mi = im[m]!;
-        re[m] = mr * c - mi * s;
-        im[m] = mi * c + mr * s;
-      }
+      masterSpectrum(re, im, bins, by, power, gains);
       fft(im, re, cos, sin);
       for (let i = first; i < last; i++) {
         const w = window[i]! * (scale / BLOCK);
@@ -184,7 +145,7 @@ function faded(sound: Sound, from: number, { volume, pan, volumes, pans }: Fader
 }
 
 /** What a worker does. Every part of the song stays with one of them, which begins with `mix`. */
-export function createParts(sampleRate: number, masterVolume: number, learned: LearnedMastering | null) {
+export function createParts(sampleRate: number, masterVolume: number, learned: Mastering | null) {
   const { spectrum, read, common } = analyser(sampleRate);
   const mastered = learned && master(sampleRate, learned);
   const [a, b] = [spectrum(), spectrum()];
@@ -192,6 +153,8 @@ export function createParts(sampleRate: number, masterVolume: number, learned: L
   const finished = new Map<number, ({ re: Float32Array; im: Float32Array } | null)[]>();
   const left = new Map<number, Sound>();
   return {
+    offsets: matches,
+    learn: learnPart,
     mix(part: number, sound: Sound): void {
       finished.set(part, Array.from({ length: PART / CHECK }, (_, n) => (
         read(sound, n * CHECK, a) ? { re: Float32Array.from(a.re), im: Float32Array.from(a.im) } : null

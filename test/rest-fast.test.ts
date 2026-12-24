@@ -3,6 +3,7 @@ import { Worker as Thread } from 'node:worker_threads';
 import { afterEach, expect, test, vi } from 'vitest';
 import { finishImport } from '../src/import/finish.ts';
 import { measureRest } from '../src/import/rest.ts';
+import type { ImportResult } from '../src/import/types.ts';
 import { AudioStore } from '../src/engine/audio-store.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { readShares } from '../src/engine/rest.ts';
@@ -44,16 +45,17 @@ async function imported(mastered: boolean) {
   };
   const mix = await mixdown({ ...base, mastering: mastered ? newMastering('punchy', 0.6) : null }, { ...sounds, short: bursts(50, 3, 7, 8.5) });
   const assets = new Map([...Object.entries(sounds), ['mix', mix] as const].map(([id, x]) => [id, encodeWav(x, 32)]));
-  const project = await finishImport({
+  const before: ImportResult = {
     assets, project: {
       ...base, assets: Object.fromEntries([...assets.keys()].map((id) => [id, { id, name: id, kind: 'audio', ext: 'wav' }])),
       mastering: mastered ? { ...newMastering('balanced', 0.5), learned: { name: 'Theirs', intensity: 0.5, ceiling: 1, table: [] } } : null,
       origin: { app: 'bandlab', revisionId: 'r', importedAt: '', mixdownAssetId: 'mix', notes: [] },
     },
-  });
+  };
+  const project = await finishImport(before);
   const store = new AudioStore(async (id) => assets.get(id));
   await store.loadProject(project);
-  return { project, store, mix: await store.load('mix') };
+  return { before, project, store, mix: await store.load('mix') };
 }
 
 /** The browser's workers, on Node's threads. */
@@ -101,6 +103,21 @@ test.each([['mastered', true], ['not mastered', false]])('a song that is %s', as
     expect(told.every((f, i) => f >= (told[i - 1] ?? 0)) && told.at(-1)! <= 1).toBe(true);
   }
   expect(threads).toHaveLength(2);
+}, 60_000);
+
+test('the import learns the same in threads, on the page, and when the threads fail', async () => {
+  const { before, project } = await imported(true);
+  expect(project.mastering!.learned!.table).toHaveLength(320);
+  const { delay } = project.exactMix!;
+  useThreads();
+  const same = async () => { const p = await finishImport(before); expect([p.mastering!.learned, p.exactMix!.delay]).toEqual([project.mastering!.learned, delay]); };
+  await same();
+  expect(threads).toHaveLength(2);
+  const complain = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubGlobal('Worker', class extends Threads { constructor() { super(new URL('./nothing-here.ts', import.meta.url)); } });
+  await same();
+  expect(complain).toHaveBeenCalled();
+  complain.mockRestore();
 }, 60_000);
 
 test('stops at once, also in its threads, and says when one of them fails', async () => {

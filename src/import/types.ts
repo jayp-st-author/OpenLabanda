@@ -1,3 +1,4 @@
+import type { AudioStore } from '../engine/audio-store.ts';
 import type { EffectDef } from '../effects/types.ts';
 import type { Id, Note, ParamValue, Project } from '../model/types.ts';
 
@@ -19,6 +20,8 @@ export interface ImportDeps {
 export interface ImportResult {
   project: Project;
   assets: Map<Id, Blob>;
+  /** These sounds, as far as they have been decoded on the way. */
+  audio?: AudioStore;
 }
 
 /** `fraction` runs from 0 to 1; `text` says what is happening. */

@@ -8,6 +8,7 @@ import { AudioStore } from '../engine/audio-store.ts';
 import { compareMixes } from '../engine/compare.ts';
 import { learnMastering } from '../engine/mastering.ts';
 import { renderProject, type RenderOptions } from '../engine/offline.ts';
+import { withSums } from './lanes.ts';
 import type { ImportResult, OnProgress } from './types.ts';
 
 /** Below this the two mixes are too different to measure timing or mastering from. */
@@ -16,11 +17,13 @@ const SAME_SONG = 0.5;
 /** Our mix of an imported song before mastering, for `measureRest`, which needs it next and takes it out. */
 export const dryMixes = new WeakMap<Project, AudioBuffer>();
 
-export async function finishImport({ project, assets }: ImportResult, onProgress: OnProgress = () => {}, deps?: RenderOptions['deps']): Promise<Project> {
+export async function finishImport({ project, assets, audio = new AudioStore(async (id) => assets.get(id)) }: ImportResult, onProgress: OnProgress = () => {}, deps?: RenderOptions['deps']): Promise<Project> {
   const id = project.origin?.mixdownAssetId;
   if (!id) return project;
-  const audio = new AudioStore(async (asset) => assets.get(asset));
-  const mix = await audio.load(id).catch(() => null);
+  onProgress(0, 'Lining the tracks up with BandLab\'s mix');
+  // With the mix as part of the song, it is still there when the song opens.
+  await audio.loadProject({ ...project, exactMix: { assetId: id, delay: 0, signature: '', masterVolume: 1 } }).catch(() => {});
+  const mix = audio.get(id);
   if (!mix) return note(project, { level: 'missing', trackId: null, text: 'BandLab\'s finished mix can\'t be read, so you hear our mix of the tracks.' });
 
   let delay = 0;
@@ -28,19 +31,20 @@ export async function finishImport({ project, assets }: ImportResult, onProgress
   let dry: AudioBuffer | null = null;
   const wanted = project.mastering ? !project.mastering.bypass : !project.origin!.revisionId;
   try {
-    onProgress(0, 'Lining the tracks up with BandLab\'s mix');
-    await audio.loadProject(project).catch(() => {});
-    dry = await renderProject(project, audio, {
+    const ours = dry = await renderProject(project, audio, {
       includeMaster: false, tail: 0, deps, onProgress: (f) => onProgress(f * 0.9, 'Lining the tracks up with BandLab\'s mix'),
     });
-    const { correlation, offsetSeconds } = await compareMixes(dry, mix, undefined, { loudness: false });
-    if (correlation > SAME_SONG) delay = Math.max(0, -offsetSeconds);
-    if (wanted) {
+    const old = project.mastering;
+    const { name, intensity } = old?.learned ?? { name: 'BandLab', intensity: 0.5 };
+    const learned = await withSums(mix.sampleRate, async (sums) => {
+      const { correlation, offsetSeconds } = await compareMixes(ours, mix, undefined, { loudness: false, sums: sums.offsets });
+      if (correlation <= SAME_SONG) return null;
+      delay = Math.max(0, -offsetSeconds);
+      if (!wanted) return null;
       onProgress(0.9, 'Learning BandLab\'s mastering');
-      const old = project.mastering;
-      const { name, intensity } = old?.learned ?? { name: 'BandLab', intensity: 0.5 };
-      const learned = correlation > SAME_SONG
-        ? await learnMastering(dry, mix, { delay, level: project.masterVolume || 1, name, intensity }) : null;
+      return learnMastering(ours, mix, { delay, level: project.masterVolume || 1, name, intensity, sums: sums.learn });
+    });
+    if (wanted) {
       next = {
         ...project,
         mastering: learned ? { ...newMastering('learned', intensity), learned } : { ...(old ?? newMastering('balanced')), learned: null },

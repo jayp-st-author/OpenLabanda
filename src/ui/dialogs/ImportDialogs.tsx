@@ -89,7 +89,7 @@ function StemsDialog({ files }: { files: File[] }) {
       const timeSignature = signature.split('/').map(Number) as [number, number];
       const result = await importStems(files.map((f) => ({ name: f.name, blob: f })), { bpm, timeSignature, name }, importDeps);
       const project = await finishImport(result, (fraction, text) => setWorking({ text, fraction }));
-      await openProject(project, result.assets);
+      await openProject(project, result.assets, result.audio);
       openReport();
     } catch (e) {
       setError(messageOf(e));

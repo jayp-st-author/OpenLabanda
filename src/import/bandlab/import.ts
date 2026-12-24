@@ -1,3 +1,4 @@
+import { AT_ONCE, AudioStore } from '../../engine/audio-store.ts';
 import type { Id } from '../../model/types.ts';
 import { audioDuration } from '../audio.ts';
 import type { ImportDeps, ImportResult, MidiFile, OnProgress } from '../types.ts';
@@ -87,20 +88,26 @@ export async function importBandlab(
   const blobs = new Map<string, Blob>();
   const midi = new Map<string, MidiFile>();
   const durations = new Map<string, number>();
-  for (const [i, path] of paths.entries()) {
-    onProgress((0.95 * i) / paths.length, `Reading sounds, ${i + 1} of ${paths.length}`);
-    try {
-      const blob = await source.read(path);
-      if (!blob.size) continue;
-      if (/\.midi?$/i.test(path)) midi.set(path, deps.readMidi(new Uint8Array(await blob.arrayBuffer())));
-      else if (checked.has(path)) {
-        const seconds = await audioDuration(blob);
-        if (!seconds) continue;
-        durations.set(path, seconds);
-      }
-      blobs.set(path, blob);
-    } catch { /* unreadable: left out, and noted by the parser where the song needs it */ }
-  }
+  const decoded = new AudioStore();
+  let started = 0;
+  const readNext = async (): Promise<void> => {
+    while (started < paths.length) {
+      const path = paths[started++]!;
+      onProgress((0.95 * (started - 1)) / paths.length, `Reading sounds, ${started} of ${paths.length}`);
+      try {
+        const blob = await source.read(path);
+        if (!blob.size) continue;
+        if (/\.midi?$/i.test(path)) midi.set(path, deps.readMidi(new Uint8Array(await blob.arrayBuffer())));
+        else if (checked.has(path)) {
+          const seconds = await audioDuration(blob, decoded, path);
+          if (!seconds) continue;
+          durations.set(path, seconds);
+        }
+        blobs.set(path, blob);
+      } catch { /* unreadable: left out, and noted by the parser where the song needs it */ }
+    }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, readNext));
 
   onProgress(0.95, 'Building the project');
   const usable = (list: [string, string][]) => Object.fromEntries(list.filter((e) => blobs.has(e[1])));
@@ -116,8 +123,10 @@ export async function importBandlab(
     project.origin!.notes.push({ level: 'info', trackId: null, text: `While saving the song, the exporter reported: ${problems.slice(0, 5).join(' ')}${more}` });
   }
   const assets = new Map<Id, Blob>([...assetPaths].map(([id, path]) => [id, blobs.get(path)!]));
+  const audio = new AudioStore(async (id) => assets.get(id));
+  audio.adopt(decoded, assetPaths);
   onProgress(1, 'Done');
-  return { project, assets };
+  return { project, assets, audio };
 }
 
 /** Check whole tracks and sampler pads, which have no clip to tell us their length. */

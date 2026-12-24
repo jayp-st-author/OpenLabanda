@@ -23,6 +23,9 @@ export function neededAssets(project: Project): Id[] {
   return [...ids];
 }
 
+/** Files decoded side by side. Each needs room for the file, the decoded audio and a copy, and phones have little. */
+export const AT_ONCE = navigator.maxTouchPoints > 0 ? 2 : 4;
+
 /** Silences at least this long are left out of renders. */
 const LONG_SILENCE = 1;
 
@@ -182,6 +185,21 @@ export class AudioStore implements AudioSource {
     return this.get(id)!;
   }
 
+  /** Seconds of sound in a file that was put here. It stays loaded, for `adopt`. */
+  async duration(id: Id): Promise<number> {
+    await this.ensure(id, true);
+    const { length, sampleRate } = this.clip(id)!;
+    return length / sampleRate;
+  }
+
+  /** Take over what another store has loaded, so nothing is decoded twice. `names` pairs the names here with those there. */
+  adopt(from: AudioStore, names: Iterable<readonly [Id, Id]>): void {
+    for (const [id, name] of names) {
+      const x = from.loaded.get(name);
+      if (x) this.loaded.set(id, x);
+    }
+  }
+
   /** Add a file, or a finished recording. A file replaces the recording it was saved from. */
   put(id: Id, audio: AudioBytes | AudioBuffer): void {
     this.lost.delete(id);
@@ -231,8 +249,7 @@ export class AudioStore implements AudioSource {
         onProgress(++done, ids.length);
       }
     };
-    // Two at a time: each needs room for the file, the decoded audio and a copy.
-    await Promise.all([next(), next()]);
+    await Promise.all(Array.from({ length: AT_ONCE }, next));
     if (failed.length) throw new Error(`This audio is missing or damaged: ${failed.join(', ')}. Its clips stay where they are, without sound; everything else plays. If you still have the files, add them again.`);
   }
 

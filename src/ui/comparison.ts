@@ -5,6 +5,7 @@ import { compareMixes, type Comparison } from '../engine/compare.ts';
 import { renderProject } from '../engine/offline.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { restFits } from '../engine/rest.ts';
+import { withSums } from '../import/lanes.ts';
 import { soundSignature, usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { audio, holdTracks, player, syncPlayer, tracksOnly, transport } from './session.ts';
@@ -83,9 +84,12 @@ export async function compareWithMixdown(): Promise<void> {
     await syncPlayer();
     const theirs = await loadMixdown(id);
     signal.throwIfAborted();
-    const measure = async (p: Project, sounds: AudioSource, text: string) => compareMixes(await renderProject(p, sounds, {
-      signal, onProgress: (fraction) => { if (mine()) useComparison.setState({ working: { text, fraction } }); },
-    }), theirs, signal);
+    const measure = async (p: Project, sounds: AudioSource, text: string) => {
+      const ours = await renderProject(p, sounds, {
+        signal, onProgress: (fraction) => { if (mine()) useComparison.setState({ working: { text, fraction } }); },
+      });
+      return withSums(theirs.sampleRate, (sums) => compareMixes(ours, theirs, signal, { sums: sums.offsets }), signal);
+    };
     if (!useComparison.getState().result) {
       const result = await measure(tracksOnly(project), audio, 'Playing the tracks through our mixer to compare it with BandLab\'s');
       if (mine()) useComparison.setState({ result, edited: !usableMix(project) || project.masterVolume !== project.exactMix!.masterVolume });

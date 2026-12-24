@@ -15,7 +15,7 @@
 import type { LearnedMastering, Mastering } from '../model/types.ts';
 import { clamp } from '../model/ops.ts';
 import { fft, twiddles } from './fft.ts';
-import { pacer } from './pacer.ts';
+import { onPage, stretch } from './pacer.ts';
 import { defineWorklet } from './worklet.ts';
 
 const SIZE = 2048;
@@ -85,7 +85,7 @@ function curveAt(hz: number, points: readonly [number, number][]): number {
 }
 
 /** What the processor works with. A band's gain is the table's, raised to `amount`, times its `knobs` entry. */
-interface Plan {
+export interface Plan {
   table: Float64Array; amount: number; knobs: Float64Array; ceiling: number; width: number; input: number; bypass: boolean;
   /** Cosine and sine for each FFT bin of how far it is turned to come later. */
   turn: [Float64Array, Float64Array] | null;
@@ -100,7 +100,7 @@ function turns(delays: number[], sampleRate: number): [Float64Array, Float64Arra
   return [angles.map(Math.cos), angles.map(Math.sin)];
 }
 
-function plan(m: Mastering, sampleRate: number): Plan {
+export function plan(m: Mastering, sampleRate: number): Plan {
   const learned = m.preset === 'learned' && m.learned?.table.length === BANDS * LEVELS * 2 ? m.learned : null;
   const preset = MASTERING_PRESETS.find((p) => p.id === m.preset) ?? MASTERING_PRESETS[0]!;
   const tones = [40, 150, 400, 1500, 4000, 12000].map((f, i): [number, number] => [f, preset.tone[i]!]);
@@ -127,7 +127,22 @@ function plan(m: Mastering, sampleRate: number): Plan {
 
 // --- Processor ------------------------------------------------------------------------------------
 
-/** The gain of each band for the band powers of one moment. Also pasted into the worklet as text. */
+// These three are also pasted into the worklet as text, so they may only use what is inside them.
+
+/** How loud each band is in the spectrum of a stereo sound: left as its real part, right as the imaginary one. */
+function bandPowers(re: Float64Array, im: Float64Array, bins: Float64Array, scale: number, out: Float64Array): void {
+  const size = re.length;
+  out.fill(0);
+  for (let k = 0; k <= size / 2; k++) {
+    const m = (size - k) % size;
+    const p = (re[k]! * re[k]! + im[k]! * im[k]! + (m === k ? 0 : re[m]! * re[m]! + im[m]! * im[m]!)) * scale;
+    const x = bins[k]!, b = Math.floor(x);
+    out[b]! += p * (b + 1 - x);
+    if (x > b) out[b + 1]! += p * (x - b);
+  }
+}
+
+/** The gain of each band for the band powers of one moment. */
 function bandGains(power: Float64Array, { table, amount, knobs }: Plan, out: Float64Array, levels: number, step: number, boost: number): void {
   const read = (p: number, extra: number, at: number) => {
     const x = Math.min(levels - 1, Math.max(0, (10 * Math.log10(p + 1e-12) + extra) / step + levels - 1));
@@ -142,6 +157,31 @@ function bandGains(power: Float64Array, { table, amount, knobs }: Plan, out: Flo
   }
 }
 
+/** Play a spectrum through its gains and delays. The same real gain on bins k and -k filters both sides. */
+function applyGains(re: Float64Array, im: Float64Array, bins: Float64Array, gains: Float64Array, turn: Plan['turn']): void {
+  const size = re.length;
+  for (let k = 0; k <= size / 2; k++) {
+    const x = bins[k]!, b = Math.floor(x), m = (size - k) % size;
+    const g = gains[b]! * (b + 1 - x) + (x > b ? gains[b + 1]! * (x - b) : 0);
+    const c = turn ? turn[0][k]! * g : g, s = turn && m !== k ? turn[1][k]! * g : 0;
+    const kr = re[k]!, ki = im[k]!;
+    re[k] = kr * c + ki * s;
+    im[k] = ki * c - kr * s;
+    if (m !== k) {
+      const mr = re[m]!, mi = im[m]!;
+      re[m] = mr * c - mi * s;
+      im[m] = mi * c + mr * s;
+    }
+  }
+}
+
+/** Mastering of one spectrum, as the processor does it. `power` and `gains` are room to work in, one value per band. */
+export function masterSpectrum(re: Float64Array, im: Float64Array, bins: Float64Array, by: Plan, power: Float64Array, gains: Float64Array): void {
+  bandPowers(re, im, bins, POWER, power);
+  bandGains(power, by, gains, LEVELS, LEVEL_STEP, BAND_BOOST);
+  applyGains(re, im, bins, gains, by.turn);
+}
+
 const LIMIT = 128;
 /** Frames the sound comes later: a whole window, and a block because windows can end inside one. */
 const LATE = SIZE + LIMIT;
@@ -154,7 +194,9 @@ export type Kept = (Float32Array | [number, number])[];
 defineWorklet('ol-mastering', `
 const fft = ${fft.toString()};
 const twiddles = ${twiddles.toString()};
+const bandPowers = ${bandPowers.toString()};
 const bandGains = ${bandGains.toString()};
+const applyGains = ${applyGains.toString()};
 const SIZE = ${SIZE}, HOP = ${HOP}, LIMIT = ${LIMIT}, LATE = ${LATE}, MASK = SIZE * 2 - 1;
 registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
   constructor({ processorOptions: o }) {
@@ -263,28 +305,10 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
       re[i] = this.in[0][p] * o.window[i] * plan.input;
       im[i] = this.in[1][p] * o.window[i] * plan.input;
     }
-    // Left and right travel together as one complex signal. The same real gain on bins k and -k filters both.
     fft(re, im, t.cos, t.sin);
-    power.fill(0);
-    const half = SIZE / 2;
-    for (let k = 0; k <= half; k++) {
-      const m = (SIZE - k) % SIZE, p = (re[k] * re[k] + im[k] * im[k] + (m === k ? 0 : re[m] * re[m] + im[m] * im[m])) * o.scale;
-      const x = o.bins[k], b = Math.floor(x);
-      power[b] += p * (b + 1 - x);
-      if (x > b) power[b + 1] += p * (x - b);
-    }
+    bandPowers(re, im, o.bins, o.scale, power);
     bandGains(power, plan, gains, ${LEVELS}, ${LEVEL_STEP}, ${BAND_BOOST});
-    for (let k = 0; k <= half; k++) {
-      const x = o.bins[k], b = Math.floor(x), m = (SIZE - k) % SIZE;
-      const g = gains[b] * (b + 1 - x) + (x > b ? gains[b + 1] * (x - b) : 0);
-      const c = plan.turn ? plan.turn[0][k] * g : g, s = plan.turn && m !== k ? plan.turn[1][k] * g : 0;
-      const kr = re[k], ki = im[k];
-      re[k] = kr * c + ki * s; im[k] = ki * c - kr * s;
-      if (m !== k) {
-        const mr = re[m], mi = im[m];
-        re[m] = mr * c - mi * s; im[m] = mi * c + mr * s;
-      }
-    }
+    applyGains(re, im, o.bins, gains, plan.turn);
     fft(im, re, t.cos, t.sin);
     // Overlapping windows add up to SIZE / HOP / 2.
     const scale = 2 * HOP / SIZE / SIZE, wide = (1 + plan.width) / 2, cross = (1 - plan.width) / 2;
@@ -387,95 +411,124 @@ export function createMastering(ctx: BaseAudioContext, m: Mastering, shares: Sha
 
 // --- Learning -------------------------------------------------------------------------------------
 
+/** Unknowns for each band: a gain for every level of the mix, then one for every level of the band. */
+const UNKNOWNS = LEVELS * 2;
+/** Windows in a part of the song, about six seconds: worth sending to a worker, and little memory. */
+const PART = 504;
+type Sides = readonly Float32Array[];
+
 /**
- * Find the table that turns `dry`, our mix before mastering, into `mix`, the original app's finished one.
- * `delay` is how many seconds later the sound is in `mix`, and `level` what its master fader did after mastering.
- * Null when there is too little sound to learn from.
+ * What one part of a song says about its mastering. `dry` and `mix` are lined up, and `level` is what the master
+ * fader did after mastering. Everything in the result is a sum, so parts can be added up.
  */
-export async function learnMastering(dry: AudioBuffer, mix: AudioBuffer, { delay = 0, level = 1, name = '', intensity = 0.5 } = {}): Promise<LearnedMastering | null> {
-  const { sampleRate } = mix;
-  if (dry.sampleRate !== sampleRate) throw new Error('The two mixes have different sample rates and can\'t be compared.');
+export function learnPart(dry: Sides, mix: Sides, windows: number, level: number, sampleRate: number) {
   const { cos, sin } = twiddles(SIZE);
   const bins = binBands(sampleRate);
   const spectrum = () => [new Float64Array(SIZE), new Float64Array(SIZE)] as const;
-  const [mine, other, cross] = [spectrum(), spectrum(), spectrum()];
-  const sides = (x: AudioBuffer) => [x.getChannelData(0), x.getChannelData(x.numberOfChannels > 1 ? 1 : 0)] as const;
-  const bandPower = ([l, r]: readonly [Float32Array, Float32Array], from: number, scale: number, [re, im]: typeof mine, out: Float64Array) => {
-    for (let i = 0; i < SIZE; i++) {
-      re[i] = (l[from + i] ?? 0) * window[i]!;
-      im[i] = (r[from + i] ?? 0) * window[i]!;
-    }
-    fft(re, im, cos, sin);
-    out.fill(0);
-    for (let k = 0; k <= SIZE / 2; k++) {
-      const m = (SIZE - k) % SIZE;
-      const p = (re[k]! ** 2 + im[k]! ** 2 + (m === k ? 0 : re[m]! ** 2 + im[m]! ** 2)) * scale;
-      const b = Math.floor(bins[k]!);
-      const x = bins[k]! - b;
-      out[b]! += p * (1 - x);
-      if (x) out[b + 1]! += p * x;
-    }
-  };
-
+  const [mine, other] = [spectrum(), spectrum()];
+  const [[ar, ai], [br, bi]] = [mine, other];
+  const [ours, theirs] = [new Float64Array(BANDS), new Float64Array(BANDS)];
   // Least squares per band: which table entries bring our power closest to theirs. A band's gain depends on
   // two entries for the level of the mix and two for its own, so each moment touches four unknowns.
-  const count = LEVELS * 2;
-  const system = Array.from({ length: BANDS }, () => ({ a: new Float64Array(count * count), y: new Float64Array(count), ours: 0, both: 0 }));
-  const [ours, theirs] = [new Float64Array(BANDS), new Float64Array(BANDS)];
-  const [a, b] = [sides(dry), sides(mix)];
-  const shift = Math.round(delay * sampleRate);
+  const sums = {
+    a: new Float64Array(BANDS * UNKNOWNS * UNKNOWNS), y: new Float64Array(BANDS * UNKNOWNS), ours: new Float64Array(BANDS), both: new Float64Array(BANDS),
+    // What both mixes have in common in each bin, for the delays.
+    re: new Float64Array(SIZE / 2), im: new Float64Array(SIZE / 2),
+  };
+  const read = ([l, r]: Sides, from: number, [re, im]: typeof mine): boolean => {
+    let any = false;
+    for (let i = 0; i < SIZE; i++) {
+      const [x, y] = [l![from + i]!, r![from + i]!];
+      if (x !== 0 || y !== 0) any = true;
+      re[i] = x * window[i]!;
+      im[i] = y * window[i]!;
+    }
+    return any;
+  };
   const place = (p: number, extra: number): [number, number] => {
     const x = clamp((10 * Math.log10(p + 1e-12) + extra) / LEVEL_STEP + LEVELS - 1, 0, LEVELS - 1);
     const i = Math.min(LEVELS - 2, Math.floor(x));
     return [i, x - i];
   };
-  const rest = pacer();
-  for (let from = 0; from + SIZE <= Math.min(dry.length, mix.length - shift); from += HOP) {
-    await rest();
-    bandPower(a, from, POWER, mine, ours);
-    bandPower(b, from + shift, POWER / (level * level), other, theirs);
+  for (let n = 0; n < windows; n++) {
+    // Silence of ours says nothing, whatever they have there.
+    if (!read(dry, n * HOP, mine)) continue;
+    read(mix, n * HOP, other);
+    fft(ar, ai, cos, sin);
+    fft(br, bi, cos, sin);
+    bandPowers(ar, ai, bins, POWER, ours);
+    bandPowers(br, bi, bins, POWER / (level * level), theirs);
     for (let k = 1; k < SIZE / 2; k++) {
       const m = SIZE - k;
-      const [[ar, ai], [br, bi], [cr, ci]] = [mine, other, cross];
-      cr[k]! += br[k]! * ar[k]! + bi[k]! * ai[k]! + br[m]! * ar[m]! + bi[m]! * ai[m]!;
-      ci[k]! += bi[k]! * ar[k]! - br[k]! * ai[k]! - bi[m]! * ar[m]! + br[m]! * ai[m]!;
+      sums.re[k]! += br[k]! * ar[k]! + bi[k]! * ai[k]! + br[m]! * ar[m]! + bi[m]! * ai[m]!;
+      sums.im[k]! += bi[k]! * ar[k]! - br[k]! * ai[k]! - bi[m]! * ar[m]! + br[m]! * ai[m]!;
     }
     const [w, wx] = place(ours.reduce((x, y) => x + y, 0), 0);
     for (let band = 0; band < BANDS; band++) {
       const p = ours[band]!;
       const both = Math.sqrt(p * theirs[band]!);
       const [o, ox] = place(p, BAND_BOOST);
-      const s = system[band]!;
       const at = [w, w + 1, LEVELS + o, LEVELS + o + 1];
       const share = [1 - wx, wx, 1 - ox, ox];
       for (let i = 0; i < 4; i++) {
-        s.y[at[i]!]! += share[i]! * both;
-        for (let j = 0; j < 4; j++) s.a[at[i]! * count + at[j]!]! += share[i]! * share[j]! * p;
+        const row = band * UNKNOWNS + at[i]!;
+        sums.y[row]! += share[i]! * both;
+        for (let j = 0; j < 4; j++) sums.a[row * UNKNOWNS + at[j]!]! += share[i]! * share[j]! * p;
       }
-      s.ours += p;
-      s.both += both;
+      sums.ours[band]! += p;
+      sums.both[band]! += both;
     }
   }
-  if (!system.some((s) => s.ours > 1e-3)) return null;
-  const fallback = system.reduce((x, s) => x + s.both, 0) / system.reduce((x, s) => x + s.ours, 0);
-  const table = system.flatMap(({ a: m, y, ours: p, both }) => {
+  return sums;
+}
+
+/**
+ * Find the table that turns `dry`, our mix before mastering, into `mix`, the original app's finished one.
+ * `delay` is how many seconds later the sound is in `mix`, and `level` what its master fader did after mastering.
+ * Null when there is too little sound to learn from.
+ */
+export async function learnMastering(
+  dry: AudioBuffer, mix: AudioBuffer, { delay = 0, level = 1, name = '', intensity = 0.5, sums = onPage(learnPart) } = {},
+): Promise<LearnedMastering | null> {
+  const { sampleRate } = mix;
+  if (dry.sampleRate !== sampleRate) throw new Error('The two mixes have different sample rates and can\'t be compared.');
+  const sides = (x: AudioBuffer) => [x.getChannelData(0), x.getChannelData(x.numberOfChannels > 1 ? 1 : 0)];
+  const [a, b] = [sides(dry), sides(mix)];
+  const shift = Math.round(delay * sampleRate);
+  const windows = Math.max(0, Math.floor((Math.min(dry.length, mix.length - shift) - SIZE) / HOP) + 1);
+  const parts = await sums(Math.ceil(windows / PART), (part) => {
+    const count = Math.min(PART, windows - part * PART);
+    const from = part * PART * HOP;
+    const to = from + (count - 1) * HOP + SIZE;
+    return [stretch(a, from, to), stretch(b, from + shift, to + shift), count, level, sampleRate];
+  });
+  const all = learnPart([], [], 0, level, sampleRate);
+  // Always in the same order, because the last digits depend on it.
+  for (const part of parts) for (const key of Object.keys(all) as (keyof typeof all)[]) for (let i = 0; i < all[key].length; i++) all[key][i]! += part[key][i]!;
+  const { ours, both } = all;
+  if (!ours.some((v) => v > 1e-3)) return null;
+  const total = (x: Float64Array) => x.reduce((sum, v) => sum + v, 0);
+  const fallback = total(both) / total(ours);
+  const table = Array.from(ours, (p, band) => {
+    const m = all.a.subarray(band * UNKNOWNS * UNKNOWNS, (band + 1) * UNKNOWNS * UNKNOWNS);
+    const y = all.y.subarray(band * UNKNOWNS, (band + 1) * UNKNOWNS);
     // Levels this song never reaches stay near the band's average.
-    const mean = (p > 1e-9 ? both / p : fallback) / 2;
+    const mean = (p > 1e-9 ? both[band]! / p : fallback) / 2;
     let pull = 1e-12;
-    for (let i = 0; i < count; i++) pull += m[i * count + i]! * 1e-4 / count;
-    for (let i = 0; i < count; i++) {
-      m[i * count + i]! += pull;
+    for (let i = 0; i < UNKNOWNS; i++) pull += m[i * UNKNOWNS + i]! * 1e-4 / UNKNOWNS;
+    for (let i = 0; i < UNKNOWNS; i++) {
+      m[i * UNKNOWNS + i]! += pull;
       y[i]! += pull * mean;
     }
     return [...solve(m, y)].map((v) => Math.round(clamp(v, -8, 8) * 1e4) / 1e4);
-  });
+  }).flat();
   let peak = 0;
-  for (const side of b) for (const v of side) peak = Math.max(peak, Math.abs(v));
-  return { name, intensity, ceiling: Math.ceil((peak / level) * 1e4) / 1e4, table, delays: delaysOf(cross, sampleRate) };
+  for (const side of b) for (let i = 0; i < side.length; i++) peak = Math.max(peak, Math.abs(side[i]!));
+  return { name, intensity, ceiling: Math.ceil((peak / level) * 1e4) / 1e4, table, delays: delaysOf(all.re, all.im, sampleRate) };
 }
 
 /** How much later each band is, in seconds, from how far its bins are turned on average. */
-function delaysOf([re, im]: readonly [Float64Array, Float64Array], sampleRate: number): number[] {
+function delaysOf(re: Float64Array, im: Float64Array, sampleRate: number): number[] {
   const bins = binBands(sampleRate);
   const [turned, weight] = [new Float64Array(BANDS), new Float64Array(BANDS)];
   for (let k = 1; k < SIZE / 2; k++) {

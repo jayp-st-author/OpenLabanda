@@ -1,5 +1,5 @@
 import { fft, twiddles } from './fft.ts';
-import { pacer } from './pacer.ts';
+import { type InParts, onPage, pacer, stretch } from './pacer.ts';
 
 /** How close two mixes are, for checking an imported song against the original app's own mixdown. */
 export interface Comparison {
@@ -24,26 +24,30 @@ const WORST = 10;
 const FLOOR_DB = -200;
 const toDb = (power: number): number => (power > 0 ? Math.max(FLOOR_DB, 10 * Math.log10(power)) : FLOOR_DB);
 
-/** The shift, up to `max` frames either way, at which `a` matches `b` best. */
-async function findOffset(a: Float32Array[], b: Float32Array[], max: number): Promise<number> {
-  const rest = pacer();
+/** Blocks in a part of the song: about nine seconds. */
+const PART = 8;
+
+/**
+ * How well `a` matches `b` at each shift of up to `max` frames either way, for one part of the song. `a` begins `max`
+ * frames before `b`. Parts can be added up.
+ */
+export function matches(a: Float32Array[], b: Float32Array[], max: number): Float64Array<ArrayBuffer> {
   const { cos, sin } = twiddles(BLOCK);
   const [ar, ai, br, bi, sr, si] = Array.from({ length: 6 }, () => new Float64Array(BLOCK)) as [
-    Float64Array, Float64Array, Float64Array, Float64Array, Float64Array, Float64Array];
+    Float64Array, Float64Array, Float64Array, Float64Array, Float64Array<ArrayBuffer>, Float64Array];
   // Each block of b meets a stretch of a that is `max` longer on both sides. Left and right travel as
   // the real and imaginary part, so one transform does both.
   const hop = BLOCK - 2 * max;
-  const fill = (out: Float64Array, data: Float32Array | undefined, from: number, count: number) => {
+  const fill = (out: Float64Array, data: Float32Array, from: number, count: number) => {
     out.fill(0);
-    if (!data) return;
-    for (let i = Math.max(0, -from), end = Math.min(count, data.length - from); i < end; i++) out[i] = data[from + i]!;
+    out.set(data.subarray(from, from + count));
+    return data.subarray(from, from + count).some((v) => v !== 0);
   };
   for (let at = 0; at < b[0]!.length; at += hop) {
-    await rest();
-    fill(ar, a[0], at - max, BLOCK);
-    fill(ai, a[1], at - max, BLOCK);
-    fill(br, b[0], at, hop);
-    fill(bi, b[1], at, hop);
+    const [left, right] = [fill(br, b[0]!, at, hop), fill(bi, b[1]!, at, hop)];
+    if (!left && !right) continue;
+    fill(ar, a[0]!, at, BLOCK);
+    fill(ai, a[1]!, at, BLOCK);
     fft(ar, ai, cos, sin);
     fft(br, bi, cos, sin);
     for (let k = 0; k < BLOCK; k++) {
@@ -54,8 +58,17 @@ async function findOffset(a: Float32Array[], b: Float32Array[], max: number): Pr
   // The inverse transform is the forward one of the conjugate.
   for (let k = 0; k < BLOCK; k++) si[k] = -si[k]!;
   fft(sr, si, cos, sin);
+  return sr.slice(0, 2 * max + 1);
+}
+
+/** The shift, up to `max` frames either way, at which `a` matches `b` best. */
+async function findOffset(a: Float32Array[], b: Float32Array[], max: number, sums: InParts<Parameters<typeof matches>, Float64Array>): Promise<number> {
+  const size = PART * (BLOCK - 2 * max);
+  const all = new Float64Array(2 * max + 1);
+  const parts = await sums(Math.ceil(b[0]!.length / size), (part) => [stretch(a, part * size - max, (part + 1) * size + max), stretch(b, part * size, (part + 1) * size), max]);
+  for (const part of parts) for (let k = 0; k < all.length; k++) all[k]! += part[k]!;
   let best = max;
-  for (let k = 0; k <= 2 * max; k++) if (sr[k]! > sr[best]!) best = k;
+  for (let k = 0; k < all.length; k++) if (all[k]! > all[best]!) best = k;
   return best - max;
 }
 
@@ -96,7 +109,7 @@ async function weighted(channels: Float32Array[], from: number, count: number, s
 }
 
 /** Without `loudness` it is a little faster. */
-export async function compareMixes(a: AudioBuffer, b: AudioBuffer, signal?: AbortSignal, { loudness = true } = {}): Promise<Comparison> {
+export async function compareMixes(a: AudioBuffer, b: AudioBuffer, signal?: AbortSignal, { loudness = true, sums = onPage(matches) } = {}): Promise<Comparison> {
   const { sampleRate } = b;
   if (a.sampleRate !== sampleRate) throw new Error('The two mixes have different sample rates and can\'t be compared.');
   // Mono counts as the same sound on both sides.
@@ -104,7 +117,7 @@ export async function compareMixes(a: AudioBuffer, b: AudioBuffer, signal?: Abor
   const [left, right] = [sides(a), sides(b)];
   // ponytail: whole samples only. A fraction of a sample costs a few dB of residual in the highest
   // treble; refine with a parabola around the peak if an import ever needs it.
-  const offset = await findOffset(left, right, Math.round(MAX_OFFSET * sampleRate));
+  const offset = await findOffset(left, right, Math.round(MAX_OFFSET * sampleRate), sums);
   signal?.throwIfAborted();
 
   let [aa, bb, ab, rr] = [0, 0, 0, 0];

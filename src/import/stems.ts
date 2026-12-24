@@ -1,3 +1,4 @@
+import { AudioStore } from '../engine/audio-store.ts';
 import { barLength, newAudioRegion, newId, newMidiRegion, newProject, newTrack, TRACK_COLORS } from '../model/ops.ts';
 import type { Id, ImportNote, Project, Track } from '../model/types.ts';
 import { audioDuration } from './audio.ts';
@@ -41,8 +42,8 @@ export async function importStems(
   const all = await unpack(files, deps, say);
 
   const assets = new Map<Id, Blob>();
-  const addAsset = (file: NamedFile, name: string, duration: number): Id => {
-    const id = newId();
+  const audio = new AudioStore(async (id) => assets.get(id));
+  const addAsset = ({ id, file, name, duration }: (typeof sounds)[number]): Id => {
     assets.set(id, file.blob);
     project.assets[id] = { id, name, kind: 'audio', ext: /\.(\w+)$/.exec(file.name)![1]!.toLowerCase(), duration };
     return id;
@@ -53,10 +54,11 @@ export async function importStems(
     return track;
   };
 
-  const sounds: { file: NamedFile; name: string; duration: number }[] = [];
+  const sounds: { id: Id; file: NamedFile; name: string; duration: number }[] = [];
   for (const file of all.filter((f) => audioFile.test(f.name))) {
-    const duration = await audioDuration(file.blob);
-    if (duration) sounds.push({ file, name: trackName(file.name, song), duration });
+    const id = newId();
+    const duration = await audioDuration(file.blob, audio, id);
+    if (duration) sounds.push({ id, file, name: trackName(file.name, song), duration });
     else say('missing', `'${file.name}' could not be read as sound and was left out.`);
   }
   let mixdownAssetId: Id | null = null;
@@ -66,13 +68,14 @@ export async function importStems(
     for (const mix of mixes) {
       if (mixdownAssetId) say('info', `'${mix.file.name}' looks like another finished mix and was left out.`);
       else {
-        mixdownAssetId = addAsset(mix.file, mix.name, mix.duration);
+        mixdownAssetId = addAsset(mix);
         say('info', `'${mix.file.name}' looks like the finished mix, so it is not a track. You hear it until you change how the song sounds.`);
       }
     }
   }
-  for (const { file, name, duration } of stems) {
-    const assetId = addAsset(file, name, duration);
+  for (const stem of stems) {
+    const { name, duration } = stem;
+    const assetId = addAsset(stem);
     // The same sound as a clip, so the track can also be cut and moved.
     Object.assign(addTrack(name), {
       playback: 'exact', exact: { assetId }, regions: [newAudioRegion(assetId, 0, duration, name)],
@@ -120,7 +123,7 @@ export async function importStems(
     say('info', 'BandLab\'s downloads hold the sound of each track, but not its volume, position left or right, clips or effect settings. Set the balance by ear, or use the exporter to bring those too.');
   }
   project.origin = { app: 'bandlab', revisionId: '', importedAt: new Date().toISOString(), mixdownAssetId, notes };
-  return { project, assets };
+  return { project, assets, audio };
 }
 
 async function unpack(

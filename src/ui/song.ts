@@ -1,5 +1,6 @@
 /** The open song's life: start, open, save, close. Everything else edits it. */
 import { create } from 'zustand';
+import type { AudioStore } from '../engine/audio-store.ts';
 import type { Id, Project } from '../model/types.ts';
 import { newProject } from '../model/ops.ts';
 import { formatSize, plural } from './format.ts';
@@ -160,8 +161,8 @@ export async function settled(): Promise<boolean> {
   return !recording() && useApp.getState().save !== 'failed';
 }
 
-/** Show a song. `sounds` are files the storage doesn't have yet; then the song is saved at once. */
-export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blob>): Promise<void> {
+/** Show a song. `sounds` are files the storage doesn't have yet; then the song is saved at once. `decoded` has some of them loaded already. */
+export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blob>, decoded?: AudioStore): Promise<void> {
   if (!await settled()) throw new Error('The song you are working on stays open, so nothing in it is lost. The other one was not opened.');
   await sharing.closing();
   transport.stop();
@@ -171,6 +172,7 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
   useStudio.getState().open(project);
   sharing.opened(project);
   for (const [id, blob] of sounds ?? []) keepFile(id, blob);
+  if (decoded) audio.adopt(decoded, [...sounds?.keys() ?? []].map((id) => [id, id]));
   useView.setState({ scrollX: 0, scrollY: 0, automation: false, armedAutomation: new Set(), automationLane: {} });
   useApp.setState({ screen: 'studio', interrupted: [], save: 'saved', busy: null, notice: '' });
   useStudio.getState().selectTrack(project.tracks[0]?.id ?? null);
