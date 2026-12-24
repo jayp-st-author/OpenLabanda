@@ -1,0 +1,12 @@
+import { detectKey } from './key.ts';
+import { soundToNotes, type NoteOptions } from './notes.ts';
+import { detectTempo } from './tempo.ts';
+
+export type Job = { channels: Float32Array[]; sampleRate: number } & (
+  { kind: 'key' } | { kind: 'tempo' } | { kind: 'notes'; options: NoteOptions });
+
+export function run(job: Job) {
+  if (job.kind === 'key') return detectKey(job.channels, job.sampleRate);
+  if (job.kind === 'tempo') return detectTempo(job.channels, job.sampleRate);
+  return soundToNotes(job.channels, job.sampleRate, job.options);
+}
