@@ -13,6 +13,9 @@ import type { ImportResult, OnProgress } from './types.ts';
 /** Below this the two mixes are too different to measure timing or mastering from. */
 const SAME_SONG = 0.5;
 
+/** Our mix of an imported song before mastering, for `measureRest`, which needs it next and takes it out. */
+export const dryMixes = new WeakMap<Project, AudioBuffer>();
+
 export async function finishImport({ project, assets }: ImportResult, onProgress: OnProgress = () => {}, deps?: RenderOptions['deps']): Promise<Project> {
   const id = project.origin?.mixdownAssetId;
   if (!id) return project;
@@ -22,14 +25,15 @@ export async function finishImport({ project, assets }: ImportResult, onProgress
 
   let delay = 0;
   let next = project;
+  let dry: AudioBuffer | null = null;
   const wanted = project.mastering ? !project.mastering.bypass : !project.origin!.revisionId;
   try {
     onProgress(0, 'Lining the tracks up with BandLab\'s mix');
     await audio.loadProject(project).catch(() => {});
-    const dry = await renderProject(project, audio, {
+    dry = await renderProject(project, audio, {
       includeMaster: false, tail: 0, deps, onProgress: (f) => onProgress(f * 0.9, 'Lining the tracks up with BandLab\'s mix'),
     });
-    const { correlation, offsetSeconds } = await compareMixes(dry, mix);
+    const { correlation, offsetSeconds } = await compareMixes(dry, mix, undefined, { loudness: false });
     if (correlation > SAME_SONG) delay = Math.max(0, -offsetSeconds);
     if (wanted) {
       onProgress(0.9, 'Learning BandLab\'s mastering');
@@ -53,6 +57,7 @@ export async function finishImport({ project, assets }: ImportResult, onProgress
     next = note(next, { level: 'info', trackId: null, text: 'The song could not be compared with BandLab\'s mix. You hear that mix until you change something.' });
   }
   onProgress(1, 'Done');
+  if (dry) dryMixes.set(next, dry);
   // Last, because everything that can be heard counts.
   return { ...next, exactMix: { assetId: id, delay, signature: soundSignature(next), masterVolume: next.masterVolume, untouched: next } };
 }

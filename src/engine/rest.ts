@@ -25,7 +25,7 @@ const FOREVER = 1e9;
 const LOUDER = 4;
 
 /** Pan is a balance; see `balance` in graph.ts, which also rounds like the nodes do. */
-const side = (pan: number, c: 0 | 1): number => Math.SQRT2 * (c ? Math.sin : Math.cos)(((pan + 1) * Math.PI) / 4);
+export const side = (pan: number, c: 0 | 1): number => Math.SQRT2 * (c ? Math.sin : Math.cos)(((pan + 1) * Math.PI) / 4);
 
 /** Everything between a track's clips and its fader, or nothing when they reach it unchanged. */
 function processing(t: Track, bpm: number): string {

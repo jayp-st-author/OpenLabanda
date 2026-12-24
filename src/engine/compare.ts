@@ -11,7 +11,7 @@ export interface Comparison {
   correlation: number;
   /** What is left of `a` after taking `b` away, relative to `b`. Below -60 nobody hears it. */
   residualDb: number;
-  /** Loudness of `a` minus `b`, weighted like hearing (the filters of BS.1770). */
+  /** Loudness of `a` minus `b`, weighted like hearing (the filters of BS.1770). NaN when it was left out. */
   loudnessDifferenceDb: number;
   /** The seconds that differ most, worst first. Very quiet ones count less. */
   worst: { time: number; residualDb: number }[];
@@ -95,7 +95,8 @@ async function weighted(channels: Float32Array[], from: number, count: number, s
   return sum;
 }
 
-export async function compareMixes(a: AudioBuffer, b: AudioBuffer, signal?: AbortSignal): Promise<Comparison> {
+/** Without `loudness` it is a little faster. */
+export async function compareMixes(a: AudioBuffer, b: AudioBuffer, signal?: AbortSignal, { loudness = true } = {}): Promise<Comparison> {
   const { sampleRate } = b;
   if (a.sampleRate !== sampleRate) throw new Error('The two mixes have different sample rates and can\'t be compared.');
   // Mono counts as the same sound on both sides.
@@ -130,13 +131,13 @@ export async function compareMixes(a: AudioBuffer, b: AudioBuffer, signal?: Abor
   }
   // Silence differs infinitely from almost-silence; 30 dB under the average is where it stops to matter.
   const quiet = (bb / windows.length) * 1e-3;
-  const loudness = toDb(await weighted(left, offset, b.length, sampleRate)) - toDb(await weighted(right, 0, b.length, sampleRate));
+  const louder = loudness ? toDb(await weighted(left, offset, b.length, sampleRate)) - toDb(await weighted(right, 0, b.length, sampleRate)) : NaN;
   return {
     offsetSeconds: offset / sampleRate,
     gainDb: toDb((ab / bb) ** 2 || 0),
     correlation: ab / Math.sqrt(aa * bb) || 0,
     residualDb: toDb(rr / bb || 0),
-    loudnessDifferenceDb: loudness,
+    loudnessDifferenceDb: louder,
     worst: windows
       .map((w, i) => ({ time: i, residualDb: toDb(w.residual / Math.max(w.energy, quiet) || 0) }))
       .sort((x, y) => y.residualDb - x.residualDb)
