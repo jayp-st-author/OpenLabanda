@@ -3,13 +3,14 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { MouseEvent, PointerEvent } from 'react';
 import type { Id } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
-import { edit, run, song } from '../actions.ts';
+import { run, song } from '../actions.ts';
 import { Button, IconButton, Menu, type MenuItem, openMenu } from '../controls.tsx';
 import { audio, useView } from '../session.ts';
-import { chooseTake, type Comp, findComp, type Join, joinsOf, moveJoin, setJoin, type Take } from '../takes.ts';
+import { chooseTake, type Comp, findComp, joinsOf, moveJoin, setJoin, type Take } from '../takes.ts';
 import { closeTakes, flatten, openComp, pickTake, removeTake, toggleOnly, useTakes } from '../takes-view.ts';
-import { editing, type Gesture } from './gestures.ts';
+import { editing, type Gesture, timeAt } from './gestures.ts';
 import type { Row, TrackRow } from './layout.ts';
+import { crossfadeItems } from './menus.ts';
 import { peaksOf } from './peak-store.ts';
 
 function useComp(trackId: Id): Comp | null {
@@ -18,18 +19,10 @@ function useComp(trackId: Id): Comp | null {
   return useMemo(() => openComp(project, trackId, open), [project, trackId, open]);
 }
 
-const CROSSFADES = [5, 10, 20, 50, 100];
 const takeItems = (comp: Comp, take: Take, only: boolean): MenuItem[] => [
   { label: `Use all of take ${take.number}`, icon: 'check', run: () => pickTake(comp, take) },
   { label: only ? 'Hear what was put together' : `Hear only take ${take.number}`, icon: 'headphones', run: () => toggleOnly(comp, take) },
   { label: `Delete take ${take.number}`, icon: 'trash', run: () => removeTake(comp, take) },
-];
-const joinItems = (comp: Comp, join: Join): MenuItem[] => [
-  { heading: 'Crossfade here' },
-  ...CROSSFADES.map((n): MenuItem => ({
-    label: `${n} ms`, checked: Math.abs(join.width * 1000 - n) < 0.5,
-    run: () => edit('Change crossfade', (p) => { const c = findComp(p, comp); return c ? setJoin(p, c, join.index, n / 1000) : p; }),
-  })),
 ];
 
 /** The column beside the lanes on a computer. */
@@ -113,13 +106,16 @@ function Lanes({ row, redraw }: { row: TrackRow; redraw(): void }) {
     const join = near(e.pointerType === 'touch' ? 12 : 5);
     const { pps } = useView.getState();
     gesture.current = join
-      ? editing(e.shiftKey ? 'Change crossfade' : 'Move join', (p, to) => {
+      ? editing(e.shiftKey ? 'Change crossfade' : 'Move join', (p, to, keys) => {
         const base = findComp(p, at)!;
-        return e.shiftKey ? setJoin(p, base, join.index, 2 * Math.abs(to.x / pps - join.at)) : moveJoin(p, base, join.index, to.x / pps);
+        return e.shiftKey ? setJoin(p, base, join.index, 2 * Math.abs(to.x / pps - join.at)) : moveJoin(p, base, join.index, timeAt(to.x, keys));
       }, point)
-      : editing(`Use part of take ${take.number}`, (p, to) => (
-        chooseTake(p, findComp(p, at)!, take.assetId, Math.min(point.x, to.x) / pps, Math.max(point.x, to.x) / pps)
-      ), point, () => pickTake(at, take));
+      : editing(`Use part of take ${take.number}`, (p, to, keys) => {
+        const [x1, x2] = [Math.min(point.x, to.x), Math.max(point.x, to.x)];
+        const [from, until] = [timeAt(x1, keys), timeAt(x2, keys)];
+        // A part shorter than the grid is meant as it is.
+        return chooseTake(p, findComp(p, at)!, take.assetId, ...(from < until ? [from, until] as const : [x1 / pps, x2 / pps] as const));
+      }, point, () => pickTake(at, take));
   };
   const onPointerMove = (e: PointerEvent<HTMLElement>) => {
     const { point, join } = locate(e);
@@ -133,7 +129,7 @@ function Lanes({ row, redraw }: { row: TrackRow; redraw(): void }) {
     drop();
     const { comp: at, take, join } = locate(e);
     const near = join(12);
-    if (at && take) openMenu({ x: e.clientX, y: e.clientY }, [...takeItems(at, take, only === take.assetId), ...(near ? ['line' as const, ...joinItems(at, near)] : [])], `Take ${take.number}`);
+    if (at && take) openMenu({ x: e.clientX, y: e.clientY }, [...takeItems(at, take, only === take.assetId), ...(near ? ['line' as const, { heading: 'Crossfade here' }, ...crossfadeItems(at, near)] : [])], `Take ${take.number}`);
   };
   return (
     <>

@@ -50,6 +50,8 @@ export function pickAudio(audio: AudioBuffer, channels: readonly number[]): Audi
 
 /** Seconds of sound handed out at a time for safe keeping, which is about what a crash can cost. */
 const PIECE = 2;
+/** Seconds that a recording goes on after its end has come in, so that its clip can fade into the next one. */
+const TAIL = 0.01;
 
 /** Put blocks together. They carry their position, so a gap stays a gap and never shifts what follows. */
 export function joinBlocks(ctx: BaseAudioContext, blocks: readonly Block[]): { audio: AudioBuffer; startedAt: number } | null {
@@ -255,7 +257,8 @@ export class Recorder {
   start(keep?: (blocks: Block[]) => void, channels: readonly number[] = this.channels): void {
     if (this.unfinished) throw new Error('The last recording is still waiting. Finish it or discard it, then record again.');
     if (!this.capture) throw new Error('Choose an input before recording.');
-    if (this.recording) return;
+    // Whoever asks second would otherwise walk off with the sound of the first.
+    if (this.recording) throw new Error('This input is recording already. Stop that first, then record again.');
     const blocks: Block[] = this.blocks = [];
     let kept = 0;
     this.keepRest = () => {
@@ -271,13 +274,17 @@ export class Recorder {
   }
 
   /**
-   * Finish the recording. If that fails for lack of memory the sound is kept (`unfinished`), and calling it
-   * again tries again.
+   * Finish the recording, once what is being played at this moment has come in. If that fails for lack of memory
+   * the sound is kept (`unfinished`), and calling it again tries again.
    */
   async stop(): Promise<Take> {
     const { capture, ctx, blocks: recorded } = this;
     if (capture && recorded) {
-      this.ended = { blocks: recorded, latency: this.latency };
+      const { latency } = this;
+      this.ended = { blocks: recorded, latency };
+      const until = ctx.currentTime + latency + TAIL;
+      // A few tries, because the two clocks differ a little and that of the context may have stopped.
+      for (let i = 0; i < 4 && ctx.currentTime < until; i++) await new Promise((r) => setTimeout(r, Math.ceil((until - ctx.currentTime) * 1000)));
       await new Promise<void>((resolve) => {
         capture.port.onmessage = ({ data }) => { if (data === 'done') resolve(); else this.receive(data); };
         capture.port.postMessage('stop');
@@ -304,9 +311,13 @@ export class Recorder {
   /** Give up the recording that waits to be finished, and free its memory. */
   discard(): void { this.ended = null; }
 
-  /** Let go of the input, so the browser stops showing it as in use. */
+  /** Let go of the input, so the browser stops showing it as in use. What it was recording waits for `stop` or `discard`. */
   close(): void {
     this.request++;
+    if (this.blocks && !this.ended) {
+      this.ended = { blocks: this.blocks, latency: this.latency };
+      this.keepRest();
+    }
     for (const track of this.stream?.getTracks() ?? []) track.stop();
     for (const node of [this.source, this.split, this.capture]) node?.disconnect();
     this.stream = this.source = this.split = this.capture = null;

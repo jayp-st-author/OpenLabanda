@@ -1,5 +1,6 @@
 /** Recording with a made-up microphone and a player clock that jumps like the real one. */
 import { describe, expect, it } from 'vitest';
+import { renderProject } from '../src/engine/offline.ts';
 import { findTrack, updateTrack } from '../src/model/ops.ts';
 import type { LostTake } from '../src/storage/db.ts';
 import type { AudioRegion } from '../src/model/types.ts';
@@ -10,26 +11,31 @@ interface Options {
   loop?: { start: number; end: number };
   /** Where playback began anew: seconds after the song started, and the song position it went on from. */
   jumps?: [after: number, from: number][];
+  /** Song position at which recording begins. */
+  from?: number;
+  /** Comes in all the time, besides the clicks. */
+  level?: number;
   /** Something done while it records. */
   during?(): void;
 }
 
 /** A microphone that hears clicks. The song starts at context second 12, after two seconds of count-in; sound arrives 0.1 s late. */
-async function record(clicks: number[], seconds: number, { loop, jumps = [], during }: Options = {}): Promise<AudioRegion[]> {
+async function record(clicks: number[], seconds: number, { loop, jumps = [], from = 0, level = 0, during }: Options = {}): Promise<AudioRegion[]> {
   const { recorder, toggleRecording } = ui.recording;
   const { player } = ui.session;
   let clock = 10;
   const put = (target: object, name: string, get: () => unknown) => Object.defineProperty(target, name, { get, configurable: true });
   put(player.ctx, 'currentTime', () => clock);
-  put(player, 'position', () => 0);
+  put(player, 'position', () => from);
   put(recorder, 'isOpen', () => true);
-  const laps = [[0, 0], ...jumps].map(([after, from]) => ({ at: 12 + after!, from: from! }));
+  const laps = [[0, from], ...jumps].map(([after, to]) => ({ at: 12 + after!, from: to! }));
   const timeAt = (t: number) => { const lap = laps.findLast((l) => l.at <= t) ?? laps[0]!; return lap.from + t - lap.at; };
   Object.assign(player, { play: async () => { clock = 10.01; }, stop: () => {}, timeAt });
   Object.assign(recorder, {
     open: async () => {}, start: () => {}, close: () => {}, level: () => ({ peak: 0, rms: 0 }),
     stop: async () => {
       const audio = new AudioBuffer({ length: (seconds + 2.2) * 44100, numberOfChannels: 1, sampleRate: 44100 });
+      audio.getChannelData(0).fill(level);
       for (const at of clicks) audio.getChannelData(0)[Math.round((2 + at + 0.1) * 44100)] = 1;
       return { audio, startedAt: 10, latency: 0.1 };
     },
@@ -45,6 +51,8 @@ async function record(clicks: number[], seconds: number, { loop, jumps = [], dur
   return findTrack(studio().project, track.id)!.regions as AudioRegion[];
 }
 const clicksIn = (id: string) => [...ui.session.audio.get(id)!.getChannelData(0)].flatMap((v, i) => (v > 0.5 ? [i / 44100] : []));
+/** Where a take has clicks, in the time that all takes share. */
+const clicksOf = (id: string) => clicksIn(id).map((c) => +(c + studio().project.assets[id]!.takeAt!).toFixed(3));
 /** Where on the timeline a clip plays clicks. */
 const heard = (r: AudioRegion) => clicksIn(r.assetId).map((t) => r.start + t - r.offset).filter((t) => t >= r.start && t < r.start + r.duration).map((t) => +t.toFixed(3));
 
@@ -56,10 +64,11 @@ it('puts what was played where it was played', async () => {
 });
 it('cuts a recording over the loop into takes that line up', async () => {
   const [r] = await record([0.5, 2 + 1.5], 4, { loop: { start: 0, end: 2 }, jumps: [[2, 0]] });
-  expect(r).toMatchObject({ start: 0, duration: 2, offset: 0 });
+  expect(r).toMatchObject({ start: 0, duration: 2 });
+  expect(heard(r!)).toEqual([1.5]);
   const takes = takesOf(studio().project, r!);
   expect(takes.map((t) => t.number)).toEqual([1, 2]);
-  expect(takes.map((t) => clicksIn(t.assetId).map((c) => +c.toFixed(3)))).toEqual([[0.5], [1.5]]);
+  expect(takes.map((t) => clicksOf(t.assetId))).toEqual([[0.5], [1.5]]);
 });
 it('stays in place when playback stalled and went on from where the sound ran out', async () => {
   // Sound ran out at 3 s; at 5 s it went on from there. The click at 6 s was played to song second 4.
@@ -74,7 +83,7 @@ it('follows a loop that is moved while recording, and keeps the way there', asyn
   });
   expect(regions.map((r) => [r.start, r.duration])).toEqual([[0, 1], [1, 2]]);
   expect(heard(regions[0]!)).toEqual([0.5]);
-  expect(takesOf(studio().project, regions[1]!).map((t) => clicksIn(t.assetId).map((c) => +c.toFixed(3)))).toEqual([[], [0.5], []]);
+  expect(takesOf(studio().project, regions[1]!).map((t) => clicksOf(t.assetId))).toEqual([[], [0.5], []]);
 });
 describe('over an earlier recording', () => {
   it('becomes a new take of it, heard where it was recorded', async () => {
@@ -98,6 +107,18 @@ describe('over an earlier recording', () => {
     const over = regions.find((r) => r.start === 0)!;
     expect(takesOf(studio().project, over).map((t) => t.number)).toEqual([1, 2, 3]);
     expect(heard(over)).toEqual([1.5]);
+  });
+  // Two whole rounds, and one that was stopped halfway.
+  it.each([[4, 5], [3, 4]])('meets it without a click after %s seconds over the loop from 3 to 5', async (seconds, end) => {
+    const [first] = await record([], 8, { level: 0.8 });
+    const regions = [...await record([], seconds, { level: 0.8, from: 3, loop: { start: 3, end: 5 }, jumps: [[2, 3]] })].sort((a, b) => a.start - b.start);
+    expect(regions.map((r) => r.assetId === first!.assetId)).toEqual([true, false, true]);
+    expect(regions.every((r) => r.offset >= 0)).toBe(true);
+    expect(regions.slice(1).map((r) => +(r.start + r.fadeIn / 2).toFixed(3))).toEqual([3, end]);
+    const { project } = studio();
+    const out = await renderProject({ ...project, tracks: [project.tracks[1]!] }, ui.session.audio, { start: 2, end: 6, tail: 0, includeMaster: false });
+    const [quietest, loudest] = [...out.getChannelData(0)].reduce(([lo, hi], v) => [Math.min(lo!, v), Math.max(hi!, v)], [1, 0]);
+    expect([quietest, loudest]).toEqual([expect.closeTo(0.8, 3), expect.closeTo(0.8, 3)]);
   });
 });
 describe('after a crash', () => {
@@ -138,7 +159,7 @@ describe('after a crash', () => {
     const { track } = crashed([0.5, 2 + 1.5], 4, { loop: { start: 0, end: 2 } });
     await (await ui.recording.lostRecordings())[0]!.keep();
     const [r] = regions(track.id);
-    expect(takesOf(studio().project, r!).map((t) => clicksIn(t.assetId).map((c) => +c.toFixed(3)))).toEqual([[0.5], [1.5]]);
+    expect(takesOf(studio().project, r!).map((t) => clicksOf(t.assetId))).toEqual([[0.5], [1.5]]);
   });
   it('makes a new track when the old one is gone, and fills the pad it was for', async () => {
     crashed([0.5], 3, { trackId: 'gone' });

@@ -11,11 +11,26 @@ import { withoutEdits } from '../dock/audioEdits.ts';
 import { loopAround, takesOf, trackOf } from '../edits.ts';
 import { showKeys } from '../keys.ts';
 import type { LaneInfo } from '../lanes.ts';
-import { chooseTake, compOf } from '../takes.ts';
+import { chooseTake, type Comp, compOf, findComp, type Join, joinNear, moveJoin, setJoin } from '../takes.ts';
 import { flatten, openComp, toggleTakes } from '../takes-view.ts';
 import { gridSeconds, showDock, transport } from '../session.ts';
 import { choosePoints, deletePoints } from './points.ts';
 import type { TrackRow } from './layout.ts';
+
+const CROSSFADES = [5, 10, 20, 50, 100];
+export const crossfadeItems = (comp: Comp, join: Join): MenuItem[] => CROSSFADES.map((n) => ({
+  label: `${n} ms`, checked: Math.abs(join.width * 1000 - n) < 0.5,
+  run: () => edit('Change crossfade', (p) => { const c = findComp(p, comp); return c ? setJoin(p, c, join.index, n / 1000) : p; }),
+}));
+/** What the mouse does to a join in the lanes, for the one next to the playhead. */
+function joinItems(comp: Comp): MenuItem[] {
+  const at = transport.position();
+  const join = joinNear(comp, at);
+  return join ? [
+    { label: 'Move the join to the playhead', run: () => edit('Move join', (p) => { const c = findComp(p, comp); return c ? moveJoin(p, c, join.index, at) : p; }) },
+    { heading: 'Crossfade next to the playhead' }, ...crossfadeItems(comp, join),
+  ] : [];
+}
 
 export function takeMenu(region: Region): MenuItem[] {
   const trackId = trackOf(song(), region.id)?.id ?? '';
@@ -34,6 +49,7 @@ export function takeMenu(region: Region): MenuItem[] {
     ...(comp ? [
       { label: open ? 'Close takes' : 'Show takes', run: () => { toggleTakes(trackId, region.id); } },
       { label: 'Flatten takes', run: () => run(flatten(comp)) },
+      ...joinItems(comp),
     ] : []),
   ];
 }

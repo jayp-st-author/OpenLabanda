@@ -168,3 +168,24 @@ test('keeps the channels of an interface apart, and hands out only the ones aske
   expect(audio.getChannelData(0).every((v) => v >= 0.5)).toBe(true);
   settings.mockRestore();
 });
+
+test('goes on until what was played at the moment of stopping has come in', async () => {
+  await recorder.open();
+  recorder.start();
+  await new Promise((r) => setTimeout(r, 200));
+  recorder.calibration = 0.15;
+  const stopped = ctx.currentTime;
+  const { audio, startedAt, latency } = await recorder.stop();
+  expect(startedAt + audio.duration).toBeGreaterThanOrEqual(stopped + latency);
+});
+
+test('closing the input or a second start never costs what was recorded', async () => {
+  await recorder.open();
+  const pieces: Block[][] = [];
+  recorder.start((blocks) => pieces.push(blocks));
+  await new Promise((r) => setTimeout(r, 300));
+  expect(() => recorder.start()).toThrow('recording already');
+  recorder.close();
+  expect([recorder.isOpen, recorder.recording, recorder.unfinished, pieces.length]).toEqual([false, false, true, 1]);
+  expect((await recorder.stop()).audio.duration).toBeGreaterThan(0.1);
+});

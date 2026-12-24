@@ -1,6 +1,6 @@
 /** Recording: microphones and instruments onto audio tracks, played notes onto instrument and drum tracks, all at once. */
 import type { Asset, AudioRegion, Id, MidiRegion, Project, Track } from '../model/types.ts';
-import { addRegion, addTrack, barLength, editTrack, findTrack, newAudioRegion, newMidiRegion, newTrack } from '../model/ops.ts';
+import { addRegion, addTrack, barLength, clamp, editTrack, findTrack, newAudioRegion, newMidiRegion, newTrack } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { type Block, joinBlocks, pickAudio, pickBlock, type Recorder, type Take } from '../engine/recorder.ts';
 import type { LostTake, TakeCopy } from '../storage/db.ts';
@@ -14,7 +14,7 @@ import { useMetronome } from './metronome.ts';
 import { type Arrangement, arrange, NoteTaker, type Pass, passesOf } from './passes.ts';
 import { db, onFrame, onLiveNote, player, toast, toastError, transport, useTransportState } from './session.ts';
 import { storeSound } from './sounds.ts';
-import { type CompKey, findComp, putTake, underneath } from './takes.ts';
+import { type CompKey, findComp, putTake, SHORTEST, SPARE, underneath } from './takes.ts';
 import type { LiveTake } from './timeline/paint.ts';
 import { messageOf } from './toast.ts';
 
@@ -136,6 +136,7 @@ async function start(): Promise<void> {
   } catch (e) {
     now = null;
     if ([...channels.keys()].some((r) => r.recording)) closeInputs();
+    for (const r of channels.keys()) r.discard();
     dropCopies(session);
     session.stop();
     transport.stop();
@@ -238,6 +239,23 @@ async function place(arrangement: Arrangement, take: Take, { id, trackId, name, 
   const store = async (assetId: Id, label: string, sound: AudioBuffer, takeAt?: number): Promise<void> => {
     out.assets.push({ ...await storeSound(assetId, label, sound), ...(takeAt !== undefined && { takeAt }) });
   };
+  /**
+   * Store what a pass has between two moments of the song, and a little around it to fade with. Where there is
+   * no sound the take is shorter, so that it never claims silence. Returns the offset at which `from` is heard.
+   */
+  const cut = async (assetId: Id, label: string, pass: Pass, from: number, to: number, zero: number): Promise<number> => {
+    const begin = clamp(from, pass.start, pass.start + pass.length) - SPARE;
+    const lo = Math.max(0, within(pass, begin));
+    const sound = section(audio, lo, within(pass, Math.min(to, pass.start + pass.length) + SPARE));
+    const offset = within(pass, from) - lo;
+    await store(assetId, label, sound, from - offset - zero);
+    return offset;
+  };
+  /** Only a recorder that began late has nothing yet where the clip begins. */
+  const clip = (assetId: Id, start: number, length: number, offset: number): AudioRegion => {
+    const late = Math.max(0, -offset);
+    return { ...newAudioRegion(assetId, start + late, length - late, name), offset: offset + late };
+  };
   /** Where in the recording the song was at `time` during a pass. */
   const within = (pass: Pass, time: number) => lead + pass.at + time - pass.start;
 
@@ -247,7 +265,7 @@ async function place(arrangement: Arrangement, take: Take, { id, trackId, name, 
     if (!over.length) {
       if (!whole) await store(id, name, audio, takes.length ? undefined : 0);
       whole = true;
-      out.clips.push({ region: { ...newAudioRegion(id, pass.start, pass.length, name), offset: within(pass, pass.start) }, over: null });
+      out.clips.push({ region: clip(id, pass.start, pass.length, within(pass, pass.start)), over: null });
       continue;
     }
     out.over = true;
@@ -255,23 +273,24 @@ async function place(arrangement: Arrangement, take: Take, { id, trackId, name, 
       const assetId = nextId(comp.family);
       // All of it when it stays in one piece, so that its clip can be pulled out to what came before.
       const all = over.length === 1 && clips.length === 1 && !takes.length;
-      const begin = all ? from - within(pass, from) : from;
-      await store(assetId, name, all ? audio : section(audio, within(pass, from), to - from), begin - comp.zero);
-      out.clips.push({ region: { ...newAudioRegion(assetId, from, to - from, name), offset: from - begin }, over: comp });
+      const offset = all ? within(pass, from) : await cut(assetId, name, pass, from, to, comp.zero);
+      if (all) await store(assetId, name, audio, from - offset - comp.zero);
+      out.clips.push({ region: clip(assetId, from, to - from, offset), over: comp });
     }
   }
   if (takes.length) {
     const over = underneath(song(), trackId, start, start + length);
     out.over ||= over.length > 0;
     for (const { comp, from, to } of over.length ? over : [{ comp: null, from: start, to: start + length }]) {
-      let assetId = '';
-      // Every take covers the whole loop, so switching between takes never moves anything.
+      let newest: AudioRegion | null = null;
       for (const [i, pass] of takes.entries()) {
-        assetId = comp ? nextId(comp.family) : takeAssetId(id, i + 1);
-        const buffer = section(audio, within(pass, from), to - from, lead + pass.at, lead + pass.at + pass.length);
-        await store(assetId, `${name} take ${i + 1}`, buffer, comp ? from - comp.zero : undefined);
+        // A round that was stopped halfway replaces only what it went over.
+        const [a, b] = comp ? [Math.max(from, pass.start), Math.min(to, pass.start + pass.length)] : [from, to];
+        if (b - a < SHORTEST) continue;
+        const assetId = comp ? nextId(comp.family) : takeAssetId(id, i + 1);
+        newest = clip(assetId, a, b - a, await cut(assetId, `${name} take ${i + 1}`, pass, a, b, comp?.zero ?? from));
       }
-      out.clips.push({ region: newAudioRegion(assetId, from, to - from, name), over: comp });
+      if (newest) out.clips.push({ region: newest, over: comp });
     }
   }
   return out;
@@ -311,14 +330,13 @@ export function keepPadAsTrack(asset: Asset): void {
   commit([{ trackId: '', name: asset.name, assets: [asset], clips: [{ region, over: null }], takes: 0, pieces: 1, over: false }]);
 }
 
-/** `length` seconds from `from`, silent outside `[lo, hi]` and outside the recording. */
-function section(source: AudioBuffer, from: number, length: number, lo = -Infinity, hi = Infinity): AudioBuffer {
-  const rate = source.sampleRate;
-  const out = new AudioBuffer({ length: Math.max(1, Math.round(length * rate)), numberOfChannels: source.numberOfChannels, sampleRate: rate });
-  const start = Math.round(from * rate);
-  const a = Math.max(0, start, Math.round(lo * rate));
-  const b = Math.min(source.length, start + out.length, Math.round(hi * rate));
-  if (b > a) for (let c = 0; c < out.numberOfChannels; c++) out.copyToChannel(source.getChannelData(c).slice(a, b), c, a - start);
+/** From one second of a recording to another, or to its end. */
+function section(source: AudioBuffer, from: number, to: number): AudioBuffer {
+  const { sampleRate, numberOfChannels } = source;
+  const a = Math.round(from * sampleRate);
+  const b = Math.min(source.length, Math.round(to * sampleRate));
+  const out = new AudioBuffer({ length: Math.max(1, b - a), numberOfChannels, sampleRate });
+  if (b > a) for (let c = 0; c < numberOfChannels; c++) out.copyToChannel(source.getChannelData(c).subarray(a, b), c);
   return out;
 }
 
@@ -342,8 +360,10 @@ export async function toggleRecording(): Promise<void> {
   const { padTake } = useTransportState.getState();
   if (padTake) return padTake();
   const job = now ? finish(now) : unkept ? keep(unkept) : null;
+  // The last sound is still on its way in, but for whoever pressed Stop it is over.
+  if (job) useTransportState.setState({ finishing: true });
   // Until the clips are on their tracks, it still counts as recording: leaving now would lose it.
-  busy = job ? job.catch(refused).finally(() => { if (!unkept) over(); }) : start().catch(toastError);
+  busy = job ? job.catch(refused).finally(() => { useTransportState.setState({ finishing: false }); if (!unkept) over(); }) : start().catch(toastError);
   await busy;
   busy = null;
 }
@@ -384,6 +404,8 @@ export async function inputLost(): Promise<void> {
   toast({ text: 'The microphone was disconnected. What was recorded until then is kept.', tone: 'error' });
   await busy;
   if (now || (recorder.recording && useTransportState.getState().padTake)) await toggleRecording();
+  // Two inputs can go at once, and the other call may be finishing the recording.
+  await busy;
   // The next recording asks for a microphone again.
   closeInputs();
 }

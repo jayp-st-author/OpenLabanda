@@ -123,7 +123,8 @@ function Position() {
 }
 
 function Transport() {
-  const { playing, recording, padTake } = useTransportState();
+  const { playing, padTake, ...state } = useTransportState();
+  const recording = state.recording && !state.finishing;
   const loop = useStudio((s) => s.project.loop.enabled);
   return (
     <div className="bar-group">

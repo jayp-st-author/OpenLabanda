@@ -6,7 +6,7 @@ import { AudioStore } from '../src/engine/audio-store.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { takeAssetId } from '../src/ui/edits.ts';
 import {
-  chooseTake, type Comp, compsOn, deleteTake, flattenComp, joinsOf, moveJoin, onlyTake, setJoin, underneath,
+  chooseTake, type Comp, compsOn, deleteTake, flattenComp, joinsOf, moveJoin, onlyTake, putTake, setJoin, underneath,
 } from '../src/ui/takes.ts';
 import { audio, noise, SR } from './engine-kit.ts';
 
@@ -86,8 +86,9 @@ test('joins are flat: the same sound under two names comes out as it was', async
 
 test('a take is only used where it has sound, and a join moves only that far', () => {
   const q = chooseTake(p, comp(), B);
-  expect(joinsOf(comp(q)).map((j) => +j.at.toFixed(3))).toEqual([11, 13]);
-  expect(joinsOf(comp(moveJoin(q, comp(q), 0, 10.2)))[0]!.at).toBeCloseTo(11);
+  // A little inside, so that there is sound to fade with.
+  expect(joinsOf(comp(q)).map((j) => +j.at.toFixed(3))).toEqual([11.01, 12.99]);
+  expect(joinsOf(comp(moveJoin(q, comp(q), 0, 10.2)))[0]!.at).toBeCloseTo(11.005, 5);
   expect(joinsOf(comp(moveJoin(q, comp(q), 0, 12)))[0]!.at).toBeCloseTo(12);
   const alone = clips(onlyTake(q, comp(q), B));
   expect(alone.map((r) => [r.assetId, +r.start.toFixed(3), +regionEnd(r).toFixed(3)])).toEqual([[B, 11, 13]]);
@@ -114,4 +115,27 @@ test('a recording that reaches over two others is a take of each', () => {
   const q = addRegion({ ...p, assets: { ...p.assets, [second]: { ...p.assets[A]!, id: second } } }, TRACK, newAudioRegion(second, 16, 4, 'Later'));
   expect(underneath(q, TRACK, 12, 18).map((x) => [x.comp.family, x.from, x.to])).toEqual([[FAMILY, 12, 16], [second, 16, 18]]);
   expect(underneath(q, TRACK, 14.5, 15.5)).toEqual([]);
+});
+
+/** The largest step from one sample to the next, away from the ends. */
+const step = (x: Float32Array) => x.reduce((most, v, i) => (i > 100 && i < x.length - 100 ? Math.max(most, Math.abs(v - x[i - 1]!)) : most), 0);
+
+test('a take without sound to spare still joins without a jump, and never plays from before its start', async () => {
+  const loud = (seconds: number) => audio(new Float32Array(seconds * SR).fill(0.8));
+  store.put(A, loud(4));
+  store.put(B, loud(2));
+  const exact = putTake(p, comp(), B, 11, 13);
+  const wide = setJoin(exact, comp(exact), 0, 0.1);
+  for (const q of [exact, wide]) {
+    expect(clips(q).map((r) => r.assetId)).toEqual([A, B, A]);
+    expect(clips(q).every((r) => r.offset >= 0)).toBe(true);
+    expect(step(await render(q))).toBeLessThan(1e-3);
+  }
+  // Without any moment that both have, the one fades out before the other fades in.
+  store.put(A, loud(1));
+  const apart = { ...p, assets: { ...p.assets, [A]: { ...p.assets[A]!, duration: 1 } } };
+  const q = putTake(apart, comp(apart), B, 11, 13);
+  const out = await render(q);
+  expect([out[Math.round(0.9 * SR)], out[Math.round(1.1 * SR)]]).toEqual([expect.closeTo(0.8, 3), expect.closeTo(0.8, 3)]);
+  expect(step(out.subarray(0, 2 * SR))).toBeLessThan(0.01);
 });

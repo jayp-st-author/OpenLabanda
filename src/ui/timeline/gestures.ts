@@ -27,6 +27,8 @@ export interface Gesture {
 const DRAG = 3;
 const seconds = (px: number) => px / useView.getState().pps;
 const grid = (keys: Keys) => (keys.ctrlKey || keys.metaKey ? 0 : gridSeconds(song()));
+/** The time at a place across, on the grid unless Ctrl is held. */
+export const timeAt = (x: number, keys: Keys): number => snap(seconds(x), grid(keys));
 let count = 0;
 
 /** A drag that edits: every move starts again from the song as it was, and all of it undoes as one step. */

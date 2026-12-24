@@ -13,7 +13,7 @@ const code = (frame: number, channel: number) => (frame % 2 ** 18 + channel * 2 
 const decode = (v: number) => { const n = Math.round(v * 2 ** 21); return { channel: Math.floor(n / 2 ** 18), frame: n % 2 ** 18 }; };
 /** `first` is the number of the first channel; `late` what the device says about its delay. */
 const DEVICES: Record<string, { channels: number; first: number; late: number }> = {
-  desk: { channels: 2, first: 0, late: 0.01 }, usb: { channels: 1, first: 4, late: 0.03 },
+  desk: { channels: 2, first: 0, late: 0.01 }, usb: { channels: 1, first: 2, late: 0.03 },
 };
 const opened: string[] = [];
 
@@ -34,7 +34,7 @@ beforeEach(() => {
   ctx.createMediaStreamSource = (stream: MediaStream) => {
     const { channels, first } = DEVICES[stream.id]!;
     const buffer = ctx.createBuffer(channels, 5 * SR, SR);
-    const start = Math.ceil((ctx.currentTime + 0.05) * SR / 128) * 128;
+    const start = Math.ceil((ctx.currentTime + 0.3) * SR / 128) * 128;
     for (let c = 0; c < channels; c++) buffer.copyToChannel(new Float32Array(5 * SR).map((_, i) => code(start + i, first + c)), c);
     const s = new AudioBufferSourceNode(ctx, { buffer });
     s.start(start / SR);
@@ -44,6 +44,12 @@ beforeEach(() => {
 });
 afterAll(async () => { ui.recording.releaseInput(); await ui.session.player.ctx.close(); vi.unstubAllGlobals(); });
 
+/** The devices need a moment before they make a sound, more on a busy computer. */
+const sounding = async (ids: string[]) => {
+  const { inputLevel } = await import('../src/ui/inputs.ts');
+  await vi.waitFor(() => { for (const id of ids) expect(inputLevel(id).peak).toBeGreaterThan(0); }, 5000);
+};
+const addThird = () => studio().edit('Add track', (p) => ({ ...p, tracks: [...p.tracks, { ...p.tracks[1]!, id: 'third', name: 'Bass', regions: [] }] }));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 it('records three tracks from two devices in one step, each from its own channel, lined up to the sample', async () => {
@@ -51,7 +57,7 @@ it('records three tracks from two devices in one step, each from its own channel
   const { setMetronome } = await import('../src/ui/metronome.ts');
   const { toEffect } = await import('../src/ui/dock/chain.ts');
   setMetronome({ countIn: 0 });
-  studio().edit('Add track', (p) => ({ ...p, tracks: [...p.tracks, { ...p.tracks[1]!, id: 'third', name: 'Bass', regions: [] }] }));
+  addThird();
   // Hearing yourself through an effect must not change what is recorded.
   studio().edit('Add effect', (p) => ({ ...p, tracks: p.tracks.map((t, i) => (i === 1 ? { ...t, effects: [toEffect({ type: 'overdrive', params: {} })] } : t)) }));
   const [a, b, c] = [1, 3, 0].map((i) => studio().project.tracks[i]!);
@@ -71,6 +77,7 @@ it('records three tracks from two devices in one step, each from its own channel
   expect(delay.total).toBeCloseTo(inputs.sourceOf(a!.id).recorder.latency + delay.effects, 6);
   expect(delay.causes.reduce((sum, x) => sum + x.seconds, 0)).toBeCloseTo(delay.effects, 6);
 
+  await sounding([a!.id, b!.id, c!.id]);
   const steps = studio().past.length;
   const before = studio().project;
   await ui.recording.toggleRecording();
@@ -87,12 +94,14 @@ it('records three tracks from two devices in one step, each from its own channel
     const at = Math.round(clip.offset * SR);
     expect([clip.start, sound.numberOfChannels]).toEqual([0, 1]);
     expect(clip.duration).toBeGreaterThan(0.4);
+    // It goes on until what was played at the end had come in.
+    expect(sound.duration).toBeGreaterThanOrEqual(clip.offset + clip.duration);
     const first = decode(data[at]!);
     // Dry, and without a gap: every sample is the one after the last.
     expect(data.subarray(at, at + 10_000).every((v, i) => decode(v).frame === first.frame + i && decode(v).channel === first.channel)).toBe(true);
     return first;
   });
-  expect(heard.map((h) => h.channel)).toEqual([0, 1, 4]);
+  expect(heard.map((h) => h.channel)).toEqual([0, 1, 2]);
   expect(heard[1]!.frame).toBe(heard[0]!.frame);
   // The other device is 20 ms later, and is moved by that.
   expect(Math.abs(heard[2]!.frame - heard[0]!.frame - 0.02 * SR)).toBeLessThanOrEqual(1);
@@ -126,4 +135,49 @@ it('records played notes next to a microphone, and arms one track at a time unle
   expect(ui.session.audio.get(clip.assetId)!.numberOfChannels).toBe(2);
   const notes = tracks[2]!.regions.at(-1)!;
   expect(notes.type === 'midi' && notes.notes.map((n) => n.pitch)).toEqual([60]);
+}, 20_000);
+
+it('loses nothing when a track is deleted and an input dialog opens while recording, and shows Stop at once', async () => {
+  const inputs = await import('../src/ui/inputs.ts');
+  inputs.releaseInput();
+  inputs.useInput.setState({ several: false });
+  addThird();
+  const [other, a, , b] = studio().project.tracks;
+  await inputs.setTrackInput(a!.id, { deviceId: 'desk', channels: [0] });
+  await inputs.setTrackInput(b!.id, { deviceId: 'usb', channels: [0] });
+  await inputs.setTrackInput(other!.id, { deviceId: 'desk', channels: [1] });
+  await inputs.setInput({ monitoring: 'direct' });
+  await inputs.arm(a!);
+  await inputs.arm(b!, true);
+  await sounding([a!.id, b!.id]);
+  opened.length = 0;
+  const { assets } = studio().project;
+  await ui.recording.toggleRecording();
+  await wait(500);
+  studio().edit('Delete track', (p) => ({ ...p, tracks: p.tracks.filter((t) => t.id !== a!.id) }));
+  await inputs.lookAt(b!.id);
+  await inputs.lookAt(null);
+  // Listening to a track that isn't armed ends with its dialog.
+  await inputs.lookAt(other!.id);
+  expect(inputs.monitorDelay(other!.id)).not.toBeNull();
+  await inputs.lookAt(null);
+  expect([inputs.monitorDelay(other!.id), inputs.monitorDelay(b!.id) === null]).toEqual([null, false]);
+  await wait(300);
+  const stopping = ui.recording.toggleRecording();
+  const { playing, finishing } = ui.session.useTransportState.getState();
+  expect([playing, finishing]).toEqual([false, true]);
+  // Both devices go while the end is still coming in.
+  for (const r of inputs.recorders()) r.onLost!();
+  await stopping;
+  expect(ui.session.useTransportState.getState()).toMatchObject({ recording: false, finishing: false });
+  expect(opened).toEqual([]);
+  const made = studio().project.tracks.flatMap((t) => (t.regions as AudioRegion[]).filter((r) => r.assetId && !assets[r.assetId]).map((r) => [t.name, r] as const));
+  expect(made.map(([name]) => name).sort()).toEqual([a!.name, b!.name].sort());
+  for (const [name, clip] of made) {
+    const data = ui.session.audio.get(clip.assetId)!.getChannelData(0);
+    const at = Math.round((clip.offset + clip.duration) * SR) - 2000;
+    // The right device, and right up to the end.
+    expect(decode(data[at]!).channel).toBe(name === a!.name ? 0 : 2);
+    expect(clip.duration).toBeGreaterThan(0.4);
+  }
 }, 20_000);

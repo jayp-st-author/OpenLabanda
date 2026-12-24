@@ -8,7 +8,7 @@ import { useStudio } from '../src/model/store.ts';
 const { TakeHeads, TakeLanes } = await import('../src/ui/timeline/TakeLanes.tsx');
 const { useRows } = await import('../src/ui/timeline/Timeline.tsx');
 const { takeMenu } = await import('../src/ui/timeline/menus.ts');
-const { audio, instead, useView } = await import('../src/ui/session.ts');
+const { audio, instead, player, useView } = await import('../src/ui/session.ts');
 const { toggleTakes, useTakes } = await import('../src/ui/takes-view.ts');
 
 const REC = '00000000-0000-4000-8000-000000000001';
@@ -55,6 +55,18 @@ test('a swipe uses that part of a take, a click all of it, each as one step', ()
   expect(parts()).toEqual([[2, 0]]);
 });
 
+test('a swipe goes from grid line to grid line, unless Ctrl is held or it is shorter than that', () => {
+  const el = lanes();
+  swipe(el, 10, 103, 247);
+  expect(parts()).toEqual([[2, 0], [1, 1], [2, 2.5]]);
+  studio().undo();
+  swipe(el, 10, 103, 247, { ctrlKey: true });
+  expect(parts()).toEqual([[2, 0], [1, 1.03], [2, 2.47]]);
+  studio().undo();
+  swipe(el, 10, 101, 105);
+  expect(parts()).toEqual([[2, 0], [1, 1.01], [2, 1.05]]);
+});
+
 test('a finger that turns out to scroll changes nothing', () => {
   const el = lanes();
   const before = studio().project;
@@ -95,4 +107,23 @@ test.each([0, 1])('the take menu leaves moved notes behind; loop length %s', (lo
   expect(clips()).toMatchObject([{ assetId: ONE, pitchEdits }]);
   pick('Take 2');
   expect(clips().map((r) => [r.assetId, r.pitchEdits])).toEqual([[TWO, undefined]]);
+});
+
+test('the take menu of a clip moves and fades the join next to the playhead', () => {
+  let position = 0;
+  Object.defineProperty(player, 'position', { get: () => position, configurable: true });
+  swipe(lanes(), 10, 100, 250);
+  const items = () => takeMenu(clips()[0]!).flatMap((item) => (typeof item === 'object' && 'label' in item ? [item] : []));
+  const pick = (label: string) => items().find((item) => item.label === label)!.run();
+  // Outside the takes there is no join to mean.
+  expect(items().some((item) => item.label === 'Move the join to the playhead')).toBe(false);
+  position = 2.2;
+  pick('Move the join to the playhead');
+  expect(parts()).toEqual([[2, 0], [1, 1], [2, 2.2]]);
+  expect(items().find((item) => item.checked && item.label.endsWith('ms'))!.label).toBe('10 ms');
+  pick('50 ms');
+  expect(clips().map((r) => +r.fadeIn.toFixed(3))).toEqual([0, 0.01, 0.05]);
+  studio().undo();
+  studio().undo();
+  expect(parts()).toEqual([[2, 0], [1, 1], [2, 2.5]]);
 });

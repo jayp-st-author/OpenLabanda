@@ -18,7 +18,10 @@ export const player = new Player(audio);
 
 interface Transport {
   playing: boolean;
+  /** From Record until the clips are on their tracks. */
   recording: boolean;
+  /** Recording has been stopped, and its clips are being made. */
+  finishing: boolean;
   /** Stop or retry the pad take, even after its panel has closed. */
   padTake: (() => Promise<void>) | null;
   /** On or off. How it sounds is in metronome.ts. */
@@ -30,7 +33,7 @@ interface Transport {
   /** The import report holds the tracks ready to compare them with the finished mix. */
   holding: boolean;
 }
-export const useTransportState = create<Transport>(() => ({ playing: false, recording: false, padTake: null, metronome: false, loading: false, heardMix: false, holding: false }));
+export const useTransportState = create<Transport>(() => ({ playing: false, recording: false, finishing: false, padTake: null, metronome: false, loading: false, heardMix: false, holding: false }));
 
 let timer = 0;
 let request = 0;

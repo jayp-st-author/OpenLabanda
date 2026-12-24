@@ -101,12 +101,23 @@ export async function openInput(): Promise<void> {
     const { deviceId, channels } = inputOf(id);
     wanted.set(deviceId, new Set([...wanted.get(deviceId) ?? [], ...channels]));
   }
+  // What is recording keeps its device, also when nothing asks for it any more because its track was deleted.
+  const free: Recorder[] = [];
+  for (const r of recorders()) {
+    if (!r.recording) { free.push(r); continue; }
+    const { deviceId } = opened.get(r) ?? {};
+    const channels = deviceId === undefined ? undefined : wanted.get(deviceId);
+    if (channels && [...channels].some((c) => c >= r.width)) throw new Error('Stop recording before changing the input.');
+    if (channels) wanted.delete(deviceId!);
+  }
   const list = [...wanted].map(([deviceId, channels]): TrackInput => ({ deviceId, channels: [...channels] }));
-  while (more.length < list.length - 1) {
-    more.push(new Recorder(player.ctx));
+  while (free.length < list.length) {
+    const r = new Recorder(player.ctx);
+    more.push(r);
+    free.push(r);
   }
   for (const r of recorders()) r.onLost = () => void inputLost();
-  const results = await Promise.allSettled(recorders().map(async (r, i) => {
+  const results = await Promise.allSettled(free.map(async (r, i) => {
     const want = list[i];
     if (!want) { shut(r); return; }
     r.calibration = correctionOf(want.deviceId);
@@ -115,7 +126,6 @@ export async function openInput(): Promise<void> {
       r.channels = channels;
       return;
     }
-    if (r.recording) throw new Error('Stop recording before changing the input.');
     opened.delete(r);
     await r.open({ deviceId: deviceId || undefined, channels });
     if (mine === request && r.isOpen) opened.set(r, { deviceId, nr: mine });
@@ -150,10 +160,11 @@ export function inputLevel(trackId: Id): ReturnType<Recorder['level']> {
 /** Open a track's input to try it out, until this is called with null. */
 export async function lookAt(trackId: Id | null): Promise<void> {
   looking = trackId;
-  if (trackId) await openInput();
-  else if (!capturing()) {
-    if (audioArmed()) await openInput(); else closeInputs();
-  }
+  if (trackId) { await openInput(); return; }
+  // While recording, the inputs stay as they are, but the track is no longer listened to.
+  monitor();
+  if (capturing()) return;
+  if (audioArmed()) await openInput(); else closeInputs();
 }
 
 /** Without an armed audio track, nobody needs the microphone once the dialog it was opened for is closed. */

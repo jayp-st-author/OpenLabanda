@@ -3,7 +3,7 @@
  *
  * A comp is nothing special in the song: ordinary clips next to each other that play different takes at the same
  * place in time, and overlap for a moment where they meet. The one fades out while the other fades in, along
- * straight lines that always add up to 1.
+ * straight lines that always add up to 1. For that, both need sound there, so a join sits where they have it.
  */
 import type { Asset, AudioRegion, Id, Project, Track } from '../model/types.ts';
 import { clamp, editTrack, findTrack, newId, regionEnd } from '../model/ops.ts';
@@ -12,8 +12,10 @@ import { familyOf, takeNumber } from './edits.ts';
 
 /** Seconds that two takes overlap where they meet, unless it is changed. */
 export const JOIN = 0.01;
+/** Seconds of sound that a recording keeps on both sides of what it is cut to, to fade with. */
+export const SPARE = 0.01;
 /** Shorter parts than this are not made; an edge this close to another one goes there. */
-const SHORTEST = 0.02;
+export const SHORTEST = 0.02;
 /** Positions that should be equal but went through different sums. */
 const SAME = 1e-3;
 const EPS = 1e-6;
@@ -93,6 +95,11 @@ export function findComp(p: Project, { trackId, family, zero }: CompKey): Comp |
 
 // --- Parts ----------------------------------------------------------------------------------
 
+/** The stretch of timeline that a clip of this sound can play. */
+const soundOf = (comp: Comp, assetId: Id): Pick<Take, 'from' | 'to'> => comp.takes.find((t) => t.assetId === assetId) ?? { from: -Infinity, to: Infinity };
+/** Where two takes meet and don't overlap, the one ends and the other begins with a fade as short as this. */
+const softly = JOIN / 2;
+
 /** One clip of a comp without the overlaps: parts touch, or have a gap between them. */
 export interface Part {
   from: number;
@@ -109,7 +116,15 @@ export function partsOf({ clips }: Comp): Part[] {
   const parts = clips.map((clip): Part => ({ from: clip.start, to: regionEnd(clip), clip, fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, join: 0 }));
   for (const [i, b] of parts.entries()) {
     const a = parts[i - 1];
-    if (!a || a.to - b.from < EPS) continue;
+    if (!a || a.to - b.from < -EPS) continue;
+    if (a.to - b.from < EPS) {
+      // Made by `build`, and not someone's choice.
+      if (a.clip.assetId !== b.clip.assetId && a.fadeOut && b.fadeIn && Math.max(a.fadeOut, b.fadeIn) < softly + EPS) {
+        a.join = JOIN;
+        a.fadeOut = b.fadeIn = 0;
+      }
+      continue;
+    }
     a.join = a.to - b.from;
     a.to = b.from = (a.to + b.from) / 2;
     a.fadeOut = b.fadeIn = 0;
@@ -133,19 +148,32 @@ function build(p: Project, comp: Comp, parts: readonly Part[]): Project {
     if (before && goesOn(before, x)) Object.assign(before, { to: x.to, fadeOut: x.fadeOut, join: x.join });
     else joined.push({ ...x });
   }
-  /** Seconds that part `i` overlaps the next. */
-  const width = (i: number): number => {
-    const [a, b] = [joined[i], joined[i + 1]];
-    return a && b && touch(a, b) ? clamp(a.join, 0, Math.min(a.to - a.from, b.to - b.from)) : 0;
-  };
+  /** Seconds that each part overlaps the next. */
+  const widths = joined.map((a, i): number => {
+    const b = joined[i + 1];
+    if (!b || !touch(a, b) || a.join < EPS) return 0;
+    const [first, last] = [soundOf(comp, b.clip.assetId).from, soundOf(comp, a.clip.assetId).to];
+    const width = Math.min(a.join, a.to - a.from, b.to - b.from, last - first);
+    // Where one of them has no sound yet or no more, they meet a little further on or earlier.
+    const [lo, hi] = [Math.max(first + width / 2, a.from + width), Math.min(last - width / 2, b.to - width)];
+    if (width < EPS || lo > hi + EPS) {
+      a.to = Math.max(a.from, Math.min(a.to, last));
+      b.from = Math.min(b.to, Math.max(b.from, first));
+      a.fadeOut = b.fadeIn = softly;
+      return 0;
+    }
+    a.to = b.from = clamp(a.to, lo, Math.max(lo, hi));
+    return width;
+  });
   const clips = joined.map(({ from, to, clip, fadeIn, fadeOut }, i): AudioRegion => {
-    const [before, after] = [width(i - 1), width(i)];
-    const start = from - before / 2;
+    const [before, after] = [widths[i - 1] ?? 0, widths[i]!];
+    // Different sums may leave it a hair before the first sample.
+    const start = Math.min(to, Math.max(from - before / 2, soundOf(comp, clip.assetId).from));
     return {
       ...clip, start, duration: to + after / 2 - start, offset: offsetAt(p, clip.assetId, start, comp.zero, clip),
       fadeIn: before || Math.min(fadeIn, to - from), fadeOut: after || Math.min(fadeOut, to - from),
     };
-  });
+  }).filter((r) => r.duration > EPS);
   const old = new Set(comp.clips.map((r) => r.id));
   return editTrack(p, comp.trackId, (t) => {
     const at = t.regions.findIndex((r) => old.has(r.id));
@@ -184,8 +212,9 @@ export function putTake(p: Project, comp: Comp, assetId: Id, from: number, to: n
 export function chooseTake(p: Project, comp: Comp, assetId: Id, from = comp.start, to = comp.end): Project {
   const take = comp.takes.find((t) => t.assetId === assetId);
   if (!take) return p;
-  let at = Math.max(from, take.from, comp.start);
-  const end = Math.min(to, take.to, comp.end);
+  // Inside the comp, it needs a little sound left to fade with.
+  let at = Math.max(from, comp.start, take.from > comp.start + SAME ? take.from + SPARE : comp.start);
+  const end = Math.min(to, comp.end, take.to < comp.end - SAME ? take.to - SPARE : comp.end);
   let next = p;
   // Where the take plays already, its clips stay as they are, with the notes that were moved in each.
   for (const own of [...partsOf(comp).filter((x) => x.clip.assetId === assetId), null]) {
@@ -214,6 +243,11 @@ export interface Join { /** Which part it ends. */ index: number; at: number; wi
 export function joinsOf(comp: Comp): Join[] {
   const parts = partsOf(comp);
   return parts.flatMap((x, index) => (touch(x, parts[index + 1]) ? [{ index, at: x.to, width: x.join }] : []));
+}
+/** The join closest to a moment within the comp. */
+export function joinNear(comp: Comp, time: number): Join | null {
+  if (time <= comp.start || time >= comp.end) return null;
+  return joinsOf(comp).sort((a, b) => Math.abs(a.at - time) - Math.abs(b.at - time))[0] ?? null;
 }
 /** The join at one end of a clip, if it meets another take there. */
 export function joinAt(comp: Comp | null, regionId: Id, side: 'left' | 'right'): Join | null {
