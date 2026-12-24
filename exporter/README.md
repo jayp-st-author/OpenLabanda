@@ -1,6 +1,6 @@
-# OpenLab exporter
+# OpenLabanda exporter
 
-Brings one of your own BandLab projects to OpenLab Studio, straight into its tab or as a ZIP file. It runs in your browser, on BandLab's page, while you are signed in there.
+Brings one of your own BandLab projects to OpenLabanda, straight into its tab or as a ZIP file. It runs in your browser, on BandLab's page, while you are signed in there.
 
 ## Before you use it
 
@@ -32,11 +32,11 @@ Code pasted there can do anything you can do on that site. Only paste code from 
 
 1. Open the project in BandLab's studio.
 2. Click the extension's button, or paste the file. A panel says what will happen.
-3. Choose **Export this song**. OpenLab Studio opens in a new tab and receives the song. Keep both tabs open. A small song takes less than a minute, a large one several.
+3. Choose **Export this song**. OpenLabanda opens in a new tab and receives the song. Keep both tabs open. A small song takes less than a minute, a large one several.
 
 If the panel says that BandLab doesn't seem to be signed in, sign in on that page and press the button again.
 
-**Save as a file instead** makes a ZIP file. Open it in OpenLab Studio with **Import from BandLab**. Use this if your browser blocks the new tab, or to keep a copy.
+**Save as a file instead** makes a ZIP file. Open it in OpenLabanda with **Import from BandLab**. Use this if your browser blocks the new tab, or to keep a copy.
 
 You get the saved version that the page's address names when you press the button. If you have unsaved changes, save first. On a page that isn't a project, the panel asks for the project's address.
 
@@ -46,7 +46,7 @@ You get the saved version that the page's address names when you press the butto
 
 - **It reads** the project's data, its clips, its finished mix and BandLab's WAV download of each track. BandLab prepares those WAV files on request, as it does when you use its download menu. It asks for the finished mix as WAV too, and takes BandLab's compressed file if that is refused.
 - **It changes nothing** in your project or account.
-- **It sends the song** only to OpenLab's tab, inside your browser, or to a file on your disk. It is not uploaded.
+- **It sends the song** only to OpenLabanda's tab, inside your browser, or to a file on your disk. It is not uploaded.
 - **Your sign-in:** BandLab only answers requests that look like the page's own. The exporter copies four headers from one of those: your sign-in, the language, and the name and version of BandLab's app. It keeps them in memory while the export runs, and sends them only to BandLab's API. They are never saved, shown, or passed on with the song. It doesn't read cookies and never asks for a password.
 - **A hidden frame:** BandLab's studio makes its requests while it loads, so by the time you press a button there is usually none left to copy from. The exporter then opens the same project's studio page once more, in a frame you can't see. That page loads as it does in a tab and makes its own requests. As soon as one of them, there or on the visible page, shows the four headers, the frame is removed. That took less than a second when we measured it, and after 20 seconds the exporter gives up. The frame is also removed when you cancel. It opens only after you press a button, and once more if BandLab stops accepting your sign-in during the export.
 - **Its pace:** one request at a time, at least 1.2 seconds between API calls. When BandLab asks for fewer requests it waits, and stops if that keeps happening or if the pause would be longer than 5 minutes. After three failed tracks in a row it doesn't ask for the rest.
@@ -55,6 +55,6 @@ The extension may act only on the tab where you click its button, from that clic
 
 ## The code
 
-[`core.js`](core.js) does the work and [`panel.js`](panel.js) is the window. `openlab-exporter.js` is the two joined together, made with `node exporter/bundle.mjs`; a test checks that it matches. To send songs to your own copy of OpenLab Studio, change `OPENLAB` at the top of `panel.js` and run that command.
+[`core.js`](core.js) does the work and [`panel.js`](panel.js) is the window. `openlab-exporter.js` is the two joined together, made with `node exporter/bundle.mjs`; a test checks that it matches. To send songs to your own copy of OpenLabanda, change `OPENLAB` at the top of `panel.js` and run that command.
 
 Not affiliated with or endorsed by BandLab.

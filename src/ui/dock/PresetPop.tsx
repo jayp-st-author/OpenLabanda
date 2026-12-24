@@ -84,7 +84,7 @@ function PresetList({ track, bus, close }: { track: Track; bus?: boolean; close(
       <div className="dock-row">
         <Button disabled={!track.effects.length} onClick={saveCurrent}>Save this chain</Button>
         <Button onClick={() => file.current?.click()}>Import presets</Button>
-        <Button disabled={!mine.length} onClick={() => download(new Blob([writePresets(mine)], { type: 'application/json' }), 'OpenLab presets.json')}>Export presets</Button>
+        <Button disabled={!mine.length} onClick={() => download(new Blob([writePresets(mine)], { type: 'application/json' }), 'OpenLabanda presets.json')}>Export presets</Button>
         <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => { void bring(e.target.files?.[0]); e.target.value = ''; }} />
       </div>
     </div>

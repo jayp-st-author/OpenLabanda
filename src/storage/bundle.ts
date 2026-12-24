@@ -20,7 +20,7 @@ export async function writeBundle(project: Project, getBytes: (id: Id) => Promis
 
 export async function readBundle(blob: Blob): Promise<{ project: Project; assets: Map<Id, Blob> }> {
   const zip = await openZip(blob);
-  if (!zip.names.includes('project.json')) throw new Error('This is not an OpenLab Studio project file: it has no project inside.');
+  if (!zip.names.includes('project.json')) throw new Error('This is not an OpenLabanda project file: it has no project inside.');
   let json: unknown;
   try {
     json = JSON.parse(await (await zip.read('project.json')).text());

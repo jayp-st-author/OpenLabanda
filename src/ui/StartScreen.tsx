@@ -2,13 +2,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ProjectInfo } from '../storage/db.ts';
 import { run } from './actions.ts';
-import { SendToOpenLab } from './bookmarklet.tsx';
+import { SendToOpenLabanda } from './bookmarklet.tsx';
 import { Button, Menu, type MenuItem } from './controls.tsx';
 import { askSure, askText } from './dialogs/ask.tsx';
 import { DEADLINE, openBandlabDialog } from './dialogs/ImportDialogs.tsx';
 import { chooseFiles } from './files.ts';
 import { formatWhen } from './format.ts';
-import { Icon } from './icons.tsx';
+import { Icon, Mark } from './icons.tsx';
 import { db, toastError, useView } from './session.ts';
 import { newSong, openSaved, useApp } from './song.ts';
 import './start.css';
@@ -32,7 +32,7 @@ export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
   return (
     <main className="start">
       <div className="start-side">
-        <h1><b>OpenLab</b> Studio</h1>
+        <h1><Mark size={72} />OpenLa<b>banda</b></h1>
         {notice && <p className="notice" role="alert">{notice}</p>}
         <div className="start-actions">
           <Button primary large icon="plus" onClick={() => run(newSong())}>New song</Button>
@@ -66,7 +66,7 @@ export function Invitation() {
     <section className="start-songs start-invite" aria-labelledby="start-invite">
       <h2 id="start-invite">Your BandLab songs can move in</h2>
       <p>Tracks, clips, notes, effects and mixer settings come along. {DEADLINE}</p>
-      <SendToOpenLab />
+      <SendToOpenLabanda />
       {!phone && <p>If your browser blocks the new tab, choose "Save as a file instead" on BandLab's page and drop the ZIP file here.</p>}
       <Button onClick={openBandlabDialog}>Use files instead</Button>
     </section>

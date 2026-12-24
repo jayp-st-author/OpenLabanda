@@ -71,7 +71,15 @@ export function Icon({ name, size = 16, ...rest }: { name: IconName; size?: numb
   );
 }
 
-/** The mark: an open ring around a play triangle. */
-export function Mark({ size = 20 }: { size?: number }) {
-  return <img src="./mark.svg" width={size} height={size} alt="" />;
+const PETAL = 'M-2.6-2.5C-7.9-10.6-15.8-20.2-18-29C-18.5-39.6-10.1-44 0-44S18.5-39.6 18-29C15.8-20.2 7.9-10.6 2.6-2.5C1.7-1.1-1.7-1.1-2.6-2.5Z';
+
+/** The mark: a flower of five guitar picks, one of them cream. While `busy`, the cream goes from petal to petal. */
+export function Mark({ size = 20, busy = false }: { size?: number; busy?: boolean }) {
+  return (
+    <svg className={busy ? 'mark busy' : 'mark'} width={size} height={size} viewBox="11 11 106 106" aria-hidden="true">
+      {[0, 1, 2, 3, 4].map((i) => (
+        <path key={i} d={PETAL} transform={`translate(64.78 63.62) rotate(${72 * i - 24}) translate(0 -6.5)`} style={busy ? { animationDelay: `${0.3 * i}s` } : undefined} />
+      ))}
+    </svg>
+  );
 }

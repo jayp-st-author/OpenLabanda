@@ -22,7 +22,7 @@ export function parsePresets(text: string): UserPreset[] {
   let data: unknown;
   try { data = JSON.parse(text); } catch { data = null; }
   const list = isRecord(data) && data.format === FORMAT && Array.isArray(data.presets) ? data.presets : null;
-  if (!list) throw new Error('This file has no OpenLab presets in it. Choose a file made with Export presets.');
+  if (!list) throw new Error('This file has no OpenLabanda presets in it. Choose a file made with Export presets.');
   return list.flatMap((x): UserPreset[] => {
     if (!isRecord(x) || typeof x.name !== 'string' || !x.name.trim() || !Array.isArray(x.effects)) return [];
     const mix = Number(x.fxMix ?? 1);

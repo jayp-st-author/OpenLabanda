@@ -1,6 +1,6 @@
 # Architecture
 
-OpenLab Studio is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs will add a server for those who sign in; see [scope.md](scope.md).
+OpenLabanda is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs will add a server for those who sign in; see [scope.md](scope.md).
 
 ## Parts
 

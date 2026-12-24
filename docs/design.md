@@ -2,7 +2,7 @@
 
 ## Feel
 
-A small studio at night: warm dark surfaces, cream lettering, and amber light where something is live. Amber means **now**: the playhead, a lit button, the meter, the focused field. It is never decoration. Track colours carry everything else.
+A small studio at night: warm dark surfaces, cream lettering, and lavender light where something is live. Lavender means **now**: the playhead, a lit button, the meter, the focused field. It is never decoration; only the logo wears it all the time. Track colours carry everything else.
 
 People arrive here from BandLab, many of them on a cheap laptop, with a song they care about. They should find every control where they expect it, and never wonder whether their song is safe.
 
@@ -16,13 +16,17 @@ People arrive here from BandLab, many of them on a cheap laptop, with a song the
 | `--line` | `#3a342f` | Dividers, grid |
 | `--text` | `#f3eadb` | Text |
 | `--dim` | `#b0a493` | Secondary text (4.5:1 on `--panel`) |
-| `--lamp` | `#ffb000` | Live, selected, focused |
+| `--lamp` | `#b9a5f0` | Live, selected, focused |
 | `--rec` | `#ff5a45` | Recording and clipping, nothing else |
 | `--ok` | `#9db55c` | Finished well |
 
-Type: **Barlow Semi Condensed** (400, 500, 600) for the interface, 13px base, tabular figures for time and values. **Jost** (300, 700) for the wordmark, dialog titles and the start screen. Both are bundled, not fetched.
+Type: **Barlow Semi Condensed** (400, 500, 600) for the interface, 13px base, tabular figures for time and values. **Jost** (300, 500) for the wordmark, dialog titles and the start screen. Both are bundled, not fetched.
 
-Corners 4px on clips and controls, 8px on dialogs. No shadows except under menus and dialogs. No gradients except the fade shapes on clips. Motion is only for things that move for a reason: playhead, meters, panel height. Respect `prefers-reduced-motion`.
+Corners 4px on clips and controls, 8px on dialogs. No shadows except under menus and dialogs. No gradients except the fade shapes on clips. Motion is only for things that move for a reason: playhead, meters, panel height, and the logo while a song loads. Respect `prefers-reduced-motion`.
+
+## Logo
+
+A flower of five guitar picks, one of them cream: the one in your hand. The gaps between the petals widen outward, so the middle never reads as a star. The name is set in Jost, "OpenLa" in 300 and "banda" in 500. App icons put the flower on lavender. The drawing is `Mark` in `src/ui/icons.tsx`; the files are in `docs/brand`.
 
 ## Layout
 
@@ -50,7 +54,7 @@ Corners 4px on clips and controls, 8px on dialogs. No shadows except under menus
 
 An imported track shows a switch: **Exact** and **Editable**. In Exact its clips have a solid top edge and a small lock; in Editable they look like any other clip.
 
-Nothing is blocked. The first edit to an Exact track goes through, the track switches, and a message says what changed: "Vocals now plays your clips with OpenLab's effects." with **Undo** and **Keep the original sound**, which turns BandLab's render into ordinary clips instead and reapplies nothing.
+Nothing is blocked. The first edit to an Exact track goes through, the track switches, and a message says what changed: "Vocals now plays your clips with OpenLabanda's effects." with **Undo** and **Keep the original sound**, which turns BandLab's render into ordinary clips instead and reapplies nothing.
 
 After an import, the report opens once: how close the song is to BandLab's mixdown, in words first ("Matches BandLab's mix") with the numbers under it, then notes grouped by track. It stays available from the song menu, with a Copy button.
 
@@ -71,4 +75,4 @@ Same as BandLab, so habits carry over: Space play/stop · Shift+Space play from 
 
 ## Accessibility
 
-Every control is a real button, input or `role="slider"` with a name, value text and arrow keys (Shift for fine steps, double-click or Backspace to reset, type to enter a value). Focus is a 2px amber ring. Colour is never the only signal. Clips can be reached and moved from the keyboard, and the selected clip is announced.
+Every control is a real button, input or `role="slider"` with a name, value text and arrow keys (Shift for fine steps, double-click or Backspace to reset, type to enter a value). Focus is a 2px lavender ring. Colour is never the only signal. Clips can be reached and moved from the keyboard, and the selected clip is announced.

@@ -5,7 +5,7 @@
   --line: #3a342f;
   --text: #f3eadb;
   --dim: #b0a493;
-  --lamp: #ffb000;
+  --lamp: #b9a5f0;
   --rec: #ff5a45;
   --ok: #9db55c;
   --ink: #171412;
@@ -46,3 +46,8 @@ a { color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+.mark { flex: none; fill: var(--lamp); }
+.mark:not(.busy) path:nth-child(2) { fill: var(--text); }
+.mark.busy path { animation: mark-busy 1.5s steps(1) infinite; }
+@keyframes mark-busy { 0% { fill: var(--text); } 20% { fill: var(--lamp); } }

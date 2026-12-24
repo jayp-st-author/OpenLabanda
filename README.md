@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/banner.svg" alt="OpenLab Studio. Your songs. Your files. Your studio." width="100%">
+  <img src="docs/brand/banner.svg" alt="OpenLabanda. Your songs. Your files. Your studio." width="100%">
 </p>
 
 <p align="center">
@@ -24,13 +24,13 @@ For a lot of people, that free studio is where they made their first song. It is
 > [!WARNING]
 > **Export your BandLab projects before January 22, 2027.** After that, free accounts can still download finished mixes and stems, but BandLab says opening a project will need a paid plan.
 
-OpenLab Studio is a place for those songs to go. It is also a promise that this can't happen again: the code is public under a licence that keeps it public, and every song can be saved as an ordinary file on your own computer, in a documented format. If this project ever loses its way, anyone can take the code and carry on.
+OpenLabanda is a place for those songs to go. It is also a promise that this can't happen again: the code is public under a licence that keeps it public, and every song can be saved as an ordinary file on your own computer, in a documented format. If this project ever loses its way, anyone can take the code and carry on.
 
 ## Bring your BandLab songs
 
-An import is only good if the song still sounds like your song. So until you change something, OpenLab Studio plays BandLab's own finished mix, sample for sample. Nothing is re-created, so nothing can sound different.
+An import is only good if the song still sounds like your song. So until you change something, OpenLabanda plays BandLab's own finished mix, sample for sample. Nothing is re-created, so nothing can sound different.
 
-Change something, and OpenLab's own mixer takes over, with mastering it has learned from that same mix. Undo, and BandLab's mix is back. For that, every track arrives in two forms at once:
+Change something, and OpenLabanda's own mixer takes over, with mastering it has learned from that same mix. Undo, and BandLab's mix is back. For that, every track arrives in two forms at once:
 
 | | What it is | What it's for |
 |---|---|---|
@@ -41,15 +41,15 @@ Tracks with effects or instruments start in Exact. Plain recordings start in Edi
 
 ```mermaid
 flowchart LR
-  A[Your project on bandlab.com] -->|OpenLab exporter,<br>running in your own browser| C[OpenLab Studio]
+  A[Your project on bandlab.com] -->|OpenLabanda exporter,<br>running in your own browser| C[OpenLabanda]
   C --> M[BandLab's finished mix,<br>until you change something]
   C --> D[Exact tracks]
   C --> E[Editable tracks]
-  D & E --> F[OpenLab's live mix]
+  D & E --> F[OpenLabanda's live mix]
   M <-->|compared after every import| F
 ```
 
-The [exporter](exporter/README.md) works inside your own signed-in browser. OpenLab never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
+The [exporter](exporter/README.md) works inside your own signed-in browser. OpenLabanda never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
 
 ## Recording and editing
 
@@ -102,6 +102,6 @@ What we know about BandLab's project format builds on work shared by [Bandlab2FL
 
 ## Licence
 
-[GNU AGPL v3.0 or later](LICENSE). You can use, change and share OpenLab Studio freely. If you publish a changed version, including as a website, you share your changes too. Music you make with it is entirely yours.
+[GNU AGPL v3.0 or later](LICENSE). You can use, change and share OpenLabanda freely. If you publish a changed version, including as a website, you share your changes too. Music you make with it is entirely yours.
 
-<sub>OpenLab Studio is an independent project. It is not affiliated with, endorsed by or connected to BandLab Technologies. "BandLab" is a trademark of its owner and is used here only to describe compatibility. OpenLab contains no BandLab code, sounds or artwork.</sub>
+<sub>OpenLabanda is an independent project. It is not affiliated with, endorsed by or connected to BandLab Technologies. "BandLab" is a trademark of its owner and is used here only to describe compatibility. OpenLabanda contains no BandLab code, sounds or artwork.</sub>

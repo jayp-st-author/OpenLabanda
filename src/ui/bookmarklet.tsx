@@ -1,4 +1,4 @@
-/** "Send to OpenLab": the whole exporter as a bookmark, so there is nothing to install. */
+/** "Send to OpenLabanda": the whole exporter as a bookmark, so there is nothing to install. */
 import { useState } from 'react';
 import exporter from '../../exporter/openlab-exporter.js?raw';
 import { Button } from './controls.tsx';
@@ -19,7 +19,7 @@ const ownLink = () => bookmarklet(location.origin + location.pathname);
 // React refuses javascript: links, so the address is set on the element itself.
 const setLink = (a: HTMLAnchorElement | null) => { if (a) a.href = ownLink(); };
 
-export function SendToOpenLab() {
+export function SendToOpenLabanda() {
   // Phones have no bookmarks bar to drag it to.
   return useView((v) => v.size) === 'phone' ? (
     <p className="send">This way needs a computer. Bring the song over there, choose Export project file in its song menu, and open that file on this device.</p>
@@ -36,7 +36,7 @@ function Bookmark() {
       <ol className="steps">
         <li>
           Drag this button to your bookmarks bar:
-          <a ref={setLink} className="ctl-button primary large send-link" onClick={(e) => { e.preventDefault(); setClicked(true); }}>Send to OpenLab</a>
+          <a ref={setLink} className="ctl-button primary large send-link" onClick={(e) => { e.preventDefault(); setClicked(true); }}>Send to OpenLabanda</a>
           <span className="dim">No bookmarks bar? Press Ctrl+Shift+B, or Cmd+Shift+B on a Mac.</span>
           <div role="status">
             {clicked && (
@@ -48,7 +48,7 @@ function Bookmark() {
           </div>
         </li>
         <li>Open your song on bandlab.com.</li>
-        <li>Click <b>Send to OpenLab</b> in the bookmarks bar there.</li>
+        <li>Click <b>Send to OpenLabanda</b> in the bookmarks bar there.</li>
       </ol>
       <p className="dim send-terms">
         BandLab's terms restrict automated tools, and this is one, even though you start it yourself. Using it is your decision. Use it only for songs that are yours. <a href={EXPORTER} target="_blank" rel="noreferrer">What it does</a>

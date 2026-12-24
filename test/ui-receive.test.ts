@@ -92,7 +92,7 @@ describe('a song sent from BandLab\'s tab', () => {
   });
 });
 
-describe('the "Send to OpenLab" bookmark', () => {
+describe('the "Send to OpenLabanda" bookmark', () => {
   it('is the whole exporter, sends to this copy of the studio, and runs', () => {
     const home = 'https://studio.test/it\'s $& "mine"/';
     const link = ui.bookmark.bookmarklet(home);
@@ -111,7 +111,7 @@ describe('the "Send to OpenLab" bookmark', () => {
   it('is offered first in the dialog, and on a start screen without songs', () => {
     const html = (element: Parameters<typeof renderToString>[0]) => renderToString(element).replaceAll('&#x27;', '\'');
     const dialog = html(createElement(ui.bring.BandlabDialog));
-    const at = ['January 22, 2027', 'Send to OpenLab', 'Drop the ZIP file here', 'are lost'].map((text) => dialog.indexOf(text));
+    const at = ['January 22, 2027', 'Send to OpenLabanda', 'Drop the ZIP file here', 'are lost'].map((text) => dialog.indexOf(text));
     expect(at.every((n, i) => n > (at[i - 1] ?? 0))).toBe(true);
     for (const text of [dialog, html(createElement(ui.start.Invitation))]) {
       expect(text).toContain('Ctrl+Shift+B');

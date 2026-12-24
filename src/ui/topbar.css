@@ -1,6 +1,5 @@
 .bar { display: flex; align-items: center; gap: 12px; height: var(--topbar); padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 .bar-song { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 90px; }
-.bar-song > img { flex: none; }
 .bar-name { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 6px; background: none; border: 0; border-radius: 4px; font-size: 15px; font-weight: 600; }
 .bar-name:hover { background: var(--raised); }
 .bar-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -49,7 +48,7 @@ html[data-size='narrow'] .more-master { display: none; }
 }
 @media (width < 800px) {
   html[data-size='narrow'] .bar { gap: 4px; }
-  html[data-size='narrow'] .bar-song > img, html[data-size='narrow'] .bar-save:not(.failed) { display: none; }
+  html[data-size='narrow'] .bar-song > .mark, html[data-size='narrow'] .bar-save:not(.failed) { display: none; }
   html[data-size='narrow'] .bar-position { width: 92px; }
   html[data-size='narrow'] .bar-position .dim { display: none; }
 }

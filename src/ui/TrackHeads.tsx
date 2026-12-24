@@ -30,7 +30,7 @@ export function chooseTrack(id: Id): void {
   if (useStudio.getState().selection.trackId === id) showBus(null); else useStudio.getState().selectTrack(id);
 }
 
-const COLOR_NAMES = ['Amber', 'Teal', 'Orange', 'Green', 'Pink', 'Blue', 'Tan', 'Violet'];
+const COLOR_NAMES = ['Amber', 'Teal', 'Orange', 'Green', 'Pink', 'Blue', 'Tan', 'Purple'];
 
 export const addTrackMenu = (): MenuItem[] => [
   { label: 'Audio', icon: 'wave', run: () => { createTrack('audio'); } },
@@ -86,7 +86,7 @@ export function PlaybackSwitch({ track }: { track: Track }) {
   const set = (playback: Track['playback']) => { if (playback !== track.playback) changeTrack(playback === 'exact' ? 'Play Exact' : 'Play Editable', track.id, { playback }); };
   return (
     <div className="head-switch" role="radiogroup" aria-label={`How ${track.name} plays`}>
-      {([['exact', 'Exact', 'BandLab\'s own sound of this track'], ['editable', 'Editable', 'Your clips with OpenLab\'s effects']] as const).map(([value, text, tip]) => (
+      {([['exact', 'Exact', 'BandLab\'s own sound of this track'], ['editable', 'Editable', 'Your clips with OpenLabanda\'s effects']] as const).map(([value, text, tip]) => (
         <Tooltip key={value} text={tip}>
           <button type="button" role="radio" aria-checked={track.playback === value} onClick={() => set(value)}>
             {value === 'exact' && <Icon name="lock" size={11} />}{text}

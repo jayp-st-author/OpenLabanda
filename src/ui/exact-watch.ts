@@ -35,7 +35,7 @@ function tell(before: Project, ids: string[], tempo: boolean): () => void {
     if (useStudio.getState().past.at(-1)?.project === before) edit('Keep the original sound', (p) => ids.reduce((x, id) => restoreTrack(x, before, id, 'clips'), p));
   } };
   return toast({
-    text: `${who} your clips with OpenLab's effects${tempo ? ', because the original sound only fits the old tempo' : ''}.`,
+    text: `${who} your clips with OpenLabanda's effects${tempo ? ', because the original sound only fits the old tempo' : ''}.`,
     actions: [{ label: 'Undo', run: undo }, ...(tempo ? [] : [keep])],
   });
 }

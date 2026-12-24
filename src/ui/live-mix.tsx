@@ -18,9 +18,9 @@ export function heardMix(p: Project): HeardMix {
 
 /** `playedOver`: the player has switched to the live mix by itself, though the song hasn't changed. */
 export function about(mix: HeardMix, playedOver: boolean): string {
-  if (mix === 'bandlab' && playedOver) return 'BandLab\'s mix can\'t contain the notes you play yourself, so you hear OpenLab\'s live mix for now. BandLab\'s mix comes back when you stop.';
-  if (mix === 'bandlab') return 'You hear BandLab\'s own finished mix. When you change how the song sounds, OpenLab\'s live mix takes over.';
-  const changed = 'The song has changed, so you hear OpenLab\'s live mix.';
+  if (mix === 'bandlab' && playedOver) return 'BandLab\'s mix can\'t contain the notes you play yourself, so you hear OpenLabanda\'s live mix for now. BandLab\'s mix comes back when you stop.';
+  if (mix === 'bandlab') return 'You hear BandLab\'s own finished mix. When you change how the song sounds, OpenLabanda\'s live mix takes over.';
+  const changed = 'The song has changed, so you hear OpenLabanda\'s live mix.';
   // A song that was closed in between has nothing left to undo.
   return useStudio.getState().past.some((step) => heardMix(step.project) === 'bandlab')
     ? `${changed} Undo your changes to go back to BandLab's mix.`
@@ -47,6 +47,6 @@ export function watchMix(): () => void {
     if (s.project === old.project || id !== old.project.id || !s.past.length || told.has(id)) return;
     if (heardMix(old.project) !== 'bandlab' || heardMix(s.project) !== 'live') return;
     told.add(id);
-    toast({ text: 'You now hear OpenLab\'s live mix instead of BandLab\'s finished one. Undo brings BandLab\'s back.' });
+    toast({ text: 'You now hear OpenLabanda\'s live mix instead of BandLab\'s finished one. Undo brings BandLab\'s back.' });
   });
 }

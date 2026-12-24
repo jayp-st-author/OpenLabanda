@@ -63,7 +63,7 @@ function SongTitle({ openFiles }: { openFiles(files: File[]): void }) {
   }, [loading]);
   return (
     <div className="bar-song">
-      <Mark />
+      <Mark size={24} busy={slow} />
       <Menu label={`Song menu, ${name}`} items={() => songMenu(openFiles)} className="bar-name"><span>{name}</span><Icon name="chevron" size={12} /></Menu>
       {save === 'failed'
         ? <button type="button" className="bar-save failed" onClick={() => void saveNow()}>Not saved. Try again</button>

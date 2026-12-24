@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "OpenLab exporter",
+  "name": "OpenLabanda exporter",
   "version": "0.1.0",
-  "description": "Brings one of your own BandLab projects to OpenLab Studio. Not affiliated with BandLab.",
+  "description": "Brings one of your own BandLab projects to OpenLabanda. Not affiliated with BandLab.",
   "permissions": ["activeTab", "scripting"],
-  "action": { "default_title": "Bring this song to OpenLab Studio" },
+  "action": { "default_title": "Bring this song to OpenLabanda" },
   "background": { "service_worker": "background.js", "scripts": ["background.js"] },
   "minimum_chrome_version": "121",
   "browser_specific_settings": {

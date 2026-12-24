@@ -215,7 +215,7 @@ test('numbers out of all proportion are brought back to something playable', () 
     const p = parse({ metronome: { bpm }, ...moving });
     expect(p.bpm).toBe(set);
     expect(() => validateProject(p)).not.toThrow();
-    expect(texts(p)).toEqual([`OpenLab Studio can't play at the song's own tempo, so it is set to ${set} BPM.`]);
+    expect(texts(p)).toEqual([`OpenLabanda can't play at the song's own tempo, so it is set to ${set} BPM.`]);
   }
 });
 

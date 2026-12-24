@@ -1,11 +1,12 @@
 # Changelog
 
-Everything added, changed or fixed in OpenLab Studio, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Everything added, changed or fixed in OpenLabanda, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
 ### Added
 
+- A new name, OpenLabanda, with a new logo and lavender in place of amber. It was called OpenLab Studio. Songs, `.olab` files and presets from before open as always.
 - Project page, licence, roadmap and contribution guide.
 - Project format, version 1.
 - Editing core: split, trim, loop, stretch, move and duplicate clips; quantize, swing, humanize, legato and transpose notes; automation; tempo changes; undo and redo.
@@ -17,7 +18,7 @@ Everything added, changed or fixed in OpenLab Studio, newest first. The format f
 - The studio itself: timeline, piano roll, step sequencer, waveform editor, sampler, effects, mixer, version history, keyboard shortcuts.
 - Songs are saved in the browser as you work, and as `.olab` files when you want one.
 - Export to WAV and MP3, stems and MIDI.
-- Import from BandLab: tracks, clips, notes, effects, sends, automation, groups, mixer and mastering. Until you change the sound, the song plays BandLab's own finished mix, sample for sample. A report compares it with OpenLab's live mix.
+- Import from BandLab: tracks, clips, notes, effects, sends, automation, groups, mixer and mastering. Until you change the sound, the song plays BandLab's own finished mix, sample for sample. A report compares it with OpenLabanda's live mix.
 - Exporter for BandLab projects, as a browser extension or a bookmark. It sends the song straight to the studio's tab.
 - Import of the stems, MIDI and mixdown you download from BandLab yourself.
 - Tuner, key and tempo detection, and turning a recorded melody into notes from the Clip tab.

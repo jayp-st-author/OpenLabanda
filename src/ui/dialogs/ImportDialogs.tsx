@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { finishImport } from '../../import/finish.ts';
 import { importStems } from '../../import/stems.ts';
-import { SendToOpenLab } from '../bookmarklet.tsx';
+import { SendToOpenLabanda } from '../bookmarklet.tsx';
 import { Button, Dialog, NumberField, Progress, Select } from '../controls.tsx';
 import { plural } from '../format.ts';
 import { chooseFiles, importDeps, takeFiles } from '../files.ts';
@@ -53,7 +53,7 @@ export function BandlabDialog() {
         <section className="way way-best">
           <h3>Send it straight here</h3>
           <p className="dim">Brings the sound of every track, and the clips, notes, effects and mixer settings behind it.</p>
-          <SendToOpenLab />
+          <SendToOpenLabanda />
         </section>
         <section className="way">
           <h3>Open a ZIP from the exporter</h3>

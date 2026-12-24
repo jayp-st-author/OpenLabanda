@@ -25,7 +25,7 @@ function groupNotes(p: Project): { groups: { name: string; notes: ImportNote[] }
   return { groups: groups.filter((g) => g.notes.length), later: all.filter(isLater) };
 }
 const laterTitle = (later: ImportNote[]) => `If you switch tracks to Editable (${later.length})`;
-const LATER = 'These tracks play BandLab\'s own sound now. These things may sound a little different when OpenLab\'s effects take over.';
+const LATER = 'These tracks play BandLab\'s own sound now. These things may sound a little different when OpenLabanda\'s effects take over.';
 
 const worstOf = (c: Comparison) => (soundsSame(c) ? [] : c.worst.filter((w) => w.residualDb > -40).slice(0, 5));
 
@@ -77,8 +77,8 @@ export function ReportDialog() {
       {heard && (
         <p className="report-heard">
           {heard === 'bandlab'
-            ? 'While nothing is changed, you hear BandLab\'s own mix. Change how the song sounds and OpenLab\'s live mix takes over. The report compares the two.'
-            : 'The song has changed, so you hear OpenLab\'s live mix. The report compares it with BandLab\'s own mix.'}
+            ? 'While nothing is changed, you hear BandLab\'s own mix. Change how the song sounds and OpenLabanda\'s live mix takes over. The report compares the two.'
+            : 'The song has changed, so you hear OpenLabanda\'s live mix. The report compares it with BandLab\'s own mix.'}
         </p>
       )}
       {working && <div className="form"><p>{working.text}</p><Progress value={working.fraction} label={working.text} /></div>}

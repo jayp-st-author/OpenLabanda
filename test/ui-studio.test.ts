@@ -123,7 +123,7 @@ describe('Exact tracks', () => {
     studio().selectRegions([p.tracks[0]!.regions[0]!.id]);
     ui.actions.nudge(1);
     const [shown] = ui.toast.useToasts.getState().toasts;
-    expect(shown!.text).toBe('Vocals now plays your clips with OpenLab\'s effects.');
+    expect(shown!.text).toBe('Vocals now plays your clips with OpenLabanda\'s effects.');
     expect(shown!.actions!.map((a) => a.label)).toEqual(['Undo', 'Keep the original sound']);
     shown!.actions![1]!.run();
     const track = findTrack(studio().project, id)!;

@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 /**
- * Brings one BandLab project to OpenLab Studio, straight into its tab or as a ZIP. This file does the
+ * Brings one BandLab project to OpenLabanda, straight into its tab or as a ZIP. This file does the
  * talking; panel.js is what you see. Docs: README.md here and docs/bandlab-format.md.
  *
  * It never reads cookies or saved sign-in data. BandLab's API only answers calls that look like the
@@ -14,7 +14,7 @@ const GAP = 1200; // ms, at least, between two API calls
 const POLL = 3000; // ms between looks at a track BandLab is preparing
 const TRACK_LIMIT = 600_000; // ms to wait for one track
 const MIX_LIMIT = 120_000; // ms to wait for the lossless mix, which BandLab may not offer
-const TAB_LIMIT = 120_000; // ms OpenLab's tab may take to answer
+const TAB_LIMIT = 120_000; // ms OpenLabanda's tab may take to answer
 const SIGN_IN_LIMIT = 20_000; // ms BandLab's page may take to make a call
 const PAUSE = 60_000; // ms to wait when BandLab says "too many requests" without saying how long
 const LONGEST_PAUSE = 300_000; // ms; when BandLab asks for more, the export stops
@@ -192,10 +192,10 @@ function zipSink(write) {
 }
 
 /**
- * Sends the export to OpenLab's tab, one file at a time. The other side is src/import/receive.ts. If
+ * Sends the export to OpenLabanda's tab, one file at a time. The other side is src/import/receive.ts. If
  * that tab can't go on, `stop` is aborted with the reason; aborting `stop` tells the tab. A tab that
  * is still loading then can't hear it yet, so it is told again when it is ready, until `closed`.
- * @param {any} win this window @param {any} tab OpenLab's window @param {string} address
+ * @param {any} win this window @param {any} tab OpenLabanda's window @param {string} address
  * @param {AbortController} stop @param {AbortSignal} [closed] @param {() => number} [now]
  * @param {Every} [every] @returns {Sink}
  */
@@ -220,21 +220,21 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
   const onMessage = (/** @type {any} */ { source, origin: from, data }) => {
     if (source !== tab || from !== origin || data?.openlab !== 1) return;
     if (signal.aborted) return data.type === 'ready' ? post({ type: 'cancel' }) : undefined;
-    if (data.type === 'cancel') fail('The import was stopped in OpenLab Studio.');
+    if (data.type === 'cancel') fail('The import was stopped in OpenLabanda.');
     else if (data.type === 'got') answered(`file ${data.path}`);
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.
       if (begun && data.again) return;
-      if (begun) return fail('OpenLab\'s tab was reloaded before the song was complete.');
+      if (begun) return fail('OpenLabanda\'s tab was reloaded before the song was complete.');
       ready = true;
       answered('ready');
     }
   };
   const stopWatching = every(() => {
     if (tab.closed) {
-      fail('OpenLab\'s tab was closed, or this page can\'t reach it.');
+      fail('OpenLabanda\'s tab was closed, or this page can\'t reach it.');
       close();
-    } else if (waiting && now() - waiting.since > TAB_LIMIT) fail('OpenLab\'s tab doesn\'t answer.');
+    } else if (waiting && now() - waiting.since > TAB_LIMIT) fail('OpenLabanda\'s tab doesn\'t answer.');
   }, 1000);
   const close = () => {
     stopWatching();
@@ -632,7 +632,7 @@ async function signIn(win, revisionId, signal, { refused, every = pageTimer(win)
 
 /** The small window on bandlab.com. It explains, asks, and shows progress; core.js does the work. */
 
-/** Where the song is sent. Change this to use your own copy of OpenLab Studio, then run bundle.mjs. */
+/** Where the song is sent. Change this to use your own copy of OpenLabanda, then run bundle.mjs. */
 const OPENLAB = 'https://jayp-st-author.github.io/openlab-studio/';
 
 const README = 'https://github.com/jayp-st-author/openlab-studio/tree/main/exporter#what-it-accesses';
@@ -645,14 +645,14 @@ section { display: flex; flex-direction: column; position: fixed; right: 16px; b
 .words { min-height: 0; overflow: auto; }
 [hidden] { display: none !important; }
 h2 { margin: 0 0 8px; font-size: 18px; outline: none; }
-p, ul { margin: 0 0 12px; } ul { padding-left: 20px; } a { color: #ffb000; }
+p, ul { margin: 0 0 12px; } ul { padding-left: 20px; } a { color: #b9a5f0; }
 label { display: block; margin-bottom: 4px; }
 input { box-sizing: border-box; width: 100%; margin-bottom: 12px; padding: 8px; font: inherit; color: inherit; background: #0f0d0b; border: 1px solid #8a7d6f; border-radius: 4px; }
-progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: #ffb000; }
+progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: #b9a5f0; }
 button { margin: 0 8px 8px 0; padding: 8px 14px; font: inherit; color: inherit; background: none; border: 1px solid #8a7d6f; border-radius: 4px; cursor: pointer; }
-button.main { color: #171412; background: #ffb000; border-color: #ffb000; font-weight: 600; }
-:focus-visible { outline: 2px solid #ffb000; outline-offset: 2px; }
-.error { color: #ffb000; }`;
+button.main { color: #171412; background: #b9a5f0; border-color: #b9a5f0; font-weight: 600; }
+:focus-visible { outline: 2px solid #b9a5f0; outline-offset: 2px; }
+.error { color: #b9a5f0; }`;
 
 /** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...) and timing */
 function openPanel(win = globalThis, settings = {}) {
@@ -672,12 +672,12 @@ function openPanel(win = globalThis, settings = {}) {
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
 
-  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLab Studio' });
+  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLabanda' });
   const link = el('input', { id: 'link', type: 'url' });
   const address = el('div', { hidden: !!revisionIdFrom(win.location.href) },
     el('label', { htmlFor: 'link', textContent: 'Address of the project' }), link);
   const intro = el('div', {},
-    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLab Studio in a new tab, and changes nothing in it.' }),
+    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLabanda in a new tab, and changes nothing in it.' }),
     el('p', { textContent: 'Your sign-in is used only for BandLab, and only while this window works.' }),
     el('p', {},
       el('span', { textContent: 'BandLab\'s terms restrict automated tools, so using this one is your decision. ' }),
@@ -747,7 +747,7 @@ function openPanel(win = globalThis, settings = {}) {
     }
     const job = running = new AbortController();
     const { signal } = job;
-    // This page goes to the background as soon as OpenLab's tab opens.
+    // This page goes to the background as soon as OpenLabanda's tab opens.
     const timers = createTimers(win);
     /** @type {any} */
     let disk = null;
@@ -759,7 +759,7 @@ function openPanel(win = globalThis, settings = {}) {
       try {
         if (win.showSaveFilePicker) {
           const file = await win.showSaveFilePicker({
-            suggestedName: 'bandlab-song.zip', types: [{ description: 'Song for OpenLab Studio', accept: { 'application/zip': ['.zip'] } }],
+            suggestedName: 'bandlab-song.zip', types: [{ description: 'Song for OpenLabanda', accept: { 'application/zip': ['.zip'] } }],
           });
           disk = await file.createWritable();
         }
@@ -779,7 +779,7 @@ function openPanel(win = globalThis, settings = {}) {
       if (!tab) {
         running = null;
         timers.end();
-        return show('The browser blocked OpenLab\'s tab. Allow pop-ups for this page and try again, or save the song as a file instead.', true);
+        return show('The browser blocked OpenLabanda\'s tab. Allow pop-ups for this page and try again, or save the song as a file instead.', true);
       }
       sink = tabSink(win, tab, openlab, job, closed.signal, undefined, timers.every);
     }
@@ -802,10 +802,10 @@ function openPanel(win = globalThis, settings = {}) {
         win.setTimeout(() => win.URL.revokeObjectURL(url), 600_000);
       }
       isDone = true;
-      const where = toFile ? 'saved' : 'in OpenLab Studio';
+      const where = toFile ? 'saved' : 'in OpenLabanda';
       show(problems.length ? `'${title}' is ${where}, but some parts are missing. You can still open it.`
-        : toFile ? `'${title}' is saved. Open it in OpenLab Studio with Import from BandLab.`
-          : `'${title}' is in OpenLab Studio. Go on in its tab.`);
+        : toFile ? `'${title}' is saved. Open it in OpenLabanda with Import from BandLab.`
+          : `'${title}' is in OpenLabanda. Go on in its tab.`);
       problemList.hidden = !problems.length;
       problemList.append(...problems.map((p) => el('li', { textContent: p })));
     } catch (error) {
@@ -813,7 +813,7 @@ function openPanel(win = globalThis, settings = {}) {
       const { name, message } = /** @type {Error} */ (error);
       const isCancelled = signal.aborted && name === 'AbortError';
       const isTab = signal.aborted && !isCancelled;
-      // Tells OpenLab's tab, if there is one and it doesn't know yet.
+      // Tells OpenLabanda's tab, if there is one and it doesn't know yet.
       job.abort(error);
       if (isCancelled) show('Cancelled. Nothing was saved.');
       else show(isTab ? `${message} Try again, or save the song as a file instead.` : message, true);

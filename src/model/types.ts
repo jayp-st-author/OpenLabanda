@@ -1,5 +1,5 @@
 /**
- * The OpenLab project format, version 1.
+ * The OpenLabanda project format, version 1.
  *
  * Units, everywhere, without exception:
  *   time   seconds (float). Changing the tempo rescales positions; see `setTempo` in ops.ts.

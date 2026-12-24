@@ -13,7 +13,7 @@ export const newId = (): Id => crypto.randomUUID();
 export const MIN_LENGTH = 0.005;
 
 export const TRACK_COLORS = [
-  '#ffb000', '#3fb8a9', '#e8734a', '#9db55c', '#d98cb3', '#6fa8dc', '#c9a27a', '#b79be0',
+  '#ffb000', '#3fb8a9', '#e8734a', '#9db55c', '#d98cb3', '#6fa8dc', '#c9a27a', '#a65fd0',
 ] as const;
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));

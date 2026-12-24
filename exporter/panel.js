@@ -1,7 +1,7 @@
 /** The small window on bandlab.com. It explains, asks, and shows progress; core.js does the work. */
 import { createTimers, exportSong, revisionIdFrom, signIn, tabSink, zipSink } from './core.js';
 
-/** Where the song is sent. Change this to use your own copy of OpenLab Studio, then run bundle.mjs. */
+/** Where the song is sent. Change this to use your own copy of OpenLabanda, then run bundle.mjs. */
 const OPENLAB = 'https://jayp-st-author.github.io/openlab-studio/';
 
 const README = 'https://github.com/jayp-st-author/openlab-studio/tree/main/exporter#what-it-accesses';
@@ -14,14 +14,14 @@ section { display: flex; flex-direction: column; position: fixed; right: 16px; b
 .words { min-height: 0; overflow: auto; }
 [hidden] { display: none !important; }
 h2 { margin: 0 0 8px; font-size: 18px; outline: none; }
-p, ul { margin: 0 0 12px; } ul { padding-left: 20px; } a { color: #ffb000; }
+p, ul { margin: 0 0 12px; } ul { padding-left: 20px; } a { color: #b9a5f0; }
 label { display: block; margin-bottom: 4px; }
 input { box-sizing: border-box; width: 100%; margin-bottom: 12px; padding: 8px; font: inherit; color: inherit; background: #0f0d0b; border: 1px solid #8a7d6f; border-radius: 4px; }
-progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: #ffb000; }
+progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: #b9a5f0; }
 button { margin: 0 8px 8px 0; padding: 8px 14px; font: inherit; color: inherit; background: none; border: 1px solid #8a7d6f; border-radius: 4px; cursor: pointer; }
-button.main { color: #171412; background: #ffb000; border-color: #ffb000; font-weight: 600; }
-:focus-visible { outline: 2px solid #ffb000; outline-offset: 2px; }
-.error { color: #ffb000; }`;
+button.main { color: #171412; background: #b9a5f0; border-color: #b9a5f0; font-weight: 600; }
+:focus-visible { outline: 2px solid #b9a5f0; outline-offset: 2px; }
+.error { color: #b9a5f0; }`;
 
 /** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...) and timing */
 export function openPanel(win = globalThis, settings = {}) {
@@ -41,12 +41,12 @@ export function openPanel(win = globalThis, settings = {}) {
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
 
-  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLab Studio' });
+  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLabanda' });
   const link = el('input', { id: 'link', type: 'url' });
   const address = el('div', { hidden: !!revisionIdFrom(win.location.href) },
     el('label', { htmlFor: 'link', textContent: 'Address of the project' }), link);
   const intro = el('div', {},
-    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLab Studio in a new tab, and changes nothing in it.' }),
+    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLabanda in a new tab, and changes nothing in it.' }),
     el('p', { textContent: 'Your sign-in is used only for BandLab, and only while this window works.' }),
     el('p', {},
       el('span', { textContent: 'BandLab\'s terms restrict automated tools, so using this one is your decision. ' }),
@@ -116,7 +116,7 @@ export function openPanel(win = globalThis, settings = {}) {
     }
     const job = running = new AbortController();
     const { signal } = job;
-    // This page goes to the background as soon as OpenLab's tab opens.
+    // This page goes to the background as soon as OpenLabanda's tab opens.
     const timers = createTimers(win);
     /** @type {any} */
     let disk = null;
@@ -128,7 +128,7 @@ export function openPanel(win = globalThis, settings = {}) {
       try {
         if (win.showSaveFilePicker) {
           const file = await win.showSaveFilePicker({
-            suggestedName: 'bandlab-song.zip', types: [{ description: 'Song for OpenLab Studio', accept: { 'application/zip': ['.zip'] } }],
+            suggestedName: 'bandlab-song.zip', types: [{ description: 'Song for OpenLabanda', accept: { 'application/zip': ['.zip'] } }],
           });
           disk = await file.createWritable();
         }
@@ -148,7 +148,7 @@ export function openPanel(win = globalThis, settings = {}) {
       if (!tab) {
         running = null;
         timers.end();
-        return show('The browser blocked OpenLab\'s tab. Allow pop-ups for this page and try again, or save the song as a file instead.', true);
+        return show('The browser blocked OpenLabanda\'s tab. Allow pop-ups for this page and try again, or save the song as a file instead.', true);
       }
       sink = tabSink(win, tab, openlab, job, closed.signal, undefined, timers.every);
     }
@@ -171,10 +171,10 @@ export function openPanel(win = globalThis, settings = {}) {
         win.setTimeout(() => win.URL.revokeObjectURL(url), 600_000);
       }
       isDone = true;
-      const where = toFile ? 'saved' : 'in OpenLab Studio';
+      const where = toFile ? 'saved' : 'in OpenLabanda';
       show(problems.length ? `'${title}' is ${where}, but some parts are missing. You can still open it.`
-        : toFile ? `'${title}' is saved. Open it in OpenLab Studio with Import from BandLab.`
-          : `'${title}' is in OpenLab Studio. Go on in its tab.`);
+        : toFile ? `'${title}' is saved. Open it in OpenLabanda with Import from BandLab.`
+          : `'${title}' is in OpenLabanda. Go on in its tab.`);
       problemList.hidden = !problems.length;
       problemList.append(...problems.map((p) => el('li', { textContent: p })));
     } catch (error) {
@@ -182,7 +182,7 @@ export function openPanel(win = globalThis, settings = {}) {
       const { name, message } = /** @type {Error} */ (error);
       const isCancelled = signal.aborted && name === 'AbortError';
       const isTab = signal.aborted && !isCancelled;
-      // Tells OpenLab's tab, if there is one and it doesn't know yet.
+      // Tells OpenLabanda's tab, if there is one and it doesn't know yet.
       job.abort(error);
       if (isCancelled) show('Cancelled. Nothing was saved.');
       else show(isTab ? `${message} Try again, or save the song as a file instead.` : message, true);

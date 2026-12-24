@@ -85,9 +85,9 @@ describe('screens', () => {
     expect(bar()).not.toContain('More controls');
   });
   it('send people to a computer for the bookmark, which phones can\'t have', () => {
-    expect(html(ui.bookmark.SendToOpenLab)).toContain('needs a computer');
+    expect(html(ui.bookmark.SendToOpenLabanda)).toContain('needs a computer');
     size('wide');
-    expect(html(ui.bookmark.SendToOpenLab)).toContain('bookmarks bar');
+    expect(html(ui.bookmark.SendToOpenLabanda)).toContain('bookmarks bar');
   });
 });
 

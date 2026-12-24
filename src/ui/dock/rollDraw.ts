@@ -77,7 +77,7 @@ export function notesIn(s: Scene, box: { x0: number; y0: number; x1: number; y1:
   return s.clip.notes.filter((n) => pitches.has(n.pitch) && n.start < t1 && n.start + n.duration > t0);
 }
 
-const tokens = { bg: '#171412', panel: '#211d1a', raised: '#2c2723', line: '#3a342f', text: '#f3eadb', dim: '#b0a493', lamp: '#ffb000' };
+const tokens = { bg: '#171412', panel: '#211d1a', raised: '#2c2723', line: '#3a342f', text: '#f3eadb', dim: '#b0a493', lamp: '#b9a5f0' };
 
 export function drawRoll(ctx: CanvasRenderingContext2D, s: Scene): void {
   const { width, height, rowHeight: rh, clip } = s;
@@ -129,7 +129,7 @@ export function drawRoll(ctx: CanvasRenderingContext2D, s: Scene): void {
   if (s.velocityLane) drawVelocities(ctx, s, origin, bottom);
   if (s.marquee) {
     const { x0, y0, x1, y1 } = s.marquee;
-    ctx.fillStyle = '#ffb00022';
+    ctx.fillStyle = '#b9a5f022';
     ctx.strokeStyle = tokens.lamp;
     ctx.lineWidth = 1;
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);

@@ -1,7 +1,8 @@
 .start { display: grid; grid-template-columns: minmax(300px, 5fr) 7fr; height: 100%; }
 .start-side { display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 48px clamp(24px, 5vw, 80px); background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
 .start h1 { font: 300 clamp(34px, 4.4vw, 60px)/1 var(--display); letter-spacing: -.02em; margin-bottom: 24px; }
-.start h1 b { display: block; font-weight: 700; }
+.start h1 b { color: var(--lamp); font-weight: 500; }
+.start h1 .mark { display: block; margin: 0 0 16px -4px; }
 .start-actions { display: flex; flex-direction: column; gap: 8px; max-width: 300px; margin-bottom: 8px; }
 .start-actions .ctl-button { justify-content: flex-start; height: 44px; }
 .start-side p { max-width: 34ch; }

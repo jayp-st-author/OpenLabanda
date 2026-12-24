@@ -90,17 +90,17 @@ Relative to `https://www.bandlab.com/api/v1.3`. *Measured* unless noted.
 
 Cookies alone get a 401. The API wants the headers `Authorization`, `Accept-Language`, `X-Client-Id` and `X-Client-Version`; without the last, it answers 400. The studio makes all its calls in the first two seconds or so after loading. The exporter therefore opens `/studio?id={id}` in a hidden frame and copies the headers from the first call there, which came after 613 ms. BandLab allows such frames on its own pages (`X-Frame-Options: SAMEORIGIN`). *Measured.*
 
-## From BandLab's tab to OpenLab's
+## From BandLab's tab to OpenLabanda's
 
-The exporter opens OpenLab Studio at `#receive` and hands it the song with `postMessage`, so there is no file to save. The sender is `tabSink` in `exporter/core.js`, the receiver is `src/import/receive.ts`. Every message is an object with `openlab: 1` and a `type`:
+The exporter opens OpenLabanda at `#receive` and hands it the song with `postMessage`, so there is no file to save. The sender is `tabSink` in `exporter/core.js`, the receiver is `src/import/receive.ts`. Every message is an object with `openlab: 1` and a `type`:
 
 | From | `type` | Also holds | |
 |---|---|---|---|
-| OpenLab | `ready` | `again` | When it can listen, then every second until `begin`. `again` is true on the repeats; without it, a `ready` after `begin` means the tab was reloaded |
+| OpenLabanda | `ready` | `again` | When it can listen, then every second until `begin`. `again` is true on the repeats; without it, a `ready` after `begin` means the tab was reloaded |
 | Exporter | `begin` | `manifest`, `revision`, `total` | The manifest has no `files` or `problems` yet. `total` is the most files to expect, for the progress bar |
 | Exporter | `file` | `path`, `blob` | Paths are those of the ZIP |
-| OpenLab | `got` | `path` | The next file is sent only after this |
+| OpenLabanda | `got` | `path` | The next file is sent only after this |
 | Exporter | `end` | `problems`, `files` | Both as in the ZIP's manifest |
 | Either | `cancel` | | Stop, and drop what was received. After a cancel the exporter also answers a late `ready` with it, until its panel is closed |
 
-Both sides check `event.source` and `event.origin`. OpenLab accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLab's exact origin. OpenLab cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLab doesn't answer for two minutes. OpenLab gives up, with a `cancel`, when `begin` hasn't come within 90 seconds. Sign-in headers are never part of a message.
+Both sides check `event.source` and `event.origin`. OpenLabanda accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLabanda's exact origin. OpenLabanda cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLabanda doesn't answer for two minutes. OpenLabanda gives up, with a `cancel`, when `begin` hasn't come within 90 seconds. Sign-in headers are never part of a message.

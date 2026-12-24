@@ -114,7 +114,7 @@ export function parseRevision(
   const bpm = givenBpm && givenBpm > 0 ? clamp(givenBpm, 20, 400) : 120;
   if (bpm !== givenBpm) {
     note('approximate', null, givenBpm && givenBpm > 0
-      ? `OpenLab Studio can't play at the song's own tempo, so it is set to ${bpm} BPM.` : 'The export has no tempo, so the song is set to 120 BPM.');
+      ? `OpenLabanda can't play at the song's own tempo, so it is set to ${bpm} BPM.` : 'The export has no tempo, so the song is set to 120 BPM.');
   }
   const beatsPerBar = Math.round(num(signature.notesCount, 4, 1, 32));
   const givenUnit = num(signature.noteValue, 4);
@@ -148,7 +148,7 @@ export function parseRevision(
       const bypass = raw.bypass === true;
       const match = deps.effectForBandlab(slug);
       if (!match) {
-        if (!bypass) note('missing', trackId, `OpenLab doesn't have the effect '${slug}' yet. It is kept on ${where} but changes nothing${when}.`);
+        if (!bypass) note('missing', trackId, `OpenLabanda doesn't have the effect '${slug}' yet. It is kept on ${where} but changes nothing${when}.`);
       } else if (match.def.match === 'similar' && !bypass) similar.add(match.def.name);
 
       for (const [key, value] of Object.entries(obj(raw.automation))) {
@@ -222,7 +222,7 @@ export function parseRevision(
       if (usedSends.has(key)) {
         note(isReverb ? 'approximate' : 'missing', null, isReverb
           ? 'The shared reverb is our own, so its echo may sound a little different from BandLab\'s.'
-          : `OpenLab doesn't have the shared effect '${preset}' yet, so tracks sent to it get no extra effect.`);
+          : `OpenLabanda doesn't have the shared effect '${preset}' yet, so tracks sent to it get no extra effect.`);
       }
     }
     const moves = Array.isArray(channel.automation) ? [channel.automation] : Object.values(obj(channel.automation));

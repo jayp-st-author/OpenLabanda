@@ -7,7 +7,7 @@ import { toPosition } from '../range.ts';
 import { CLIP_HEADER, LANE_HEIGHT, type Row, TAKES_WIDTH, type TrackRow } from './layout.ts';
 import { levelFor, type Peaks, peakBetween } from './peaks.ts';
 
-export const INK = { bg: '#171412', text: '#f3eadb', dim: '#b0a493', lamp: '#ffb000', rec: '#ff5a45', line: '#3a342f' };
+export const INK = { bg: '#171412', text: '#f3eadb', dim: '#b0a493', lamp: '#b9a5f0', rec: '#ff5a45', line: '#3a342f' };
 export const FONT = '"Barlow Semi Condensed", system-ui, sans-serif';
 
 const mixed = new Map<string, string>();
@@ -65,7 +65,7 @@ export function paintTimeline(s: Scene): void {
     ctx.fillRect(Math.round(line.time * pps - scrollX), 0, 1, height);
   }
   if (project.loop.enabled) {
-    ctx.fillStyle = '#ffb0000b';
+    ctx.fillStyle = '#b9a5f00b';
     ctx.fillRect(project.loop.start * pps - scrollX, 0, (project.loop.end - project.loop.start) * pps, height);
   }
   for (const row of visible) {
@@ -80,7 +80,7 @@ export function paintTimeline(s: Scene): void {
   }
   if (s.box) {
     const { x0, y0, x1, y1 } = s.box;
-    ctx.fillStyle = '#ffb00018';
+    ctx.fillStyle = '#b9a5f018';
     ctx.strokeStyle = INK.lamp;
     ctx.lineWidth = 1;
     ctx.fillRect(x0 - scrollX, y0 - scrollY, x1 - x0, y1 - y0);

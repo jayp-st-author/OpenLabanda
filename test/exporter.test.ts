@@ -93,7 +93,7 @@ test.each([
   ['https://example.com/studio?id=abc-123', null], ['https://www.bandlab.com/studio?id=../../me', null], ['', null],
 ])('project id in %s', (link, id) => expect(revisionIdFrom(link)).toBe(id));
 
-test('saves a whole song, slowly, one request at a time, and OpenLab opens it', async () => {
+test('saves a whole song, slowly, one request at a time, and OpenLabanda opens it', async () => {
   const site = await mock();
   const steps: number[] = [];
   const { problems } = await site.run({ onProgress: (p: { done: number; total: number }) => steps.push(p.done / p.total) });
@@ -382,7 +382,7 @@ test('the one-file version is up to date, and the extension asks for little', ()
 const OPENLAB = 'https://openlab.test';
 type Listener = (e: { source: unknown; origin: string; data: unknown }) => void;
 
-/** Two tabs that can only talk through postMessage: BandLab's, and OpenLab's opened from it. */
+/** Two tabs that can only talk through postMessage: BandLab's, and OpenLabanda's opened from it. */
 function tabs() {
   const log: { to: string; data: Record<string, unknown> }[] = [];
   const tab = (origin: string) => {
@@ -418,7 +418,7 @@ function tabs() {
   return { log, bandlab, openlab, openlabHandle, bandlabHandle, receive: (onProgress?: (f: number, t: string) => void) => receiveBandlab(openlab.self as unknown as Window, onProgress) };
 }
 
-test('sends a song straight to OpenLab\'s tab, one file at a time', async () => {
+test('sends a song straight to OpenLabanda\'s tab, one file at a time', async () => {
   const site = await mock();
   const t = tabs();
   const stop = new AbortController();
@@ -442,7 +442,7 @@ test('sends a song straight to OpenLab\'s tab, one file at a time', async () => 
   expect(direct.assets.size).toBe(file.assets.size);
 });
 
-test('OpenLab listens to nobody but the BandLab tab that opened it', async () => {
+test('OpenLabanda listens to nobody but the BandLab tab that opened it', async () => {
   const t = tabs();
   const song = t.receive();
   const begin = { openlab: 1, type: 'begin', manifest: {}, revision: { id: 'evil' } };
@@ -458,7 +458,7 @@ test('OpenLab listens to nobody but the BandLab tab that opened it', async () =>
 test.each<[string, unknown]>([
   ['a file before the start', { type: 'file', path: 'mixdown.wav', blob: new Blob(['x']) }], ['an end before the start', { type: 'end', problems: [], files: {} }],
   ['a start without a song', { type: 'begin', manifest: {}, revision: null }],
-])('OpenLab refuses %s', async (_, message) => {
+])('OpenLabanda refuses %s', async (_, message) => {
   const t = tabs();
   const song = t.receive();
   t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', { openlab: 1, ...message as object });
@@ -467,7 +467,7 @@ test.each<[string, unknown]>([
   expect(t.openlab.isQuiet()).toBe(true);
 });
 
-test.each(['../x.wav', 'samples/../x.wav', '/mixdown.wav', 'samples/a', 'other/a.wav', 5])('OpenLab refuses the path %s', async (path) => {
+test.each(['../x.wav', 'samples/../x.wav', '/mixdown.wav', 'samples/a', 'other/a.wav', 5])('OpenLabanda refuses the path %s', async (path) => {
   const t = tabs();
   const song = t.receive();
   t.openlab.hear(t.bandlabHandle, 'https://www.bandlab.com', { openlab: 1, type: 'begin', manifest: {}, revision: {} });
@@ -505,7 +505,7 @@ test('either tab notices when the other is gone', async () => {
   hears(reloaded.t, 'ready');
   await expect(reloaded.begun).rejects.toThrow('was reloaded');
   const refused = sender((t) => hears(t, 'cancel'));
-  await expect(refused.begun).rejects.toThrow('stopped in OpenLab');
+  await expect(refused.begun).rejects.toThrow('stopped in OpenLabanda');
   const fooled = sender((t) => { t.bandlab.hear(t.openlabHandle, 'https://evil.test', { openlab: 1, type: 'cancel' }); t.bandlab.hear({}, OPENLAB, { openlab: 1, type: 'cancel' }); });
   expect(fooled.stop.signal.aborted).toBe(false);
 
@@ -544,7 +544,7 @@ test('a tab that was still loading at a cancel hears of it when it is ready', { 
   expect(gone.bandlab.isQuiet()).toBe(true);
 });
 
-test('OpenLab says it is ready again until the song starts, which is not taken for a reload', async () => {
+test('OpenLabanda says it is ready again until the song starts, which is not taken for a reload', async () => {
   const t = tabs();
   const song = t.receive();
   await new Promise((r) => setTimeout(r)); // the first one is lost: nobody listens in BandLab's tab yet
@@ -565,7 +565,7 @@ test('OpenLab says it is ready again until the song starts, which is not taken f
   expect((await song).files.size).toBe(1);
 });
 
-test('OpenLab stops waiting after 90 seconds without a song, and says what to do', async () => {
+test('OpenLabanda stops waiting after 90 seconds without a song, and says what to do', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
   try {
     const t = tabs();
@@ -791,7 +791,7 @@ async function panel(site: Awaited<ReturnType<typeof mock>>, more = {}, isSigned
   return { ...t, body, saved: () => links.filter((e) => 'download' in e), find, call, opened, frames, isUntouched: () => win.XMLHttpRequest.prototype.open === watched, blob: () => blob, status: () => body.all().find((e) => e.attributes.role === 'status')!.textContent };
 }
 
-test('the panel explains, waits for a click, then sends the song to OpenLab', async () => {
+test('the panel explains, waits for a click, then sends the song to OpenLabanda', async () => {
   const site = await mock();
   const p = await panel(site);
   const words = p.body.all().map((e) => e.textContent).join(' ');
@@ -801,12 +801,12 @@ test('the panel explains, waits for a click, then sends the song to OpenLab', as
   expect(p.opened).toEqual([`${OPENLAB}/studio/#receive`]);
   const song = await p.receive();
   await Promise.all(clicks);
-  expect(p.status()).toContain('is in OpenLab Studio');
+  expect(p.status()).toContain('is in OpenLabanda');
   expect(p.saved()).toHaveLength(0);
   expect((await importBandlab(song, deps)).project.tracks).toHaveLength(3);
 });
 
-test('without a sign-in it says so, tells OpenLab\'s tab, and can be tried again', async () => {
+test('without a sign-in it says so, tells OpenLabanda\'s tab, and can be tried again', async () => {
   const site = await mock();
   let time = 0;
   site.settings.now = () => time;
@@ -894,7 +894,7 @@ test('a blocked or lost tab is explained, and the file still works', async () =>
   expect((await importBandlab(p.blob()!, deps)).project.tracks).toHaveLength(3);
 });
 
-test('when BandLab refuses the project, OpenLab\'s tab is told', async () => {
+test('when BandLab refuses the project, OpenLabanda\'s tab is told', async () => {
   const p = await panel(await mock(() => ({ status: 404 })));
   const sending = p.find('Export this song').click();
   await expect(p.receive()).rejects.toThrow('cancelled in BandLab');
@@ -902,7 +902,7 @@ test('when BandLab refuses the project, OpenLab\'s tab is told', async () => {
   expect(p.status()).toContain('didn\'t find this project');
 });
 
-test('an error before OpenLab\'s tab has loaded reaches it later, until the panel closes', { timeout: 2000 }, async () => {
+test('an error before OpenLabanda\'s tab has loaded reaches it later, until the panel closes', { timeout: 2000 }, async () => {
   const p = await panel(await mock(() => ({ status: 404 })));
   await p.find('Export this song').click();
   await expect(p.receive()).rejects.toThrow('cancelled in BandLab');
