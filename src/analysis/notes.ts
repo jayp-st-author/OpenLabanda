@@ -32,6 +32,48 @@ const GLIDE = 5;
 export function soundToNotes(channels: Float32Array[], sampleRate: number, options: NoteOptions): BeatNote[] {
   const { bpm, minNote = 0.125 } = options;
   if (!(bpm > 0 && Number.isFinite(bpm))) throw new Error('Set the tempo of the song first, so the notes can be placed in beats.');
+  const { notes } = listen(channels, sampleRate, (0.75 * minNote * 60) / bpm, options.key);
+  const loudest = notes.reduce((m, n) => Math.max(m, n.level), 0);
+  return notes.map((n) => ({
+    start: (n.from * HOP * bpm) / 60,
+    length: ((n.to - n.from) * HOP * bpm) / 60,
+    pitch: n.pitch,
+    velocity: Math.max(0.1, 0.9 * Math.sqrt(n.level / loudest)),
+  }));
+}
+
+/** What someone sang, for editing it note by note. Times in seconds. */
+export interface Sung {
+  /** Seconds between the pitches; the first is half of that into the sound. */
+  hop: number;
+  /** As MIDI note numbers with decimals; NaN where there is no clear pitch. */
+  pitch: Float32Array;
+  notes: { start: number; end: number }[];
+  /** False when much of the sound has no clear pitch, as with chords and full mixes. */
+  single: boolean;
+}
+
+export function soundToSung(channels: Float32Array[], sampleRate: number): Sung {
+  const { notes, pitch, level, gate } = listen(channels, sampleRate, 0.06);
+  // Breaths and consonants have no pitch either, but they are quiet.
+  const loud = pitch.filter((_, f) => level[f]! > 6 * gate);
+  return {
+    hop: HOP, pitch: Float32Array.from(pitch),
+    notes: notes.map(({ from, to }) => ({ start: from * HOP, end: to * HOP })),
+    single: loud.filter((p) => !Number.isNaN(p)).length >= 0.7 * loud.length,
+  };
+}
+
+/** The pitch in the middle of what is sung between two times, which vibrato and slides don't move. Null without a clear pitch. */
+export function middlePitch({ hop, pitch }: Pick<Sung, 'hop' | 'pitch'>, start: number, end: number): number | null {
+  const heard = pitch.slice(Math.max(0, Math.round(start / hop)), Math.max(0, Math.round(end / hop))).filter((p) => !Number.isNaN(p)).sort();
+  // The middle half, averaged: steadier than the one in the middle.
+  const half = heard.subarray(Math.floor(heard.length / 4), Math.ceil(heard.length * 0.75));
+  return half.length ? half.reduce((a, b) => a + b, 0) / half.length : null;
+}
+
+/** Pitch and level every `HOP` seconds, and the notes in them as places in that list. `shortest` in seconds. */
+function listen(channels: Float32Array[], sampleRate: number, shortest: number, key?: string | null) {
   const { data, rate } = toMono(channels, sampleRate, 11025);
   const size = Math.ceil(FRAME * rate);
   const count = data.length < size / 2 ? 0 : Math.floor(data.length / rate / HOP);
@@ -51,32 +93,27 @@ export function soundToNotes(channels: Float32Array[], sampleRate: number, optio
   }
 
   const starts = attacks(pitch, level);
-  const notes = follow(pitch, starts, allowed(options.key));
+  const path = follow(pitch, starts, allowed(key));
   const found: { from: number; to: number; pitch: number; level: number }[] = [];
   for (let from = 0; from < count; from++) {
     if (Number.isNaN(pitch[from]!)) continue;
     let to = from + 1;
-    while (to < count && notes[to] === notes[from] && !starts[to]) to++;
+    while (to < count && path[to] === path[from] && !starts[to]) to++;
     let last = to;
     while (Number.isNaN(pitch[last - 1]!)) last--;
-    found.push({ from, to: last, pitch: notes[from]!, level: Math.max(...level.subarray(from, last)) });
+    found.push({ from, to: last, pitch: path[from]!, level: Math.max(...level.subarray(from, last)) });
     from = to - 1;
   }
 
-  const kept = found.filter((n) => (n.to - n.from) * HOP >= Math.max(0.04, (0.75 * minNote * 60) / bpm));
-  const loudest = kept.reduce((m, n) => Math.max(m, n.level), 0);
-  return kept.map((n, i) => {
+  const kept = found.filter((n) => (n.to - n.from) * HOP >= Math.max(0.04, shortest));
+  const notes = kept.map((n, i) => {
     // A pitch is only clear once it fills most of the frame; the sound itself begins a little earlier.
     const earliest = Math.max(kept[i - 1]?.to ?? 0, n.from - 4);
-    let start = n.from;
-    while (start > earliest && level[start - 1]! > n.level * 0.3) start--;
-    return {
-      start: (start * HOP * bpm) / 60,
-      length: ((n.to - start) * HOP * bpm) / 60,
-      pitch: n.pitch,
-      velocity: Math.max(0.1, 0.9 * Math.sqrt(n.level / loudest)),
-    };
+    let from = n.from;
+    while (from > earliest && level[from - 1]! > n.level * 0.3) from--;
+    return { ...n, from };
   });
+  return { notes, pitch, level, gate };
 }
 
 function loudness(data: Float32Array, middle: number, reach: number): number {

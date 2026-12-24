@@ -1,7 +1,10 @@
 /** Edits to an audio clip that keep it playing the same stretch of its recording. */
-import type { AudioRegion } from '../../model/types.ts';
+import { middlePitch, type Sung } from '../../analysis/index.ts';
+import type { AudioRegion, PitchEdit } from '../../model/types.ts';
 import { clamp, regionEnd, stretchTo } from '../../model/ops.ts';
 import { reverseRegion, trimWithin } from '../edits.ts';
+import { inScale } from './music.ts';
+import type { ScaleLock } from './noteEdits.ts';
 
 export const MIN_SPEED = 0.25;
 export const MAX_SPEED = 4;
@@ -11,9 +14,9 @@ export const setSpeed = (r: AudioRegion, rate: number): AudioRegion => (
   stretchTo(r, (r.duration * r.playbackRate) / clamp(rate, MIN_SPEED, MAX_SPEED)) as AudioRegion
 );
 
-/** Undo every sound change: speed, pitch, level, fades, direction. Place, trim and loop stay. */
+/** Undo every sound change: speed, pitch, single notes, level, fades, direction. Place, trim and loop stay. */
 export function resetClip(r: AudioRegion, contentLength: number): AudioRegion {
-  const forward = r.reversed ? reverseRegion(r, contentLength) as AudioRegion : r;
+  const forward = withoutEdits(r.reversed ? reverseRegion(r, contentLength) as AudioRegion : r);
   return { ...setSpeed(forward, 1), pitchShift: 0, preservePitch: true, gain: 1, fadeIn: 0, fadeOut: 0 };
 }
 
@@ -53,3 +56,90 @@ export const splitPitch = (pitch: number): { semitones: number; cents: number } 
   const semitones = Math.round(pitch);
   return { semitones, cents: Math.round((pitch - semitones) * 100) };
 };
+
+// --- Single notes ---------------------------------------------------------------------------
+
+/** A sung note as the pitch editor shows it, in seconds of the sound played forwards. */
+export interface Block extends PitchEdit {
+  /** The pitch it was sung at. */
+  pitch: number;
+  drift: number;
+}
+
+/** Shorter pieces are too short to hear a pitch in. */
+const MIN_BLOCK = 0.05;
+
+/** The notes that were found, except where they have been edited: there it is the edits that count. */
+export function blocksOf(sung: Sung, edits: readonly PitchEdit[] = []): Block[] {
+  const out: PitchEdit[] = [...edits];
+  for (const { start, end } of sung.notes) {
+    let from = start;
+    for (const e of edits) {
+      if (e.end <= from || e.start >= end) continue;
+      if (e.start - from >= MIN_BLOCK) out.push({ start: from, end: e.start, shift: 0 });
+      from = e.end;
+    }
+    if (end - from >= MIN_BLOCK) out.push({ start: from, end, shift: 0 });
+  }
+  return out.sort((a, b) => a.start - b.start)
+    .flatMap((e) => { const pitch = middlePitch(sung, e.start, e.end); return pitch === null ? [] : { drift: 0, ...e, pitch }; });
+}
+
+const without = (r: AudioRegion, blocks: readonly PitchEdit[]) => (
+  (r.pitchEdits ?? []).filter((e) => !blocks.some((b) => b.start < e.end && b.end > e.start)));
+
+/** The clip with every note as it was sung. */
+export function withoutEdits({ pitchEdits: _, ...r }: AudioRegion): AudioRegion { return r; }
+
+/** Write blocks into the clip, in place of what was there. */
+export function putBlocks(r: AudioRegion, blocks: readonly Block[]): AudioRegion {
+  const made = blocks.map(({ start, end, shift, drift }): PitchEdit => (
+    // Hundredths of a cent, so sums of cents stay readable in a saved song.
+    { start, end, shift: Math.round(clamp(shift, -12, 12) * 1e4) / 1e4, ...(drift > 0 && { drift }) }));
+  return { ...r, pitchEdits: [...without(r, blocks), ...made].sort((a, b) => a.start - b.start) };
+}
+
+/** Give blocks back their original sound and edges. */
+export function resetBlocks(r: AudioRegion, blocks: readonly Block[]): AudioRegion {
+  const pitchEdits = without(r, blocks);
+  if (pitchEdits.length === (r.pitchEdits?.length ?? 0)) return r;
+  return pitchEdits.length ? { ...r, pitchEdits } : withoutEdits(r);
+}
+
+/** The two halves of a block, or null when one would be too short. */
+export const sliceBlock = (b: Block, at: number): [Block, Block] | null => (
+  at - b.start < MIN_BLOCK || b.end - at < MIN_BLOCK ? null : [{ ...b, end: at }, { ...b, start: at }]
+);
+
+/** Neighbours among the chosen blocks become one, which moves like the longest of them. */
+export function joinBlocks(blocks: readonly Block[], chosen: ReadonlySet<number>): Block[] {
+  const runs: Block[][] = [];
+  blocks.forEach((b, i) => {
+    if (!chosen.has(b.start)) return;
+    const before = blocks[i - 1];
+    if (before && chosen.has(before.start) && b.start - before.end < 0.25) runs.at(-1)!.push(b);
+    else runs.push([b]);
+  });
+  return runs.filter((run) => run.length > 1).map((run) => (
+    { ...run.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a)), start: run[0]!.start, end: run.at(-1)!.end }));
+}
+
+/** The nearest note, in the scale if there is one. */
+export function nearestPitch(pitch: number, scale: ScaleLock | null): number {
+  const near = Array.from({ length: 13 }, (_, i) => Math.round(pitch) - 6 + i).filter((p) => !scale || inScale(p, scale.tonic, scale.steps));
+  return near.reduce((a, b) => (Math.abs(b - pitch) < Math.abs(a - pitch) ? b : a));
+}
+
+/** Semitones between the sound as recorded and as the clip plays it. */
+export const clipPitch = (r: AudioRegion): number => r.pitchShift + (r.preservePitch ? 0 : 12 * Math.log2(r.playbackRate));
+
+/** Second of the sound played forwards at a timeline position, also beyond the edges of the clip; repeats show the first round. */
+export function soundAt(r: AudioRegion, time: number, contentLength: number): number {
+  const into = time - r.start;
+  const at = r.offset + (r.loopLength > 0 && into >= r.loopLength ? into % r.loopLength : into) * r.playbackRate;
+  return r.reversed ? contentLength - at : at;
+}
+/** And back: where on the timeline the first round plays it. */
+export const songAt = (r: AudioRegion, sound: number, contentLength: number): number => (
+  r.start + ((r.reversed ? contentLength - sound : sound) - r.offset) / r.playbackRate
+);

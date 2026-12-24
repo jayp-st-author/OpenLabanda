@@ -1,0 +1,20 @@
+.dock-pitch { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.dock-pitch-note {
+  position: absolute; left: 72px; right: 12px; bottom: 10px; width: fit-content; max-width: 520px; padding: 6px 10px; background: var(--raised);
+  border-radius: 4px; pointer-events: none;
+}
+.dock-steady { display: inline-flex; align-items: center; gap: 6px; margin-inline: 6px; }
+.dock-steady input { width: 90px; accent-color: var(--text); touch-action: none; }
+.dock-steady-value { min-width: 34px; color: var(--dim); }
+.dock-audio-head { flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.dock-audio-head > .dock-choice { flex: none; margin-left: 8px; }
+.dock-audio-head > .dock-analysis { flex: 1; min-width: 0; border-bottom: 0; }
+@media (pointer: coarse) {
+  .dock-steady input { height: 44px; }
+}
+/* On a phone the tools stay on one line that scrolls, so the notes keep their room. */
+@media (width < 700px) {
+  .dock-pitch .dock-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .dock-audio-head { flex-wrap: wrap; }
+  .dock-audio-head > .dock-choice { margin: 4px 4px 0; }
+}

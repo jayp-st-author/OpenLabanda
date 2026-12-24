@@ -5,8 +5,9 @@
  * between two processing blocks with fractional arithmetic, which changes the last bits of the sound;
  * doing it here gives the same samples everywhere, live and in an export.
  */
-import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note } from '../model/types.ts';
+import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit } from '../model/types.ts';
 import { regionEnd } from '../model/ops.ts';
+import type { Shares } from './mastering.ts';
 
 /** Audio with long silences left out. Everything outside the segments is silent. */
 export interface Clip {
@@ -22,6 +23,8 @@ export interface Clip {
 export interface AudioSource {
   get(id: Id): AudioBuffer | undefined;
   clip?(id: Id): Clip | undefined;
+  /** For the rest of an imported song: which track it belongs to. */
+  shares?(id: Id): Shares | undefined;
 }
 
 const clips = new WeakMap<AudioBuffer, Clip>();
@@ -143,7 +146,9 @@ export function laneValues(points: AutomationPoint[], from: number, frames: numb
 
 /** Speed already built into the stretched copy a region plays from; the rest is done while reading. */
 export const stretchRate = (r: AudioRegion): number => (r.preservePitch ? r.playbackRate : 1);
-export const needsStretch = (r: AudioRegion): boolean => stretchRate(r) !== 1 || r.pitchShift !== 0;
+/** Whether a note edit is heard; one that only marks a slice isn't. */
+export const isHeard = (e: PitchEdit): boolean => e.shift !== 0 || !!e.drift;
+export const needsStretch = (r: AudioRegion): boolean => stretchRate(r) !== 1 || r.pitchShift !== 0 || !!r.pitchEdits?.some(isHeard);
 
 /** The parts of a region: one, or one for each repeat. */
 function* repeats(r: AudioRegion | MidiRegion, from: number, to: number): Generator<{ start: number; end: number }> {

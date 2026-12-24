@@ -54,3 +54,19 @@ export function tuning(pitches: ArrayLike<number>, weights: ArrayLike<number>): 
   }
   return Math.hypot(x, y) > 0.2 * all ? Math.atan2(y, x) / (2 * Math.PI) : 0;
 }
+
+/** The sound between two samples, from the eight on either side. */
+export function sampleAt(x: Float32Array, at: number): number {
+  const i = Math.floor(at);
+  const part = at - i;
+  if (part < 1e-9) return x[i] ?? 0;
+  let sum = 0;
+  let all = 0;
+  for (let k = -7; k <= 8; k++) {
+    const d = k - part;
+    const weight = ((k & 1 ? -1 : 1) * (1 - (d / 9) ** 2) ** 2) / d;
+    sum += weight * (x[i + k] ?? 0);
+    all += weight;
+  }
+  return sum / all;
+}

@@ -1,11 +1,12 @@
 /** Finding the key, tempo and notes of a recording in the background, and pitches live. */
 import type { Job } from './jobs.ts';
 import type { detectKey } from './key.ts';
-import type { NoteOptions, soundToNotes } from './notes.ts';
+import type { NoteOptions, soundToNotes, soundToSung, Sung } from './notes.ts';
 import type { detectTempo } from './tempo.ts';
 
 export { detectPitch, nearestNote } from './pitch.ts';
-export type { BeatNote, NoteOptions } from './notes.ts';
+export { middlePitch } from './notes.ts';
+export type { BeatNote, NoteOptions, Sung } from './notes.ts';
 
 type Result<T extends (...args: never[]) => unknown> = Promise<ReturnType<T>>;
 
@@ -17,6 +18,34 @@ export const findTempo = (channels: Float32Array[], sampleRate: number, signal?:
 
 export const findNotes = (channels: Float32Array[], sampleRate: number, options: NoteOptions, signal?: AbortSignal): Result<typeof soundToNotes> => (
   analyse({ kind: 'notes', channels, sampleRate, options }, signal) as Result<typeof soundToNotes>);
+
+const findSung = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToSung> => (
+  analyse({ kind: 'sung', channels, sampleRate }, signal) as Result<typeof soundToSung>);
+
+const heard = new WeakMap<AudioBuffer, { from: number; to: number; sung: Promise<Sung> }[]>();
+
+/** What is sung between two seconds of a recording and a little around it, listened to once. Times count from the start of the recording. */
+export function sungIn(source: AudioBuffer, from: number, to: number): Promise<Sung> {
+  const parts = heard.get(source) ?? [];
+  heard.set(source, parts);
+  // Whole seconds, so a small trim needs nothing new.
+  const start = Math.max(0, Math.floor(from - 0.5));
+  const end = Math.min(source.duration, Math.ceil(to + 0.5));
+  const known = parts.find((p) => p.from <= start && p.to >= end);
+  if (known) return known.sung;
+  const cut = (seconds: number) => Math.round(seconds * source.sampleRate);
+  const channels = Array.from({ length: Math.min(2, source.numberOfChannels) }, (_, c) => source.getChannelData(c).slice(cut(start), cut(end)));
+  const sung = findSung(channels, source.sampleRate).then((s): Sung => {
+    const before = Math.round(start / s.hop);
+    const pitch = new Float32Array(before + s.pitch.length).fill(NaN);
+    pitch.set(s.pitch, before);
+    return { ...s, pitch, notes: s.notes.map((n) => ({ start: n.start + start, end: n.end + start })) };
+  });
+  const part = { from: start, to: end, sung };
+  parts.push(part);
+  sung.catch(() => { parts.splice(parts.indexOf(part), 1); });
+  return sung;
+}
 
 /** Rejects with the signal's reason when cancelled. */
 async function analyse(job: Job, signal?: AbortSignal): Promise<unknown> {

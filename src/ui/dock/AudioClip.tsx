@@ -8,7 +8,8 @@ import { Button, Knob, NumberField, Switch } from '../controls.tsx';
 import { audio, toast, transport } from '../session.ts';
 import { loudest } from '../timeline/peaks.ts';
 import { MAX_SPEED, MIN_SPEED, heardAt, resetClip, setFade, setLoop, setPart, setSpeed, splitPitch } from './audioEdits.ts';
-import { edit, endGesture } from './shared.tsx';
+import { PitchBlocks, usePitch } from './PitchBlocks.tsx';
+import { Choice, edit, endGesture } from './shared.tsx';
 import { Waveform, usePeaks } from './Waveform.tsx';
 import { ClipAnalysis } from './ClipAnalysis.tsx';
 
@@ -21,6 +22,7 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
   const length = sound ? sound.length / sound.sampleRate : asset?.duration ?? usedContent(clip)[1];
   const [from, to] = usedContent(clip);
   const { semitones, cents } = splitPitch(clip.pitchShift);
+  const open = usePitch((s) => s.open);
 
   const change = (label: string, run: (r: AudioRegion) => AudioRegion, drag?: string) => (
     edit(label, (p) => mapRegions(p, new Set([clip.id]), (r) => (r.type === 'audio' ? run(r) : r)), drag && `clip-${drag}-${clip.id}`)
@@ -32,9 +34,17 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
   };
   const next = Math.min(Infinity, ...track.regions.filter((r) => r.id !== clip.id && r.start >= regionEnd(clip) - 1e-6).map((r) => r.start));
 
+  const switcher = (
+    <Choice
+      label="Show" value={open ? 'pitch' : 'wave'} options={[{ value: 'wave', label: 'Wave' }, { value: 'pitch', label: 'Pitch' }]}
+      onChange={(v) => usePitch.setState({ open: v === 'pitch' })}
+    />
+  );
+  if (open) return <PitchBlocks track={track} clip={clip} switcher={switcher} />;
+
   return (
     <div className="dock-audio">
-      <ClipAnalysis track={track} clip={clip} />
+      <div className="dock-audio-head">{switcher}<ClipAnalysis track={track} clip={clip} /></div>
       <Waveform
         key={clip.assetId} assetId={clip.assetId} length={length} color={track.color} gain={clip.gain} reversed={clip.reversed} label={clip.name}
         start={from} end={to} onCommit={endGesture}
