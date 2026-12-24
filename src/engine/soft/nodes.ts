@@ -232,6 +232,7 @@ export class WaveShaperNode extends AudioNode {
   private nothing = 0;
   constructor(ctx: Context, options: NodeOptions = {}) { super(ctx, options); }
 
+  set oversample(times: OverSampleType) { if (times !== 'none') throw new Error('Shapers can\'t oversample here.'); }
   get curve(): Float32Array | null { return this.points; }
   set curve(curve: Float32Array | null) {
     this.points = curve && curve.slice();
@@ -380,7 +381,10 @@ export class AudioBufferSourceNode extends Source {
     this.buffer = buffer;
   }
 
-  override start(when = 0): void {
+  set loop(on: boolean) { if (on) throw new Error('Sounds can\'t loop here.'); }
+
+  override start(when = 0, ...more: unknown[]): void {
+    if (more.length) throw new Error('Sounds only play as a whole here.');
     super.start(when);
     this.to = Math.min(this.to, this.from + this.buffer.length);
   }
@@ -420,6 +424,12 @@ export class OscillatorNode extends Source {
   readonly detune = this.param(0, -153600, 153600);
   private phase = 0;
   private wave = { cos: 0, sin: 1 };
+  constructor(ctx: Context, ...more: unknown[]) {
+    super(ctx);
+    if (more.length) throw new Error('Oscillators take no options here.');
+  }
+
+  set type(type: OscillatorType) { if (type !== 'sine') throw new Error(`There is no "${type}" oscillator here.`); }
 
   setPeriodicWave(wave: PeriodicWave): void { this.wave = wave; }
 

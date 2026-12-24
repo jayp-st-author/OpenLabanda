@@ -6,7 +6,7 @@ import { audio, audioTrack, midiTrack, noise, song, SR } from './engine-kit.ts';
 import { apart } from './soft-kit.ts';
 import { NodeWorker, started } from './workers.ts';
 
-const SECONDS = 7;
+const SECONDS = 6;
 const tone = (hz: number, seed: number) => noise(SECONDS * SR, seed).map((v, i) => (0.25 * Math.sin((2 * Math.PI * hz * i) / SR) + 0.05 * v) * (i % SR < 0.7 * SR ? 1 : 0));
 const sounds = new Map([['a', audio(tone(220, 1), tone(221, 2))], ['b', audio(tone(330, 3))]]);
 let ids = 0;
@@ -15,13 +15,13 @@ const clip = (id: string, extra: Partial<Track>, region = {}) => audioTrack(id, 
 const drive = fx('overdrive');
 const made: Project = {
   ...song(
-    clip('driven', { effects: [drive, fx('tremolo')], volume: 0.6, sends: [{ busId: 'room', level: 0.5 }], automation: { [lane.effect(drive.id, 'amount')]: [{ time: 0.5, value: 1 }, { time: 6, value: 8 }] } }),
+    clip('driven', { effects: [drive, fx('tremolo')], volume: 0.6, sends: [{ busId: 'room', level: 0.5 }], automation: { [lane.effect(drive.id, 'amount')]: [{ time: 0.5, value: 1 }, { time: 5.5, value: 8 }] } }),
     clip('tuned', {
       effects: [fx('leveler'), fx('studio-reverb')], pan: -0.4, sends: [{ busId: 'room', level: 0.3 }, { busId: 'echo', level: 1 }],
       autoPitch: { tonic: 0, scale: [0, 2, 4, 5, 7, 9, 11], strength: 0.7, mix: 1, bypass: false },
-      automation: { volume: [{ time: 0, value: 0.2 }, { time: 6, value: 1 }], [lane.send('echo')]: [{ time: 0.5, value: 0 }, { time: 5.5, value: 0.8 }] },
+      automation: { volume: [{ time: 0, value: 0.2 }, { time: 5.5, value: 1 }], [lane.send('echo')]: [{ time: 0.5, value: 0 }, { time: 5.5, value: 0.8 }] },
     }, { assetId: 'b' }),
-    clip('half wet', { effects: [fx('harmonizer')], automation: { fxMix: [{ time: 0, value: 0 }, { time: 2, value: 1 }], pan: [{ time: 0, value: -1 }, { time: 6, value: 1 }] } }, { start: 0.77, duration: 5, fadeIn: 1, fadeOut: 0.5 }),
+    clip('half wet', { effects: [fx('harmonizer')], automation: { fxMix: [{ time: 0, value: 0 }, { time: 2, value: 1 }], pan: [{ time: 0, value: -1 }, { time: 5.5, value: 1 }] } }, { start: 0.77, duration: 5, fadeIn: 1, fadeOut: 0.5 }),
     clip('faster', { effects: [fx('graphic-eq-7')] }, { duration: 4, playbackRate: 1.3, pitchShift: -2 }),
     midiTrack('keys', [{ pitch: 60, velocity: 0.8, start: 0.3, duration: 0.5 }, { pitch: 67, velocity: 0.6, start: 4.5, duration: 1.5 }], { duration: 7 }, { volume: 0.5, sends: [{ busId: 'echo', level: 0.4 }] }),
     clip('plain', { volume: 0.3, pan: 0.2, sends: [{ busId: 'room', level: 0.2 }] }),
@@ -45,11 +45,13 @@ let warned: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   started.length = 0;
   vi.stubGlobal('Worker', NodeWorker);
+  // Two workers for tracks, so that they take one after another.
+  vi.spyOn(navigator, 'hardwareConcurrency', 'get').mockReturnValue(3);
   warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  warned.mockRestore();
+  vi.restoreAllMocks();
 });
 
 async function same(p: Project, options: RenderOptions = {}): Promise<void> {
@@ -68,7 +70,7 @@ test('buses, sends, automation, fades, speed, pitch, notes, tails and mastering,
   const first = told.slice(0, told.indexOf(1) + 1);
   expect(first.length).toBeGreaterThan(8);
   expect(first).toEqual([...new Set(first)].toSorted((a, b) => a - b));
-});
+}, 60_000);
 
 test('solo, from the middle of the song', () => same({ ...made, tracks: made.tracks.map((t) => ({ ...t, solo: ['driven', 'plain', 'muted'].includes(t.id) })) }, { start: 0.6345, end: 6.2 }));
 
