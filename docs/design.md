@@ -50,6 +50,13 @@ A flower of five guitar picks, one of them cream: the one in your hand. The gaps
 - Below 700 px, and up to 1100 px on a touch screen or when the window is under 500 px high, track names sit in the lanes. Tap a name to open its controls. Tap a clip to select it and place the playhead, then drag to move it. One finger scrolls and two zoom.
 - On a phone, playback and recording stay at the bottom. One panel opens above the tabs. In landscape below 500 px high and at least 640 px wide, the controls move to the top and the panel opens beside the timeline.
 
+## Recording
+
+- **Arm** records on that track alone. Ctrl/Cmd+click, or holding a finger on it, adds a track; "Record several tracks at once" makes every click add. Each audio track remembers its own input and channels on this computer: right-click the arm button. However many tracks were recorded, one Undo takes them all back.
+- **Takes** unfold under the track from the count on the clip, the newest at the bottom. Swipe over a take to use that part, click it to use all of it. The part that is heard is lit in the track's colour, the rest is dim. Drag a join to move it, with Shift to make the crossfade longer. Recording over a recording adds a take to it.
+- **Hear yourself**: Off, Direct, or With effects, with the real delay in milliseconds beside it. The recording itself never has the effects in it.
+- **Metronome**: right-click it, hold a finger on it or use its arrow for volume, sound, count-in and accent. It is remembered on this computer and never exported.
+
 ## Imported tracks
 
 An imported track shows a switch: **Exact** and **Editable**. In Exact its clips have a solid top edge and a small lock; in Editable they look like any other clip.
@@ -67,11 +74,21 @@ Shown when no song is open: **New song**, **Bring a song from BandLab**, **Open 
 - Say what happens: "Export WAV", then "Exported". Buttons use the same word all the way through.
 - Musicians' words: song, track, clip, notes, beat, effects. Not project entity, region, asset or buffer.
 - Errors say what went wrong and what to do. No apologies, no blame.
-- Every destructive action can be undone, so there are few "Are you sure?" dialogs. Deleting a saved song asks.
+- Every destructive action can be undone, so there are few "Are you sure?" dialogs. A deleted song goes to Deleted songs on the start screen for 30 days. Only deleting it there, for good, asks.
 
 ## Keyboard
 
-Same as BandLab, so habits carry over: Space play/stop · Shift+Space play from loop or start · R record · Enter to start · S slice · Q quantize · Delete · Ctrl/Cmd C X V A Z Shift+Z S · Alt+drag duplicate · A automation · Shift+A arm automation · C loop · V velocity · Shift+M mute · Shift+S solo · Shift+T add track · Shift+D duplicate track · Shift+Delete delete track · L sounds · M metronome · G snap (hold Ctrl/Cmd to disable) · Ctrl/Cmd − + zoom · Alt − + vertical zoom · Up/Down transpose, with Shift an octave · Ctrl/Cmd+/ shows this list.
+Same as BandLab, so habits carry over: Space play/stop · Shift+Space play from loop or start · R record · Enter to start · S slice · Q quantize · Delete · Ctrl/Cmd C X V A Z Shift+Z S · Alt+drag duplicate · A automation · Shift+A arm automation · C loop · V velocity · Shift+M mute · Shift+S solo · Shift+T add track · Shift+D duplicate track · Shift+Delete delete track · L sounds · Shift+L drum machine live mode · M metronome · Ctrl/Cmd+click on arm to record on one more track · G snap (hold Ctrl/Cmd to disable) · Ctrl/Cmd − + zoom · Alt − + vertical zoom · Left/Right move the playhead a grid step, with Shift a bar · Up/Down transpose, with Shift an octave · Ctrl/Cmd+S saves and keeps a version · Ctrl/Cmd+Shift+S keeps one with a name · Ctrl/Cmd+/ shows this list.
+
+In the drum machine Space plays the pattern alone, round and round, and Shift+Space plays the song. "In the drum machine" means the last click was there. In live mode (Shift+L) the pattern buttons A to H switch at the next bar and the steps make room for pads; the song's own loop is off for as long as it lasts.
+
+What differs, and why:
+
+- **Alt+Left/Right chooses the next or previous clip, with Shift it moves the clip.** Not Tab: in a browser Tab is how people without a mouse get from control to control, and taking it away would lock them out.
+- **Space on a step that was reached with the keyboard sets the step.** It is a button there, and Space presses buttons everywhere. The pattern can still be heard with its Play button.
+- **Ctrl/Cmd+S makes no second version while nothing has changed**, so pressing it out of habit doesn't fill the version history. It doesn't ask for a name either.
+- **K plays notes with the letter keys and Shift+N opens Lyrics and notes.** They are ours. While letters play notes, their shortcuts rest.
+- **Ctrl/Cmd+Up/Down chooses the track, with Shift it moves the clip a track.** Up and Down alone already transpose, as in BandLab.
 
 ## Accessibility
 

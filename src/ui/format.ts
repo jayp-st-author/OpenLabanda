@@ -44,6 +44,10 @@ export function formatTime(seconds: number, decimals = 1): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}${tail}`;
 }
 
+export const formatSize = (bytes: number): string => (
+  bytes < 1e6 ? 'less than 1 MB' : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`
+);
+
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 export function formatWhen(when: number | string | Date, now = Date.now()): string {

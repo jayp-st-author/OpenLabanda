@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import type { Id, Project } from '../model/types.ts';
 import { newProject } from '../model/ops.ts';
+import { formatSize, plural } from './format.ts';
 import { useStudio } from '../model/store.ts';
 import { writeBundle } from '../storage/bundle.ts';
 import { songLock } from '../storage/db.ts';
@@ -21,6 +22,16 @@ interface App {
   notice: string;
 }
 export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], save: 'saved', busy: null, notice: '' }));
+
+/** Filled in by src/ui/online. A song that is also online has its newest state there, with edits that weren't sent yet. */
+export const sharing = {
+  load: async (_id: Id): Promise<Project | null> => null,
+  opened(_project: Project): void {},
+  closing: async (): Promise<void> => {},
+  keepVersion: async (_label: string): Promise<void> => {},
+  /** Going back to a version is an edit there, because others are in the song. False for other songs. */
+  goBack: (_project: Project): boolean => false,
+};
 
 const LAST = 'openlab:last';
 const AUTOSAVE_MS = 1000;
@@ -53,7 +64,14 @@ async function write(): Promise<void> {
     } catch (e) {
       useApp.setState({ save: 'failed' });
       console.error(e);
-      toast({ text: (e as Error).message, tone: 'error', actions: [{ label: 'Export project file', run: () => { saveBundle().catch(toastError); } }] });
+      const bin = await db.deleted().catch(() => null);
+      toast({
+        text: (e as Error).message, tone: 'error',
+        actions: [
+          ...(bin?.songs.length ? [{ label: 'Empty deleted songs', run: () => { emptyDeleted().then(saveNow).catch(toastError); } }] : []),
+          { label: 'Export project file', run: () => { saveBundle().catch(toastError); } },
+        ],
+      });
       return;
     }
     soundsSaved(sounds);
@@ -68,8 +86,21 @@ async function checkSpace(): Promise<void> {
   const { usage = 0, quota = 0 } = await navigator.storage?.estimate?.().catch(() => ({})) as StorageEstimate ?? {};
   if (warned || !quota || usage / quota < 0.9) return;
   warned = true;
-  toast({ text: 'The space for songs in this browser is nearly full. Export songs you want to keep as project files, then delete them here.', tone: 'error' });
+  const { songs, size } = await db.deleted();
+  const full = 'The space for songs in this browser is nearly full.';
+  toast(songs.length ? {
+    text: `${full} ${plural(songs.length, 'deleted song')} still ${songs.length === 1 ? 'takes' : 'take'} ${formatSize(size)} of it.`, tone: 'error',
+    actions: [{ label: 'Empty deleted songs', run: () => { emptyDeleted().then(() => toast({ text: 'The deleted songs are gone for good.' }), toastError); } }],
+  } : { text: `${full} Export songs you want to keep as project files, then delete them here.`, tone: 'error' });
 }
+
+/** Delete them for good, but no sound that undo can still bring back into the open song. */
+async function emptyDeleted(): Promise<void> {
+  const { project, past, future } = useStudio.getState();
+  await db.emptyDeleted(Infinity, new Set([project, ...[...past, ...future].map((step) => step.project)].flatMap((p) => Object.keys(p.assets))));
+}
+/** Days a deleted song can still come back. */
+export const KEEP_DAYS = 30;
 
 export function watchLeaving(): () => void {
   const onHide = () => { if (document.visibilityState === 'hidden') void saveNow(); };
@@ -122,11 +153,13 @@ export async function settled(): Promise<boolean> {
 /** Show a song. `sounds` are files the storage doesn't have yet; then the song is saved at once. */
 export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blob>): Promise<void> {
   if (!await settled()) throw new Error('The song you are working on stays open, so nothing in it is lost. The other one was not opened.');
+  await sharing.closing();
   transport.stop();
   transport.seek(0);
   releaseInput();
   choosePoints(null);
   useStudio.getState().open(project);
+  sharing.opened(project);
   for (const [id, blob] of sounds ?? []) keepFile(id, blob);
   useView.setState({ scrollX: 0, scrollY: 0, automation: false, armedAutomation: new Set(), automationLane: {} });
   useApp.setState({ screen: 'studio', interrupted: [], save: 'saved', busy: null, notice: '' });
@@ -142,7 +175,8 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
 
 export const newSong = (): Promise<void> => openProject(newProject(), new Map());
 export async function openSaved(id: Id): Promise<void> {
-  await openProject(await db.load(id));
+  const project = await sharing.load(id) ?? await db.load(id);
+  await openProject(project);
   if (useStudio.getState().project.id !== id) return;
   const interrupted = await lostRecordings().catch(toastError);
   if (interrupted?.length && useStudio.getState().project.id === id) useApp.setState({ interrupted });
@@ -150,6 +184,7 @@ export async function openSaved(id: Id): Promise<void> {
 
 export async function closeSong(): Promise<void> {
   if (!await settled()) return;
+  await sharing.closing();
   transport.stop();
   releaseInput();
   player.preview(null);
@@ -165,6 +200,7 @@ export async function closeSong(): Promise<void> {
 
 /** Back to the song that was open last time. */
 export async function reopenLast(): Promise<void> {
+  await db.emptyDeleted(Date.now() - KEEP_DAYS * 86_400_000).catch(console.error);
   const id = localStorage.getItem(LAST);
   if (!id) return;
   const known = (await db.list()).some((s) => s.id === id);
@@ -194,12 +230,22 @@ export async function saveBundle(): Promise<void> {
 export async function keepVersion(label: string): Promise<void> {
   await saveNow();
   if (useApp.getState().save === 'failed') return;
-  const { id } = useStudio.getState().project;
-  await db.snapshot(id, label);
+  const { project } = useStudio.getState();
+  await db.snapshot(project.id, label);
+  await sharing.keepVersion(label).catch(console.error);
+  versioned = project;
   toast({ text: `Saved the version "${label}".` });
+}
+let versioned: Project | null = null;
+/** Save, and keep what is saved as a version named after the time. Pressing it out of habit makes no more of the same. */
+export async function saveVersion(): Promise<void> {
+  if (useStudio.getState().project !== versioned) { await keepVersion(new Date().toLocaleString()); return; }
+  await saveNow();
+  toast({ text: 'Saved. Nothing has changed since the last version.' });
 }
 export async function restoreVersion(versionId: Id): Promise<void> {
   if (!await settled()) return;
+  if (sharing.goBack(await db.load(versionId))) return;
   await openProject(await db.restore(versionId));
   toast({ text: 'The song is back at that version. What you had before is in the version history.' });
 }

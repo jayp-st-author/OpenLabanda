@@ -102,7 +102,7 @@ export function EffectsTab({ track, bus }: { track: Track; bus?: boolean }) {
               ], 'Effects mix');
             }}
             >
-              <Knob bare size={26} label="Effects mix, dry to wet" value={mix} min={0} max={1} defaultValue={1} format={formatPercent} onChange={setMix} onCommit={endGesture} />
+              <Knob bare size={26} midi="fxMix" label="Effects mix, dry to wet" value={mix} min={0} max={1} defaultValue={1} format={formatPercent} onChange={setMix} onCommit={endGesture} />
             </span>
             <span className="num dock-mix-value">{formatPercent(mix)}</span>
           </>

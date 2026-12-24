@@ -28,6 +28,33 @@ export function offerUpdate(reload: () => void): void {
   tell();
 }
 
+const seconds = (n: number) => new Promise<void>((done) => { setTimeout(done, n * 1000); });
+/** Resolves once the worker is in one of these states, or after some seconds. */
+const reaches = (worker: ServiceWorker, states: ServiceWorkerState[], limit: number): Promise<void> => Promise.race([seconds(limit), new Promise<void>((done) => {
+  const look = () => { if (states.includes(worker.state)) done(); };
+  worker.addEventListener('statechange', look);
+  look();
+})]);
+
+/**
+ * Let the newest version in, then reload. The one that was waiting when the message appeared may be an old one by now:
+ * the browser looks for newer ones at the same moment, and a click used to end on the one in between.
+ */
+export async function bringNewest(found: Pick<ServiceWorkerRegistration, 'update' | 'installing' | 'waiting'>, reload: () => void): Promise<void> {
+  // Without internet it fails, and what is here already is the newest there is.
+  await Promise.race([found.update().catch(() => {}), seconds(10)]);
+  if (found.installing) await reaches(found.installing, ['installed', 'activating', 'activated', 'redundant'], 30);
+  // None is waiting when another tab has let it in: then a reload is all it takes.
+  for (let tries = 0; found.waiting && tries < 3; tries++) {
+    const next = found.waiting;
+    next.postMessage('update');
+    // Reloading before it is in charge would bring the old version once more.
+    await reaches(next, ['activated', 'redundant'], 10);
+    if (next.state === 'activated') break;
+  }
+  reload();
+}
+
 export function watchUpdates(): () => void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return () => {};
   const workers = navigator.serviceWorker;
@@ -38,18 +65,19 @@ export function watchUpdates(): () => void {
     if (told || !workers.controller) return;
     told = true;
     offerUpdate(() => {
-      // Another tab may have let it in already.
-      if (!found.waiting) { location.reload(); return; }
-      workers.addEventListener('controllerchange', () => location.reload(), { once: true });
-      found.waiting.postMessage('update');
+      useApp.setState({ busy: { text: 'Getting the newest version', fraction: 0 } });
+      void bringNewest(found, () => location.reload());
     });
   };
   workers.register('./sw.js').then((found) => {
     if (found.waiting) ready(found);
-    found.addEventListener('updatefound', () => {
+    const watch = () => {
       const worker = found.installing;
       worker?.addEventListener('statechange', () => { if (worker.state === 'installed') ready(found); });
-    });
+    };
+    // It may have begun before anyone could listen.
+    watch();
+    found.addEventListener('updatefound', watch);
     // The browser looks for a newer one when the page opens; a studio left open for days has to ask.
     timer = window.setInterval(() => void found.update().catch(() => {}), HOUR);
   }, console.error);

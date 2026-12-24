@@ -22,7 +22,7 @@ import { noteName } from './music.ts';
 
 let copied: SamplerPad | null = null;
 /** An armed audio track keeps the input open for itself. */
-const audioArmed = () => findTrack(useStudio.getState().project, useInput.getState().armedId ?? '')?.kind === 'audio';
+const audioArmed = () => useInput.getState().armed.some((id) => findTrack(useStudio.getState().project, id)?.kind === 'audio');
 const CHOKE = Array.from({ length: 9 }, (_, i) => ({ value: String(i), label: i ? `Group ${i}` : 'Off' }));
 
 export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: string, value: ParamValue): void }) {
@@ -228,7 +228,7 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
           </>
         ) : <p className="dock-pad dim">This pad is empty. Drop a sound on it, load one, or record one.</p>}
         <div className="dock-row dock-sampler-all">
-          <Params defs={sampler.params.filter((d) => d.key !== 'pad')} values={params} onChange={(d, v) => onParam(d.key, v)} onCommit={endGesture} />
+          <Params defs={sampler.params.filter((d) => d.key !== 'pad')} values={params} onChange={(d, v) => onParam(d.key, v)} onCommit={endGesture} midi="sound" />
           {keys && pads.length > 0 && (
             <Select
               label="Pad for the keys" value={String(pads.some((p) => p.pitch === params.pad) ? params.pad : pads[0]!.pitch)}

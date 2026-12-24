@@ -1,5 +1,5 @@
 /** Puts the studio together, and listens to the whole window: keys, dropped files, leaving. */
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { song } from './actions.ts';
 import { snap } from '../model/ops.ts';
@@ -11,6 +11,12 @@ import { DockFrame } from './DockFrame.tsx';
 import { watchExact } from './exact-watch.ts';
 import { type DropPlace, receiveSong, takeFiles } from './files.ts';
 import { watchMix } from './live-mix.tsx';
+import { watchRest } from './rest-watch.ts';
+import { useMapping, watchController } from './midi-input.ts';
+import { NotesPanel } from './NotesPanel.tsx';
+import { ChatPanel } from './online/Chat.tsx';
+import { Others } from './online/Others.tsx';
+import { watchOnline } from './online/session.ts';
 import { gridSeconds, toastError, useView } from './session.ts';
 import { handleKey, openers } from './shortcuts.ts';
 import { reopenLast, useApp, watchLeaving } from './song.ts';
@@ -18,7 +24,7 @@ import { StartScreen } from './StartScreen.tsx';
 import { Timeline, viewRows } from './timeline/Timeline.tsx';
 import { rowAt } from './timeline/layout.ts';
 import { dismissToast, messageOf, useToasts } from './toast.ts';
-import { TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
+import { nameVersion, TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
 import { addTrackMenu, TrackHeads } from './TrackHeads.tsx';
 import { watchUpdates } from './updates.ts';
 import { watchSound } from './wake.ts';
@@ -29,6 +35,8 @@ import { watchRetakes } from './phone/retake.ts';
 import './app.css';
 import './dialogs/dialogs.css';
 import './phone/phone.css';
+
+const MidiMapping = lazy(() => import('./MidiMapping.tsx'));
 
 const openFiles = (files: File[], place?: DropPlace): void => void takeFiles(files, askStems, openReport, place);
 
@@ -55,15 +63,19 @@ export function App() {
   const screen = useApp((s) => s.screen);
   const receiving = useApp((s) => !!s.busy?.cancel);
   const phone = useView((s) => s.size === 'phone');
+  const mapping = useMapping((s) => s.on);
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
     openers.shortcuts = () => showDialog(<ShortcutsDialog />);
+    openers.nameVersion = nameVersion;
     openers.addTrack = () => { const at = document.querySelector('.tools-add, .lane-add button'); if (at) openMenu(at, addTrackMenu(), 'Add track'); };
     const onKey = (e: KeyboardEvent) => { if (useApp.getState().screen === 'studio') handleKey(e); };
     window.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', keepFocus);
-    const off = [watchLeaving(), watchExact(), watchMix(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
+    // Before the last song opens: it may be one that is also online.
+    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
+    void watchController().catch(toastError);
     if (location.hash === '#receive') {
       void receiveSong(openReport);
       setReady(true);
@@ -88,10 +100,13 @@ export function App() {
           <main className="studio-main">
             {!phone && <TimelineTools />}
             {!phone && <TrackHeads />}
-            <Timeline>{phone && <Lanes />}</Timeline>
+            <Timeline>{phone && <Lanes />}<Others /></Timeline>
             {phone && <ClipBar />}
           </main>
           <DockFrame />
+          <NotesPanel />
+          <ChatPanel />
+          {mapping && <Suspense fallback={null}><MidiMapping /></Suspense>}
           {phone && <TransportBar />}
         </div>
       ))}

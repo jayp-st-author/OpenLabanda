@@ -1,12 +1,14 @@
 /** Song, transport, tempo, history, master and Export. */
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { CLICK_SOUNDS, type ClickSound } from '../engine/clicks.ts';
 import { useStudio } from '../model/store.ts';
 import { changeTempo, createMarker, edit, endGesture, redo, run, song, toggleLoop, undo } from './actions.ts';
 import { Button, Fader, IconButton, Menu, type MenuItem, Meter, NumberField, openMenu, Select, Switch } from './controls.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
 import { ExportDialog } from './dialogs/ExportDialog.tsx';
 import { openReport } from './dialogs/ImportDialogs.tsx';
+import { changeKey } from './dialogs/KeyDialog.tsx';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
 import { VersionsDialog } from './dialogs/VersionsDialog.tsx';
 import { Pop } from './dock/shared.tsx';
@@ -18,12 +20,17 @@ import { SNAP_DIVISIONS, tapTempo } from './grid.ts';
 import { Icon, Mark } from './icons.tsx';
 import { showKeys } from './keys.ts';
 import { MixIndicator } from './live-mix.tsx';
-import { toggleTyping } from './midi-input.ts';
+import { afterRelease, useLongPress } from './long-press.ts';
+import { setMetronome, useMetronome } from './metronome.ts';
+import { toggleMapping, toggleTyping, useMapping } from './midi-input.ts';
+import type { ProjectInfo } from '../storage/db.ts';
 import { TIME_SIGNATURES, withCurrent } from './music.ts';
+import { hasNewText, toggleNotes, useNotes } from './notes.ts';
+import { AccountButton, ChatButton, Faces, hiddenItems, ShareButton, useLine } from './online/Account.tsx';
 import { toggleRecording } from './recording.ts';
-import { onFrame, player, transport, useTransportState, useView } from './session.ts';
+import { db, onFrame, player, transport, useTransportState, useView } from './session.ts';
 import { playOrStop, toStart } from './shortcuts.ts';
-import { closeSong, duplicateSong, keepVersion, saveBundle, saveNow, useApp } from './song.ts';
+import { closeSong, duplicateSong, keepVersion, newSong, openSaved, saveBundle, saveNow, useApp } from './song.ts';
 import { addTrackMenu } from './TrackHeads.tsx';
 import { zoomTo } from './view.ts';
 import './topbar.css';
@@ -32,19 +39,38 @@ export const renameSong = (): void => askText({
   title: 'Rename song', label: 'Name', value: song().name, action: 'Rename', done: (name) => edit('Rename song', (p) => ({ ...p, name })),
 });
 
-function songMenu(openFiles: (files: File[]) => void): MenuItem[] {
+export const nameVersion = (): void => askText({
+  title: 'Save version', label: 'What is this version?', value: new Date().toLocaleString(), action: 'Save version', done: (label) => run(keepVersion(label)),
+});
+
+/** Read ahead, because a menu can't wait for the storage. */
+let recent: ProjectInfo[] = [];
+function useRecent(): void {
+  const id = useStudio((s) => s.project.id);
+  useEffect(() => { db.list().then((all) => { recent = all.filter((s) => s.id !== id).slice(0, 5); }, console.error); }, [id]);
+}
+
+function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuItem[] {
   return [
+    { label: 'New song', icon: 'plus', run: () => run(newSong()) },
+    { label: 'Open…', icon: 'folder', run: () => void chooseFiles('.olab,.zip', false).then(openFiles) },
+    ...(recent.length ? [{ heading: 'Recent songs' }, ...recent.map((s) => ({ label: s.name, run: () => run(openSaved(s.id)) }))] : []),
+    'line',
     { label: 'Rename', icon: 'pencil', run: renameSong },
-    { label: 'Save version', shortcut: showKeys('Ctrl+Shift+S'), run: () => askText({ title: 'Save version', label: 'What is this version?', value: new Date().toLocaleString(), action: 'Save version', done: (label) => run(keepVersion(label)) }) },
+    { label: 'Save version', shortcut: showKeys('Ctrl+Shift+S'), run: nameVersion },
     { label: 'Version history', icon: 'history', run: () => showDialog(<VersionsDialog />) },
     { label: 'Duplicate', icon: 'copy', run: () => run(duplicateSong()) },
+    { label: 'Lyrics and notes', icon: 'file', shortcut: 'Shift+N', ...(hasNewText(song(), useNotes.getState().seen) && { swatch: 'var(--lamp)' }), run: toggleNotes },
     'line',
-    { label: 'Add files', icon: 'folder', run: () => void chooseFiles().then(openFiles) },
+    { label: 'Add files to this song', icon: 'bring', run: () => void chooseFiles().then(openFiles) },
     { label: 'Add marker at playhead', icon: 'marker', run: () => { createMarker(); } },
     ...(song().origin ? [{ label: 'Import report', icon: 'info' as const, run: openReport }] : []),
+    ...(exporting ? [{ label: 'Export', icon: 'send' as const, run: openExport }] : []),
     { label: 'Export project file', icon: 'file', run: () => run(saveBundle()) },
+    { label: 'MIDI controls', icon: 'effects', ...(useMapping.getState().on && { checked: true }), run: toggleMapping },
     { label: 'Keyboard shortcuts', icon: 'keys', shortcut: showKeys('Ctrl+/'), run: () => showDialog(<ShortcutsDialog />) },
     'line',
+    ...hiddenItems(),
     { label: 'Close song', run: () => run(closeSong()) },
   ];
 }
@@ -55,6 +81,11 @@ function SongTitle({ openFiles }: { openFiles(files: File[]): void }) {
   const name = useStudio((s) => s.project.name);
   const save = useApp((s) => s.save);
   const loading = useTransportState((s) => s.loading);
+  const seen = useNotes((s) => s.seen);
+  const news = useStudio((s) => hasNewText(s.project, seen));
+  const line = useLine();
+  const phone = useView((v) => v.size === 'phone');
+  useRecent();
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!loading) { setSlow(false); return undefined; }
@@ -64,10 +95,11 @@ function SongTitle({ openFiles }: { openFiles(files: File[]): void }) {
   return (
     <div className="bar-song">
       <Mark size={24} busy={slow} />
-      <Menu label={`Song menu, ${name}`} items={() => songMenu(openFiles)} className="bar-name"><span>{name}</span><Icon name="chevron" size={12} /></Menu>
+      <Menu label={`Song menu, ${name}${news ? '. The import brought lyrics or notes' : ''}`} items={() => songMenu(openFiles, phone && !!line)} className={`bar-name${news ? ' bar-dot' : ''}`}><span>{name}</span><Icon name="chevron" size={12} /></Menu>
       {save === 'failed'
         ? <button type="button" className="bar-save failed" onClick={() => void saveNow()}>Not saved. Try again</button>
-        : <span className="bar-save" role="status">{slow ? 'Loading sounds' : SAVE_TEXT[save]}</span>}
+        : <span className="bar-save" role="status">{slow ? 'Loading sounds' : line ?? SAVE_TEXT[save]}</span>}
+      {phone && <Faces />}
     </div>
   );
 }
@@ -96,9 +128,9 @@ function Transport() {
   return (
     <div className="bar-group">
       <IconButton icon="toStart" label="Go to start" shortcut="Enter" onClick={toStart} />
-      <IconButton icon={playing ? 'stop' : 'play'} label={playing ? 'Stop' : 'Play'} shortcut="Space" className={`bar-play${playing ? ' on' : ''}`} onClick={playOrStop} />
-      <IconButton icon="record" rec on={recording || !!padTake} label={padTake ? 'Finish pad recording' : recording ? 'Stop recording' : 'Record'} shortcut="R" className="bar-record" onClick={() => run(toggleRecording())} />
-      <IconButton icon="loop" on={loop} label={loop ? 'Loop off' : 'Loop on'} shortcut="C" onClick={toggleLoop} />
+      <IconButton data-midi="play" icon={playing ? 'stop' : 'play'} label={playing ? 'Stop' : 'Play'} shortcut="Space" className={`bar-play${playing ? ' on' : ''}`} onClick={playOrStop} />
+      <IconButton data-midi="record" icon="record" rec on={recording || !!padTake} label={padTake ? 'Finish pad recording' : recording ? 'Stop recording' : 'Record'} shortcut="R" className="bar-record" onClick={() => run(toggleRecording())} />
+      <IconButton data-midi="loop" icon="loop" on={loop} label={loop ? 'Loop off' : 'Loop on'} shortcut="C" onClick={toggleLoop} />
     </div>
   );
 }
@@ -121,41 +153,52 @@ function TapAndKey() {
     <>
       <Button className="bar-tap" aria-label="Tap the tempo" onClick={tap}>Tap</Button>
       <Select hideLabel label="Time signature" value={signature} options={withCurrent(TIME_SIGNATURES, signature).map((value) => ({ value, label: value }))} onChange={(v) => edit('Change time signature', (p) => ({ ...p, timeSignature: v.split('/').map(Number) as [number, number] }))} />
-      <Select hideLabel label="Key" value={key} options={[{ value: '', label: 'Key' }, ...keyOptions(key)]} onChange={(v) => edit('Change key', (p) => ({ ...p, key: v || null }))} />
+      <Select hideLabel label="Key" value={key} options={[{ value: '', label: 'Key' }, ...keyOptions(key)]} onChange={(v) => changeKey(v || null)} />
     </>
   );
 }
 
-const COUNT_IN = 'Count in one bar before recording';
 const STRETCH = 'Stretch audio clips when the tempo changes';
 
 function Tempo({ wide }: { wide: boolean }) {
   const metronome = useTransportState((s) => s.metronome);
-  const options = (): MenuItem[] => {
-    const { countIn } = useTransportState.getState();
-    const { stretchWithTempo } = useView.getState();
-    return [
-      { label: COUNT_IN, checked: countIn, run: () => useTransportState.setState({ countIn: !countIn }) },
-      { label: STRETCH, checked: stretchWithTempo, run: () => useView.setState({ stretchWithTempo: !stretchWithTempo }) },
-    ];
-  };
+  const stretchWithTempo = useView((s) => s.stretchWithTempo);
+  const group = useRef<HTMLDivElement>(null);
+  const settings = () => group.current?.querySelector<HTMLElement>('[popovertarget]')?.click();
+  const press = useLongPress(() => afterRelease(settings), (e) => (e.buttons ? afterRelease(settings) : settings()));
   return (
-    <div className="bar-group">
+    <div className="bar-group" ref={group}>
       <TempoField />
       {wide && <TapAndKey />}
-      <IconButton icon="metronome" on={metronome} label={metronome ? 'Metronome off' : 'Metronome on'} shortcut="M" onClick={() => transport.setMetronome(!metronome)} />
-      {wide ? <Menu label="Metronome and tempo options" items={options} className="ctl-icon small"><Icon name="chevron" size={12} /></Menu> : <More />}
+      <IconButton icon="metronome" on={metronome} label={metronome ? 'Metronome off' : 'Metronome on'} shortcut="M" onClick={() => transport.setMetronome(!metronome)} {...press} />
+      {wide ? (
+        <Pop bare icon="chevron" label="Metronome and tempo options">
+          <ClickSettings />
+          <Switch label={STRETCH} checked={stretchWithTempo} onChange={(on) => useView.setState({ stretchWithTempo: on })} />
+        </Pop>
+      ) : <More />}
     </div>
   );
 }
 
-export function ClickSwitches() {
-  const { metronome, countIn } = useTransportState(useShallow((s) => ({ metronome: s.metronome, countIn: s.countIn })));
+const SOUNDS = (Object.entries(CLICK_SOUNDS) as [ClickSound, string][]).map(([value, label]) => ({ value, label }));
+const COUNT_IN = [{ value: '0', label: 'None' }, { value: '1', label: '1 bar' }, { value: '2', label: '2 bars' }] as const;
+
+export function ClickSettings() {
+  const metronome = useTransportState((s) => s.metronome);
+  const { sound, volume, accent, countIn, onlyRecording } = useMetronome();
   return (
-    <>
+    <div className="click-settings">
       <Switch label="Metronome" checked={metronome} onChange={transport.setMetronome} />
-      <Switch label={COUNT_IN} checked={countIn} onChange={(on) => useTransportState.setState({ countIn: on })} />
-    </>
+      <div className="click-volume">
+        <span aria-hidden="true">Volume</span>
+        <Fader showValue label="Metronome volume" value={volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(v) => setMetronome({ volume: v })} />
+      </div>
+      <Select label="Sound" value={sound} options={SOUNDS} onChange={(v) => setMetronome({ sound: v })} />
+      <Select label="Count in" value={`${countIn}`} options={COUNT_IN} onChange={(v) => setMetronome({ countIn: Number(v) as 0 | 1 | 2 })} />
+      <Switch label="Louder on the first beat" checked={accent} onChange={(on) => setMetronome({ accent: on })} />
+      <Switch label="Only while recording" checked={onlyRecording} onChange={(on) => setMetronome({ onlyRecording: on })} />
+    </div>
   );
 }
 
@@ -169,7 +212,7 @@ function More({ phone }: { phone?: boolean }) {
         <section aria-label="Tempo">
           <h3>Tempo and key</h3>
           <div className="dock-row">{phone && <TempoField />}<TapAndKey /></div>
-          <ClickSwitches />
+          <ClickSettings />
           <Switch label={STRETCH} checked={v.stretchWithTempo} onChange={(stretchWithTempo) => useView.setState({ stretchWithTempo })} />
         </section>
         {phone && (
@@ -205,16 +248,22 @@ function MasterVolume({ showValue }: { showValue?: boolean }) {
   const volume = useStudio((s) => s.project.masterVolume);
   return (
     <>
-      <Fader showValue={showValue} label="Master volume" value={volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(masterVolume) => edit('Change master volume', (p) => ({ ...p, masterVolume }), 'master')} onCommit={endGesture} />
+      <Fader showValue={showValue} midi="master" label="Master volume" value={volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(masterVolume) => edit('Change master volume', (p) => ({ ...p, masterVolume }), 'master')} onCommit={endGesture} />
       <Meter read={() => player.level('master')} label="Master level" />
     </>
   );
+}
+/** On phones it is in the song menu, because the bar is full there. */
+function NotesButton() {
+  const open = useNotes((s) => s.open);
+  return <IconButton icon="file" on={open} label="Lyrics and notes" shortcut="Shift+N" onClick={toggleNotes} />;
 }
 const Master = () => <div className="bar-master"><MasterVolume /><MixIndicator /></div>;
 const openExport = () => showDialog(<ExportDialog />);
 
 export function TopBar({ openFiles }: { openFiles(files: File[]): void }) {
   const size = useView((v) => v.size);
+  const line = useLine();
   if (size === 'phone') {
     return (
       <header className="bar">
@@ -222,20 +271,28 @@ export function TopBar({ openFiles }: { openFiles(files: File[]): void }) {
         <TunerButton />
         <MixIndicator />
         <History />
-        <IconButton icon="send" label="Export" onClick={openExport} />
+        <ChatButton />
+        <ShareButton />
+        {/* The chat takes its place, and Export goes to the song menu. */}
+        {!line && <IconButton icon="send" label="Export" onClick={openExport} />}
       </header>
     );
   }
   return (
     <header className="bar">
       <SongTitle openFiles={openFiles} />
+      <Faces />
       <Transport />
       <TunerButton />
       <Position />
       <Tempo wide={size === 'wide'} />
       <History />
+      <NotesButton />
+      <ChatButton />
       <Master />
+      <ShareButton />
       <Button primary onClick={openExport}>Export</Button>
+      <AccountButton />
     </header>
   );
 }

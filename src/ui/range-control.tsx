@@ -17,6 +17,8 @@ export interface RangeProps {
   /** The gesture ended. Defaults to nothing; pass `endGesture` so the next drag is its own undo step. */
   onCommit?(): void;
   disabled?: boolean;
+  /** What it is to a MIDI controller; see midi-map.ts. */
+  midi?: string;
 }
 
 /** When the wheel last moved something else; a scroll passing over a knob must not turn it. */
@@ -110,7 +112,7 @@ function useRange(props: RangeProps, travel: () => number, axis: 'x' | 'y') {
     />
   );
   const aria = {
-    role: 'slider', tabIndex: props.disabled ? -1 : 0, 'aria-label': props.label, 'aria-disabled': props.disabled || undefined,
+    'data-midi': props.midi, role: 'slider', tabIndex: props.disabled ? -1 : 0, 'aria-label': props.label, 'aria-disabled': props.disabled || undefined,
     'aria-valuemin': props.min, 'aria-valuemax': props.max, 'aria-valuenow': props.value, 'aria-valuetext': props.format(props.value),
   };
   return { ref, field, attributes: { ...aria, ...handlers }, openField: () => { if (!props.disabled) setTyping(''); } };

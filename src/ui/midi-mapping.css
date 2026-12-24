@@ -1,0 +1,15 @@
+[data-mapping] [data-midi] { outline: 2px dashed var(--lamp); outline-offset: 2px; cursor: pointer; }
+[data-mapping] .ctl-knob-dial, [data-mapping] button[data-midi] { position: relative; }
+[data-mapping] [data-midi][aria-description] { outline-style: solid; }
+[data-mapping] [data-midi][aria-description]::after {
+  content: attr(aria-description); position: absolute; z-index: 6; left: 50%; bottom: -5px; transform: translateX(-50%); padding: 0 4px;
+  background: var(--lamp); color: var(--ink); border-radius: 3px; font: 600 10px/14px system-ui, sans-serif; white-space: nowrap; pointer-events: none;
+}
+.midi-mapping {
+  position: fixed; z-index: 40; top: 56px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 14px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008;
+}
+.midi-mapping p { margin: 0; }
+.midi-mapping div { display: flex; gap: 8px; }
+@media (pointer: coarse) { .midi-mapping button { min-height: 44px; } }

@@ -47,7 +47,7 @@ function InstrumentPanel({ track }: { track: Track }) {
         {def.id === 'sampler' ? <SamplerPanel key={track.id} track={track} onParam={setParam} /> : (
           <div className="dock-instrument-body">
             {def.pads && <PadGrid track={track} pads={def.pads} />}
-            <Params defs={def.params} values={params} onChange={(p, v) => setParam(p.key, v)} onCommit={endGesture} />
+            <Params defs={def.params} values={params} onChange={(p, v) => setParam(p.key, v)} onCommit={endGesture} midi="sound" />
           </div>
         )}
         {(!def.pads && (def.id !== 'sampler' || params.mode === 'keys')) && <Keyboard trackId={track.id} />}

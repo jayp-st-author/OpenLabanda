@@ -13,6 +13,8 @@
 .dock-slot.empty { border-style: dashed; }
 .dock-slot.empty button { background: none; color: var(--dim); font-weight: 400; }
 .dock-slot.on { border-color: var(--lamp); }
+.dock-slot.next { border: 1px dashed var(--lamp); }
+.dock-live-on { border-color: var(--lamp); color: var(--lamp); }
 .dock-slot.on button:first-child { color: var(--lamp); }
 
 .dock-grid-scroll { flex: 1; min-height: 0; overflow: auto; }

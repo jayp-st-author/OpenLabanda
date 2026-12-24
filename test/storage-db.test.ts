@@ -215,14 +215,14 @@ describe('recordings', () => {
   });
 
   test('the copy goes once the song has been saved with the recording, not before', async () => {
-    const copies = [db.copyTake(info), db.copyTake(info)];
+    const copies = [db.copyTake(info), db.copyTake(info), db.copyTake(info)];
     copies.forEach((c) => c.write([{}]));
     await db.save(song('Other'), files('x'));
-    await expect.poll(() => written().length).toBe(2);
-    // Cut into takes, its assets carry its id inside theirs.
-    const ids = [copies[0]!.id, `take-${copies[1]!.id}-1`];
+    await expect.poll(() => written().length).toBe(3);
+    // Cut into takes, its assets carry its id inside theirs; as a take of an earlier recording, at the end.
+    const ids = [copies[0]!.id, `take-${copies[1]!.id}-1`, `take-${crypto.randomUUID()}-2-${copies[2]!.id}`];
     await db.save({ ...song('A'), id: info.projectId }, files(...ids));
-    expect(await restart().lostTakes()).toHaveLength(2);
+    expect(await restart().lostTakes()).toHaveLength(3);
     await db.save({ ...song('A', ...ids), id: info.projectId });
     await expect.poll(written).toEqual([]);
     expect(fake.stores.get('takes')!.size).toBe(0);
@@ -287,4 +287,29 @@ test('a full disk is explained and leaves the last save alone', async () => {
   await expect(db.save({ ...a, name: 'Bigger' }, files('z'))).rejects.toThrow('no room left');
   fake.full = false;
   expect([(await db.load(a.id)).name, stored()]).toEqual(['A', ['x']]);
+});
+
+test('a deleted song comes back with its versions, and goes for good with what only it uses', async () => {
+  const [a, b] = [song('A', 'x', 'both'), song('B', 'both')];
+  await db.save(a, files('x', 'both'));
+  await db.snapshot(a.id, 'First');
+  await db.save(b);
+  await db.bin(a.id);
+  expect((await db.list()).map((s) => s.name)).toEqual(['B']);
+  const bin = await db.deleted();
+  expect([bin.songs.map((s) => s.name), bin.size]).toEqual([['A'], 1]);
+  // Closing a song tidies up, but not what can still come back.
+  await db.collect();
+  await db.emptyDeleted(Date.now() - 60_000);
+  expect(stored()).toEqual(['both', 'x']);
+
+  await db.unbin(a.id);
+  expect([(await db.list()).length, (await db.versions(a.id)).length, (await db.deleted()).songs]).toEqual([2, 1, []]);
+
+  await db.bin(a.id);
+  await db.emptyDeleted(Infinity, new Set(['x']));
+  expect([(await db.deleted()).songs, await db.versions(a.id), stored()]).toEqual([[], [], ['both', 'x']]);
+  await db.collect();
+  expect(stored()).toEqual(['both']);
+  await expect(db.unbin(a.id)).rejects.toThrow('no longer stored');
 });

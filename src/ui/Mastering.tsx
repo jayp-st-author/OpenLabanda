@@ -53,10 +53,10 @@ export function MasteringPanel() {
       <Select label="Preset" value={value} options={options} onChange={choosePreset} />
       <p className="dim">{text}</p>
       <div className="mastering-knobs">
-        <Knob {...common} label="Intensity" value={shown.intensity} min={0} max={1} defaultValue={m?.preset === 'learned' && learned ? learned.intensity : 0.5} format={formatPercent} onChange={(intensity) => change({ intensity })} />
-        <Knob {...common} label="Input" value={shown.input} min={0} max={4} defaultValue={1} curve="gain" format={formatDb} onChange={(input) => change({ input })} />
+        <Knob {...common} midi="mastering/intensity" label="Intensity" value={shown.intensity} min={0} max={1} defaultValue={m?.preset === 'learned' && learned ? learned.intensity : 0.5} format={formatPercent} onChange={(intensity) => change({ intensity })} />
+        <Knob {...common} midi="mastering/input" label="Input" value={shown.input} min={0} max={4} defaultValue={1} curve="gain" format={formatDb} onChange={(input) => change({ input })} />
         {TONES.map(([key, label]) => (
-          <Knob key={key} {...common} label={label} value={shown[key]} min={-12} max={12} defaultValue={0} format={formatTone} onChange={(v) => change({ [key]: v })} />
+          <Knob key={key} {...common} midi={`mastering/${key}`} label={label} value={shown[key]} min={-12} max={12} defaultValue={0} format={formatTone} onChange={(v) => change({ [key]: v })} />
         ))}
       </div>
       <Switch label="Bypass" checked={!!m?.bypass} disabled={!m} onChange={(bypass) => change({ bypass })} />

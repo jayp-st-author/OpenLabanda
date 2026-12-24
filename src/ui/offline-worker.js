@@ -53,7 +53,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || !url.startsWith(scope)) return;
   const path = url.slice(scope.length) || 'index.html';
   if (!Object.hasOwn(FILES, path) && !path.startsWith('assets/')) return;
-  const find = async () => await (await caches.open(CACHE)).match(path) ?? caches.match(path);
+  // Code from another version is for a tab that still runs it. The page itself never comes from there: that would be the old studio.
+  const find = async () => await (await caches.open(CACHE)).match(path) ?? (path.startsWith('assets/') ? caches.match(path) : undefined);
   // A browser whose storage is broken still gets the studio while it is online.
   event.respondWith(find().catch(() => undefined).then((kept) => kept ?? fetch(request)));
 });

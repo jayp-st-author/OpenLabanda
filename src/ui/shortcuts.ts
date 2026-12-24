@@ -4,11 +4,14 @@ import {
   copy, copyTrack, createTrack, cut, deleteSelection, deleteTrack, duplicateSelection, mergeSelection, nudge, paste, quantizeSelection, redo, run,
   selectAll, song, splitAt, stepClip, stepTrack, toggleAutomationArm, toggleLoop, toggleMute, toggleSolo, transposeSelection, undo,
 } from './actions.ts';
+import { leaveAlone, machine, playPattern, toggleLive } from './dock/pattern-play.ts';
+import { divisionSeconds } from './grid.ts';
 import { isTyping, matches, pianoStep } from './keys.ts';
 import { toggleTyping } from './midi-input.ts';
+import { toggleNotes } from './notes.ts';
 import { toggleRecording } from './recording.ts';
-import { showDock, transport, useTransportState, useView } from './session.ts';
-import { keepVersion, saveNow } from './song.ts';
+import { gridSeconds, showDock, transport, useTransportState, useView } from './session.ts';
+import { saveVersion } from './song.ts';
 import { zoomTo } from './view.ts';
 
 export interface Shortcut {
@@ -28,19 +31,33 @@ export const playOrStop = (): void => {
   else run(transport.play());
 };
 export const toStart = (): void => transport.seek(0);
+/** In the drum machine, Space is for the pattern. The Play button is always for the song. */
+const spaceBar = (): void => { if (machine.open) playPattern(machine.open.trackId, machine.open.clip); else playOrStop(); };
+/** To the next line of the grid, or the one before. */
+function movePlayhead(by: 1 | -1, step: number): void {
+  const at = transport.position() / step;
+  transport.seek((by > 0 ? Math.floor(at + 0.01) + 1 : Math.ceil(at - 0.01) - 1) * step);
+}
+const gridStep = () => gridSeconds(song()) || divisionSeconds(song(), '1/16', 1);
+const wholeBar = () => divisionSeconds(song(), 'bar', 1);
 
 /** Filled in by the app, which owns the dialogs. */
-export const openers = { shortcuts: () => {}, addTrack: () => { createTrack('audio'); } };
+export const openers = { shortcuts: () => {}, addTrack: () => { createTrack('audio'); }, nameVersion: () => {} };
 
 export const SHORTCUTS: Shortcut[] = [
-  { keys: 'Space', label: 'Play or stop', group: 'Play and record', run: playOrStop },
-  { keys: 'Shift+Space', label: 'Play from the loop, or from the start', group: 'Play and record', run: () => run(transport.play(song().loop.enabled ? song().loop.start : 0)) },
+  { keys: 'Space', label: 'Play or stop. In the drum machine: the pattern alone', group: 'Play and record', run: spaceBar },
+  { keys: 'Shift+Space', label: 'Play the song from the loop, or from the start', group: 'Play and record', run: () => { leaveAlone(); run(transport.play(song().loop.enabled ? song().loop.start : 0)); } },
+  { keys: 'ArrowRight', label: 'Playhead a grid step on', group: 'Play and record', run: () => movePlayhead(1, gridStep()) },
+  { keys: 'ArrowLeft', label: 'Playhead a grid step back', group: 'Play and record', run: () => movePlayhead(-1, gridStep()) },
+  { keys: 'Shift+ArrowRight', label: 'Playhead a bar on', group: 'Play and record', run: () => movePlayhead(1, wholeBar()) },
+  { keys: 'Shift+ArrowLeft', label: 'Playhead a bar back', group: 'Play and record', run: () => movePlayhead(-1, wholeBar()) },
   { keys: 'Enter', label: 'Go to the start', group: 'Play and record', run: toStart },
   { keys: 'Enter on the ruler', label: 'Ruler menu, with the marker at the playhead', group: 'Play and record' },
   { keys: 'R', label: 'Record, or stop recording', group: 'Play and record', run: () => run(toggleRecording()) },
   { keys: 'C', label: 'Loop on or off', group: 'Play and record', run: toggleLoop },
   { keys: 'M', label: 'Metronome on or off', group: 'Play and record', run: () => transport.setMetronome(!useTransportState.getState().metronome) },
   { keys: 'K', label: 'Play notes with the letter keys', group: 'Play and record', run: toggleTyping },
+  { keys: 'Shift+L', label: 'Drum machine live: patterns switch at the next bar', group: 'Play and record', run: toggleLive },
 
   { keys: 'S', label: 'Slice at the playhead', group: 'Clips and notes', run: () => splitAt(transport.position()) },
   { keys: 'Q', label: 'Quantize notes', group: 'Clips and notes', run: quantizeSelection },
@@ -57,10 +74,10 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: 'ArrowDown', label: 'Down a semitone', group: 'Clips and notes', run: () => transposeSelection(-1) },
   { keys: 'Shift+ArrowUp', label: 'Up an octave', group: 'Clips and notes', run: () => transposeSelection(12) },
   { keys: 'Shift+ArrowDown', label: 'Down an octave', group: 'Clips and notes', run: () => transposeSelection(-12) },
-  { keys: 'ArrowRight', label: 'Next clip', group: 'Clips and notes', run: () => stepClip(1) },
-  { keys: 'ArrowLeft', label: 'Previous clip', group: 'Clips and notes', run: () => stepClip(-1) },
-  { keys: 'Shift+ArrowRight', label: 'Move clip later', group: 'Clips and notes', run: () => nudge(1) },
-  { keys: 'Shift+ArrowLeft', label: 'Move clip earlier', group: 'Clips and notes', run: () => nudge(-1) },
+  { keys: 'Alt+ArrowRight', label: 'Next clip', group: 'Clips and notes', run: () => stepClip(1) },
+  { keys: 'Alt+ArrowLeft', label: 'Previous clip', group: 'Clips and notes', run: () => stepClip(-1) },
+  { keys: 'Alt+Shift+ArrowRight', label: 'Move clip later', group: 'Clips and notes', run: () => nudge(1) },
+  { keys: 'Alt+Shift+ArrowLeft', label: 'Move clip earlier', group: 'Clips and notes', run: () => nudge(-1) },
   { keys: 'Ctrl+Shift+ArrowUp', label: 'Move clip a track up', group: 'Clips and notes', run: () => nudge(0, -1) },
   { keys: 'Ctrl+Shift+ArrowDown', label: 'Move clip a track down', group: 'Clips and notes', run: () => nudge(0, 1) },
   { keys: 'V', label: 'Show or hide velocities', group: 'Clips and notes', run: toggle('velocityLane') },
@@ -72,10 +89,12 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: 'Shift+S', label: 'Solo track', group: 'Tracks', run: () => toggleSolo() },
   { keys: 'Ctrl+ArrowUp', label: 'Previous track', group: 'Tracks', run: () => stepTrack(-1) },
   { keys: 'Ctrl+ArrowDown', label: 'Next track', group: 'Tracks', run: () => stepTrack(1) },
+  { keys: 'Ctrl+click on arm', label: 'Record on this track as well', group: 'Tracks' },
   { keys: 'Shift+A', label: 'Arm automation', group: 'Tracks', run: () => toggleAutomationArm() },
 
   { keys: 'A', label: 'Show or hide automation', group: 'View', run: toggle('automation') },
   { keys: 'L', label: 'Sounds', group: 'View', run: () => showDock('sound') },
+  { keys: 'Shift+N', label: 'Lyrics and notes', group: 'View', run: toggleNotes },
   { keys: 'G', label: 'Snap on or off (hold Ctrl or Cmd while dragging to skip it)', group: 'View', run: toggle('snapOn') },
   { keys: 'Ctrl++', label: 'Zoom in', group: 'View', run: () => zoomTo(useView.getState().pps * 1.3) },
   { keys: 'Ctrl+-', label: 'Zoom out', group: 'View', run: () => zoomTo(useView.getState().pps / 1.3) },
@@ -84,8 +103,8 @@ export const SHORTCUTS: Shortcut[] = [
 
   { keys: 'Ctrl+Z', label: 'Undo', group: 'Song', run: undo },
   { keys: 'Ctrl+Shift+Z', label: 'Redo', group: 'Song', run: redo },
-  { keys: 'Ctrl+S', label: 'Save now', group: 'Song', run: () => void saveNow() },
-  { keys: 'Ctrl+Shift+S', label: 'Save a version', group: 'Song', run: () => run(keepVersion(new Date().toLocaleString())) },
+  { keys: 'Ctrl+S', label: 'Save, and keep a version', group: 'Song', run: () => run(saveVersion()) },
+  { keys: 'Ctrl+Shift+S', label: 'Save a version with a name', group: 'Song', run: () => openers.nameVersion() },
   { keys: 'Ctrl+/', label: 'Show this list', group: 'Song', run: () => openers.shortcuts() },
 ];
 

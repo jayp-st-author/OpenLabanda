@@ -1,14 +1,15 @@
 /** Playing live: MIDI keyboards and the computer keyboard. */
 
 export interface PlayHandlers {
-  noteOn(pitch: number, velocity: number): void;
+  /** `channel` is 1..16, for a MIDI device only. */
+  noteOn(pitch: number, velocity: number, channel?: number): void;
   noteOff(pitch: number): void;
   /** Sustain pedal, controller 64. */
   sustain?(down: boolean): void;
   /** Pitch wheel, -1..1. */
   bend?(amount: number): void;
   /** Every other controller, value 0..1. */
-  control?(controller: number, value: number): void;
+  control?(controller: number, value: number, channel: number): void;
 }
 
 export interface MidiDevice {
@@ -25,13 +26,13 @@ export interface MidiInput {
 
 /** One message from a MIDI device. Exported for tests. */
 export function handleMessage(data: ArrayLike<number>, on: PlayHandlers): void {
-  const kind = data[0]! >> 4, a = data[1] ?? 0, b = data[2] ?? 0;
-  if (kind === 9 && b > 0) on.noteOn(a, b / 127);
+  const kind = data[0]! >> 4, channel = (data[0]! & 15) + 1, a = data[1] ?? 0, b = data[2] ?? 0;
+  if (kind === 9 && b > 0) on.noteOn(a, b / 127, channel);
   else if (kind === 8 || kind === 9) on.noteOff(a);
   else if (kind === 14) on.bend?.(Math.max(-1, ((b << 7) + a - 8192) / 8191));
   else if (kind === 11) {
     if (a === 64) on.sustain?.(b >= 64);
-    else on.control?.(a, b / 127);
+    else on.control?.(a, b / 127, channel);
   }
 }
 

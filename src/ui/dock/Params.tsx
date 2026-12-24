@@ -39,8 +39,8 @@ export function useLaneValues(lanes: Lanes): Record<string, number> {
 }
 
 /** `value` is what is heard now, so for an automated setting the lane's value. */
-export function NumberControl({ def, value, onChange, onCommit, automation }: {
-  def: NumberParam; value: number; onChange(v: number): void; onCommit(): void; automation?: Automation;
+export function NumberControl({ def, value, onChange, onCommit, automation, midi }: {
+  def: NumberParam; value: number; onChange(v: number): void; onCommit(): void; automation?: Automation; midi?: string;
 }) {
   const points = automation?.points(def.key);
   const has = !!points?.length;
@@ -54,7 +54,7 @@ export function NumberControl({ def, value, onChange, onCommit, automation }: {
     <div className={`dock-param${has ? ' automated' : ''}`} title={def.label} onContextMenu={(e) => { if (automation) { e.preventDefault(); menu({ x: e.clientX, y: e.clientY }); } }}>
       <Knob
         label={def.label} value={value} min={def.min} max={def.max} defaultValue={def.default} curve={def.curve} format={formatValue(def)}
-        onChange={onChange} onCommit={onCommit}
+        onChange={onChange} onCommit={onCommit} midi={midi}
       />
       {automation && (
         <button
@@ -69,16 +69,18 @@ export function NumberControl({ def, value, onChange, onCommit, automation }: {
   );
 }
 
-export function Params({ defs, values, onChange, onCommit, automation }: {
+export function Params({ defs, values, onChange, onCommit, automation, midi }: {
   defs: readonly ParamDef[]; values: Record<string, ParamValue>; onChange(def: ParamDef, value: ParamValue): void; onCommit(): void;
   automation?: Automation;
+  /** What owns the settings, to a MIDI controller. */
+  midi?: string;
 }) {
   return (
     <div className="dock-params">
       {defs.map((def) => {
         const value = values[def.key] ?? def.default;
         if (def.type === 'number') {
-          return <NumberControl key={def.key} def={def} value={Number(value)} onChange={(v) => onChange(def, v)} onCommit={onCommit} automation={automation} />;
+          return <NumberControl key={def.key} def={def} value={Number(value)} onChange={(v) => onChange(def, v)} onCommit={onCommit} automation={automation} midi={midi && `${midi}/${def.key}`} />;
         }
         return (
           <div key={def.key} className="dock-param wide">

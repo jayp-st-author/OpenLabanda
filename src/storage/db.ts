@@ -22,7 +22,13 @@ export interface VersionInfo extends ProjectInfo {
   label: string;
 }
 
+export interface DeletedInfo extends ProjectInfo {
+  deletedAt: number;
+}
+
 interface Info extends ProjectInfo {
+  /** Set while the song is under "Deleted songs". Its versions have nothing: they follow it. */
+  deletedAt?: number;
   /** The project this is a version of; null for a project itself. */
   of: Id | null;
   label: string;
@@ -78,7 +84,7 @@ const result = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, reject
 
 function explain(error: unknown): Error {
   if ((error as Error | null)?.name === 'QuotaExceededError') {
-    return new Error('There is no room left to save. Delete projects you don\'t need or free up disk space, then save again. Until then, export this song as a project file so nothing is lost.');
+    return new Error('There is no room left to save. Delete songs you don\'t need for good or free up disk space, then save again. Until then, export this song as a project file so nothing is lost.');
   }
   return new Error('Saving in this browser failed. Export the song as a project file so nothing is lost, then reload the page.', { cause: error });
 }
@@ -103,7 +109,10 @@ async function locked(prefix: string, ours = false): Promise<Set<Id>> {
 const openElsewhere = () => locked(songLock(''));
 
 /** Whether one of these assets was made from the recording. */
-const madeInto = (take: Id, assets: Id[]): boolean => assets.some((id) => id === take || id.startsWith(`take-${take}-`));
+const madeInto = (take: Id, assets: Id[]): boolean => (
+  // Its own takes begin with its id; one recorded over an earlier recording has it at the end.
+  assets.some((id) => id === take || id.startsWith(`take-${take}-`) || (id.startsWith('take-') && id.endsWith(`-${take}`)))
+);
 
 const gone = () => new Error('This project is no longer stored in this browser.');
 
@@ -166,7 +175,21 @@ export class ProjectDb {
   /** Projects, the last saved first. */
   async list(): Promise<ProjectInfo[]> {
     const all = await this.transact('readonly', (s) => this.infos(s));
-    return all.filter((i) => i.of === null).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt }) => ({ id, name, savedAt }));
+    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt }) => ({ id, name, savedAt }));
+  }
+
+  /** Deleted songs that can still come back, the last deleted first, and the bytes of audio only they use. */
+  async deleted(): Promise<{ songs: DeletedInfo[]; size: number }> {
+    return this.transact('readonly', async (s) => {
+      const all = await this.infos(s);
+      const songs = all.flatMap(({ id, name, savedAt, deletedAt }) => (deletedAt ? [{ id, name, savedAt, deletedAt }] : []));
+      const gone = new Set(songs.map((i) => i.id));
+      const kept = new Set<Id>();
+      const theirs = new Set<Id>();
+      for (const i of all) for (const id of i.assets) (gone.has(i.of ?? i.id) ? theirs : kept).add(id);
+      const files = await Promise.all([...theirs].filter((id) => !kept.has(id)).map((id) => result(s('assets').get(id)))) as (Blob | undefined)[];
+      return { songs: songs.sort((a, b) => b.deletedAt - a.deletedAt), size: files.reduce((sum, f) => sum + (f?.size ?? 0), 0) };
+    });
   }
 
   async load(id: Id): Promise<Project> {
@@ -230,19 +253,48 @@ export class ProjectDb {
     });
   }
 
-  /** Delete a project with its versions, and audio nothing else uses. */
+  /** Put a song under "Deleted songs", with its versions and recordings. Saving it again also brings it back. */
+  async bin(id: Id): Promise<void> {
+    if ((await openElsewhere()).has(id)) throw new Error('This song is open in another tab. Close it there, then delete it.');
+    await this.mark(id, Date.now());
+  }
+  /** Bring a deleted song back. */
+  unbin = (id: Id): Promise<void> => this.mark(id, undefined);
+
+  private mark(id: Id, deletedAt: number | undefined): Promise<void> {
+    return this.transact('readwrite', async (s) => {
+      const info = await result(s('info').get(id)) as Info | undefined;
+      if (!info) throw gone();
+      s('info').put({ ...info, deletedAt }, id);
+    });
+  }
+
+  /** Delete a project for good with its versions, and audio nothing else uses. */
   async delete(id: Id): Promise<void> {
     const open = await openElsewhere();
     if (open.has(id)) throw new Error('This song is open in another tab. Close it there, then delete it.');
-    await this.transact('readwrite', async (s) => {
-      for (const i of await this.infos(s)) {
-        if (i.id !== id && i.of !== id) continue;
+    await this.remove((i) => i.id === id, open);
+  }
+
+  /** Delete for good what was deleted before `before`. `keep` is audio that undo may still bring back. */
+  async emptyDeleted(before = Infinity, keep?: ReadonlySet<Id>): Promise<void> {
+    const open = await openElsewhere();
+    await this.remove((i) => !!i.deletedAt && i.deletedAt < before && !open.has(i.id), open, keep);
+  }
+
+  private async remove(which: (song: Info) => boolean, open: ReadonlySet<Id>, keep?: ReadonlySet<Id>): Promise<void> {
+    const ids = await this.transact('readwrite', async (s) => {
+      const all = await this.infos(s);
+      const songs = new Set(all.filter((i) => i.of === null && which(i)).map((i) => i.id));
+      for (const i of all) {
+        if (!songs.has(i.of ?? i.id)) continue;
         s('info').delete(i.id);
         s('projects').delete(i.id);
       }
-      if (!open.size) await this.sweep(s);
+      if (songs.size && !open.size) await this.sweep(s, keep);
+      return songs;
     });
-    await this.dropTakes((_, take) => take.projectId === id);
+    if (ids.size) await this.dropTakes((_, take) => ids.has(take.projectId));
   }
 
   /** Keep the project as it was last saved, to come back to. */
@@ -284,9 +336,9 @@ export class ProjectDb {
     await this.transact('readwrite', (s) => this.sweep(s));
   }
 
-  private async sweep(s: Stores): Promise<void> {
+  private async sweep(s: Stores, keep?: ReadonlySet<Id>): Promise<void> {
     const used = new Set((await this.infos(s)).flatMap((i) => i.assets));
-    for (const key of await result(s('assets').getAllKeys())) if (!used.has(key as Id)) s('assets').delete(key);
+    for (const key of await result(s('assets').getAllKeys()) as Id[]) if (!used.has(key) && !keep?.has(key)) s('assets').delete(key);
   }
 
   // --- Recordings that aren't safe yet --------------------------------------------------------

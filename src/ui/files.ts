@@ -17,9 +17,9 @@ import { readSound } from './sounds.ts';
 import { openProject, useApp } from './song.ts';
 import { messageOf } from './toast.ts';
 
-export const SOUND = /\.(wav|wave|mp3|m4a|aac|flac|ogg|opus|webm|aiff?)$/i;
+export const SOUND = /\.(wav|wave|mp3|m4a|aac|flac|ogg|opus|webm|aiff?|mp4|m4v|mov|3gp)$/i;
 const MIDI = /\.midi?$/i;
-export const ACCEPT = '.olab,.zip,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.webm,.aif,.aiff,.mid,.midi';
+export const ACCEPT = '.olab,.zip,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.webm,.aif,.aiff,.mp4,.m4v,.mov,.3gp,.mid,.midi';
 
 export const importDeps: ImportDeps = {
   openZip,
@@ -60,8 +60,8 @@ export async function takeFiles(files: File[], askStems: (files: File[]) => void
       if ((await openZip(zip)).names.includes('manifest.json')) { await openBandlab(zip); showReport(); } else askStems(files);
       return;
     }
-    const usable = files.filter((f) => SOUND.test(f.name) || MIDI.test(f.name) || f.type.startsWith('audio/'));
-    if (!usable.length) throw new Error(`"${files[0]!.name}" is not something the studio can open. It opens .olab songs, BandLab exports, audio and MIDI files.`);
+    const usable = files.filter((f) => SOUND.test(f.name) || MIDI.test(f.name) || /^(audio|video)\//.test(f.type));
+    if (!usable.length) throw new Error(`"${files[0]!.name}" is not something the studio can open. It opens .olab songs, BandLab exports, audio, video and MIDI files.`);
     if (useApp.getState().screen === 'start') await openProject(newProject(usable[0]!.name.replace(/\.\w+$/, '')), new Map());
     await addFiles(usable, place);
   } catch (e) {
@@ -75,7 +75,7 @@ async function openBundle(file: File): Promise<void> {
   busy('Opening the song');
   const { project, assets } = await readBundle(file);
   // Opening an older file of a song that is also here must not replace the newer one.
-  const taken = (await db.list()).some((s) => s.id === project.id);
+  const taken = [...await db.list(), ...(await db.deleted()).songs].some((s) => s.id === project.id);
   await openProject(taken ? { ...project, id: newId() } : project, assets);
   if (taken) toast({ text: 'Opened as a new song. The one you already had is still on the start screen.' });
 }

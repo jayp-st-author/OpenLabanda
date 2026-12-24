@@ -56,20 +56,20 @@ const Strip = memo(({ track: t, buses }: { track: Track; buses: Bus[] }) => {
         <div className="strip-sends">
           {buses.map((b) => (
             <Knob
-              key={b.id} size={26} label={b.name} value={t.sends.find((s) => s.busId === b.id)?.level ?? 0} min={0} max={2} defaultValue={0} curve="gain"
+              key={b.id} size={26} midi={`track/${t.id}/send/${b.id}`} label={b.name} value={t.sends.find((s) => s.busId === b.id)?.level ?? 0} min={0} max={2} defaultValue={0} curve="gain"
               format={formatDb} disabled={led(lane.send(b.id))} onChange={(v) => setSend(t.id, b.id, v)} onCommit={endGesture}
             />
           ))}
         </div>
       )}
-      <Knob bare size={30} label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
+      <Knob bare size={30} midi={`track/${t.id}/pan`} label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
       <div className="strip-level">
-        <Fader vertical showValue label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} disabled={led(lane.volume)} onChange={(v) => setVolume(t.id, v)} onCommit={endGesture} />
+        <Fader vertical showValue midi={`track/${t.id}/volume`} label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} disabled={led(lane.volume)} onChange={(v) => setVolume(t.id, v)} onCommit={endGesture} />
         <Meter vertical read={() => player.level(t.id)} label={`Level of ${t.name}`} />
       </div>
       <div className="strip-buttons">
-        <LetterButton letter="M" label="Mute" on={t.muted} onClick={() => toggleMute(t.id)} />
-        <LetterButton letter="S" label="Solo" on={t.solo} onClick={() => toggleSolo(t.id)} />
+        <LetterButton letter="M" label="Mute" midi={`track/${t.id}/mute`} on={t.muted} onClick={() => toggleMute(t.id)} />
+        <LetterButton letter="S" label="Solo" midi={`track/${t.id}/solo`} on={t.solo} onClick={() => toggleSolo(t.id)} />
       </div>
       <div className="strip-name" title={t.name}><Icon name={KIND_ICON[t.kind]} size={13} />{t.name}</div>
     </section>
@@ -81,7 +81,7 @@ function BusStrip({ bus: b }: { bus: Bus }) {
     <section className="strip bus" aria-label={`Bus ${b.name}`}>
       <EffectList of={b} onOpen={() => showBus(b.id)} />
       <div className="strip-level">
-        <Fader vertical showValue label={`Return level of ${b.name}`} value={b.returnLevel} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(returnLevel) => edit('Change return level', setBus(b.id, { returnLevel }), `bus ${b.id}`)} onCommit={endGesture} />
+        <Fader vertical showValue midi={`bus/${b.id}/return`} label={`Return level of ${b.name}`} value={b.returnLevel} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(returnLevel) => edit('Change return level', setBus(b.id, { returnLevel }), `bus ${b.id}`)} onCommit={endGesture} />
       </div>
       <div className="strip-buttons">
         <IconButton small icon="pencil" label="Rename bus" onClick={() => askText({ title: 'Rename bus', label: 'Name', value: b.name, action: 'Rename', done: (name) => edit('Rename bus', setBus(b.id, { name })) })} />
@@ -109,7 +109,7 @@ export function Mixer() {
       <section className="strip master" aria-label="Master">
         <MasteringButton />
         <div className="strip-level">
-          <Fader vertical showValue label="Master volume" value={project.masterVolume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(masterVolume) => edit('Change master volume', (p) => ({ ...p, masterVolume }), 'master')} onCommit={endGesture} />
+          <Fader vertical showValue midi="master" label="Master volume" value={project.masterVolume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(masterVolume) => edit('Change master volume', (p) => ({ ...p, masterVolume }), 'master')} onCommit={endGesture} />
           <Meter vertical read={() => player.level('master')} label="Master level" />
         </div>
         <div className="strip-name">Master</div>

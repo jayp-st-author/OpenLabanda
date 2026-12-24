@@ -52,3 +52,6 @@ html[data-size='narrow'] .more-master { display: none; }
   html[data-size='narrow'] .bar-position { width: 92px; }
   html[data-size='narrow'] .bar-position .dim { display: none; }
 }
+.click-settings { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.click-volume { display: flex; align-items: center; gap: 8px; }
+.click-volume .ctl-fader { flex: none; width: 140px; }

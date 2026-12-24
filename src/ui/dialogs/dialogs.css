@@ -2,6 +2,9 @@
 .form > .ctl-switch, .form > .ctl-button { align-self: flex-start; }
 .form-row { display: flex; flex-wrap: wrap; gap: 16px; }
 .form-row:empty { display: none; }
+.hear { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.hear p { margin: 0; }
+.hear-late { border-left: 3px solid var(--lamp); padding-left: 10px; }
 .form-error { color: var(--text); border-left: 3px solid var(--rec); padding-left: 10px; }
 .form-ok { color: var(--text); border-left: 3px solid var(--ok); padding-left: 10px; }
 .notice { border: 1px solid #6b6057; border-radius: 4px; padding: 10px 12px; font-weight: 500; }

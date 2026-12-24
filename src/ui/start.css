@@ -17,6 +17,12 @@
 .start-song span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .start-song .dim { flex: none; font-size: 13px; }
 .start-song:hover span:first-child { text-decoration: underline; text-underline-offset: 3px; }
+.start-deleted { width: 100%; margin-top: 32px; }
+.start-deleted summary { padding: 12px 4px; color: var(--dim); cursor: pointer; }
+.start-deleted > p { margin: 4px; font-size: 13px; }
+.start-deleted ul { margin-bottom: 12px; }
+.start-deleted ul li { flex-wrap: wrap; padding: 6px 4px; }
+.start-deleted-name { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 760px) {
   .start { grid-template-columns: 1fr; overflow: auto; }
   .start-side { border-right: 0; border-bottom: 1px solid var(--line); }

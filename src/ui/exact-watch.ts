@@ -7,7 +7,7 @@ import { restoreTrack, switchedTracks } from './edits.ts';
 import { toast } from './session.ts';
 
 /** Edits that switch tracks on purpose. */
-const ON_PURPOSE = ['Play Editable', 'Keep the original sound'];
+const ON_PURPOSE = ['Play Editable', 'Keep the original sound', 'Transpose song'];
 
 export function watchExact(): () => void {
   let shown: { before: Project; dismiss(): void } | null = null;

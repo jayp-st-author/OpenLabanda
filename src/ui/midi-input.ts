@@ -1,13 +1,16 @@
 /** Live playing from MIDI keyboards and the letter keys, onto the armed or chosen track. */
+import { create } from 'zustand';
 import type { Id } from '../model/types.ts';
 import { openComputerKeyboard, openMidiInput, type PlayHandlers } from '../midi/input.ts';
-import { currentTrack, song } from './actions.ts';
-import { noteOff, noteOn, player, toast, useView } from './session.ts';
-import { useInput } from './recording.ts';
+import { currentTrack } from './actions.ts';
+import { noteOff, noteOn, player, toast, toastError, useView } from './session.ts';
+import { armedTracks } from './recording.ts';
 
 function target(): Id | null {
-  const armed = song().tracks.find((t) => t.id === useInput.getState().armedId);
-  const track = armed ?? currentTrack();
+  // Next to armed audio tracks, the notes go to the armed instrument: the chosen one when there are several.
+  const armed = armedTracks();
+  const chosen = currentTrack();
+  const track = armed.length ? armed.find((t) => t.kind !== 'audio' && t.id === chosen?.id) ?? armed.find((t) => t.kind !== 'audio') : chosen;
   return track && track.kind !== 'audio' ? track.id : null;
 }
 
@@ -54,13 +57,44 @@ function handlers(): PlayHandlers {
   };
 }
 
+export const MAP_KEY = 'openlab:midi-map';
+/** Filled in by midi-map.ts once it is loaded. `note` says whether the note was a button and not music. */
+export const controller = {
+  note: (_pitch: number, _channel: number): boolean => false,
+  control: (_number: number, _value: number, _channel: number): void => {},
+};
+/** While on, clicking a control maps it. */
+export const useMapping = create(() => ({ on: false }));
+const isMapped = (): boolean => (localStorage.getItem(MAP_KEY) ?? '{}') !== '{}';
+
+/** Somebody who mapped a controller expects it to work as soon as the studio is open. Asks for nothing. */
+export async function watchController(): Promise<void> {
+  if (!isMapped()) return;
+  const allowed = await navigator.permissions?.query({ name: 'midi' as PermissionName }).catch(() => null);
+  if (allowed?.state === 'granted') await startMidi();
+}
+
+export function toggleMapping(): void {
+  const on = !useMapping.getState().on;
+  if (on && !('requestMIDIAccess' in navigator)) { toast({ text: 'This browser can\'t use MIDI controllers. Chrome, Edge and Firefox can.' }); return; }
+  useMapping.setState({ on });
+  if (on) startMidi().catch((e) => { useMapping.setState({ on: false }); toastError(e); });
+}
+
 let midi: Promise<unknown> | null = null;
 /** Listen to every connected MIDI keyboard. The browser asks for permission the first time. */
 export async function startMidi(): Promise<void> {
   // Computers without MIDI still have letter keys, so arming a track there is no error.
   if (!('requestMIDIAccess' in navigator)) return;
   let names = '';
-  midi ??= openMidiInput(handlers(), (devices) => {
+  if (isMapped()) await import('./midi-map.ts');
+  const play = handlers();
+  const on: PlayHandlers = {
+    ...play,
+    noteOn: (pitch, velocity, channel = 1) => { if (!controller.note(pitch, channel)) play.noteOn(pitch, velocity); },
+    control: (number, value, channel) => controller.control(number, value, channel),
+  };
+  midi ??= openMidiInput(on, (devices) => {
     const next = devices.map((d) => d.name).join(', ');
     if (next && next !== names) toast({ text: `Ready to play: ${next}.` });
     names = next;

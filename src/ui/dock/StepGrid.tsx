@@ -1,12 +1,14 @@
 /** Drum patterns as rows of steps. The cells are a view of the clip's notes; see patterns.ts. */
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import type { MidiRegion, Note, Project, Track } from '../../model/types.ts';
 import { addRegion, barLength, mapRegions, regionEnd } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { formatPercent, plural } from '../format.ts';
 import { Button, IconButton, Knob, NumberField, Switch, openMenu } from '../controls.tsx';
-import { toast, transport } from '../session.ts';
+import { toast, transport, useTransportState } from '../session.ts';
+import { PadGrid } from './PadGrid.tsx';
+import { launch, liveNow, machine, playPattern, toggleLive, usePatternPlay, withPatterns } from './pattern-play.ts';
 import { toContent } from './noteEdits.ts';
 import { noteName } from './music.ts';
 import {
@@ -166,10 +168,33 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
 
   const loose = useMemo(() => clip.notes.filter((n) => inGrid(grid, n) && stepOf(grid, n) < 0).length, [clip.notes, grid]);
 
-  const pick = useRef<HTMLDivElement>(null);
-  usePlayedNotes([clip], (pitch) => flash(table.current?.querySelector(`[data-pad="${pitch}"]`)));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDown = (e: Event) => { machine.open = box.current?.contains(e.target as Node) ? { trackId: track.id, clip } : null; };
+    if (machine.open) machine.open = { trackId: track.id, clip };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [track.id, clip]);
+  useEffect(() => () => { machine.open = null; }, []);
+  const playing = useTransportState((s) => s.playing);
+  const alone = usePatternPlay((s) => s.alone?.trackId === track.id) && playing;
+  const live = usePatternPlay((s) => s.live === track.id);
+  const turns = usePatternPlay((s) => s.turns);
+  /** In live mode: the clips whose patterns play now and next. */
+  const [heard, setHeard] = useState('');
   useFrame(() => {
-    const el = pick.current!;
+    const now = liveNow(track);
+    setHeard(now ? `${now.clipId} ${now.next ?? ''}` : '');
+  });
+  const [nowId, nextId] = heard.split(' ');
+  // The pads light up with what is heard, which in live mode isn't what stands in the song.
+  const liveTrack = useMemo(() => (live ? withPatterns({ ...project, tracks: [track] }).tracks[0]! : track), [live, turns, track, project]);
+
+  const pick = useRef<HTMLDivElement>(null);
+  usePlayedNotes(live ? noClips : [clip], (pitch) => flash(table.current?.querySelector(`[data-pad="${pitch}"]`)));
+  useFrame(() => {
+    const el = pick.current;
+    if (!el) return;
     const now = transport.position();
     const into = now >= clip.start && now < regionEnd(clip) ? (toContent(clip, now) - grid.origin) / (grid.bars * bar) : -1;
     el.style.visibility = into >= 0 && into < 1 ? 'visible' : 'hidden';
@@ -181,8 +206,13 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   const openRow = useRef<(el: Element, pad: PadInfo) => void>(() => {});
   openRow.current = (el, pad) => openMenu(el, rowMenu(pad, grid, project, velocity, changeNotes), pad.name);
   return (
-    <div className="dock-steps">
+    <div ref={box} className="dock-steps">
       <div className="dock-tools" role="toolbar" aria-label="Step grid">
+        <IconButton
+          icon={alone ? 'stop' : 'play'} on={alone} label={alone ? 'Stop the pattern' : 'Play this pattern alone'}
+          onClick={() => { if (playing && !alone) transport.stop(); playPattern(track.id, clip); }}
+        />
+        <Button aria-pressed={live} className={live ? 'dock-live-on' : ''} title="Pattern buttons switch at the next bar (Shift+L)" onClick={toggleLive}>Live</Button>
         <Button icon="keys" onClick={onRoll}>Piano roll</Button>
         <Choice label="Pattern length" value={BARS.includes(allBars as 1) ? String(allBars) : null} options={BARS.map((n) => ({ value: String(n), label: n === 1 ? '1 bar' : `${n} bars` }))} onChange={(v) => setBars(Number(v))} />
         <Choice label="Steps" value={kind} options={KINDS} onChange={(v) => setKind(v)} />
@@ -209,13 +239,18 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
       <div className="dock-slots" role="group" aria-label="Patterns">
         {SLOT_NAMES.map((name, i) => {
           const s = slots[i];
-          const now = !!s && s === slot;
+          const plays = (id?: string) => !!s && !!id && s.clips.some((c) => c.id === id);
+          const now = live ? plays(nowId) : !!s && s === slot;
           return (
-            <span key={name} className={`dock-slot${now ? ' on' : ''}${s ? '' : ' empty'}`}>
+            <span key={name} className={`dock-slot${now ? ' on' : ''}${live && plays(nextId) ? ' next' : ''}${s ? '' : ' empty'}`}>
               <button
                 type="button" aria-pressed={now} title={s ? `Pattern ${name}, ${plural(s.clips.length, 'clip')}` : `Start pattern ${name}`}
                 aria-label={s ? `Pattern ${name}, ${plural(s.clips.length, 'clip')}` : `Start pattern ${name}`}
-                onClick={() => (s ? useStudio.getState().selectRegions([s.clips[0]!.id], track.id) : place([], bar, `Pattern ${name}`, 'New pattern'))}
+                onClick={() => {
+                  if (!s) { place([], bar, `Pattern ${name}`, 'New pattern'); return; }
+                  useStudio.getState().selectRegions([s.clips[0]!.id], track.id);
+                  if (live) launch(s.clips[0]!.id);
+                }}
               >
                 {name}
               </button>
@@ -232,7 +267,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
         {twins > 1 && <Switch label={`Change all ${twins} clips with this pattern`} checked={linked} onChange={setLinked} />}
       </div>
       <div className="dock-grid-scroll">
-        {pads.length === 0 ? <p className="dim dock-pad">Choose a drum kit in the Sound tab to get pads here.</p> : (
+        {pads.length === 0 ? <p className="dim dock-pad">Choose a drum kit in the Sound tab to get pads here.</p> : live ? <PadGrid track={liveTrack} pads={pads} /> : (
           <div
             ref={table} className="dock-grid" role="grid" aria-label={`Steps of ${clip.name}. Arrow keys move, Space sets a step, 1 to 3 set its level.`}
             style={{ '--steps': steps, '--pad-color': track.color, minWidth: 210 + steps * 14 } as CSSProperties}
@@ -278,6 +313,7 @@ function notesFor(notes: readonly Note[], pitch: number): Note[] {
   return rows.get(pitch) ?? none;
 }
 const none: Note[] = [];
+const noClips: MidiRegion[] = [];
 
 /** Steps per counted beat, for the stronger lines; a beat in 7/8 is an eighth. */
 const countLengthOf = (p: Project, g: Grid): number => Math.max(1, Math.round(g.barLength / p.timeSignature[0] / g.stepLength));

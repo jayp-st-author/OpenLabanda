@@ -21,16 +21,23 @@ export async function storeSound(id: Id, name: string, buffer: AudioBuffer): Pro
   return { id, name, kind: 'audio', ext: 'wav', duration: buffer.duration };
 }
 
-/** Read an audio file someone chose. Add the returned asset to the song's `assets`. */
+const VIDEO = /\.(mp4|m4v|mov|3gp|webm)$/i;
+
+/** Read an audio file someone chose, or the sound of a video. Add the returned asset to the song's `assets`. */
 export async function readSound(file: File): Promise<Asset> {
   const id = crypto.randomUUID();
   audio.put(id, file);
-  let duration: number;
+  const video = VIDEO.test(file.name) || file.type.startsWith('video/');
+  let sound: AudioBuffer;
   try {
-    ({ duration } = await audio.load(id));
+    sound = await audio.load(id);
   } catch {
+    if (video) throw new Error(`This browser finds no sound it can read in "${file.name}". Save its sound as WAV or MP3 and add that.`);
     throw new Error(`"${file.name}" can't be read as sound. Convert it to WAV or MP3 and add it again.`);
   }
+  // The pictures of a video would only fill the storage.
+  if (video && sound.length * sound.numberOfChannels * 4 < file.size) return storeSound(id, file.name.replace(/\.\w+$/, ''), sound);
+  const { duration } = sound;
   unsaved.set(id, file);
   const [, name = file.name, ext = 'wav'] = /^(.*)\.([a-z0-9]{1,8})$/i.exec(file.name) ?? [];
   return { id, name, kind: 'audio', ext: ext.toLowerCase(), duration };

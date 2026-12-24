@@ -1,0 +1,24 @@
+/* A second column beside the timeline and the dock, there only while the panel is open. */
+html:not([data-size='phone']) .studio:has(> .notes) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  > .bar { grid-column: 1 / -1; }
+  > :is(.studio-main, .dock) { grid-column: 1; }
+}
+.notes { grid-area: 2 / 2 / 4 / 3; position: relative; display: flex; flex-direction: column; min-height: 0; max-width: 50vw; background: var(--panel); border-left: 1px solid var(--line); }
+.notes header { display: flex; align-items: center; gap: 2px; padding: 8px 8px 8px 16px; }
+.notes h2 { flex: 1; min-width: 0; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes textarea { flex: 1; min-height: 0; margin: 0; padding: 8px 16px 40px; background: none; border: 0; resize: none; line-height: 1.5; overscroll-behavior: contain; }
+.notes textarea:focus-visible { outline-offset: -2px; }
+.notes textarea::placeholder { color: var(--dim); opacity: 1; }
+.notes-resize { position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: ew-resize; touch-action: none; z-index: 2; }
+
+/* A dot for text that came with an import and wasn't read yet. */
+.bar-dot { position: relative; }
+.bar-dot::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--lamp); }
+
+/* On a phone it covers the song but not Play and Record, so you can sing from it. */
+html[data-size='phone'] {
+  .notes { grid-area: 1 / 1 / dock-end / -1; z-index: 6; max-width: none; border-left: 0; padding: var(--up) var(--right) 0 var(--left); }
+  .notes header { padding: 4px 4px 4px 16px; }
+}
+html[data-size='phone'][data-side] .notes { grid-area: 2 / 1 / 3 / -1; padding-top: 0; }

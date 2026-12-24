@@ -101,7 +101,7 @@ export function EffectCard({ track, bus, effect, index, onGrab }: {
         <div className="dock-fx-body">
           <EqDisplay def={def} params={params} selected={selected} onSelect={setSelected} onChange={set} onCommit={endGesture} />
           <LevelDisplay id={def.id} params={params} />
-          <Params defs={shown} values={params} onChange={(p, v) => set(`Change ${p.label.toLowerCase()}`, { [p.key]: v })} onCommit={endGesture} automation={bus ? undefined : automation} />
+          <Params defs={shown} values={params} onChange={(p, v) => set(`Change ${p.label.toLowerCase()}`, { [p.key]: v })} onCommit={endGesture} automation={bus ? undefined : automation} midi={`fx/${effect.id}`} />
         </div>
       ) : (
         <div className="dock-fx-body">

@@ -114,6 +114,76 @@ describe('the service worker', () => {
   });
 });
 
+describe('one click on the update', () => {
+  class Worker_ extends EventTarget {
+    asked = 0;
+    name: string; state: string; onAsk: () => void;
+    constructor(name: string, state: string, onAsk = () => {}) { super(); this.name = name; this.state = state; this.onAsk = onAsk; }
+    postMessage() { this.asked++; this.onAsk(); }
+    to(state: string) { this.state = state; this.dispatchEvent(new Event('statechange')); }
+  }
+  /** A registration where `newer` is found by looking, if it is there. */
+  const browser = (waiting: string | null, newer?: { name: string; fails?: boolean }) => {
+    const r = {
+      active: 'old', installing: null as Worker_ | null, waiting: null as Worker_ | null,
+      async update() {
+        if (!newer) return;
+        const w = r.installing = make(newer.name, 'installing');
+        setTimeout(() => {
+          r.installing = null;
+          if (newer.fails) { w.to('redundant'); return; }
+          const before = r.waiting;
+          r.waiting = w;
+          before?.to('redundant');
+          w.to('installed');
+        }, 5);
+      },
+    };
+    const make = (name: string, state: string) => {
+      const w: Worker_ = new Worker_(name, state, () => {
+        r.waiting = null;
+        w.to('activating');
+        setTimeout(() => { r.active = name; w.to('activated'); }, 5);
+      });
+      return w;
+    };
+    if (waiting) r.waiting = make(waiting, 'installed');
+    return r;
+  };
+  const click = async (r: ReturnType<typeof browser>) => {
+    const { bringNewest } = await import('../src/ui/updates.ts');
+    const shown: string[] = [];
+    await bringNewest(r as never, () => shown.push(r.active));
+    return shown;
+  };
+  it('ends on the newest version, also when that one is only just being found', async () => {
+    expect(await click(browser('second'))).toEqual(['second']);
+    expect(await click(browser('second', { name: 'third' }))).toEqual(['third']);
+  });
+  it('takes what is there when the newest one can\'t be loaded, or there is no internet', async () => {
+    expect(await click(browser('second', { name: 'third', fails: true }))).toEqual(['second']);
+    const offline = browser('second');
+    offline.update = async () => { throw new TypeError('offline'); };
+    expect(await click(offline)).toEqual(['second']);
+  });
+  it('only reloads when another tab has let it in', async () => {
+    const r = browser(null);
+    r.active = 'second';
+    expect(await click(r)).toEqual(['second']);
+  });
+  it('never gets an old page from the new worker', async () => {
+    const shelf = new Shelf(ONE);
+    await shelf.start('1', ONE).install();
+    shelf.publish(TWO);
+    const next = shelf.start('2', TWO);
+    await next.install();
+    // The browser may throw things away when the disk is full.
+    shelf.caches.get([...shelf.caches.keys()].at(-1)!)!.clear();
+    expect(await next.ask('./')).toBe('page 2');
+    expect(await next.ask('assets/index-1.js')).toBe('code 1');
+  });
+});
+
 describe('the message about a new version', () => {
   const offers = () => ui.toast.useToasts.getState().toasts.filter((t) => t.actions?.[0]?.label === 'Reload to update');
   it('waits until the song is saved and nothing is recording, comes once, and saves before it reloads', async () => {

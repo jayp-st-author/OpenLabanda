@@ -70,11 +70,11 @@ export function VocalTuning({ track }: { track: Track }) {
       </div>
       <div className="dock-row">
         <Knob
-          label="Strength" value={tuning.strength} min={0} max={1} defaultValue={0.5} onCommit={endGesture}
+          midi="tuning/strength" label="Strength" value={tuning.strength} min={0} max={1} defaultValue={0.5} onCommit={endGesture}
           format={formatPercent} onChange={(strength) => change('Change tuning strength', (a) => ({ ...a, strength }), 'strength')}
         />
         <Knob
-          label="Mix" value={tuning.mix} min={0} max={1} defaultValue={1} format={formatPercent} onCommit={endGesture}
+          midi="tuning/mix" label="Mix" value={tuning.mix} min={0} max={1} defaultValue={1} format={formatPercent} onCommit={endGesture}
           onChange={(mix) => change('Change tuning mix', (a) => ({ ...a, mix }), 'mix')}
         />
       </div>
