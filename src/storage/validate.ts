@@ -1,0 +1,114 @@
+/** Checks a project from outside before the rest of the app trusts it. */
+import { lane, type Project } from '../model/types.ts';
+
+type Check = (v: unknown, path: string) => void;
+
+const fail = (path: string): never => {
+  throw new Error(`This project file is damaged or was not made by OpenLab Studio (problem at "${path}").`);
+};
+const when = (ok: (v: unknown) => boolean): Check => (v, path) => { if (!ok(v)) fail(path); };
+
+const str = when((v) => typeof v === 'string');
+const bool = when((v) => typeof v === 'boolean');
+const num = when((v) => Number.isFinite(v));
+const min = (lo: number) => when((v) => Number.isFinite(v) && (v as number) >= lo);
+const between = (lo: number, hi: number) => when((v) => Number.isFinite(v) && (v as number) >= lo && (v as number) <= hi);
+const whole = (lo: number, hi: number) => when((v) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi);
+const positive = when((v) => Number.isFinite(v) && (v as number) > 0);
+const oneOf = (...values: unknown[]) => when((v) => values.includes(v));
+const orNull = (c: Check): Check => (v, path) => { if (v !== null) c(v, path); };
+const optional = (c: Check): Check => (v, path) => { if (v !== undefined) c(v, path); };
+const list = (c: Check): Check => (v, path) => { Array.isArray(v) ? v.forEach((x, i) => c(x, `${path}[${i}]`)) : fail(path); };
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const record = (c: Check): Check => (v, path) => {
+  if (!isObject(v)) return fail(path);
+  for (const [k, x] of Object.entries(v)) c(x, `${path}.${k}`);
+};
+const object = (shape: Record<string, Check>): Check => (v, path) => {
+  if (!isObject(v)) return fail(path);
+  for (const [k, c] of Object.entries(shape)) c(v[k], path ? `${path}.${k}` : k);
+};
+
+// Generous next to what the app and its importers make, but no file can blow up speakers or hang the page.
+/** Faders go up to 2. */
+const volume = between(0, 8);
+/** Clips and pads. BandLab allows up to 100. */
+const gain = between(0, 100);
+
+const params = record(when((v) => ['string', 'boolean'].includes(typeof v) || Number.isFinite(v)));
+const effects = list(object({ id: str, type: str, bypass: bool, params }));
+const points = list(object({ time: num, value: num }));
+
+const regionBase = {
+  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: min(0), gain, fadeIn: min(0), fadeOut: min(0), muted: bool,
+};
+const audioRegion = object({ ...regionBase, assetId: str, playbackRate: positive, pitchShift: num, preservePitch: bool, reversed: bool });
+const midiRegion = object({ ...regionBase, notes: list(object({ start: num, duration: min(0), pitch: num, velocity: between(0, 1) })) });
+const region: Check = (v, path) => {
+  const type = isObject(v) ? v.type : undefined;
+  if (type === 'audio') audioRegion(v, path);
+  else if (type === 'midi') midiRegion(v, path);
+  else fail(`${path}.type`);
+};
+
+const pad = object({
+  pitch: num, name: str, assetId: str, gain, pan: num, tune: num, offset: min(0), length: min(0), chokeGroup: num, oneShot: bool,
+});
+
+/** Lanes that move a fader; effects know the limits of their own settings. */
+const lanes: Check = (v, path) => {
+  record(points)(v, path);
+  for (const [key, p] of Object.entries(v as Record<string, { value: number }[]>)) {
+    const limit = key === lane.fxMix ? between(0, 1) : key === lane.volume || key.startsWith(lane.send('')) ? volume : null;
+    if (limit) p.forEach((x, i) => limit(x.value, `${path}.${key}[${i}].value`));
+  }
+};
+
+const track = object({
+  id: str, name: str, kind: oneOf('audio', 'instrument', 'drums'), color: str, volume, pan: num, muted: bool, solo: bool,
+  groupId: orNull(str), regions: list(region), instrument: orNull(object({ id: str, params, pads: optional(list(pad)), importedName: optional(str) })),
+  autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num })),
+  effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
+  playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str })),
+});
+
+const project = object({
+  id: str, name: str, bpm: between(1, 1000), timeSignature: list(whole(1, 255)), key: orNull(str), masterVolume: volume,
+  mastering: orNull(object({
+    preset: str, intensity: num, bypass: bool, input: optional(num), low: optional(num), mid: optional(num), high: optional(num),
+    // The ceiling is before the master fader, so a mix made with that far down has a high one.
+    learned: optional(orNull(object({ name: str, intensity: num, ceiling: between(0, 1e4), table: list(between(-8, 8)) }))),
+  })),
+  exactMix: optional(orNull(object({ assetId: str, delay: num, signature: str, masterVolume: volume }))),
+  tracks: list(track), groups: list(object({ id: str, name: str, color: str, collapsed: bool })),
+  buses: list(object({ id: str, name: str, returnLevel: volume, effects })), markers: list(object({ id: str, time: num, name: str })),
+  loop: object({ start: num, end: num, enabled: bool }), notes: str,
+  assets: record(object({ id: str, name: str, kind: oneOf('audio', 'midi'), ext: when((v) => typeof v === 'string' && /^[a-z0-9]{1,8}$/i.test(v)), duration: optional(num) })),
+  origin: optional(object({
+    app: oneOf('bandlab'), revisionId: str, importedAt: str, mixdownAssetId: orNull(str),
+    notes: list(object({ level: oneOf('info', 'approximate', 'missing'), trackId: orNull(str), text: str })),
+  })),
+});
+
+/** Returns the project, or throws a sentence saying what is wrong with it. */
+export function validateProject(value: unknown): Project {
+  if (!isObject(value) || value.format !== 'openlab-project') throw new Error('This is not an OpenLab Studio project.');
+  if (typeof value.version === 'number' && value.version > 1) {
+    throw new Error('This project was made with a newer version of OpenLab Studio. Reload the page to update, then open it again.');
+  }
+  oneOf(1)(value.version, 'version');
+  project(value, '');
+  const p = value as unknown as Project;
+  if (p.timeSignature.length !== 2 || !Number.isInteger(Math.log2(p.timeSignature[1]))) fail('timeSignature');
+  for (const [id, asset] of Object.entries(p.assets)) if (asset.id !== id || !/^[\w.-]+$/.test(id) || /^\.+$/.test(id)) fail(`assets.${id}`);
+  const known = (id: string, path: string) => { if (!Object.hasOwn(p.assets, id)) fail(path); };
+  if (p.exactMix) known(p.exactMix.assetId, 'exactMix');
+  p.tracks.forEach((t, i) => {
+    if (t.exact) known(t.exact.assetId, `tracks[${i}].exact`);
+    if (t.playback === 'exact' && !t.exact) fail(`tracks[${i}].exact`);
+    t.regions.forEach((r, n) => { if (r.type === 'audio') known(r.assetId, `tracks[${i}].regions[${n}].assetId`); });
+    t.instrument?.pads?.forEach((x, n) => known(x.assetId, `tracks[${i}].instrument.pads[${n}]`));
+  });
+  if (new Set(p.tracks.map((t) => t.id)).size !== p.tracks.length) fail('tracks');
+  return p;
+}

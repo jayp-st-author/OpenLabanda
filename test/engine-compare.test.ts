@@ -1,0 +1,45 @@
+import { expect, test } from 'vitest';
+import { compareMixes } from '../src/engine/compare.ts';
+import { audio, noise, SR } from './engine-kit.ts';
+
+const l = noise(12 * SR, 3);
+const r = noise(12 * SR, 4);
+const mix = audio(l, r);
+const shifted = (d: Float32Array, by: number, f = (v: number, _i: number) => v) => d.map((_, i) => f(d[i - by] ?? 0, i));
+
+test('identical mixes', async () => {
+  const c = await compareMixes(mix, mix);
+  expect(c).toMatchObject({ offsetSeconds: 0, gainDb: expect.closeTo(0, 9), residualDb: -200, loudnessDifferenceDb: 0 });
+  expect(c.correlation).toBeCloseTo(1, 9);
+});
+
+test.each([[4000, 0.5], [-8000, 2]])('finds an offset of %i samples and a gain of %d', async (by, gain) => {
+  const c = await compareMixes(audio(shifted(l, by, (v) => v * gain), shifted(r, by, (v) => v * gain)), mix);
+  const db = 20 * Math.log10(gain);
+  expect(Math.round(c.offsetSeconds * SR)).toBe(by);
+  // A shifted copy lacks the last bit of the song.
+  expect(c.gainDb).toBeCloseTo(db, 0);
+  expect(c.loudnessDifferenceDb).toBeCloseTo(db, 0);
+  expect(c.residualDb).toBeCloseTo(20 * Math.log10(Math.abs(gain - 1)), 0);
+});
+
+test('measures added noise and says where it is', async () => {
+  const dirt = noise(12 * SR, 9);
+  const c = await compareMixes(audio(l.map((v, i) => v + 0.01 * dirt[i]!), r), mix);
+  expect(c.residualDb).toBeCloseTo(-43, 0);
+  const spot = await compareMixes(audio(l.map((v, i) => (i >= 7 * SR && i < 8 * SR ? v + 0.1 * dirt[i]! : v)), r), mix);
+  expect(spot.worst[0]).toEqual({ time: 7, residualDb: expect.closeTo(-23, 0) });
+});
+
+test('silence and unrelated sound give finite answers', async () => {
+  const none = await compareMixes(audio(new Float32Array(SR)), audio(new Float32Array(SR)));
+  expect(Object.values(none).slice(0, 5).every((v) => Number.isFinite(v))).toBe(true);
+  expect(Math.abs((await compareMixes(audio(r, l), mix)).correlation)).toBeLessThan(0.02);
+});
+
+test('a five-minute song takes a few seconds', async () => {
+  const long = audio(noise(300 * SR, 5), noise(300 * SR, 6));
+  const t = performance.now();
+  expect((await compareMixes(long, long)).offsetSeconds).toBe(0);
+  expect(performance.now() - t).toBeLessThan(15_000);
+});

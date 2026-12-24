@@ -3,8 +3,9 @@
  * Nothing here knows about sound or the screen.
  */
 import type {
-  AudioRegion, AutomationPoint, Effect, Id, MidiRegion, Note, Project, Region, Track, TrackKind,
+  AudioRegion, AutomationPoint, Effect, ExactMix, Id, Mastering, MidiRegion, Note, Project, Region, Track, TrackKind,
 } from './types.ts';
+import { lane } from './types.ts';
 
 export const newId = (): Id => crypto.randomUUID();
 
@@ -36,6 +37,10 @@ export function newTrack(kind: TrackKind, name: string, color: string = TRACK_CO
     instrument: null, autoPitch: null, effects: [], fxMix: 1, sends: [], automation: {}, playback: 'editable', exact: null,
   };
 }
+
+export const newMastering = (preset: string, intensity = 0.5): Mastering => (
+  { preset, intensity, bypass: false, input: 1, low: 0, mid: 0, high: 0 }
+);
 
 const regionBase = (start: number, duration: number, name: string) => ({
   id: newId(), name, start, duration, offset: 0, loopLength: 0, gain: 1, fadeIn: 0, fadeOut: 0, muted: false,
@@ -344,6 +349,42 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
     })),
   };
 }
+
+const SILENT = new Set(['name', 'color', 'groupId', 'importedName']);
+/** Settings of effects and instruments always count, whatever they are called. */
+const describe = (part: unknown): string => JSON.stringify(part, (key, value: unknown) => (
+  key === 'params' ? JSON.stringify(value) : SILENT.has(key) ? undefined : value
+));
+const trackSounds = new WeakMap<Track, string>();
+
+/**
+ * Changes whenever something audible changes, and returns to its old value when that is undone.
+ * Saved songs hold the result, so another way of computing it would cut them off from their finished mix.
+ * Names, colours, track order, markers, the master fader, and tracks and buses without sound don't count.
+ */
+export function soundSignature(p: Project): string {
+  const heard = (t: Track) => t.solo || (!t.muted && (t.regions.length > 0 || t.playback === 'exact'));
+  const tracks = p.tracks.filter(heard).map((t) => {
+    // Edits replace a track instead of changing it, so an unchanged track is only described once.
+    if (!trackSounds.has(t)) trackSounds.set(t, describe(t));
+    return trackSounds.get(t)!;
+  }).sort();
+  const fed = (id: Id) => p.tracks.some((t) => heard(t) && t.sends.some((s) => s.busId === id && (s.level > 0 || t.automation[lane.send(id)])));
+  const text = describe([p.bpm, p.mastering, p.buses.filter((b) => fed(b.id))]) + tracks.join();
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}-${text.length.toString(36)}`;
+}
+
+/** The finished mix to play instead of the tracks, or null when the song has been changed since. */
+export const usableMix = (p: Project): ExactMix | null => (
+  p.exactMix && p.exactMix.signature === soundSignature(p) ? p.exactMix : null
+);
 
 /** Nearest grid line. `grid` in seconds; 0 turns snapping off. */
 export const snap = (time: number, grid: number): number => (grid > 0 ? Math.round(time / grid) * grid : time);

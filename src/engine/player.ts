@@ -1,0 +1,377 @@
+/** Live playback: transport, looping, metronome, live keys and meters. */
+import type { Id, Project } from '../model/types.ts';
+import { barLength } from '../model/ops.ts';
+import { Graph, SILENT_END, realDeps, type GraphDeps, type Level, type Run } from './graph.ts';
+import type { AudioStore } from './audio-store.ts';
+import { prepareWorklets } from './worklet.ts';
+
+/** Seconds kept scheduled. More than the one second that browsers let a background tab sleep. */
+const AHEAD = 2;
+const TICK_MS = 200;
+/** Time between asking for playback and the first sound, to get it all scheduled. */
+const LEAD = 0.05;
+/** Milliseconds a released key may ring before the finished mix is heard again. */
+const RING = 3000;
+/** Loops shorter than this are ignored. */
+const MIN_LOOP = 0.05;
+
+export interface PlayerOptions {
+  /** By default a new one at 44.1 kHz. */
+  context?: AudioContext;
+  deps?: GraphDeps;
+}
+
+export class Player {
+  readonly ctx: AudioContext;
+  /** Called when playback reaches the end of the song by itself. */
+  onEnded: (() => void) | null = null;
+  /** Called when audio of the song can't be loaded or prepared. Everything else keeps playing. */
+  onError: ((error: Error) => void) | null = null;
+  /** Called when `heardMix` changes. It starts out false. */
+  onHeardMix: ((heard: boolean) => void) | null = null;
+  /** Turn off while recording, so playback goes on past the end of the song. */
+  stopAtEnd = true;
+
+  private readonly audio: AudioStore;
+  private readonly deps: GraphDeps;
+  private project: Project | null = null;
+  private graph: Graph | null = null;
+  private opening: Promise<void> | null = null;
+  private runs: Run[] = [];
+  /** Where playback starts next, or started last. */
+  private from = 0;
+  /** The position stays at `from` until the first sound is out. */
+  private pinned = false;
+  /** Whether the current runs faded in over older ones. */
+  private faded = false;
+  /** Where each run since `play` began, for `timeAt`. */
+  private laps: { at: number; from: number }[] = [];
+  private timer: ReturnType<typeof setInterval> | undefined;
+  /** Counts play, stop and seek, so a slow start can tell it is no longer wanted. */
+  private request = 0;
+  private starting = false;
+
+  private clickOn = false;
+  private clicks: { source: AudioBufferSourceNode; at: number }[] = [];
+  private nextBeat = 0;
+  private clickRun: Run | undefined;
+  /** Context time clicks began at, count-in included. */
+  private clicksSince = 0;
+  private clickSounds: { accent: AudioBuffer; beat: AudioBuffer } | null = null;
+  private previewing: AudioBufferSourceNode | null = null;
+  private releasedAt = -Infinity;
+  private returning: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(audio: AudioStore, options: PlayerOptions = {}) {
+    this.audio = audio;
+    this.deps = options.deps ?? realDeps;
+    this.ctx = options.context ?? new AudioContext({ sampleRate: 44100, latencyHint: 'interactive' });
+    if (typeof document !== 'undefined') {
+      // Browsers keep audio silent until the first click or key press.
+      for (const type of ['pointerdown', 'keydown'] as const) {
+        document.addEventListener(type, () => void this.unlock(), { capture: true, once: true });
+      }
+    }
+  }
+
+  /** Let the browser play sound. Has to happen in response to a click or key press. */
+  async unlock(): Promise<void> {
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') await this.ctx.resume();
+  }
+
+  get playing(): boolean { return this.starting || this.runs.length > 0; }
+
+  /** Seconds between when the context processes sound and when it is heard. */
+  get outputLatency(): number { return this.ctx.outputLatency || this.ctx.baseLatency || 0; }
+
+  /** What is being heard right now, in timeline seconds. */
+  get position(): number {
+    const heard = this.ctx.currentTime - this.outputLatency;
+    const before = !this.runs[0] || (this.pinned && heard < this.runs[0].at + this.graph!.latency);
+    return before ? this.from : this.timeAt(heard);
+  }
+
+  /**
+   * Timeline second that left the mixer at a context time, since the last `play` and also after `stop`.
+   * During a count-in it counts up to the start.
+   */
+  timeAt(contextTime: number): number {
+    const t = contextTime - (this.graph?.latency ?? 0);
+    const lap = this.laps.findLast((l) => l.at <= t) ?? this.laps[0];
+    return lap ? lap.from + t - lap.at : this.from;
+  }
+
+  private runAt = (t: number): Run | undefined => this.runs.findLast((r) => r.at <= t) ?? this.runs[0];
+
+  /**
+   * Show the player a new version of the song. Faders and knobs change without a break; only tracks with
+   * different content start over, in place. Resolves when newly needed audio is loaded.
+   */
+  async setProject(project: Project): Promise<void> {
+    const old = this.project;
+    this.project = project;
+    this.opening ??= prepareWorklets(this.ctx).then(() => {
+      this.graph = new Graph(this.ctx, this.project!, this.audio, { deps: this.deps, meters: true });
+      this.graph.onMixHeard = () => this.onHeardMix?.(this.heardMix);
+      if (this.heardMix) this.onHeardMix?.(true);
+    });
+    if (this.graph) {
+      const { latency } = this.graph;
+      this.graph.update(project);
+      // The loop and the beat are built into what is already scheduled.
+      const plan = (p: Project | null) => p && JSON.stringify([p.loop.enabled && p.loop, p.bpm, p.timeSignature]);
+      if (this.runs.length && plan(old) !== plan(project)) this.begin();
+      else if (this.runs.length && latency !== this.graph.latency) this.clickAgain();
+    } else await this.opening;
+    // A quick series of edits only needs the last one loaded.
+    if (this.project !== project) return;
+    try {
+      await this.audio.loadProject(project);
+    } catch (e) {
+      this.onError?.(e as Error);
+    }
+    if (this.project !== project) return;
+    try {
+      await this.graph!.prepare();
+    } catch (e) {
+      this.onError?.(e as Error);
+    }
+  }
+
+  /** Start from a timeline position, by default where it stands. `countIn` is in bars. */
+  async play(from = this.position, { countIn = 0 } = {}): Promise<void> {
+    if (!this.project) return;
+    const request = ++this.request;
+    this.starting = true;
+    this.from = Math.max(0, from);
+    try {
+      await Promise.all([this.unlock(), this.opening]);
+    } finally {
+      if (request === this.request) this.starting = false;
+    }
+    if (request !== this.request) return;
+    this.laps = [];
+    clearTimeout(this.returning);
+    if (!this.graph!.keysHeld) this.graph!.hearTracks(false);
+    this.begin(this.from, countIn * barLength(this.project));
+  }
+
+  stop(): void {
+    this.request++;
+    this.starting = false;
+    this.from = Math.max(0, this.position);
+    this.halt(this.ctx.currentTime);
+    this.letMixReturn();
+  }
+
+  seek(time: number): void {
+    this.from = Math.max(0, time);
+    if (this.runs.length) this.begin(this.from);
+  }
+
+  private halt(at: number): void {
+    clearInterval(this.timer);
+    for (const run of this.runs) run.stop(at);
+    this.runs = [];
+    this.silenceClicks(this.ctx.currentTime);
+  }
+
+  /** Start playback after `wait` seconds of counting in; without a position, seamlessly from what is playing. */
+  private begin(from?: number, wait = 0): void {
+    const graph = this.graph!;
+    const { loop } = this.project!;
+    const at = this.ctx.currentTime + LEAD;
+    // The timeline second that belongs at `at`; before the first sound during a count-in.
+    const zero = from === undefined ? this.timeAt(at + graph.latency) : from - wait;
+    const start = from ?? Math.max(zero, at < this.runs[0]!.at ? this.runs[0]!.from : 0);
+    const length = loop.end - loop.start;
+    const loops = loop.enabled && length >= MIN_LOOP;
+    // Taking over from sound that is playing, it fades in while that fades out. That sound may also be from
+    // before a run that was replaced too soon to begin.
+    const fade = start === zero && this.runs.length > 0 && (this.faded || this.runs[0]!.at < at);
+    this.faded = fade;
+    this.halt(at);
+    this.from = start;
+    this.pinned = from !== undefined || zero !== start;
+    this.laps = this.laps.filter((l) => l.at < at);
+    this.runs = [];
+    this.enter(graph.schedule(start, at + start - zero, loops && start < loop.end ? loop.end : Infinity, start, fade));
+    this.clicksSince = at;
+    this.clickFrom(at);
+    this.tick();
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+  }
+
+  private enter(run: Run): void {
+    this.runs.push(run);
+    this.laps.push({ at: run.at, from: run.from });
+  }
+
+  private tick(): void {
+    const { ctx, graph, project } = this;
+    if (!graph || !project || !this.runs.length) return;
+    const now = ctx.currentTime;
+    const last = this.runs.at(-1)!;
+    if (last.scheduled < now && last.at < now && last.scheduled > last.at) {
+      // The page was held up for so long that the sound ran out: carry on from there.
+      this.begin(last.timelineTime(last.scheduled));
+      return;
+    }
+    const horizon = now + AHEAD;
+    let run = last;
+    run.advance(horizon);
+    while (run.end < horizon) {
+      run = graph.schedule(project.loop.start, run.end, project.loop.end, project.loop.start);
+      run.advance(horizon);
+      this.enter(run);
+    }
+    while (this.runs.length > 1 && this.runs[0]!.end + graph.latency + this.outputLatency < now - 0.1) graph.runs.delete(this.runs.shift()!);
+    this.click(horizon);
+
+    const { end } = graph;
+    if (this.stopAtEnd && run.until === Infinity && this.from < end && this.position >= end) {
+      this.halt(now);
+      this.from = end;
+      this.letMixReturn();
+      this.onEnded?.();
+    }
+  }
+
+  // --- Metronome ----------------------------------------------------------------------------
+
+  /** Click on every beat, higher on the first of a bar. Counting in always clicks. */
+  get metronome(): boolean { return this.clickOn; }
+  set metronome(on: boolean) {
+    if (on === this.clickOn) return;
+    this.clickOn = on;
+    if (this.runs.length) this.clickAgain();
+  }
+
+  /** Place all clicks still to come anew. */
+  private clickAgain(): void {
+    const now = this.ctx.currentTime;
+    this.silenceClicks(now);
+    // They sound `latency` later than the beat is scheduled.
+    this.clickFrom(Math.max(this.clicksSince, now + 0.02 - this.graph!.latency));
+    this.click(now + AHEAD);
+  }
+
+  /** Seconds between clicks. Tempo counts quarter notes; the lower number of the signature says what gets a click. */
+  private get beat(): number { return barLength(this.project!) / this.project!.timeSignature[0]; }
+
+  /** Place the next click at or after a context time. */
+  private clickFrom(contextTime: number): void {
+    this.clickRun = this.runAt(contextTime);
+    this.nextBeat = Math.ceil(this.clickRun!.timelineTime(contextTime) / this.beat - 1e-6);
+  }
+
+  private click(horizon: number): void {
+    const { beat } = this;
+    for (const run of this.runs.slice(Math.max(0, this.runs.indexOf(this.clickRun!)))) {
+      if (run !== this.clickRun) {
+        this.clickRun = run;
+        this.nextBeat = Math.ceil(run.from / beat - 1e-6);
+      }
+      for (; this.nextBeat * beat < run.until - 1e-6; this.nextBeat++) {
+        const time = this.nextBeat * beat;
+        if (run.contextTime(time) >= horizon) return;
+        // Beats before the start of the run are the count-in.
+        if (this.clickOn || time < run.from - 1e-6) this.playClick(run.contextTime(time) + this.graph!.latency, this.nextBeat);
+      }
+    }
+  }
+
+  private playClick(at: number, beat: number): void {
+    const { ctx } = this;
+    this.clickSounds ??= { accent: tick(ctx, 1760), beat: tick(ctx, 1175) };
+    const accent = beat % this.project!.timeSignature[0] === 0;
+    const source = new AudioBufferSourceNode(ctx, { buffer: accent ? this.clickSounds.accent : this.clickSounds.beat });
+    source.connect(ctx.destination);
+    source.start(Math.max(at, ctx.currentTime));
+    const click = { source, at };
+    this.clicks.push(click);
+    source.onended = () => { this.clicks = this.clicks.filter((c) => c !== click); };
+  }
+
+  private silenceClicks(now: number): void {
+    for (const c of this.clicks) if (c.at > now) c.source.stop();
+    this.clicks = this.clicks.filter((c) => c.at <= now);
+  }
+
+  // --- Live sounds --------------------------------------------------------------------------
+
+  /**
+   * Whether you hear the original app's finished mix, not the tracks. A key played by hand switches to the
+   * tracks, because the mix can't contain it: until playback stops or starts anew, and otherwise until
+   * three seconds after the last key is released.
+   */
+  get heardMix(): boolean { return this.graph?.mixHeard ?? false; }
+
+  noteOn(trackId: Id, pitch: number, velocity: number): void {
+    void this.unlock();
+    if (!this.graph?.noteOn(trackId, pitch, velocity)) return;
+    clearTimeout(this.returning);
+    this.graph.hearTracks(true);
+  }
+
+  noteOff(trackId: Id, pitch: number): void {
+    this.graph?.noteOff(trackId, pitch);
+    this.releasedAt = performance.now();
+    this.letMixReturn();
+  }
+
+  private letMixReturn(): void {
+    clearTimeout(this.returning);
+    if (this.playing || !this.graph || this.graph.keysHeld) return;
+    const { graph } = this;
+    const rest = this.releasedAt + RING - performance.now();
+    if (rest > 0) this.returning = setTimeout(() => graph.hearTracks(false), rest);
+    else graph.hearTracks(false);
+  }
+
+  /** Pitch wheel, in semitones. */
+  bend(trackId: Id, semitones: number): void {
+    this.graph?.bend(trackId, semitones);
+  }
+
+  /** Play a sound by itself, replacing the one before. Null only stops it. */
+  preview(buffer: AudioBuffer | null): void {
+    this.previewing?.stop();
+    this.previewing = null;
+    if (!buffer) return;
+    void this.unlock();
+    this.previewing = new AudioBufferSourceNode(this.ctx, { buffer: openEnded(buffer) });
+    this.previewing.connect(this.ctx.destination);
+    this.previewing.start();
+  }
+
+  level(id: Id | 'master'): Level {
+    return this.graph?.level(id) ?? { peak: 0, rms: 0 };
+  }
+
+  async dispose(): Promise<void> {
+    this.stop();
+    clearTimeout(this.returning);
+    this.preview(null);
+    this.graph?.dispose();
+    await this.ctx.close();
+  }
+}
+
+/** The sound with a silent end, so that Chromium can't repeat any of it (see `SILENT_END`). */
+function openEnded(buffer: AudioBuffer): AudioBuffer {
+  const out = new AudioBuffer({ length: buffer.length + SILENT_END, numberOfChannels: buffer.numberOfChannels, sampleRate: buffer.sampleRate });
+  for (let c = 0; c < out.numberOfChannels; c++) out.copyToChannel(buffer.getChannelData(c), c);
+  return out;
+}
+
+/** A short woody tick, with a silent end like every other sound. */
+function tick(ctx: BaseAudioContext, hz: number): AudioBuffer {
+  const frames = Math.round(ctx.sampleRate * 0.04);
+  const buffer = ctx.createBuffer(1, frames + SILENT_END, ctx.sampleRate);
+  buffer.copyToChannel(new Float32Array(frames).map((_, i) => {
+    const t = i / ctx.sampleRate;
+    return 0.5 * Math.min(1, t * 2000) * Math.exp(-t * 130) * Math.sin(2 * Math.PI * hz * t);
+  }), 0);
+  return buffer;
+}

@@ -1,0 +1,247 @@
+/** Decoded audio of the open project. Holds only what the current playback modes need. */
+import type { Id, Project } from '../model/types.ts';
+import { clipOf, type AudioSource, type Clip } from './regions.ts';
+
+export type AudioBytes = Blob | ArrayBuffer | Uint8Array<ArrayBuffer>;
+/** `done` of `total` files are ready. */
+export type LoadProgress = (done: number, total: number) => void;
+
+/** Assets that must be loaded for the project to sound right now. */
+export function neededAssets(project: Project): Id[] {
+  const ids = new Set<Id>();
+  // Also while it isn't what you hear, because undoing an edit can bring it back.
+  if (project.exactMix) ids.add(project.exactMix.assetId);
+  for (const t of project.tracks) {
+    if (t.playback === 'exact' && t.exact) ids.add(t.exact.assetId);
+    else for (const r of t.regions) if (r.type === 'audio') ids.add(r.assetId);
+    // Also next to an original render, because keys can be played by hand at any time.
+    if (t.kind !== 'audio') for (const pad of t.instrument?.pads ?? []) ids.add(pad.assetId);
+  }
+  return [...ids];
+}
+
+/** Silences at least this long are left out of renders. */
+const LONG_SILENCE = 1;
+
+/** Leave out the long silences of a render. */
+export function packSilence(clip: Clip): Clip {
+  const { channels, length, sampleRate } = clip;
+  const min = LONG_SILENCE * sampleRate;
+  const segments: Clip['segments'] = [];
+  let kept = 0;
+  let start = -1;
+  let lastSound = -1;
+  const close = () => {
+    segments.push({ at: start, from: kept, frames: lastSound + 1 - start });
+    kept += lastSound + 1 - start;
+  };
+  for (let i = 0; i < length; i++) {
+    if (channels[0]![i] === 0 && (channels.length === 1 || channels[1]![i] === 0)) continue;
+    if (start < 0) start = i;
+    else if (i - lastSound > min) {
+      close();
+      start = i;
+    }
+    lastSound = i;
+  }
+  if (start >= 0) close();
+  // Copying is only worth it when it frees something.
+  if (length - kept < min) return clip;
+  return {
+    ...clip,
+    segments,
+    channels: channels.map((data) => {
+      const packed = new Float32Array(kept);
+      for (const s of segments) packed.set(data.subarray(s.at, s.at + s.frames), s.from);
+      return packed;
+    }),
+  };
+}
+
+function unpack(clip: Clip): AudioBuffer {
+  const buffer = new AudioBuffer({ length: clip.length, numberOfChannels: clip.channels.length, sampleRate: clip.sampleRate });
+  clip.channels.forEach((data, c) => {
+    for (const s of clip.segments) buffer.copyToChannel(data.slice(s.from, s.from + s.frames), c, s.at);
+  });
+  return buffer;
+}
+
+function part(buffer: AudioBuffer, channels: number, from: number, length: number): AudioBuffer {
+  const out = new AudioBuffer({ length, numberOfChannels: channels, sampleRate: buffer.sampleRate });
+  for (let c = 0; c < channels; c++) out.copyToChannel(buffer.getChannelData(c).slice(from, from + length), c);
+  return out;
+}
+
+/** Many mono recordings are saved as stereo; one side is enough. */
+function dropTwin(buffer: AudioBuffer): AudioBuffer {
+  if (buffer.numberOfChannels !== 2) return buffer;
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  return left.every((v, i) => v === right[i]) ? part(buffer, 1, 0, buffer.length) : buffer;
+}
+
+/**
+ * AAC files begin and end with padding. The iTunSMPB tag says how much; some decoders remove it and
+ * others don't, which the decoded length tells apart. Returns the frames to keep.
+ */
+export function aacTrim(bytes: Uint8Array, decoded: number, sampleRate: number): { from: number; length: number } {
+  const whole = { from: 0, length: decoded };
+  const at = find(bytes, 'iTunSMPB');
+  if (at < 0) return whole;
+  const text = String.fromCharCode(...bytes.subarray(at, at + 400)).replace(/\0/g, '');
+  const m = /[0-9a-f]{8} ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{16})/i.exec(text);
+  if (!m) return whole;
+  const [delay, padding, real] = m.slice(1).map((x) => parseInt(x, 16)) as [number, number, number];
+  // The tag counts samples of the file; decoding may have converted them to our rate.
+  for (const rate of new Set([sampleRate, 44100, 48000, 32000, 24000, 22050, 88200, 96000])) {
+    const k = sampleRate / rate;
+    const near = (frames: number) => Math.abs(decoded - frames * k) <= 64;
+    if (near(real)) return whole;
+    if (near(delay + real + padding) || near(delay + real)) {
+      const from = Math.round(delay * k);
+      return { from, length: Math.min(Math.round(real * k), decoded - from) };
+    }
+    if (near(real + padding)) return { from: 0, length: Math.round(real * k) };
+  }
+  // Some decoders add or leave out a block at the end; the padding at the start is there all the same.
+  const extra = decoded - real;
+  return extra >= delay && extra <= delay + padding + 2048 ? { from: delay, length: real } : whole;
+}
+
+function find(bytes: Uint8Array, text: string): number {
+  const first = text.charCodeAt(0);
+  for (let i = bytes.indexOf(first); i >= 0; i = bytes.indexOf(first, i + 1)) {
+    let n = 1;
+    while (n < text.length && bytes[i + n] === text.charCodeAt(n)) n++;
+    if (n === text.length) return i;
+  }
+  return -1;
+}
+
+const toBuffer = async (bytes: AudioBytes): Promise<ArrayBuffer> => {
+  if (bytes instanceof Blob) return bytes.arrayBuffer();
+  // Decoding takes the memory away from its owner, so give it a copy.
+  return bytes instanceof Uint8Array ? bytes.slice().buffer : bytes.slice(0);
+};
+
+export class AudioStore implements AudioSource {
+  private readonly fetchBytes: (id: Id) => Promise<AudioBytes | undefined>;
+  private readonly decoder: BaseAudioContext;
+  private readonly loaded = new Map<Id, AudioBuffer | Clip>();
+  private readonly loading = new Map<Id, Promise<void>>();
+  /** Files put here that the project storage may not have yet. */
+  private readonly own = new Map<Id, AudioBytes>();
+  /** Recordings with no file behind them. They can't be decoded again, so they stay. */
+  private readonly keep = new Set<Id>();
+  private wanted: ReadonlySet<Id> | null = null;
+
+  /** `fetchBytes` finds the file of an asset, normally in the project storage. */
+  constructor(fetchBytes: (id: Id) => Promise<AudioBytes | undefined> = async () => undefined, sampleRate = 44100) {
+    this.fetchBytes = fetchBytes;
+    this.decoder = new OfflineAudioContext(1, 1, sampleRate);
+  }
+
+  /** The audio, if loaded. Builds a full copy when silences were left out, so don't hold on to it. */
+  get(id: Id): AudioBuffer | undefined {
+    const x = this.loaded.get(id);
+    return x && 'segments' in x ? unpack(x) : x;
+  }
+
+  clip(id: Id): Clip | undefined {
+    const x = this.loaded.get(id);
+    return x && ('segments' in x ? x : clipOf(x));
+  }
+
+  has = (id: Id): boolean => this.loaded.has(id);
+  needed = neededAssets;
+
+  async load(id: Id): Promise<AudioBuffer> {
+    await this.ensure(id, false);
+    return this.get(id)!;
+  }
+
+  /** Add a file, or a finished recording. A file replaces the recording it was saved from. */
+  put(id: Id, audio: AudioBytes | AudioBuffer): void {
+    if (audio instanceof AudioBuffer) {
+      this.loaded.set(id, dropTwin(audio));
+      this.keep.add(id);
+      return;
+    }
+    if (!this.keep.delete(id)) this.loaded.delete(id);
+    this.own.set(id, audio);
+  }
+
+  /**
+   * Load what the project needs and release everything else. Files that can't be read don't stop the
+   * others; the error names them afterwards.
+   */
+  async loadProject(project: Project, onProgress: LoadProgress = () => {}): Promise<void> {
+    const ids = neededAssets(project);
+    this.wanted = new Set(ids);
+    for (const id of this.loaded.keys()) if (!this.wanted.has(id) && !this.keep.has(id)) this.loaded.delete(id);
+    // Only whole renders can have silences left out; clips and pads need their audio in one piece.
+    const whole = new Set(neededAssets({
+      ...project, exactMix: null, tracks: project.tracks.map((t) => (t.playback === 'exact' && t.exact ? { ...t, exact: null, regions: [] } : t)),
+    }));
+    const queue = ids.filter((id) => {
+      const x = this.loaded.get(id);
+      return !x || (whole.has(id) && 'segments' in x);
+    });
+    const failed: string[] = [];
+    let done = ids.length - queue.length;
+    onProgress(done, ids.length);
+    const next = async (): Promise<void> => {
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+        if (!this.wanted?.has(id)) continue;
+        try {
+          await this.ensure(id, !whole.has(id));
+        } catch {
+          failed.push(project.assets[id]?.name ?? id);
+        }
+        onProgress(++done, ids.length);
+      }
+    };
+    // Two at a time: each needs room for the file, the decoded audio and a copy.
+    await Promise.all([next(), next()]);
+    if (failed.length) throw new Error(`Could not read this audio: ${failed.join(', ')}. The files may be missing or damaged; import them again.`);
+  }
+
+  private async ensure(id: Id, pack: boolean): Promise<void> {
+    await this.loading.get(id)?.catch(() => {});
+    const x = this.loaded.get(id);
+    if (x && (pack || !('segments' in x))) return;
+    const work = this.decode(id, pack).finally(() => this.loading.delete(id));
+    this.loading.set(id, work);
+    await work;
+  }
+
+  private async decode(id: Id, pack: boolean): Promise<void> {
+    const bytes = this.own.get(id) ?? await this.fetchBytes(id);
+    if (!bytes) throw new Error('This audio is missing from the project. Import the file again.');
+    const file = await toBuffer(bytes);
+    // Tags are read first, because decoding takes the file's memory.
+    const trim = tagged(file);
+    let buffer: AudioBuffer;
+    try {
+      buffer = await this.decoder.decodeAudioData(file);
+    } catch {
+      throw new Error('This audio file can\'t be read. Convert it to WAV or MP3 and import it again.');
+    }
+    if (trim) {
+      const { from, length } = aacTrim(trim, buffer.length, buffer.sampleRate);
+      if (length > 0 && length < buffer.length) buffer = part(buffer, buffer.numberOfChannels, from, length);
+    }
+    buffer = dropTwin(buffer);
+    const clip = pack ? packSilence(clipOf(buffer)) : null;
+    this.loaded.set(id, clip && clip !== clipOf(buffer) ? clip : buffer);
+  }
+}
+
+/** The part of the file around its iTunSMPB tag, if it has one. */
+function tagged(file: ArrayBuffer): Uint8Array | null {
+  const bytes = new Uint8Array(file);
+  // Uncompressed audio has no padding, and searching it would take a while.
+  if (find(bytes.subarray(0, 4), 'RIFF') === 0) return null;
+  const at = find(bytes, 'iTunSMPB');
+  return at < 0 ? null : bytes.slice(at, at + 400);
+}

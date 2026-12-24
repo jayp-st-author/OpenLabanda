@@ -31,8 +31,23 @@ export interface Project {
   loop: { start: number; end: number; enabled: boolean };
   notes: string;
   assets: Record<Id, Asset>;
+  /**
+   * The original app's own finished mix. It is what you hear while `soundSignature(project)` equals
+   * `signature`, so an imported song sounds untouched until something audible changes, and again
+   * after undoing that change. Null or absent for songs started here.
+   */
+  exactMix?: ExactMix | null;
   /** Where an imported project came from. Absent for songs started here. */
   origin?: Origin;
+}
+
+export interface ExactMix {
+  assetId: Id;
+  /** Seconds the mix runs behind the tracks; playback skips this much. */
+  delay: number;
+  signature: string;
+  /** Master fader when the mix was made. Moving that fader only scales the mix, so it stays in use. */
+  masterVolume: number;
 }
 
 export interface Origin {
@@ -62,10 +77,30 @@ export interface Asset {
 }
 
 export interface Mastering {
+  /** Id in src/engine/mastering.ts, or `learned` for what the original app's mastering did to this song. */
   preset: string;
   /** 0..1 */
   intensity: number;
   bypass: boolean;
+  /** Level going in. */
+  input: number;
+  /** Tone, in dB. */
+  low: number;
+  mid: number;
+  high: number;
+  learned?: LearnedMastering | null;
+}
+
+/** Measured by comparing the original app's finished mix with ours before mastering. */
+export interface LearnedMastering {
+  /** The original app's name for it. */
+  name: string;
+  /** The intensity it was measured at. */
+  intensity: number;
+  /** Loudest peak it let through. */
+  ceiling: number;
+  /** Gain for each band and level; the layout is in src/engine/mastering.ts. */
+  table: number[];
 }
 
 export interface TrackGroup {

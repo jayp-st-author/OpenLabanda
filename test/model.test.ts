@@ -159,3 +159,51 @@ describe('undo', () => {
     expect(s().dirty).toBe(false);
   });
 });
+
+describe('the original app\'s finished mix', () => {
+  const imported = (): Project => {
+    const { p, track } = song();
+    const q = ops.addTrack(ops.updateTrack(p, track, { effects: [{ id: 'e', type: 'gain', bypass: false, params: { gain: 1 } }] }), ops.newTrack('audio', 'Empty'));
+    return { ...q, exactMix: { assetId: 'mix', delay: 0, signature: ops.soundSignature(q), masterVolume: 1 } };
+  };
+
+  test('stays in use while nothing audible changes', () => {
+    const p = imported();
+    const id = p.tracks[0]!.id;
+    const same: Project[] = [
+      p, structuredClone(p), { ...p, name: 'Other', masterVolume: 0.2, notes: 'x' },
+      ops.updateTrack(p, id, { name: 'Lead', color: '#000000', groupId: 'g' }),
+      { ...p, timeSignature: [3, 4] }, { ...p, buses: [{ id: 'b', name: 'Unused', returnLevel: 1, effects: [] }] },
+      ops.moveTrack(p, id, 1), ops.addTrack(p, ops.newTrack('audio', 'New and empty')), ops.removeTracks(p, new Set([p.tracks[1]!.id])),
+    ];
+    for (const q of same) expect(ops.usableMix(q)).toBe(q.exactMix);
+  });
+
+  test('the signature of a given song never changes, because saved songs rely on it', () => {
+    const region = { ...ops.newAudioRegion('a', 1, 2, 'Take'), id: 'r' };
+    const track = { ...ops.newTrack('audio', 'Lead'), id: 't', regions: [region], sends: [{ busId: 'b', level: 0.5 }], automation: { volume: [{ time: 0, value: 1 }] } };
+    const p: Project = { ...ops.newProject('Song'), bpm: 93, mastering: ops.newMastering('warm'), tracks: [track], buses: [{ id: 'b', name: 'Bus', returnLevel: 1, effects: [] }] };
+    expect(ops.soundSignature(p)).toMatchInlineSnapshot(`"1nk3uev-2fwx3b-gi"`);
+  });
+
+  test('steps aside for anything audible, and returns when that is undone', () => {
+    useStudio.getState().open(imported());
+    const s = () => useStudio.getState();
+    const [track, region] = [s().project.tracks[0]!.id, s().project.tracks[0]!.regions[0]!.id];
+    const edits: ((p: Project) => Project)[] = [
+      (p) => ops.updateTrack(p, track, { volume: 0.5 }), (p) => ops.updateTrack(p, track, { muted: true }), (p) => ops.updateTrack(p, track, { solo: true }),
+      (p) => ops.moveRegions(p, new Set([region]), 1), (p) => ops.updateEffect(p, track, 'e', { bypass: true }), (p) => ops.setTempo(p, 100),
+      (p) => ops.setAutomation(p, track, lane.pan, [{ time: 0, value: 1 }]), (p) => ({ ...p, mastering: ops.newMastering('loud') }),
+      (p) => ops.addTrack(p, { ...p.tracks[0]!, id: 'copy' }),
+      // An effect setting that happens to be called what a track's colour is called.
+      (p) => ops.updateEffect(p, track, 'e', { params: { gain: 1, color: 0.5 } }),
+      (p) => ops.updateTrack({ ...p, buses: [{ id: 'b', name: 'Reverb', returnLevel: 1, effects: [] }] }, track, { sends: [{ busId: 'b', level: 0.5 }] }),
+    ];
+    for (const change of edits) {
+      s().edit('Change', change);
+      expect(ops.usableMix(s().project)).toBeNull();
+      s().undo();
+      expect(ops.usableMix(s().project)).not.toBeNull();
+    }
+  });
+});

@@ -1,0 +1,144 @@
+import { fft, twiddles } from './fft.ts';
+import { pacer } from './pacer.ts';
+
+/** How close two mixes are, for checking an imported song against the original app's own mixdown. */
+export interface Comparison {
+  /** How much later the sound is in `a` than in `b`. Everything else is measured after lining them up. */
+  offsetSeconds: number;
+  /** Level of what `a` shares with `b`; 0 when equally loud. */
+  gainDb: number;
+  /** 1 = same shape, 0 = nothing in common, -1 = upside down. */
+  correlation: number;
+  /** What is left of `a` after taking `b` away, relative to `b`. Below -60 nobody hears a difference. */
+  residualDb: number;
+  /** Loudness of `a` minus `b`, weighted like hearing (the filters of BS.1770). */
+  loudnessDifferenceDb: number;
+  /** The seconds that differ most, worst first. Very quiet ones count less. */
+  worst: { time: number; residualDb: number }[];
+}
+
+const MAX_OFFSET = 0.2;
+const BLOCK = 1 << 16;
+const WORST = 10;
+/** Reported when there is nothing to measure, instead of infinity. */
+const FLOOR_DB = -200;
+const toDb = (power: number): number => (power > 0 ? Math.max(FLOOR_DB, 10 * Math.log10(power)) : FLOOR_DB);
+
+/** The shift, up to `max` frames either way, at which `a` matches `b` best. */
+async function findOffset(a: Float32Array[], b: Float32Array[], max: number): Promise<number> {
+  const rest = pacer();
+  const { cos, sin } = twiddles(BLOCK);
+  const [ar, ai, br, bi, sr, si] = Array.from({ length: 6 }, () => new Float64Array(BLOCK)) as [
+    Float64Array, Float64Array, Float64Array, Float64Array, Float64Array, Float64Array];
+  // Each block of b meets a stretch of a that is `max` longer on both sides. Left and right travel as
+  // the real and imaginary part, so one transform does both.
+  const hop = BLOCK - 2 * max;
+  const fill = (out: Float64Array, data: Float32Array | undefined, from: number, count: number) => {
+    out.fill(0);
+    if (!data) return;
+    for (let i = Math.max(0, -from), end = Math.min(count, data.length - from); i < end; i++) out[i] = data[from + i]!;
+  };
+  for (let at = 0; at < b[0]!.length; at += hop) {
+    await rest();
+    fill(ar, a[0], at - max, BLOCK);
+    fill(ai, a[1], at - max, BLOCK);
+    fill(br, b[0], at, hop);
+    fill(bi, b[1], at, hop);
+    fft(ar, ai, cos, sin);
+    fft(br, bi, cos, sin);
+    for (let k = 0; k < BLOCK; k++) {
+      sr[k]! += ar[k]! * br[k]! + ai[k]! * bi[k]!;
+      si[k]! += ai[k]! * br[k]! - ar[k]! * bi[k]!;
+    }
+  }
+  // The inverse transform is the forward one of the conjugate.
+  for (let k = 0; k < BLOCK; k++) si[k] = -si[k]!;
+  fft(sr, si, cos, sin);
+  let best = max;
+  for (let k = 0; k <= 2 * max; k++) if (sr[k]! > sr[best]!) best = k;
+  return best - max;
+}
+
+/** Energy as the ear weighs it: BS.1770's shelf and high-pass, without gating. */
+async function weighted(channels: Float32Array[], from: number, count: number, sampleRate: number): Promise<number> {
+  const biquad = (f0: number, q: number, shelf: number | null): [number, number, number, number, number] => {
+    const k = Math.tan((Math.PI * f0) / sampleRate);
+    const a0 = 1 + k / q + k * k;
+    const poles = [(2 * (k * k - 1)) / a0, (1 - k / q + k * k) / a0] as const;
+    // The standard's high-pass isn't normalised; its level is the same for both mixes.
+    if (shelf === null) return [1, -2, 1, ...poles];
+    const vh = 10 ** (shelf / 20);
+    const vb = vh ** 0.4996667741545416;
+    return [(vh + (vb * k) / q + k * k) / a0, (2 * (k * k - vh)) / a0, (vh - (vb * k) / q + k * k) / a0, ...poles];
+  };
+  const s = biquad(1681.974450955533, 0.7071752369554196, 3.999843853973347);
+  const h = biquad(38.13547087602444, 0.5003270373238773, null);
+  const rest = pacer();
+  let sum = 0;
+  for (const data of channels) {
+    let [s1, s2, h1, h2] = [0, 0, 0, 0];
+    const end = Math.min(data.length, from + count);
+    for (let start = Math.max(0, from); start < end; start += BLOCK) {
+      await rest();
+      for (let i = start; i < Math.min(end, start + BLOCK); i++) {
+        const x = data[i]!;
+        const y = s[0] * x + s1;
+        s1 = s[1] * x - s[3] * y + s2;
+        s2 = s[2] * x - s[4] * y;
+        const z = y + h1;
+        h1 = -2 * y - h[3] * z + h2;
+        h2 = y - h[4] * z;
+        sum += z * z;
+      }
+    }
+  }
+  return sum;
+}
+
+export async function compareMixes(a: AudioBuffer, b: AudioBuffer): Promise<Comparison> {
+  const { sampleRate } = b;
+  if (a.sampleRate !== sampleRate) throw new Error('The two mixes have different sample rates and can\'t be compared.');
+  // Mono counts as the same sound on both sides.
+  const sides = (x: AudioBuffer) => [x.getChannelData(0), x.getChannelData(x.numberOfChannels > 1 ? 1 : 0)];
+  const [left, right] = [sides(a), sides(b)];
+  // ponytail: whole samples only. A fraction of a sample costs a few dB of residual in the highest
+  // treble; refine with a parabola around the peak if an import ever needs it.
+  const offset = await findOffset(left, right, Math.round(MAX_OFFSET * sampleRate));
+
+  let [aa, bb, ab, rr] = [0, 0, 0, 0];
+  const windows: { residual: number; energy: number }[] = [];
+  const rest = pacer();
+  for (let start = 0; start < b.length; start += sampleRate) {
+    await rest();
+    const w = { residual: 0, energy: 0 };
+    for (let c = 0; c < 2; c++) {
+      const [x, y] = [left[c]!, right[c]!];
+      for (let i = start, end = Math.min(b.length, start + sampleRate); i < end; i++) {
+        // Sound outside `a` is silence; what `a` has after the end of `b`, such as a tail, isn't compared.
+        const u = x[i + offset] ?? 0;
+        const v = y[i]!;
+        aa += u * u;
+        ab += u * v;
+        w.energy += v * v;
+        w.residual += (u - v) * (u - v);
+      }
+    }
+    bb += w.energy;
+    rr += w.residual;
+    windows.push(w);
+  }
+  // Silence differs infinitely from almost-silence; 30 dB under the average is where it stops to matter.
+  const quiet = (bb / windows.length) * 1e-3;
+  const loudness = toDb(await weighted(left, offset, b.length, sampleRate)) - toDb(await weighted(right, 0, b.length, sampleRate));
+  return {
+    offsetSeconds: offset / sampleRate,
+    gainDb: toDb((ab / bb) ** 2 || 0),
+    correlation: ab / Math.sqrt(aa * bb) || 0,
+    residualDb: toDb(rr / bb || 0),
+    loudnessDifferenceDb: loudness,
+    worst: windows
+      .map((w, i) => ({ time: i, residualDb: toDb(w.residual / Math.max(w.energy, quiet) || 0) }))
+      .sort((x, y) => y.residualDb - x.residualDb)
+      .slice(0, WORST),
+  };
+}

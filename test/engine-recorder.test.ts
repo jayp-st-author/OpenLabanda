@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { Recorder } from '../src/engine/recorder.ts';
+import { SR } from './engine-kit.ts';
+
+let ctx: AudioContext;
+let recorder: Recorder;
+let asked: MediaStreamConstraints | undefined;
+let refuse: string | null;
+const track = { stop: vi.fn(), getSettings: () => ({ latency: 0.01 }), onended: null as (() => void) | null };
+
+beforeEach(() => {
+  refuse = null;
+  vi.stubGlobal('navigator', {
+    mediaDevices: {
+      getUserMedia: async (c: MediaStreamConstraints) => {
+        asked = c;
+        if (refuse) throw Object.assign(new Error('x'), { name: refuse });
+        return { getAudioTracks: () => [track], getTracks: () => [track] };
+      },
+      enumerateDevices: async () => [{ kind: 'audioinput', deviceId: 'm', label: '' }, { kind: 'videoinput', deviceId: 'v', label: '' }],
+    },
+  });
+  ctx = new AudioContext({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions);
+  // A counter instead of a microphone: any lost or repeated sample shows.
+  ctx.createMediaStreamSource = () => {
+    const buffer = ctx.createBuffer(1, 5 * SR, SR);
+    buffer.copyToChannel(new Float32Array(5 * SR).map((_, i) => i / 2 ** 20), 0);
+    const s = new AudioBufferSourceNode(ctx, { buffer });
+    s.start(0);
+    return s as unknown as MediaStreamAudioSourceNode;
+  };
+  recorder = new Recorder(ctx);
+});
+afterEach(async () => {
+  recorder.close();
+  vi.unstubAllGlobals();
+  await ctx.close();
+});
+
+test('records every sample, unprocessed, and says when and how late', async () => {
+  await recorder.open({ deviceId: 'm' });
+  expect(asked!.audio).toMatchObject({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, deviceId: { exact: 'm' } });
+  recorder.start();
+  await new Promise((r) => setTimeout(r, 400));
+  expect(recorder.level().peak).toBeGreaterThan(0);
+  recorder.calibration = 0.005;
+  const take = await recorder.stop();
+  expect(take.audio.duration).toBeGreaterThan(0.25);
+  const d = take.audio.getChannelData(0);
+  const first = Math.round(d[0]! * 2 ** 20);
+  expect(d.every((v, i) => Math.round(v * 2 ** 20) === first + i)).toBe(true);
+  expect(take.audio.length).toBe(d.length);
+  expect(take.startedAt).toBeGreaterThan(0);
+  expect(take.latency).toBeCloseTo((ctx.outputLatency || ctx.baseLatency || 0) + 0.015, 3);
+  recorder.close();
+  expect(track.stop).toHaveBeenCalled();
+});
+
+test('an input that is allowed too late is let go again', async () => {
+  const answers: (() => void)[] = [];
+  const made: { stop: ReturnType<typeof vi.fn> }[] = [];
+  navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => {
+    const t = { ...track, stop: vi.fn() };
+    made.push(t);
+    answers.push(() => resolve({ getAudioTracks: () => [t], getTracks: () => [t] } as unknown as MediaStream));
+  });
+  const [first, second] = [recorder.open(), recorder.open()];
+  answers[1]!();
+  answers[0]!();
+  await Promise.all([first, second]);
+  expect(made.map((t) => t.stop.mock.calls.length)).toEqual([1, 0]);
+  expect(recorder.isOpen).toBe(true);
+  // Closed while the browser is still asking.
+  const third = recorder.open();
+  recorder.close();
+  answers[2]!();
+  await third;
+  expect([made.map((t) => t.stop.mock.calls.length), recorder.isOpen]).toEqual([[1, 1, 1], false]);
+});
+
+test('a take survives closing the input, and a failure to finish it', async () => {
+  await recorder.open();
+  recorder.start();
+  await new Promise((r) => setTimeout(r, 300));
+  const taking = recorder.stop();
+  recorder.close();
+  expect((await taking).audio.duration).toBeGreaterThan(0.1);
+
+  await recorder.open();
+  recorder.start();
+  await new Promise((r) => setTimeout(r, 300));
+  const full = vi.spyOn(ctx, 'createBuffer').mockImplementation(() => { throw new RangeError('out of memory'); });
+  await expect(recorder.stop()).rejects.toThrow('still here');
+  full.mockRestore();
+  recorder.close();
+  expect((await recorder.stop()).audio.duration).toBeGreaterThan(0.1);
+  await expect(recorder.stop()).rejects.toThrow('Nothing is being recorded');
+});
+
+test('explains what went wrong', async () => {
+  for (const [name, text] of [['NotAllowedError', 'allowed'], ['NotFoundError', 'No microphone'], ['OverconstrainedError', 'isn\'t connected']]) {
+    refuse = name!;
+    await expect(recorder.open()).rejects.toThrow(text);
+  }
+  await expect(recorder.stop()).rejects.toThrow('Nothing is being recorded');
+  expect(await recorder.devices()).toEqual([{ id: 'm', name: 'Input 1' }]);
+  vi.stubGlobal('navigator', {});
+  await expect(recorder.open()).rejects.toThrow('https');
+});

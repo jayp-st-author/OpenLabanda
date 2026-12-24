@@ -1,0 +1,191 @@
+/**
+ * What the regions of a track sound like, computed sample by sample.
+ *
+ * Audio regions are mixed here instead of by one source node each. Browsers read a source that starts
+ * between two processing blocks with fractional arithmetic, which changes the last bits of the sound;
+ * doing it here gives the same samples everywhere, live and in an export.
+ */
+import type { AudioRegion, Id, MidiRegion, Note } from '../model/types.ts';
+import { regionEnd } from '../model/ops.ts';
+
+/** Audio with long silences left out. Everything outside the segments is silent. */
+export interface Clip {
+  channels: Float32Array[];
+  sampleRate: number;
+  /** Frames, silences included. */
+  length: number;
+  /** `frames` frames, stored from `from` on, belong at `at`. In order, never overlapping. */
+  segments: { at: number; from: number; frames: number }[];
+}
+
+/** Where the engine gets audio from: an `AudioStore`, or anything with `get`, such as a Map. */
+export interface AudioSource {
+  get(id: Id): AudioBuffer | undefined;
+  clip?(id: Id): Clip | undefined;
+}
+
+const clips = new WeakMap<AudioBuffer, Clip>();
+
+export function clipOf(buffer: AudioBuffer): Clip {
+  let clip = clips.get(buffer);
+  if (!clip) {
+    clip = {
+      channels: Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c)),
+      sampleRate: buffer.sampleRate,
+      length: buffer.length,
+      segments: [{ at: 0, from: 0, frames: buffer.length }],
+    };
+    clips.set(buffer, clip);
+  }
+  return clip;
+}
+
+/** `count` frames from `from`, silent where the clip has nothing. */
+function read(clip: Clip, channel: number, from: number, count: number): Float32Array {
+  const out = new Float32Array(count);
+  const data = clip.channels[channel]!;
+  for (const s of clip.segments) {
+    const a = Math.max(from, s.at);
+    const b = Math.min(from + count, s.at + s.frames);
+    if (b > a) out.set(data.subarray(s.from + a - s.at, s.from + b - s.at), a - from);
+  }
+  return out;
+}
+
+/** A smooth curve through four neighbouring samples. */
+function between(d: Float32Array, i: number, f: number): number {
+  const a = d[i - 1]!, b = d[i]!, c = d[i + 1]!, e = d[i + 2]!;
+  return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - e + f * (3 * (b - c) + e - a)));
+}
+
+/** A stretch of timeline being filled: frame 0 of `channels` is timeline frame `from`. */
+export interface Window {
+  channels: Float32Array[];
+  from: number;
+  sampleRate: number;
+}
+
+/**
+ * Add a clip to a window. Timeline second `t` plays clip second `(t - origin) * speed`, from frame
+ * `start` up to `end`. At normal speed the origin moves to the nearest sample, so samples pass unchanged.
+ */
+export function addClip(
+  w: Window, clip: Clip, start: number, end: number, origin: number, speed = 1, reversed = false,
+  level?: (t: number) => number,
+): void {
+  const lo = Math.max(start, w.from);
+  const hi = Math.min(end, w.from + w.channels[0]!.length);
+  if (hi <= lo) return;
+  const step = (speed * clip.sampleRate) / w.sampleRate;
+  const plain = Math.abs(step - 1) < 1e-9;
+  const originFrame = origin * w.sampleRate;
+  // Clip position of frame lo, and how far it moves per frame.
+  let p0 = plain ? lo - Math.round(originFrame) : (lo - originFrame) * step;
+  let dp = plain ? 1 : step;
+  if (reversed) {
+    p0 = clip.length - 1 - p0;
+    dp = -dp;
+  }
+  const last = p0 + (hi - lo - 1) * dp;
+  const base = Math.floor(Math.min(p0, last)) - 1;
+  const count = Math.floor(Math.max(p0, last)) + 3 - base;
+  if (base + count <= 0 || base >= clip.length) return;
+  const mono = clip.channels.length === 1;
+  let data: Float32Array | undefined;
+  w.channels.forEach((out, c) => {
+    if (!mono || !data) data = read(clip, mono ? 0 : c, base, count);
+    for (let i = 0, o = lo - w.from; i < hi - lo; i++, o++) {
+      const p = p0 + i * dp - base;
+      const j = Math.floor(p);
+      const v = p === j ? data[j]! : between(data, j, p - j);
+      out[o]! += level ? v * level((lo + i) / w.sampleRate) : v;
+    }
+  });
+}
+
+/** Straight fades. Where they overlap, the quieter one counts. */
+export function envelope(r: AudioRegion | MidiRegion): ((t: number) => number) | undefined {
+  const { start, duration, gain, fadeIn, fadeOut } = r;
+  if (!(fadeIn > 0) && !(fadeOut > 0)) return gain === 1 ? undefined : () => gain;
+  return (t) => gain * Math.max(0, Math.min(1, fadeIn > 0 ? (t - start) / fadeIn : 1, fadeOut > 0 ? (start + duration - t) / fadeOut : 1));
+}
+
+/** Speed already built into the stretched copy a region plays from; the rest is done while reading. */
+export const stretchRate = (r: AudioRegion): number => (r.preservePitch ? r.playbackRate : 1);
+export const needsStretch = (r: AudioRegion): boolean => stretchRate(r) !== 1 || r.pitchShift !== 0;
+
+/** The parts of a region: one, or one for each repeat. */
+function* repeats(r: AudioRegion | MidiRegion, from: number, to: number): Generator<{ start: number; end: number }> {
+  const end = regionEnd(r);
+  // Repeats too short to be heard would never finish.
+  if (!(r.loopLength > 1e-3)) {
+    yield { start: r.start, end };
+    return;
+  }
+  for (let k = Math.max(0, Math.floor((from - r.start) / r.loopLength) - 1); ; k++) {
+    const start = r.start + k * r.loopLength;
+    if (start >= Math.min(end, to)) return;
+    yield { start, end: Math.min(end, start + r.loopLength) };
+  }
+}
+
+/** Add an audio region to a window. `clip` is its audio, already stretched when `needsStretch`. */
+export function addRegionAudio(w: Window, r: AudioRegion, clip: Clip): void {
+  const sr = w.sampleRate;
+  const until = (w.from + w.channels[0]!.length) / sr;
+  const level = envelope(r);
+  for (const { start, end } of repeats(r, w.from / sr, until + 1 / sr)) {
+    // The offset counts seconds of the original content, which plays `playbackRate` times as fast.
+    const origin = start - r.offset / r.playbackRate;
+    addClip(w, clip, Math.round(start * sr), Math.round(end * sr), origin, r.playbackRate / stretchRate(r), r.reversed, level);
+  }
+}
+
+/** Slack for positions that should be equal but went through different sums. */
+const EPS = 1e-4;
+/** A held note is only picked up in the middle if at least this much of it is left. */
+const MIN_REST = 0.01;
+
+/**
+ * Notes of a region in timeline seconds that begin within [from, to), repeats unrolled and cut at the end
+ * of the repeat or region. A note already sounding where a repeat begins, or at `from` when `chase` is
+ * set, starts there with what is left of it. Drum hits are only ever played from their beginning.
+ */
+export function regionNotes(
+  r: MidiRegion, { from = r.start, to = regionEnd(r), chase = false, drums = false } = {},
+): Note[] {
+  const out: Note[] = [];
+  const edge = chase ? from - EPS : from;
+  for (const part of repeats(r, from, to)) {
+    if (part.end <= from) continue;
+    const zero = part.start - r.offset;
+    let i = 0;
+    if (!chase && part.start < from) {
+      // Nothing before the window matters, so skip to it.
+      let hi = r.notes.length;
+      while (i < hi) {
+        const mid = (i + hi) >> 1;
+        if (zero + r.notes[mid]!.start < from) i = mid + 1;
+        else hi = mid;
+      }
+    }
+    for (; i < r.notes.length; i++) {
+      const n = r.notes[i]!;
+      let start = zero + n.start;
+      if (start >= to || start >= part.end - EPS) break;
+      const end = Math.min(start + n.duration, part.end);
+      const held = !drums && n.duration > 0;
+      if (start < part.start) {
+        if (start < part.start - EPS && !(held && end > part.start + MIN_REST)) continue;
+        start = part.start;
+        if (start >= to) break;
+      }
+      if (start < from) {
+        if (!chase || (start < edge && !(held && end > from + MIN_REST))) continue;
+        start = from;
+      }
+      out.push({ ...n, start, duration: Math.max(0, end - start) });
+    }
+  }
+  return out;
+}
