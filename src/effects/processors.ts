@@ -106,6 +106,45 @@ registerProcessor('ol-dynamics', class extends Base {
   }
 });`);
 
+/**
+ * A compressor that follows every sample, for the ones whose bite or smoothness comes from their timing.
+ * Levels are peaks in dBFS, the louder side counts for both. The gain itself glides, not the level.
+ * Option `back`: it listens to what it lets out, as old hardware does, so squeezing eases off by itself.
+ */
+defineWorklet('ol-squeeze', `${base}
+registerProcessor('ol-squeeze', class extends Base {
+  static get parameterDescriptors() { return k({ thr: 0, slope: 0, knee: 0, makeup: 0, att: 0.005, rel: 0.1 }); }
+  constructor({ processorOptions: o }) { super(); this.back = !!o.back; this.g = 1; this.out = -1; }
+  process([main, side], [out], p) {
+    if (this.dead) return false;
+    const thr = p.thr[0], slope = p.slope[0], knee = p.knee[0], makeup = Math.pow(10, p.makeup[0] / 20), frames = out[0].length;
+    const fall = 1 - Math.exp(-1 / (sampleRate * Math.max(1e-5, p.att[0]))), rise = 1 - Math.exp(-1 / (sampleRate * Math.max(1e-5, p.rel[0])));
+    // Below this nothing happens, which spares the logarithm.
+    const from = Math.pow(10, (thr - knee / 2) / 20);
+    const left = main[0], right = main[1], ear = side && side[0] ? side : main;
+    if (this.out < 0) this.out = makeup;
+    const step = (makeup - this.out) / frames;
+    let g = this.g;
+    for (let i = 0; i < frames; i++) {
+      const a = left ? ok(left[i]) : 0, b = right ? ok(right[i]) : a;
+      const heard = ear === main ? Math.max(Math.abs(a), Math.abs(b)) : Math.max(Math.abs(ok(ear[0][i])), Math.abs(ok((ear[1] || ear[0])[i])));
+      const level = heard * (this.back ? g : 1);
+      let want = 1;
+      if (level > from) {
+        const over = 20 * Math.log10(level) - thr;
+        want = Math.pow(10, -(over * 2 >= knee ? slope * over : slope * (over + knee / 2) ** 2 / (2 * knee)) / 20);
+      }
+      if (!this.back) g += (want - g) * (want < g ? fall : rise);
+      this.out += step;
+      out[0][i] = a * g * this.out;
+      if (out[1]) out[1][i] = b * g * this.out;
+      if (this.back) g += (want - g) * (want < g ? fall : rise);
+    }
+    this.g = g; this.out = makeup;
+    return true;
+  }
+});`);
+
 /** Raises or lowers the start and the tail of each sound by comparing fast and slow level followers. */
 defineWorklet('ol-transient', `${base}
 registerProcessor('ol-transient', class extends Base {
