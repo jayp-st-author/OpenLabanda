@@ -44,6 +44,10 @@ export interface EffectNode {
   output: AudioNode;
   /** Change a parameter at context time `at` (now when omitted), without clicks. */
   set(key: string, value: ParamValue, at?: number): void;
+  /** Song second `songTime` sounds at context time `at`; beat-synced movement restarts in step with it. */
+  sync?(at: number, songTime: number): void;
+  /** Forget changes planned for `at` or later; what has been applied stays. */
+  cancel?(at: number): void;
   /** Seconds of delay the effect adds to the signal. */
   latency: number;
   dispose(): void;

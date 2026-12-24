@@ -1,4 +1,4 @@
-import { effect, glide, notePick, num, pick, series, type Graph } from './kit.ts';
+import { effect, glide, notePick, num, pick, series, sine, type Graph } from './kit.ts';
 
 /** Two delay lines, one per side, whose times swing. `phase` is how far the right side runs ahead. */
 export function swing(g: Graph, seconds: number, phase: number) {
@@ -108,9 +108,10 @@ const vibrato = effect({
   about: 'Wobbles the pitch up and down.',
   params: [num('amount', 'Depth', 0, 100, 25, '%'), num('speed', 'Rate', 0.1, 12, 5, 'Hz', 'log')],
   build(g) {
-    const voice = swing(g, 0.005, 0);
+    const latency = g.whole(0.005);
+    const voice = swing(g, latency, 0);
     return {
-      input: voice.input, output: voice.output, latency: 0.005,
+      input: voice.input, output: voice.output, latency,
       on: {
         // Slower swings need more travel for the same change of pitch.
         'amount speed': (at) => { voice.rate(g.n('speed'), at); voice.depth(Math.min(0.0045, (g.n('amount') / 100) * 0.0075 / g.n('speed')), at); },
@@ -172,16 +173,16 @@ const tremolo = effect({
     const sides = [g.gain(), g.gain()];
     input.connect(split);
     sides.forEach((s, i) => { split.connect(s, i); s.connect(merge, 0, i); });
-    const lfos = [g.lfo(4), g.lfo(4, Math.PI / 2)];
+    const lfos = [g.cycle(sine), g.cycle((x) => sine(x + 0.25))];
     const left = g.gain();
     // Sine and cosine in the right amounts make a sine of any phase.
     const right = [g.gain(), g.gain()];
-    series(lfos[0]!, left).connect(sides[0]!.gain);
-    right.forEach((r, i) => lfos[i]!.connect(r).connect(sides[1]!.gain));
+    series(lfos[0]!.node, left).connect(sides[0]!.gain);
+    right.forEach((r, i) => lfos[i]!.node.connect(r).connect(sides[1]!.gain));
     return {
       input, output: merge,
       on: {
-        rate: (at) => lfos.forEach((l) => glide(l.frequency, g.n('rate'), at)),
+        rate: (at) => lfos.forEach((l) => l.tempo(g.n('rate'), at, true)),
         'depth spread': (at) => {
           const half = g.n('depth') / 2;
           const angle = (g.n('spread') * Math.PI) / 180;
@@ -204,13 +205,16 @@ const autoPan = effect({
   ],
   build(g) {
     const pan = g.pan(0);
-    const lfo = g.lfo(1);
+    const lfo = g.cycle(sine);
     const depth = g.gain(0);
-    lfo.connect(depth).connect(pan.pan);
+    lfo.node.connect(depth).connect(pan.pan);
     return {
       input: pan, output: pan,
       on: {
-        'rateHz rateBeats rateUnitSelection': (at) => glide(lfo.frequency, g.s('rateUnitSelection') === 'rateBeats' ? 1 / g.note('rateBeats') : g.n('rateHz'), at),
+        'rateHz rateBeats rateUnitSelection': (at) => {
+          const free = g.s('rateUnitSelection') === 'rateHz';
+          lfo.tempo(free ? g.n('rateHz') : 1 / g.note('rateBeats'), at, free);
+        },
         spread: (at) => glide(depth.gain, g.n('spread'), at),
       },
     };
@@ -221,16 +225,11 @@ const autoPan = effect({
 function pattern(g: Graph, shape: (x: number) => number) {
   const node = g.gain();
   const source = g.cycle(shape);
-  const shift = g.delay(0, 10);
   const depth = g.gain(0);
-  series(source, shift, depth).connect(node.gain);
+  source.node.connect(depth).connect(node.gain);
   return {
     node,
-    time(at: number) {
-      const seconds = g.note('period');
-      glide(source.playbackRate, 1 / seconds, at);
-      glide(shift.delayTime, g.values.phase === undefined ? 0 : g.n('phase') * seconds, at);
-    },
+    time: (at: number) => source.tempo(1 / g.note('period'), at, false, Number(g.values.phase ?? 0)),
     depth: (amount: number, at: number) => glide(depth.gain, -amount, at),
   };
 }

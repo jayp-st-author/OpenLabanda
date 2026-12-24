@@ -13,6 +13,19 @@ export function gainComputer(g: Graph, start: Partial<Record<Knob, number>>, opt
   return { node, set };
 }
 
+/** Frames this browser's own compressor delays the sound by; they don't all look equally far ahead. */
+export async function measureCompressorFrames(sampleRate = 44100): Promise<number> {
+  const ctx = new OfflineAudioContext(1, 4096, sampleRate);
+  const click = ctx.createBuffer(1, 1, sampleRate);
+  click.getChannelData(0)[0] = 0.01;
+  const source = new AudioBufferSourceNode(ctx, { buffer: click });
+  source.connect(new DynamicsCompressorNode(ctx, { threshold: 0, ratio: 1 })).connect(ctx.destination);
+  source.start();
+  const out = new Float32Array(4096);
+  (await ctx.startRendering()).copyFromChannel(out, 0);
+  return out.reduce((best, v, i) => (Math.abs(v) > Math.abs(out[best]!) ? i : best), 0);
+}
+
 const attack = (max = 1, def = 0.003) => num('attack', 'Attack', 0.001, max, def, 's', 'log');
 const release = (max = 1, def = 0.25) => num('release', 'Release', 0.01, max, def, 's', 'log');
 

@@ -40,7 +40,8 @@ export async function render(input: Float32Array<ArrayBuffer>[], ...graphs: ((ct
   merge.connect(ctx.destination);
   src.start();
   const out = await ctx.startRendering();
-  return graphs.map((_, i) => [out.getChannelData(i * 2), out.getChannelData(i * 2 + 1)]);
+  // Copies, because in the Node audio library the samples are freed together with their buffer.
+  return graphs.map((_, i) => [out.getChannelData(i * 2).slice(), out.getChannelData(i * 2 + 1).slice()]);
 }
 
 export const def = (id: string) => effectById(id)!;
@@ -55,7 +56,7 @@ export function bin(x: Float32Array, hz: number, from = 0, to = x.length): numbe
 
 /** Steady gain in dB for sines of several levels. */
 export async function gains(id: string, params: Params, levels: number[], hz = 1000, seconds = 1.5): Promise<number[]> {
-  // One context for all: the Node audio library can crash when several with worklets render at once.
+  // One context for all, because starting one takes longer than rendering.
   const outs = await render([sine(hz, 0, seconds)], ...levels.map((l) => (ctx: BaseAudioContext) => {
     const input = new GainNode(ctx, { gain: level(l) });
     const n = fx(id, params)(ctx);

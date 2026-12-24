@@ -1,5 +1,5 @@
 import {
-  audioParam, db, drive, dryWet, effect, follower, glide, lerp, morphFilter, notePick, num, pick, series, type Graph,
+  audioParam, db, drive, dryWet, effect, follower, glide, lerp, morphFilter, notePick, num, pick, series, sine, type Graph,
 } from './kit.ts';
 import { DRIVE_FRAMES } from './processors.ts';
 
@@ -10,12 +10,11 @@ const NATIVE: Record<string, BiquadFilterType> = { lpf: 'lowpass', bpf: 'bandpas
 function movingFilter(g: Graph, source: AudioNode, release: number) {
   const env = g.gain(0);
   const swing = g.gain(0);
-  const lfo = g.lfo(1);
+  const lfo = g.cycle(sine);
   const level = follower(g, source, release);
   level.connect(env);
-  lfo.connect(swing);
-  const filter = morphFilter(g, (f) => { env.connect(f.detune); swing.connect(f.detune); });
-  return { filter, env, swing, lfo, level };
+  lfo.node.connect(swing);
+  return { filter: morphFilter(g, [env, swing]), env, swing, tempo: lfo.tempo, level };
 }
 
 const autoFilter = effect({
@@ -43,7 +42,10 @@ const autoFilter = effect({
         // Undriven sound stays in the straight part of the curve.
         drive: (at) => { const d = db(g.n('drive') * 3 - 12); glide(clip.gain, d, at); glide(level.gain, d ** -0.8, at); },
         lfoDepth: (at) => glide(m.swing.gain, g.n('lfoDepth') * 2400, at),
-        'lfoRate syncLfoRate lfoRateUnitSelection': (at) => glide(m.lfo.frequency, g.s('lfoRateUnitSelection') === 'syncLfoRate' ? 1 / g.note('syncLfoRate') : g.n('lfoRate'), at),
+        'lfoRate syncLfoRate lfoRateUnitSelection': (at) => {
+          const free = g.s('lfoRateUnitSelection') === 'lfoRate';
+          m.tempo(free ? g.n('lfoRate') : 1 / g.note('syncLfoRate'), at, free);
+        },
       },
     };
   },
@@ -72,7 +74,7 @@ const autoWah = effect({
         'sensitivity polarity': (at) => glide(m.env.gain, (g.s('polarity') === 'negative' ? -1 : 1) * g.n('sensitivity') * 240, at),
         release: (at) => glide(m.level.frequency, 0.35 / lerp(0.03, 0.6, g.n('release') / 100), at),
         depth: (at) => glide(m.swing.gain, g.n('depth') * 24, at),
-        speed: (at) => glide(m.lfo.frequency, g.n('speed'), at),
+        speed: (at) => m.tempo(g.n('speed'), at, true),
         outLevel: (at) => glide(out.gain, db(g.n('outLevel')), at),
       },
     };
@@ -141,13 +143,15 @@ const reverser = effect({
   ],
   build(g) {
     const node = g.worklet('ol-reverse', { max: 8 });
+    const tempo = g.tempo(node);
     const mix = dryWet(g, { input: node, output: node });
     return {
       input: mix.input, output: mix.output,
       on: {
-        'intervalTimeSec intervalTimeBeats intervalUnitSelection': (at) => glide(
-          audioParam(node, 'length'), g.s('intervalUnitSelection') === 'intervalTimeSec' ? g.n('intervalTimeSec') : g.note('intervalTimeBeats'), at, 0.0001,
-        ),
+        'intervalTimeSec intervalTimeBeats intervalUnitSelection': (at) => {
+          const free = g.s('intervalUnitSelection') === 'intervalTimeSec';
+          tempo(1 / (free ? g.n('intervalTimeSec') : g.note('intervalTimeBeats')), at, free);
+        },
         dryWetMix: (at) => mix.mix(g.n('dryWetMix'), at),
       },
     };

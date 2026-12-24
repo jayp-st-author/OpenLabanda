@@ -128,7 +128,8 @@ const tape = effect({
   build(g) {
     const clip = drive(g);
     const bias = audioParam(clip.node, 'bias');
-    const wobble = swing(g, 0.004, 0);
+    const middle = g.whole(0.004);
+    const wobble = swing(g, middle, 0);
     wobble.rate(0.7, -1);
     const bump = g.biquad('peaking', 60, 0.8, 2);
     const top = g.biquad('lowpass', 15000, -3);
@@ -136,7 +137,7 @@ const tape = effect({
     series(clip.node, g.biquad('highpass', 15, -3), bump, top, wobble.input);
     wobble.output.connect(out);
     return {
-      input: clip.node, output: out, latency: 0.004 + DRIVE_FRAMES / g.ctx.sampleRate,
+      input: clip.node, output: out, latency: middle + DRIVE_FRAMES / g.ctx.sampleRate,
       on: {
         'drive level': (at) => {
           glide(clip.gain, db(g.n('drive') * 2.4 - 3), at);

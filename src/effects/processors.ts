@@ -11,11 +11,13 @@ class Base extends AudioWorkletProcessor {
   constructor() { super(); this.dead = false; this.port.onmessage = () => { this.dead = true; }; }
 }
 const quiet = (x) => (x < 1e-15 && x > -1e-15 ? 0 : x);
+// Sound from outside may hold NaN or Infinity, which would never leave a filter or follower again.
+const ok = (x) => (x - x === 0 ? x : 0);
 `;
 
 /**
- * Gain computer for everything that turns sound up or down by its level. Input 1, when connected,
- * is listened to instead of input 0. Levels are peaks in dBFS.
+ * Gain computer for everything that turns sound up or down by its level. A node made with two inputs
+ * listens to input 1 instead of input 0, also when nothing plays there. Levels are peaks in dBFS.
  *   thr/slope/knee  above thr, remove slope dB per dB
  *   expThr/expSlope below expThr, remove expSlope dB per dB; below shut, remove 80 dB
  *   range           most reduction of the compressor part
@@ -41,7 +43,8 @@ registerProcessor('ol-dynamics', class extends Base {
   }
   process([main, key], [out], p) {
     if (this.dead) return false;
-    const src = key && key.length ? key : main;
+    // Without active sound a browser gives an input no channels: that is silence, not a missing input.
+    const src = key || main;
     const thr = p.thr[0], slope = p.slope[0], knee = p.knee[0], range = p.range[0];
     const expThr = p.expThr[0], expSlope = p.expSlope[0], shut = p.shut[0], makeup = p.makeup[0];
     const up = 1 - Math.exp(-4 / (sampleRate * Math.max(1e-5, p.att[0])));
@@ -51,7 +54,7 @@ registerProcessor('ol-dynamics', class extends Base {
       const end = Math.min(frames, i + 4);
       let peak = 0;
       for (let c = 0; c < src.length; c++) {
-        for (let j = i; j < end; j++) { const v = Math.abs(src[c][j]); if (v > peak) peak = v; }
+        for (let j = i; j < end; j++) { const v = Math.abs(ok(src[c][j])); if (v > peak) peak = v; }
       }
       if (peak > this.now) this.now = peak;
       const level = 20 * Math.log10(Math.max(this.now, this.before, 1e-10));
@@ -71,7 +74,7 @@ registerProcessor('ol-dynamics', class extends Base {
         this.gain += step;
         for (let c = 0; c < out.length; c++) {
           const x = main[c] || main[0], ring = this.ring[c];
-          ring[this.at] = x ? x[j] : 0;
+          ring[this.at] = x ? ok(x[j]) : 0;
           const y = ring[(this.at + 1) % size] * this.gain;
           out[c][j] = y > this.ceiling ? this.ceiling : y < -this.ceiling ? -this.ceiling : y;
         }
@@ -94,7 +97,7 @@ registerProcessor('ol-transient', class extends Base {
     const a1 = c(0.0005), a2 = c(0.02), r1 = c(0.03), r2 = c(0.4), rise = c(0.0015);
     for (let i = 0; i < out[0].length; i++) {
       let x = 1e-6;
-      for (let n = 0; n < main.length; n++) x = Math.max(x, Math.abs(main[n][i]));
+      for (let n = 0; n < main.length; n++) x = Math.max(x, Math.abs(ok(main[n][i])));
       // Same decay, different attack: they part on onsets.
       this.fast += (x - this.fast) * (x > this.fast ? a1 : r1);
       this.slow += (x - this.slow) * (x > this.slow ? a2 : r1);
@@ -105,7 +108,7 @@ registerProcessor('ol-transient', class extends Base {
       const tail = Math.min(1, Math.max(0, Math.log2(this.long / this.short) / 2));
       this.g = quiet(this.g + (p.transient[0] * onset + p.sustain[0] * tail - this.g) * rise);
       const gain = Math.pow(10, this.g / 20);
-      for (let n = 0; n < out.length; n++) { const s = main[n] || main[0]; out[n][i] = s ? s[i] * gain : 0; }
+      for (let n = 0; n < out.length; n++) { const s = main[n] || main[0]; out[n][i] = s ? ok(s[i]) * gain : 0; }
     }
     return true;
   }
@@ -159,7 +162,7 @@ registerProcessor('ol-drive', class extends Base {
       const i = this.i = (this.i + 1) & 63;
       for (let c = 0; c < (same ? 1 : out.length); c++) {
         const x = this.x[c], y = this.y[c];
-        x[i] = x[i + 64] = main[c] ? main[c][j] * this.gain : 0;
+        x[i] = x[i + 64] = main[c] ? ok(main[c][j]) * this.gain : 0;
         y[i * 4] = y[i * 4 + 256] = f(x[i + 48] + bias) - rest;
         for (let s = 1; s < 4; s++) {
           let v = 0;
@@ -197,7 +200,7 @@ registerProcessor('ol-crush', class extends Base {
       if (take) this.phase -= 1;
       for (let c = 0; c < out.length; c++) {
         const x = main[c] || main[0];
-        if (take) this.held[c] = x ? Math.round(x[i] * steps) / steps : 0;
+        if (take) this.held[c] = x ? Math.round(ok(x[i]) * steps) / steps : 0;
         out[c][i] = this.held[c];
       }
     }
@@ -205,30 +208,61 @@ registerProcessor('ol-crush', class extends Base {
   }
 });`);
 
-/** Plays each stretch of sound backwards as soon as it has been heard. */
+/** One shape over and over; see `Graph.tempo`. When its place changes, the difference melts away in a few ms. */
+defineWorklet('ol-cycle', `${base}
+registerProcessor('ol-cycle', class extends Base {
+  static get parameterDescriptors() { return k({ rate: 1, offset: 0 }); }
+  constructor({ processorOptions: o }) { super(); this.shape = o.shape; this.rate = 0; this.offset = 0; this.last = 0; this.jump = 0; }
+  process(_, [out], p) {
+    if (this.dead) return false;
+    const rate = p.rate[0], offset = p.offset[0], shape = this.shape, size = shape.length, melt = Math.exp(-1 / (sampleRate * 0.004));
+    const moved = this.rate !== 0 && (rate !== this.rate || offset !== this.offset);
+    this.rate = rate; this.offset = offset;
+    for (let i = 0; i < out[0].length; i++) {
+      const at = (currentFrame + i) / sampleRate * rate + offset, x = (at - Math.floor(at)) * size, n = Math.floor(x) % size;
+      const v = shape[n] + (shape[(n + 1) % size] - shape[n]) * (x - n);
+      if (i === 0 && moved) this.jump = this.last - v;
+      this.last = v + this.jump;
+      this.jump = quiet(this.jump * melt);
+      for (let c = 0; c < out.length; c++) out[c][i] = this.last;
+    }
+    return true;
+  }
+});`);
+
+/**
+ * Plays each stretch of sound backwards as soon as it has been heard. Stretches begin where the
+ * cycle does, see `Graph.tempo`. After a move the current one goes on until the next begins.
+ */
 defineWorklet('ol-reverse', `${base}
 registerProcessor('ol-reverse', class extends Base {
-  static get parameterDescriptors() { return k({ length: 0.5 }); }
+  static get parameterDescriptors() { return k({ rate: 2, offset: 0 }); }
   constructor({ processorOptions: o }) {
     super();
     this.size = Math.ceil(o.max * sampleRate) * 2;
     this.ring = [new Float32Array(this.size), new Float32Array(this.size)];
-    this.w = 0; this.pos = 0; this.end = 0; this.len = 0;
+    this.w = 0; this.pos = 0; this.end = 0; this.cell = 0; this.rate = 0; this.offset = 0; this.last = [0, 0]; this.jump = [0, 0];
   }
   process([main], [out], p) {
     if (this.dead) return false;
+    const rate = p.rate[0], offset = p.offset[0], len = sampleRate / rate, edge = Math.min(len / 4, sampleRate * 0.005);
+    const melt = Math.exp(-1 / (sampleRate * 0.004)), moved = rate !== this.rate || offset !== this.offset;
+    this.rate = rate; this.offset = offset;
     for (let i = 0; i < out[0].length; i++) {
-      if (this.pos >= this.len) {
-        this.len = Math.max(256, Math.min(this.size / 2 - 1, Math.round(p.length[0] * sampleRate)));
-        this.end = this.w; this.pos = 0;
+      const place = (currentFrame + i) / sampleRate * rate + offset, cell = Math.floor(place), jumped = i === 0 && moved;
+      if (cell !== this.cell) {
+        this.cell = cell;
+        if (!jumped) { this.end = this.w; this.pos = 0; }
       }
-      const edge = Math.min(this.len / 4, sampleRate * 0.005);
-      const fade = Math.min(1, (this.pos + 0.5) / edge, (this.len - this.pos - 0.5) / edge);
-      const at = (this.end - 1 - this.pos + 2 * this.size) % this.size;
+      // Sound older than the memory is gone; it only gets that old at very slow tempos.
+      const fade = this.pos * 2 >= this.size ? 0 : Math.min(1, (this.pos + 0.5) / edge, (cell + 1 - place) * len / edge);
+      const at = (this.end - 1 - this.pos % this.size + 2 * this.size) % this.size;
       for (let c = 0; c < out.length; c++) {
-        const x = main[c] || main[0];
-        out[c][i] = this.ring[c][at] * fade;
-        this.ring[c][this.w] = x ? x[i] : 0;
+        const x = main[c] || main[0], v = this.ring[c][at] * fade;
+        if (jumped) this.jump[c] = this.last[c] - v;
+        out[c][i] = this.last[c] = v + this.jump[c];
+        this.jump[c] = quiet(this.jump[c] * melt);
+        this.ring[c][this.w] = x ? ok(x[i]) : 0;
       }
       this.w = (this.w + 1) % this.size;
       this.pos++;
@@ -317,7 +351,7 @@ registerProcessor('ol-shift', class extends Base {
     const s = this.s, ratio = p.ratio[0], half = Math.round(sampleRate * (p.percussive[0] ? 0.005 : 0.009));
     const low = this.center - half, high = this.center + half, min = Math.round(sampleRate * 0.0025);
     for (let i = 0; i < out[0].length; i++) {
-      const a = main[0] ? main[0][i] : 0, b = main[1] ? main[1][i] : a;
+      const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
       s.push(a, b);
       if (s.fade <= 0) {
         if (s.d < low && ratio > 1) s.hop(s.fit(1, min, high - low));
@@ -391,7 +425,7 @@ registerProcessor('ol-autopitch', class extends Base {
     const strength = Math.min(1, Math.max(0, p.strength[0]));
     const glide = 1 - Math.exp(-256 / (sampleRate * (0.0005 + 0.25 * (1 - strength) ** 2)));
     for (let i = 0; i < frames; i++) {
-      const a = main[0] ? main[0][i] : 0, b = main[1] ? main[1][i] : a;
+      const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
       s.push(a, b);
       this.acc += a + b;
       this.n++;
