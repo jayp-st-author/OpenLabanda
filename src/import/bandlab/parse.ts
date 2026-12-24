@@ -173,11 +173,25 @@ export function parseRevision(
         if (!bypass) note('missing', trackId, `OpenLabanda doesn't have the effect '${slug}' yet. It is kept on ${where} but changes nothing${when}.`);
       } else if (match.def.match === 'similar' && !bypass) similar.add(match.def.name);
 
-      // The octaver has four 0–10 knobs. Here they run from 0 to 1.
+      // Settings that mean something else here. The numbers without another reason were measured.
       const convert = (key: string, v: number) => {
-        if (slug === 'octaver' && ['dry', 'oct1', 'oct2', 'tone'].includes(key)) return v / 10;
-        if (slug === 'la2aCompr' && key === 'threshold') return Math.abs(v);
-        return v;
+        switch (`${slug}.${key}`) {
+          // The octaver has four 0–10 knobs. Here they run from 0 to 1.
+          case 'octaver.dry': case 'octaver.oct1': case 'octaver.oct2': case 'octaver.tone': return v / 10;
+          case 'la2aCompr.threshold': return Math.abs(v);
+          // Set to 9, the sound gets 18 dB louder.
+          case 'bossGE7.level': return 2 * v;
+          // Set to 0.018 s it sounds after 0.106 s, so there seems to be a shortest time.
+          case 'ddelay.time': return Math.max(0.1057, v);
+          // 1 lets the dry sound through about 3 dB quieter.
+          case 'ddelayPlus.dry': case 'ddelayPlus2.dry': return v * Math.SQRT1_2;
+          // What the threshold takes away comes back at the end, so the loudest peaks reach full scale.
+          case 'cleanLimiter.input': return v - num(given.threshold, 0, -60, 0);
+          case 'cleanLimiter.threshold': return 0;
+          // Its tails last 0.5 s at 2, 0.92 s at 6.2 and 2 s at 8.8: a straight line in 1/time.
+          case 'reverbHybrid.roomSize': return Math.min(12, 1 / Math.max(0.083, 2.435 - 0.2205 * v));
+          default: return v;
+        }
       };
       for (const [key, value] of Object.entries(obj(raw.automation))) {
         const def = match?.def.params.find((p) => p.key === key);

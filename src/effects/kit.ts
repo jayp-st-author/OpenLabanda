@@ -414,7 +414,7 @@ export interface Built {
   latency?: number;
 }
 
-/** A dry path beside a wet one. `mix(0)` is all dry, `mix(1)` all wet; `dryDelay` lines the two up. */
+/** A dry path beside a wet one. `mix(0)` and `round(0)` are all dry, 1 is all wet; `dryDelay` lines the two up. */
 export function dryWet(g: Graph, wet: { input: AudioNode; output: AudioNode }, dryDelay = 0) {
   const input = g.gain();
   const output = g.gain();
@@ -431,6 +431,11 @@ export function dryWet(g: Graph, wet: { input: AudioNode; output: AudioNode }, d
     mix(amount: number, at: number) {
       glide(dry.gain, 1 - amount, at);
       glide(wetGain.gain, amount, at);
+    },
+    /** Along a quarter circle, so the middle is as loud as the ends. */
+    round(amount: number, at: number) {
+      glide(dry.gain, Math.cos((amount * Math.PI) / 2), at);
+      glide(wetGain.gain, Math.sin((amount * Math.PI) / 2), at);
     },
   };
 }

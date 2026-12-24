@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { SR, bin, db, fx, gains, impulse, near, render, response, sine, type Params } from './effects-helpers.ts';
+import { SR, bin, db, fx, gains, impulse, level, near, render, response, samples, sine, type Params } from './effects-helpers.ts';
 
 describe('measured effects', () => {
   test('compressor is the native one', async () => {
@@ -10,18 +10,27 @@ describe('measured effects', () => {
   });
 
   test('smooth compressor and leveler', async () => {
-    // Knee at -27.5 dBFS and 3 dB of gain; slope above is 1/(2 - 1/ratio).
-    const curve = (t: number, ratio: number, x: number) => 0.3 * t - Math.max(0, x + 8 + 1.95 * t) * (1 - 1 / (2 - 1 / ratio));
-    const levels = [-50, -35, -18, -6];
-    near(await gains('smooth-compressor', { threshold: -10, ratio: 4, makeupGain: 2 }, levels), levels.map((x) => 2 + curve(10, 4, x)), 1);
-    near(await gains('leveler', { threshold: 20, mode: 'limit' }, levels), levels.map((x) => curve(20, 10, x)), 1);
-    near(await gains('leveler', { threshold: 20, mode: 'compress' }, levels), levels.map((x) => curve(20, 4, x)), 1);
+    // 0.3 dB of gain for every step of the threshold, then a very soft knee, then 1.75 dB in for 1 dB out.
+    const levels = [-50, -40, -30, -20, -12, -6];
+    near(await gains('smooth-compressor', { threshold: -10, ratio: 4, makeupGain: 2 }, levels), [5, 5, 4.6, 2.6, 0.2, -2], 0.5);
+    near(await gains('leveler', { threshold: 20, mode: 'compress' }, levels), [5.6, 3.6, 0.5, -3.4, -6.7, -9.3], 0.5);
+    near(await gains('leveler', { threshold: 20, mode: 'limit' }, levels), [5.6, 3.3, -0.2, -4.4, -8.1, -10.9], 0.5);
+  });
+
+  test('the leveler catches a loud note in 10 ms and lets go in about a second', async () => {
+    const x = samples(3, (t) => level(t >= 1 && t < 2 ? -6 : -40) * Math.sin(2 * Math.PI * 1000 * t));
+    const [[out]] = await render([x], fx('leveler', { threshold: 14 })) as [[Float32Array]];
+    const gain = (at: number) => { const i = Math.round(at * SR), n = SR / 100; return db(bin(out, 1000, i, i + n) / bin(x, 1000, i, i + n)); };
+    expect(gain(1.01) - gain(1.9)).toBeLessThan(1);
+    expect(gain(0.9) - gain(2.05)).toBeGreaterThan(3);
+    expect(gain(0.9) - gain(2.9)).toBeLessThan(1);
   });
 
   test('fast peak compressor', async () => {
-    const curve = (gain: number, slope: number, x: number) => gain - Math.max(0, x + gain + 9.5) * (1 - 1 / slope);
-    const levels = [-40, -20, -6];
-    for (const [ratio, slope] of [['4', 6], ['8', 7.5], ['12', 9]] as const) near(await gains('peak-compressor', { gain: 12, ratio }, levels), levels.map((x) => curve(12, slope, x)), 1);
+    // Whatever `gain` lifts above -8 dBFS is held; steady tones get through a little louder than the ratio says.
+    const levels = [-40, -24, -12, -6];
+    near(await gains('peak-compressor', { gain: 12, ratio: '4' }, levels), [13.4, 13.4, 7.4, 2.9], 0.5);
+    near(await gains('peak-compressor', { gain: 12, ratio: '12' }, levels), [13.4, 13.4, 6.1, 0.6], 0.5);
   });
 
   test('noise gate', async () => {
@@ -32,8 +41,25 @@ describe('measured effects', () => {
   test('de-esser turns everything down, by what is above its frequency', async () => {
     const p = { frequency: 5000, threshold: -25 };
     near(await gains('de-esser', p, [-3], 200), [0], 0.5);
-    near(await gains('de-esser', p, [-3], 9000), [-12], 1.5);
-    near(await gains('de-esser', { ...p, threshold: -35 }, [-3], 9000), [-18], 1.5);
+    // It starts at about twice the threshold, gently: 0.43 dB less for every dB above.
+    near(await gains('de-esser', p, [-60, -40, -23, -3], 9000), [-0.3, -5.6, -12.7, -21.3], 1);
+    near(await gains('de-esser', { ...p, threshold: 0 }, [-20], 9000), [0], 0.5);
+  });
+
+  test('squeal tamer is four low passes in a row', async () => {
+    const one = (f: number) => -10 * Math.log10(1 + (Math.tan(Math.PI * f / SR) / Math.tan(Math.PI * 3785 / SR)) ** 4);
+    const freqs = [200, 2000, 3785, 6000];
+    near(await response('squeal-tamer', { amount: 0.27 }, freqs), freqs.map((f) => 4 * one(f)), 0.1);
+    near(await response('squeal-tamer', { amount: 0 }, [1000, 8000]), [0, 0], 0.5);
+  });
+
+  test('dry sound beside the wet one', async () => {
+    // Both echoes keep the power even; the reverbs simply fade over; the chorus is always 3 dB down.
+    const first = async (id: string, params: Params) => db((await render([impulse(0.05)], fx(id, params)))[0]![0]![0]!);
+    near([
+      await first('echo', { dryWetMix: 0.3 }), await first('ping-pong-delay', { dryWetMix: 0.5 }), await first('hybrid-reverb', { dryWetMix: 0.4 }),
+      await first('studio-reverb', { mix: 2.5 }), await first('spatial-chorus', { preset: '01' }),
+    ], [db(Math.cos(0.15 * Math.PI)), db(Math.SQRT1_2), db(0.6), db(0.75), db(Math.SQRT1_2)], 0.05);
   });
 
   test('7-band graphic EQ', async () => {
@@ -90,7 +116,8 @@ describe('measured effects', () => {
     });
     // Dry level is the first sample of the impulse response.
     const dry = await render([impulse(0.05)], ...[1, 5, 10].map((mix) => make({ mix, size: 0, color: 5 })));
-    near(dry.map(([o]) => db(o![0]!)), [-0.2, -0.8, -1.6], 0.3);
+    near(dry.slice(0, 2).map(([o]) => db(o![0]!)), [db(0.9), db(0.5)], 0.1);
+    expect(Math.abs(dry[2]![0]![0]!)).toBeLessThan(0.001);
     const [dark, bright] = await render([impulse(1)], make({ color: 0 }), make({ color: 10 }));
     const band = (o: Float32Array, lo: number) => { let e = 0; for (let f = lo; f < lo * 1.3; f += 7) e += bin(o, f, 4410) ** 2; return 10 * Math.log10(e); };
     const tilt = band(bright![0]!, 6000) - band(dark![0]!, 6000) - (band(bright![0]!, 150) - band(dark![0]!, 150));

@@ -15,7 +15,7 @@ const graphicEq = effect({
   about: 'Seven sliders. Small moves are broad and gentle, big ones get narrow and strong.',
   params: [
     ...[...BELLS, 6400].map((f) => num(`gainAt${f}Hz`, f < 1000 ? `${f}` : `${f / 1000}k`, -15, 15, 0, 'dB')),
-    num('level', 'Level', -15, 15, 0, 'dB'),
+    num('level', 'Level', -30, 30, 0, 'dB'),
   ],
   build(g) {
     const bells = BELLS.map((f) => g.biquad('peaking', f, 1, 0));

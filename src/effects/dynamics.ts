@@ -1,4 +1,4 @@
-import { audioParam, db, drive, effect, flag, glide, lerp, num, pick, series, type Graph } from './kit.ts';
+import { audioParam, between, db, drive, effect, flag, glide, lerp, num, pick, series, type Graph } from './kit.ts';
 import { DRIVE_FRAMES } from './processors.ts';
 
 type Knob = 'thr' | 'slope' | 'knee' | 'makeup' | 'att' | 'rel' | 'range' | 'expThr' | 'expSlope' | 'shut';
@@ -6,6 +6,16 @@ type Knob = 'thr' | 'slope' | 'knee' | 'makeup' | 'att' | 'rel' | 'range' | 'exp
 /** The gain computer from processors.ts. `set` changes any of its settings at once. */
 export function gainComputer(g: Graph, start: Partial<Record<Knob, number>>, options: object = {}, inputs = 1) {
   const node = g.worklet('ol-dynamics', options, inputs);
+  const set = (values: Partial<Record<Knob, number>>, at: number) => {
+    for (const [name, value] of Object.entries(values)) glide(audioParam(node, name), value, at);
+  };
+  set(start, -1);
+  return { node, set };
+}
+
+/** The compressor from processors.ts that follows every sample; `back` listens to its own output. */
+function squeezer(g: Graph, back: boolean, start: Partial<Record<Knob, number>> = {}, inputs = 1) {
+  const node = g.worklet('ol-squeeze', { back }, inputs);
   const set = (values: Partial<Record<Knob, number>>, at: number) => {
     for (const [name, value] of Object.entries(values)) glide(audioParam(node, name), value, at);
   };
@@ -53,10 +63,15 @@ const compressor = effect({
   },
 });
 
-/** Measured: threshold t gives a flat 0.3|t| dB of gain and a knee at -8 - 1.95|t| dBFS. */
+/**
+ * Measured on real recordings, to -37 dB: it listens to its own output, twice the setting t below full
+ * scale, with a very soft knee, and adds a flat 0.3|t| dB. Because it hears itself, a ratio r ends up as
+ * 2 - 1/r between input and output.
+ */
 const easy = (threshold: number, ratio: number, makeup: number) => ({
-  thr: -8 - 1.95 * Math.abs(threshold), slope: 1 - 1 / (2 - 1 / ratio), makeup: 0.3 * Math.abs(threshold) + makeup,
+  thr: -2.3 - 2 * Math.abs(threshold), slope: 1 - 1 / ratio, makeup: 0.3 * Math.abs(threshold) + makeup,
 });
+const EASY_KNEE = 27;
 
 const smoothCompressor = effect({
   id: 'smooth-compressor', name: 'Smooth Compressor', category: 'dynamics', match: 'measured', bandlab: ['backCompr'],
@@ -66,7 +81,7 @@ const smoothCompressor = effect({
     num('makeupGain', 'Make-up', -12, 24, 0, 'dB'),
   ],
   build(g) {
-    const c = gainComputer(g, { knee: 4 });
+    const c = squeezer(g, true, { knee: EASY_KNEE });
     return {
       input: c.node, output: c.node,
       on: {
@@ -85,7 +100,7 @@ const leveler = effect({
     pick('mode', 'Mode', { compress: 'Compress', limit: 'Limit' }),
   ],
   build(g) {
-    const c = gainComputer(g, { knee: 4, att: 0.01, rel: 0.3 });
+    const c = squeezer(g, true, { knee: EASY_KNEE, att: 0.0033, rel: 0.28 });
     return {
       input: c.node, output: c.node,
       on: { 'threshold makeupGain mode': (at) => c.set(easy(g.n('threshold'), g.s('mode') === 'limit' ? 10 : 4, g.n('makeupGain')), at) },
@@ -102,13 +117,12 @@ const peakCompressor = effect({
     pick('ratio', 'Ratio', { 4: '4:1', 8: '8:1', 12: '12:1', 20: '20:1' }, '4'),
   ],
   build(g) {
-    const c = gainComputer(g, { knee: 4 });
-    const slopes: Record<string, number> = { 4: 1 - 1 / 6, 8: 1 - 1 / 7.5, 12: 1 - 1 / 9, 20: 1 - 1 / 14 };
+    const c = squeezer(g, false);
     return {
       input: c.node, output: c.node,
       on: {
-        'gain makeup ratio': (at) => c.set({ thr: -9.5 - g.n('gain'), makeup: g.n('gain') + g.n('makeup'), slope: slopes[g.s('ratio')]! }, at),
-        'attack release': (at) => c.set({ att: lerp(0.0008, 0.00025, g.n('attack') / 7), rel: lerp(0.3, 0.2, g.n('release') / 7.5) }, at),
+        'gain makeup ratio': (at) => c.set({ thr: -8 - g.n('gain'), makeup: g.n('gain') + g.n('makeup') + 1.4, slope: 1 - 1 / Number(g.s('ratio')) }, at),
+        'attack release': (at) => c.set({ att: lerp(0.00008, 0.00002, g.n('attack') / 7), rel: lerp(0.18, 0.12, g.n('release') / 7.5) }, at),
       },
     };
   },
@@ -171,15 +185,16 @@ const deEsser = effect({
   params: [num('frequency', 'Listen Above', 1000, 16000, 5000, 'Hz', 'log'), num('threshold', 'Threshold', -60, 0, -25, 'dB')],
   build(g) {
     const input = g.gain();
-    const c = gainComputer(g, { slope: 0.8, knee: 6, att: 0.001, rel: 0.06 }, {}, 2);
-    const bands = [g.biquad('highpass', 5000, -3), g.biquad('highpass', 5000, -3)];
+    // Measured: the leveler's own compressor without make-up, hearing only what is above the frequency.
+    const c = squeezer(g, true, { knee: EASY_KNEE, att: 0.0004, rel: 0.055 }, 2);
+    const band = g.biquad('highpass', 5000, -3.0103);
     input.connect(c.node);
-    series(input, ...bands).connect(c.node, 0, 1);
+    series(input, band).connect(c.node, 0, 1);
     return {
       input, output: c.node,
       on: {
-        frequency: (at) => bands.forEach((b) => glide(b.frequency, g.n('frequency'), at)),
-        threshold: (at) => c.set({ thr: g.n('threshold'), range: g.n('threshold') <= -30 ? 18 : 12 }, at),
+        frequency: (at) => glide(band.frequency, g.n('frequency'), at),
+        threshold: (at) => c.set({ ...easy(g.n('threshold'), 4, 0), makeup: 0 }, at),
       },
     };
   },
@@ -187,18 +202,14 @@ const deEsser = effect({
 
 const squealTamer = effect({
   id: 'squeal-tamer', name: 'Squeal Tamer', category: 'dynamics', bandlab: ['antiSqueal'],
-  about: 'Holds back whistling guitar feedback and piercing upper mids.',
+  about: 'Rounds off whistling guitar feedback and piercing highs.',
   params: [num('amount', 'Amount', 0, 1, 0.3)],
   build(g) {
-    const input = g.gain();
-    const output = g.gain();
-    const band = g.biquad('bandpass', 3000, 0.7);
-    const c = gainComputer(g, { slope: 0.85, knee: 8, att: 0.004, rel: 0.12 });
-    // Everything but the band, plus the band turned down.
-    input.connect(output);
-    series(input, band, c.node, output);
-    series(band, g.gain(-1), output);
-    return { input, output, on: { amount: (at) => c.set({ thr: lerp(0, -50, g.n('amount')) }, at) } };
+    // Measured at one setting: four plain low passes in a row, at 3785 Hz for 0.27. The rest of the way is a guess.
+    const cuts = [0, 1, 2, 3].map(() => g.biquad('lowpass', 20000, -3.0103));
+    series(...cuts);
+    const cutoff = (amount: number) => 2 ** between([[0, Math.log2(20000)], [0.27, Math.log2(3785)], [1, Math.log2(1000)]], amount);
+    return { input: cuts[0]!, output: cuts[3]!, on: { amount: (at) => cuts.forEach((c) => glide(c.frequency, cutoff(g.n('amount')), at)) } };
   },
 });
 

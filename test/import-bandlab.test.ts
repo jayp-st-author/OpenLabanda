@@ -18,6 +18,23 @@ const files = (over: Partial<ManifestFiles> = {}): ManifestFiles => ({ samples: 
 const parse = (revision: unknown, f = files(), more = {}) => parseRevision(revision, f, { ...deps, ...more }).project;
 const texts = (p: { origin?: { notes: { text: string }[] } }) => p.origin!.notes.map((n) => n.text);
 
+test('settings that mean something else in BandLab are translated, in automation too', () => {
+  const effect = (slug: string, params: object, automation = {}) => parseRevision({ metronome: { bpm: 60 }, tracks: [{ id: 't', effects: [{ slug, params, automation }] }] }, files(), { ...deps, effectForBandlab, resolveParams })
+    .project.tracks[0]!;
+  const params = (slug: string, given: object) => effect(slug, given).effects[0]!.params;
+  // No echo sounds sooner than 0.106 s, and the slider for the level counts double.
+  expect(params('ddelay', { time: 0.018 })).toMatchObject({ time: 0.1057 });
+  expect(params('ddelay', { time: 0.4 })).toMatchObject({ time: 0.4 });
+  expect(params('bossGE7', { level: 9, gainAt100Hz: 3 })).toMatchObject({ level: 18, gainAt100Hz: 3 });
+  // What the threshold takes away comes back at the end.
+  expect(params('cleanLimiter', { input: 6, threshold: -9 })).toMatchObject({ input: 15, threshold: 0 });
+  // The size of this one is no length: 2 rings for half a second, 8.8 for two.
+  expect(params('reverbHybrid', { roomSize: 2 }).roomSize).toBeCloseTo(0.5, 1);
+  expect(params('reverbHybrid', { roomSize: 8.8 }).roomSize).toBeCloseTo(2, 0);
+  const moved = effect('cleanLimiter', { input: 0, threshold: -9 }, { input: [{ position: 1, value: 3 }] });
+  expect(Object.values(moved.automation)[0]).toMatchObject([{ value: 12 }]);
+});
+
 test('song settings', () => {
   const p = parse({
     id: 'r1', song: { name: 'Tune' }, description: 'About', lyrics: 'La', key: 'Bbm', volume: 0.5,

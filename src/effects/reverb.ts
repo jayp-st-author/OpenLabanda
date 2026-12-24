@@ -10,6 +10,10 @@ interface Room {
   gap?: number;
   /** How strong single early reflections are next to the dense part. */
   early?: number;
+  /** Seconds the dense part takes to build up. */
+  swell?: number;
+  /** The same reflections on both sides. */
+  mono?: boolean;
   seed: number;
 }
 
@@ -24,14 +28,14 @@ function normalize(buffer: AudioBuffer): AudioBuffer {
 }
 
 /** A made-up room: single reflections, then noise that dies away and gets darker. */
-function roomResponse(ctx: BaseAudioContext, { decay, bright, gap = 0, early = 0, seed }: Room): AudioBuffer {
+function roomResponse(ctx: BaseAudioContext, { decay, bright, gap = 0, early = 0, swell = 0.004, mono, seed }: Room): AudioBuffer {
   const sr = ctx.sampleRate;
   const buffer = ctx.createBuffer(2, Math.ceil(sr * (gap + decay * 1.1)), sr);
   for (let c = 0; c < 2; c++) {
     const data = buffer.getChannelData(c);
-    const noise = random(seed * 2 + c);
+    const noise = random(seed * 2 + (mono ? 0 : c));
     const start = Math.round(gap * sr);
-    const fadeIn = sr * 0.004;
+    const fadeIn = sr * swell;
     let y = 0;
     let smooth = 0;
     for (let i = start; i < data.length; i++) {
@@ -87,16 +91,18 @@ const LOOPS = [1499, 1693, 1877, 2083, 2269, 2477, 2683, 2917, 3119, 3343, 3557,
  * A long tail from sixteen delays that feed each other, for decays where a convolution would need
  * huge responses, and that can change length while playing.
  */
-function tank(g: Graph, damping = false) {
+function tank(g: Graph, damping = false, burst: { input: AudioNode; output: AudioNode } | null = null, early = 0.5) {
   const sr = g.ctx.sampleRate;
   const input = g.stereo();
-  const burst = g.convolver(roomResponse(g.ctx, { decay: 0.16, bright: 18000, seed: 7 }));
+  const short = burst ? null : g.convolver(roomResponse(g.ctx, { decay: 0.16, bright: 18000, seed: 7 }));
+  const first = burst ?? { input: short!, output: short! };
   const level = g.gain();
   const output = g.gain();
   const sizes = LOOPS.map((frames) => Math.round((frames * sr) / 44100));
   const loops = g.worklet('ol-tank', { loops: sizes, damping });
-  series(input, burst, loops, level, output);
-  series(burst, g.gain(0.5), output);
+  input.connect(first.input);
+  series(first.output, loops, level, output);
+  series(first.output, g.gain(early), output);
   return {
     input,
     output,
@@ -137,7 +143,7 @@ const studioReverb = effect({
         size: (at) => t.decay(between([[0, 1.2], [1.5, 3.3], [3.5, 6.9], [4.2, 8.35], [5, 9.7], [7.9, 22.4], [10, 31]], g.n('size')), at),
         color: (at) => glide(tilt.gain, lerp(-15, 3, g.n('color') / 10), at),
         mix: (at) => {
-          glide(mix.dry, db(-between([[0, 0], [1, 0.2], [5, 0.8], [10, 1.6]], g.n('mix'))), at);
+          glide(mix.dry, 1 - g.n('mix') / 10, at);
           glide(mix.wet, g.n('mix') / 10, at);
         },
       },
@@ -146,10 +152,11 @@ const studioReverb = effect({
 });
 
 const SPACES: Record<string, { label: string; room: Room }> = {
-  roomShort: { label: 'Short Room', room: { decay: 0.45, bright: 9000, early: 0.35, seed: 11 } },
-  chamberShort: { label: 'Short Chamber', room: { decay: 0.8, bright: 7000, gap: 0.006, early: 0.2, seed: 12 } },
-  longPlateShort: { label: 'Plate', room: { decay: 1.2, bright: 14000, seed: 13 } },
-  basic: { label: 'Neutral', room: { decay: 0.6, bright: 11000, early: 0.2, seed: 14 } },
+  roomShort: { label: 'Short Room', room: { decay: 0.12, bright: 14000, gap: 0.008, swell: 0.015, early: 0.2, mono: true, seed: 11 } },
+  chamberShort: { label: 'Short Chamber', room: { decay: 0.2, bright: 12000, gap: 0.015, swell: 0.03, early: 0.1, mono: true, seed: 12 } },
+  longPlateShort: { label: 'Plate', room: { decay: 0.2, bright: 18000, swell: 0.008, mono: true, seed: 13 } },
+  // Measured: hardly anything for 25 ms, loudest after 65.
+  basic: { label: 'Neutral', room: { decay: 0.26, bright: 16000, gap: 0.03, swell: 0.045, mono: true, seed: 14 } },
   largeHallShort: { label: 'Large Hall', room: { decay: 1.8, bright: 8000, gap: 0.02, early: 0.15, seed: 16 } },
   mediumAmbienceShort: { label: 'Medium Ambience', room: { decay: 0.55, bright: 8500, gap: 0.004, early: 0.4, seed: 15 } },
 };
@@ -163,24 +170,27 @@ const hybridReverb = effect({
     num('spread', 'Width', 0, 10, 6), num('dryWetMix', 'Mix', 0, 1, 0.3),
   ],
   build(g) {
-    const input = g.stereo();
     const space = g.slot();
-    const t = tank(g, true);
-    const dull = g.biquad('lowpass', 8000, -3);
+    const t = tank(g, true, space, 0.7);
     const w = width(g);
-    series(input, space.input);
-    series(space.output, g.gain(0.7), dull);
-    series(input, t.input);
-    series(t.output, g.gain(0.7), dull, w.input);
-    const mix = dryWet(g, { input, output: w.output });
+    // The right side comes a little later, which is most of the width.
+    const split = g.split();
+    const merge = g.merge();
+    const late = g.delay(0, 0.01);
+    series(t.output, w.input);
+    w.output.connect(split);
+    split.connect(merge, 0, 0);
+    split.connect(late, 1);
+    late.connect(merge, 0, 1);
+    const mix = dryWet(g, { input: t.input, output: merge });
     return {
       input: mix.input, output: mix.output,
       on: {
         irType: (at) => space.load(g.convolver(roomResponse(g.ctx, SPACES[g.s('irType')]!.room)), at),
         roomSize: (at) => t.decay(g.n('roomSize'), at),
-        // The whole tail is filtered once and each round trip a little more.
-        dampening: (at) => { glide(dull.frequency, g.n('dampening'), at); t.damp(Math.min(20000, g.n('dampening') * 1.5), at); },
-        spread: (at) => w.set(g.n('spread') / 6, at),
+        // Each round trip loses a little more treble.
+        dampening: (at) => t.damp(g.n('dampening') * 0.9, at),
+        spread: (at) => { w.set(g.n('spread') / 12, at); glide(late.delayTime, (g.n('spread') * 1.5) / 44100, at); },
         dryWetMix: (at) => mix.mix(g.n('dryWetMix'), at),
       },
     };

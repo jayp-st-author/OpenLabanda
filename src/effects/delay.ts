@@ -73,7 +73,7 @@ const simpleEcho = effect({
         'delayTime syncDelay delayUnitSelection': (at) => e.time(g.s('delayUnitSelection') === 'syncDelay' ? g.note('syncDelay') : g.n('delayTime'), at),
         feedback: (at) => e.repeat(g.n('feedback'), 0, at),
         cutoff: (at) => e.highCut(g.n('cutoff'), at),
-        dryWetMix: (at) => mix.mix(g.n('dryWetMix'), at),
+        dryWetMix: (at) => mix.round(g.n('dryWetMix'), at),
       },
     };
   },
@@ -159,7 +159,7 @@ const pingPong = effect({
         ),
         'feedback spread': (at) => e.repeat(g.n('feedback'), g.n('spread'), at),
         cutoff: (at) => e.highCut(g.n('cutoff'), at),
-        dryWetMix: (at) => mix.mix(g.n('dryWetMix'), at),
+        dryWetMix: (at) => mix.round(g.n('dryWetMix'), at),
       },
     };
   },

@@ -74,7 +74,8 @@ const spatial = effect({
   params: [pick('preset', 'Setting', { '01': 'Subtle', '02': 'Open', '03': 'Wide', '04': 'Rich' })],
   build(g) {
     const input = g.stereo();
-    const output = g.gain(0.8);
+    // Measured: the dry sound comes out 3 dB quieter.
+    const output = g.gain(Math.SQRT1_2);
     const voice = swing(g, 0.012, Math.PI);
     const wet = g.gain();
     const split = g.split();
