@@ -19,7 +19,7 @@ import { formatBars, formatDb, formatTime } from './format.ts';
 import { SNAP_DIVISIONS, tapTempo } from './grid.ts';
 import { Icon, Mark } from './icons.tsx';
 import { showKeys } from './keys.ts';
-import { MixIndicator } from './live-mix.tsx';
+import { heardMix, MixIndicator } from './live-mix.tsx';
 import { afterRelease, useLongPress } from './long-press.ts';
 import { setMetronome, useMetronome } from './metronome.ts';
 import { toggleMapping, toggleTyping, useMapping } from './midi-input.ts';
@@ -28,6 +28,7 @@ import { TIME_SIGNATURES, withCurrent } from './music.ts';
 import { hasNewText, toggleNotes, useNotes } from './notes.ts';
 import { AccountButton, ChatButton, Faces, hiddenItems, ShareButton, useLine } from './online/Account.tsx';
 import { toggleRecording } from './recording.ts';
+import { isLearning, useRestFailed, useRestProgress } from './rest-watch.ts';
 import { db, onFrame, player, transport, useTransportState, useView } from './session.ts';
 import { playOrStop, toStart } from './shortcuts.ts';
 import { closeSong, duplicateSong, keepVersion, newSong, openSaved, saveBundle, saveNow, useApp } from './song.ts';
@@ -260,6 +261,22 @@ function NotesButton() {
   return <IconButton icon="file" on={open} label="Lyrics and notes" shortcut="Shift+N" onClick={toggleNotes} />;
 }
 const Master = () => <div className="bar-master"><MasterVolume /><MixIndicator /></div>;
+/** Goes with the badge that says which mix you hear, until changes keep BandLab's sound (see rest-watch.ts). */
+function Learning() {
+  // Another reason for it to go.
+  useRestFailed();
+  const learning = useStudio((s) => isLearning(s.project));
+  const changed = useStudio((s) => heardMix(s.project) === 'live');
+  const percent = useRestProgress((s) => s.percent);
+  const text = learning ? `Still learning BandLab's sound: ${changed ? 'your changed song settles in a moment' : 'changes sound exact in a moment'}` : '';
+  return (
+    <>
+      {/* Read out without the number, or it would be read out again and again. */}
+      <span className="sr-only" role="status">{text}</span>
+      {learning && <p className="bar-learning" aria-hidden="true">{text} <span className="num">{percent} %</span></p>}
+    </>
+  );
+}
 const openExport = () => showDialog(<ExportDialog />);
 
 export function TopBar({ openFiles }: { openFiles(files: File[]): void }) {
@@ -271,6 +288,7 @@ export function TopBar({ openFiles }: { openFiles(files: File[]): void }) {
         <SongTitle openFiles={openFiles} />
         <TunerButton />
         <MixIndicator />
+        <Learning />
         <History />
         <ChatButton />
         <ShareButton />
@@ -291,6 +309,7 @@ export function TopBar({ openFiles }: { openFiles(files: File[]): void }) {
       <NotesButton />
       <ChatButton />
       <Master />
+      <Learning />
       <ShareButton />
       <Button primary onClick={openExport}>Export</Button>
       <AccountButton />

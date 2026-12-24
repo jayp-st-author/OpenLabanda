@@ -16,6 +16,13 @@ let working: { song: Id; done: Promise<void>; control: AbortController } | null 
 /** Songs that couldn't be measured. Another try waits until the page is opened again. */
 export const useRestFailed = create<Record<Id, true>>(() => ({}));
 
+/** How much of the open song has been measured, in whole percent. */
+export const useRestProgress = create<{ percent: number }>(() => ({ percent: 0 }));
+/** Whether the song will have BandLab's sound for its changes soon, but hasn't yet. */
+export const isLearning = (p: Project): boolean => (
+  !!p.exactMix && p.exactMix.rest === undefined && !useRestFailed.getState()[p.id] && !!(p.exactMix.untouched || usableMix(p))
+);
+
 /** Resolves when the song has all of BandLab's sound that it can get. */
 export const restMeasured = (): Promise<void> => working?.done ?? Promise.resolve();
 
@@ -34,6 +41,11 @@ function attach(signature: string, rest: MixRest | null): void {
 
 async function measure(project: Project, signal: AbortSignal): Promise<void> {
   const { assetId, signature, untouched } = project.exactMix!;
+  useRestProgress.setState({ percent: 0 });
+  const onProgress = (fraction: number) => {
+    const percent = Math.floor(fraction * 100);
+    if (percent !== useRestProgress.getState().percent) useRestProgress.setState({ percent });
+  };
   try {
     let song = project;
     // Before anything else, because the next edit may let go of sounds.
@@ -47,7 +59,7 @@ async function measure(project: Project, signal: AbortSignal): Promise<void> {
     }
     const mix = await audio.load(assetId);
     const { measureRest } = await import('../import/rest.ts');
-    const result = await measureRest(song, sounds, mix, { signal });
+    const result = await measureRest(song, sounds, mix, { signal, onProgress });
     signal.throwIfAborted();
     if (result) keepFile(result.rest.assetId, result.file);
     attach(signature, result?.rest ?? null);
@@ -65,8 +77,8 @@ export function watchRest(): () => void {
       working.control.abort();
       working = null;
     }
-    if (working || !project.exactMix || project.exactMix.rest !== undefined || useRestFailed.getState()[project.id]) return;
-    if (useApp.getState().screen !== 'studio' || isLoading() || !(project.exactMix.untouched || usableMix(project))) return;
+    if (working || !isLearning(project)) return;
+    if (useApp.getState().screen !== 'studio' || isLoading()) return;
     const control = new AbortController();
     const mine = working = { song: project.id, control, done: Promise.resolve() };
     mine.done = measure(project, control.signal).finally(() => { if (working === mine) { working = null; look(); } });

@@ -1,4 +1,4 @@
-.bar { display: flex; align-items: center; gap: 12px; height: var(--topbar); padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
+.bar { display: flex; align-items: center; gap: 12px; height: var(--topbar); padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; position: relative; }
 .bar-song { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 90px; }
 .bar-name { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 6px; background: none; border: 0; border-radius: 4px; font-size: 15px; font-weight: 600; }
 .bar-name:hover { background: var(--raised); }
@@ -23,6 +23,11 @@
 .bar-mix .dock-pop-button:hover, .bar-mix .dock-pop-button[aria-expanded='true'] { color: var(--text); background: none; }
 .bar-mix .dock-pop { line-height: 1.35; }
 .bar-mix-about { max-width: 280px; }
+/* Hangs below the bar, so nothing moves when it comes or goes, and lets clicks through. */
+.bar-learning {
+  position: absolute; z-index: 4; top: calc(100% + 1px); right: 8px; max-width: calc(100% - 16px); padding: 3px 8px; box-sizing: border-box;
+  background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 4px 4px; color: var(--dim); font-size: 12px; pointer-events: none;
+}
 
 .tools { display: flex; align-items: center; gap: 2px; padding: 0 6px 0 8px; background: var(--panel); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; }
 .tools-add { margin-right: auto; height: 26px; }
