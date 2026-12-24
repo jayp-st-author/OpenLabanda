@@ -2,6 +2,8 @@ node_modules/
 dist/
 *.local
 .env*
+# only public addresses, see docs/online.md
+!.env.production
 .DS_Store
 docs/brand/preview.html
 # imported songs stay on your own machine

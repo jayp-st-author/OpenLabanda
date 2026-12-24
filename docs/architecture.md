@@ -1,6 +1,6 @@
 # Architecture
 
-OpenLabanda is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs need a server, for those who sign in; see [online.md](online.md).
+OpenLabanda is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs need Firebase, a small Vercel function and Backblaze B2, for those who sign in; see [online.md](online.md).
 
 ## Parts
 
@@ -19,6 +19,8 @@ OpenLabanda is a static web app: audio is processed, stored and exported on the 
 | `src/export` | WAV, MP3, M4A, stems, MIDI | `model`, `midi`, `engine` |
 | `src/ui` | Everything on screen | everything |
 | `exporter` | Runs on bandlab.com in the user's session | nothing |
+| `doorman` | The function that decides who may do what online | nothing, and it has no dependencies |
+| `firebase` | Rules of the online database | nothing |
 
 ## Decisions
 
