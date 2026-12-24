@@ -1,0 +1,206 @@
+/** The open song's life: start, open, save, close. Everything else edits it. */
+import { create } from 'zustand';
+import type { Id, Project } from '../model/types.ts';
+import { newProject } from '../model/ops.ts';
+import { useStudio } from '../model/store.ts';
+import { writeBundle } from '../storage/bundle.ts';
+import { songLock } from '../storage/db.ts';
+import { isRecording, releaseInput } from './recording.ts';
+import { audio, db, player, syncPlayer, toast, toastError, transport, useTransportState, useView } from './session.ts';
+import { keepFile, soundFile, soundsSaved, unsavedSounds } from './sounds.ts';
+import { choosePoints } from './timeline/points.ts';
+
+export type SaveState = 'saved' | 'waiting' | 'saving' | 'failed';
+interface App {
+  screen: 'start' | 'studio';
+  save: SaveState;
+  /** Something long is going on: what, and how far (0..1). With `cancel` it takes the whole screen. */
+  busy: { text: string; fraction: number; cancel?(): void } | null;
+  /** Shown on the start screen until a song opens: why the one on its way isn't here. */
+  notice: string;
+}
+export const useApp = create<App>(() => ({ screen: 'start', save: 'saved', busy: null, notice: '' }));
+
+const LAST = 'openlab:last';
+const AUTOSAVE_MS = 1000;
+
+// --- Saving ---------------------------------------------------------------------------------
+
+let timer = 0;
+let saving: Promise<void> | null = null;
+
+useStudio.subscribe((s, old) => {
+  if (s.project === old.project || !s.dirty || useApp.getState().screen !== 'studio') return;
+  if (useApp.getState().save !== 'saving') useApp.setState({ save: 'waiting' });
+  clearTimeout(timer);
+  timer = window.setTimeout(() => void saveNow(), AUTOSAVE_MS);
+});
+
+/** Save until nothing is left to save. Never throws: a failure shows in the top bar and as a message. */
+export function saveNow(): Promise<void> {
+  clearTimeout(timer);
+  return saving ??= write().finally(() => { saving = null; });
+}
+
+async function write(): Promise<void> {
+  while (useApp.getState().screen === 'studio' && (useStudio.getState().dirty || unsavedSounds().size)) {
+    const { project } = useStudio.getState();
+    const sounds = unsavedSounds();
+    useApp.setState({ save: 'saving' });
+    try {
+      await db.save(project, sounds);
+    } catch (e) {
+      useApp.setState({ save: 'failed' });
+      console.error(e);
+      toast({ text: (e as Error).message, tone: 'error', actions: [{ label: 'Export project file', run: () => { saveBundle().catch(toastError); } }] });
+      return;
+    }
+    soundsSaved(sounds);
+    useStudio.getState().markSaved(project);
+  }
+  useApp.setState({ save: 'saved' });
+  void checkSpace();
+}
+
+let warned = false;
+async function checkSpace(): Promise<void> {
+  const { usage = 0, quota = 0 } = await navigator.storage?.estimate?.().catch(() => ({})) as StorageEstimate ?? {};
+  if (warned || !quota || usage / quota < 0.9) return;
+  warned = true;
+  toast({ text: 'The space for songs in this browser is nearly full. Export songs you want to keep as project files, then delete them here.', tone: 'error' });
+}
+
+export function watchLeaving(): () => void {
+  const onHide = () => { if (document.visibilityState === 'hidden') void saveNow(); };
+  const onLeave = (e: BeforeUnloadEvent) => {
+    const unsaved = useStudio.getState().dirty || saving || isRecording();
+    if (useApp.getState().screen !== 'studio' || !unsaved) return;
+    void saveNow();
+    e.preventDefault();
+  };
+  document.addEventListener('visibilitychange', onHide);
+  window.addEventListener('beforeunload', onLeave);
+  return () => {
+    document.removeEventListener('visibilitychange', onHide);
+    window.removeEventListener('beforeunload', onLeave);
+  };
+}
+
+// --- Opening and closing --------------------------------------------------------------------
+
+/** The open song's lock. The storage looks at these before it deletes sounds or songs. */
+let held: { id: Id; release(): Promise<void> } | null = null;
+/** Two tabs with the same song would overwrite each other, so say when that is about to happen. */
+function lock(id: Id): void {
+  if (held?.id === id || !navigator.locks) return;
+  void held?.release();
+  const name = songLock(id);
+  const leave = new AbortController();
+  const left = new Promise<void>((resolve) => { leave.signal.onabort = () => resolve(); });
+  const done = (async () => {
+    const first = await navigator.locks.request(name, { ifAvailable: true }, (got) => got && left.then(() => true));
+    if (first || leave.signal.aborted) return;
+    toast({ text: 'This song is also open in another tab. Close one of them, or the last one you change will replace the other.', tone: 'error' });
+    // In line for it, so the song still counts as open once the other tab has closed it.
+    await navigator.locks.request(name, { signal: leave.signal }, () => left);
+  })().catch((e) => { if (!leave.signal.aborted) console.error(e); });
+  held = { id, release: () => { leave.abort(); return done; } };
+}
+
+/** Get the open song ready to make way for another. False, after a message, when that would lose something. */
+async function settled(): Promise<boolean> {
+  if (useApp.getState().screen !== 'studio') return true;
+  if (isRecording()) {
+    toast({ text: 'Stop recording first, so the recording is kept.' });
+    return false;
+  }
+  await saveNow();
+  return useApp.getState().save !== 'failed';
+}
+
+/** Show a song. `sounds` are files the storage doesn't have yet; then the song is saved at once. */
+export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blob>): Promise<void> {
+  if (!await settled()) throw new Error('The song you are working on stays open, so nothing in it is lost. The other one was not opened.');
+  transport.stop();
+  transport.seek(0);
+  releaseInput();
+  choosePoints(null);
+  useStudio.getState().open(project);
+  for (const [id, blob] of sounds ?? []) keepFile(id, blob);
+  useView.setState({ scrollX: 0, scrollY: 0, automation: false, armedAutomation: new Set(), automationLane: {} });
+  useApp.setState({ screen: 'studio', save: 'saved', busy: null, notice: '' });
+  useStudio.getState().selectTrack(project.tracks[0]?.id ?? null);
+  localStorage.setItem(LAST, project.id);
+  lock(project.id);
+  if (sounds) {
+    useStudio.setState({ dirty: true });
+    await saveNow();
+  }
+  await syncPlayer();
+}
+
+export const newSong = (): Promise<void> => openProject(newProject(), new Map());
+export const openSaved = async (id: Id): Promise<void> => openProject(await db.load(id));
+
+export async function closeSong(): Promise<void> {
+  if (!await settled()) return;
+  transport.stop();
+  releaseInput();
+  player.preview(null);
+  const released = held?.release();
+  held = null;
+  localStorage.removeItem(LAST);
+  useApp.setState({ screen: 'start' });
+  useStudio.getState().open(newProject());
+  // Only now is it certain that undo can't bring back a sound the saved songs no longer use.
+  await released;
+  await db.collect().catch(console.error);
+}
+
+/** Back to the song that was open last time. */
+export async function reopenLast(): Promise<void> {
+  const id = localStorage.getItem(LAST);
+  if (!id) return;
+  const known = (await db.list()).some((s) => s.id === id);
+  if (known) await openSaved(id);
+  else localStorage.removeItem(LAST);
+}
+
+// --- Files ----------------------------------------------------------------------------------
+
+export const fileName = (name: string, ext: string): string => (
+  `${name.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').replace(/[. ]+$/, '').slice(0, 100) || 'Song'}.${ext}`
+);
+
+export function download(blob: Blob, name: string): void {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
+export async function saveBundle(): Promise<void> {
+  const { project } = useStudio.getState();
+  download(await writeBundle(project, soundFile), fileName(project.name, 'olab'));
+}
+
+export async function keepVersion(label: string): Promise<void> {
+  await saveNow();
+  if (useApp.getState().save === 'failed') return;
+  const { id } = useStudio.getState().project;
+  await db.snapshot(id, label);
+  toast({ text: `Saved the version "${label}".` });
+}
+export async function restoreVersion(versionId: Id): Promise<void> {
+  if (!await settled()) return;
+  await openProject(await db.restore(versionId));
+  toast({ text: 'The song is back at that version. What you had before is in the version history.' });
+}
+export async function duplicateSong(): Promise<void> {
+  if (!await settled()) return;
+  await openProject(await db.duplicate(useStudio.getState().project.id));
+  toast({ text: 'This is the copy. The original is on the start screen.' });
+}
+
+export const isLoading = (): boolean => useTransportState.getState().loading || audio.needed(useStudio.getState().project).some((id) => !audio.has(id));

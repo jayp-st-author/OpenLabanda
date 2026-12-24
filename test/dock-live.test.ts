@@ -1,0 +1,299 @@
+/** The dock's controls in use: keys, focus, pads, recording and undo, on the real store. */
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { attribute, closeAll, fire, focused, onWindow, press, refresh, settle, show } from './dock-kit.ts';
+import type { MidiRegion, Note, Track } from '../src/model/types.ts';
+import { lane } from '../src/model/types.ts';
+import { newAudioRegion, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
+import { useStudio } from '../src/model/store.ts';
+import { effectById } from '../src/effects/registry.ts';
+
+const now = vi.hoisted(() => ({
+  position: 0, on: [] as number[], off: [] as number[], menu: [] as { label: string; run(): void }[],
+  mic: { isOpen: false, recording: false, takes: 0, closed: 0, allow: null as null | (() => void), armedId: null as string | null },
+}));
+vi.mock('../src/ui/session.ts', async (load) => {
+  const real = await load<typeof import('../src/ui/session.ts')>();
+  return {
+    ...real, syncPlayer: async () => {}, noteOn: (_: string, pitch: number) => now.on.push(pitch), noteOff: (_: string, pitch: number) => now.off.push(pitch),
+    player: { noteOn() {}, noteOff() {} }, transport: { ...real.transport, position: () => now.position },
+  };
+});
+vi.mock('../src/ui/controls.tsx', async (load) => ({ ...await load<object>(), openMenu: (_: unknown, items: typeof now.menu) => { now.menu = items; } }));
+vi.mock('../src/ui/sounds.ts', async (load) => ({ ...await load<object>(), storeSound: async (id: string, name: string) => ({ id, name, kind: 'audio', ext: 'wav', duration: 1 }) }));
+vi.mock('../src/ui/recording.ts', () => {
+  const { mic } = now;
+  return {
+    useInput: { getState: () => ({ armedId: mic.armedId }) },
+    openInput: () => new Promise<void>((done) => { mic.allow = () => { mic.isOpen = true; done(); }; }),
+    recorder: {
+      get isOpen() { return mic.isOpen; }, get recording() { return mic.recording; },
+      start() { mic.recording = true; }, stop: async () => { mic.recording = false; mic.takes++; return { audio: {} }; },
+      // As in the real one, an input that is still being asked for is let go of too.
+      close() { mic.closed++; mic.isOpen = mic.recording = false; const done = mic.allow; mic.allow = () => {}; done?.(); mic.isOpen = false; },
+    },
+  };
+});
+const { AudioClip } = await import('../src/ui/dock/AudioClip.tsx');
+const { EffectCard } = await import('../src/ui/dock/EffectCard.tsx');
+const { PadGrid } = await import('../src/ui/dock/PadGrid.tsx');
+const { PianoRoll } = await import('../src/ui/dock/PianoRoll.tsx');
+const { SamplerPanel } = await import('../src/ui/dock/SamplerPanel.tsx');
+const { StepGrid } = await import('../src/ui/dock/StepGrid.tsx');
+const { toEffect } = await import('../src/ui/dock/chain.ts');
+const { newPad } = await import('../src/ui/dock/padEdits.ts');
+const { useRoll } = await import('../src/ui/dock/rollState.ts');
+
+const note = (start: number, pitch: number, velocity = 0.8): Note => ({ start, pitch, duration: 0.25, velocity });
+const studio = () => useStudio.getState();
+const track = () => studio().project.tracks[0]!;
+const clip = (i = 0) => track().regions[i] as MidiRegion;
+const open = (t: Track) => { studio().open({ ...newProject(), tracks: [t] }); return t; };
+/** A panel that gets the newest track, as from the dock. */
+const live = (draw: (t: Track) => unknown) => show(() => draw(useStudio((s) => s.project.tracks[0])!), {});
+const kit = (...regions: MidiRegion[]) => open({ ...newTrack('drums', 'Beat'), instrument: { id: 'studio-kit', params: {} }, regions });
+
+const { audio, useTransportState } = await import('../src/ui/session.ts');
+for (const id of ['a', 'b']) audio.put(id, new AudioBuffer({ length: 44100 * 2, numberOfChannels: 1, sampleRate: 44100 }));
+
+beforeEach(() => {
+  closeAll();
+  Object.assign(now, { position: 0, on: [], off: [], menu: [] });
+  Object.assign(now.mic, { isOpen: false, recording: false, takes: 0, closed: 0, allow: null, armedId: null });
+});
+
+describe('keys on handles stay away from the clip', () => {
+  const KEYS = ['Delete', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+  test('waveform', () => {
+    const t = open({ ...newTrack('audio', 'Voice'), regions: [newAudioRegion('a', 0, 2, 'Take')] });
+    const ui = show(AudioClip, { track: t, clip: t.regions[0] as never });
+    for (const name of ['Start', 'End', 'Fade in', 'Fade out']) {
+      for (const key of KEYS) expect(press(ui.get(name), key), `${name}, ${key}`).toEqual({ stopped: true, prevented: true });
+      expect(press(ui.get(name), 'z', { ctrlKey: true }).stopped).toBe(false);
+    }
+  });
+  test.each([['cuts-and-bell-eq', 'Low Cut'], ['graphic-eq-7', '100 Hz'], ['parametric-eq', 'Point 1']])('%s', (type, name) => {
+    open({ ...newTrack('audio', 'Voice'), effects: [toEffect({ type, params: {} })] });
+    const ui = live((x) => EffectCard({ track: x, effect: x.effects[0]!, index: 0, onGrab() {} } as never));
+    for (const key of KEYS) expect(press(ui.get(name), key), key).toEqual({ stopped: true, prevented: true });
+    expect(press(ui.get(/^Move .* arrow keys/), 'Delete').stopped).toBe(true);
+  });
+});
+
+describe('recording a pad', () => {
+  const sampler = () => {
+    open({ ...newTrack('drums', 'Pads'), instrument: { id: 'sampler', params: { mode: 'keys' }, pads: [newPad(36, 'a', 'Kick'), newPad(37, 'b', 'Snare')] } });
+    return live((t) => SamplerPanel({ track: t, onParam: (key: string, value: unknown) => studio().edit('Change sound', (p) => ({ ...p, notes: `${key} ${value}` }), `sound-${key}`) } as never));
+  };
+  test('leaving while it records keeps the take and closes the microphone', async () => {
+    const ui = sampler();
+    fire(ui.get('Record'), 'onClick');
+    now.mic.allow!();
+    await settle();
+    expect(now.mic).toMatchObject({ isOpen: true, recording: true });
+    ui.close();
+    await settle();
+    expect(now.mic).toMatchObject({ isOpen: false, recording: false, takes: 1 });
+    expect(track().instrument!.pads![0]!.name).toMatch(/^Recording/);
+  });
+  test('leaving before the microphone is allowed never starts', async () => {
+    const ui = sampler();
+    fire(ui.get('Record'), 'onClick');
+    await settle();
+    ui.close();
+    await settle();
+    expect(now.mic).toMatchObject({ isOpen: false, recording: false, closed: 1 });
+  });
+  test('an input that was open already stays open', async () => {
+    now.mic.isOpen = true;
+    const ui = sampler();
+    fire(ui.get('Record'), 'onClick');
+    await settle();
+    ui.close();
+    await settle();
+    expect(now.mic).toMatchObject({ isOpen: true, recording: false, takes: 1, closed: 0 });
+  });
+  test.each([[false, 1, false], [true, 0, true]])('an audio track armed since keeps its input; song recording: %s', async (song, takes, recording) => {
+    const ui = sampler();
+    fire(ui.get('Record'), 'onClick');
+    now.mic.allow!();
+    await settle();
+    const voice = newTrack('audio', 'Voice');
+    studio().edit('Add track', (p) => ({ ...p, tracks: [...p.tracks, voice] }));
+    now.mic.armedId = voice.id;
+    useTransportState.setState({ recording: song });
+    ui.close();
+    await settle();
+    useTransportState.setState({ recording: false });
+    expect(now.mic).toMatchObject({ isOpen: true, recording, takes, closed: 0 });
+  });
+  test('leaving without recording touches nothing', async () => {
+    now.mic.isOpen = now.mic.recording = true;
+    sampler().close();
+    await settle();
+    expect(now.mic).toMatchObject({ isOpen: true, recording: true, takes: 0 });
+  });
+  test('each choice of pad for the keys is its own undo step', () => {
+    const ui = sampler();
+    const select = ui.get('Pad for the keys');
+    for (const value of ['37', '36']) fire(select, 'onChange', { target: Object.assign(select, { value }) });
+    expect(studio().past).toHaveLength(2);
+  });
+});
+
+describe('step grid', () => {
+  const grid = (i = () => 0) => live((t) => StepGrid({ track: t, clip: t.regions[i()] as MidiRegion, onRoll() {} } as never));
+  const fill = (ui: ReturnType<typeof show>) => {
+    fire(ui.get(/^Fill or clear Kick/), 'onClick');
+    now.menu.find((m) => m.label === 'Every beat')!.run();
+    refresh();
+  };
+  test('a row menu uses the level, the link and the clip of now', () => {
+    let at = 0;
+    kit(newMidiRegion(0, 2, []), newMidiRegion(2, 2, []), newMidiRegion(4, 2, [note(0, 38)]));
+    const ui = grid(() => at);
+    fire(ui.get('Loud'), 'onClick');
+    fire(ui.get(/^Change all 2 clips/), 'onClick');
+    fill(ui);
+    expect(clip(0).notes.map((n) => n.velocity)).toEqual([1, 1, 1, 1]);
+    expect(clip(1).notes).toHaveLength(0);
+    at = 2;
+    ui.set({});
+    studio().edit('Clear', (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, regions: t.regions.map((r, i) => (i ? r : { ...r, notes: [] } as MidiRegion)) })) }));
+    fill(ui);
+    expect(clip(0).notes).toHaveLength(0);
+    expect(clip(2).notes).toHaveLength(5);
+  });
+  test('there is always exactly one step to tab to, and keys act on it', () => {
+    kit(newMidiRegion(0, 4, []));
+    const ui = grid();
+    const stops = () => ui.all('[role=gridcell]').filter((el) => attribute(el, 'tabIndex') === 0);
+    for (let i = 0; i < 20; i++) press(stops()[0]!, 'ArrowRight');
+    press(stops().at(-1)!, 'ArrowDown');
+    expect(stops()).toHaveLength(1);
+    fire(ui.get('1 bar'), 'onClick');
+    expect(stops()).toHaveLength(1);
+    press(stops()[0]!, 'Enter');
+    expect(clip().notes.map((n) => n.start)).toEqual([expect.closeTo(1.875)]);
+  });
+});
+
+describe('piano roll tools', () => {
+  const roll = () => {
+    open({ ...newTrack('instrument', 'Keys'), instrument: { id: 'grand-piano', params: {} }, regions: [newMidiRegion(0, 2, [note(0, 60, 0.4), note(1, 64, 0.8)])] });
+    const ui = live((t) => PianoRoll({ track: t, clip: t.regions[0] as MidiRegion } as never));
+    useRoll.setState({ chosen: new Set(clip().notes), snap: '1/16' });
+    refresh();
+    return ui;
+  };
+  const levels = () => clip().notes.map((n) => +n.velocity.toFixed(3));
+  const canvas = (ui: ReturnType<typeof show>) => ui.all('canvas')[0]!;
+
+  test('arrows on the velocity step it, one undo each, and never reach the notes', () => {
+    const ui = roll();
+    ui.get('Velocity').focus();
+    press(focused.el!, 'ArrowUp');
+    press(focused.el!, 'ArrowUp');
+    expect(levels()).toEqual([0.42, 0.42]);
+    expect(clip().notes.map((n) => n.pitch)).toEqual([60, 64]);
+    expect(studio().past).toHaveLength(2);
+    studio().undo();
+    expect(levels()).toEqual([0.41, 0.41]);
+  });
+  test('typing the value shown levels a mixed selection in one step; Enter returns to the notes', () => {
+    const ui = roll();
+    const field = ui.get('Velocity');
+    field.focus();
+    fire(field, 'onChange', { target: Object.assign(field, { value: '40' }) });
+    press(field, 'Enter');
+    expect(levels()).toEqual([0.4, 0.4]);
+    expect(studio().past).toHaveLength(1);
+    expect(focused.el).toBe(canvas(ui));
+    // Nothing left to level.
+    field.focus();
+    fire(field, 'onChange', { target: Object.assign(field, { value: '40' }) });
+    press(field, 'Enter');
+    expect(studio().past).toHaveLength(1);
+  });
+  test('leaving the field by hand keeps the focus where it went', () => {
+    const ui = roll();
+    const field = ui.get('Velocity');
+    field.focus();
+    fire(field, 'onChange', { target: Object.assign(field, { value: '70' }) });
+    ui.get('Grid').focus();
+    expect(levels()).toEqual([0.7, 0.7]);
+    expect(focused.el).toBe(ui.get('Grid'));
+  });
+  test('the grid menu returns to the notes after the mouse or Enter, not after an arrow', () => {
+    const ui = roll();
+    const select = ui.get('Grid');
+    const choose = (value: string) => fire(select, 'onChange', { target: Object.assign(select, { value }) });
+    select.focus();
+    press(select, 'ArrowDown');
+    choose('1/8');
+    expect(focused.el).toBe(select);
+    press(select, 'Enter');
+    expect(focused.el).toBe(canvas(ui));
+    select.focus();
+    fire(select, 'onPointerDown');
+    choose('1/4');
+    expect(focused.el).toBe(canvas(ui));
+    expect(useRoll.getState().snap).toBe('1/4');
+  });
+  test('commands on all notes leave a trimmed clip as long as it is', () => {
+    const ui = roll();
+    const [first] = clip().notes;
+    studio().edit('Trim', (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, regions: t.regions.map((r) => ({ ...r, notes: [first!, note(5.03, 60)] } as MidiRegion)) })) }));
+    useRoll.setState({ chosen: new Set() });
+    refresh();
+    for (const key of ['q', 'ArrowUp']) press(canvas(ui), key);
+    expect(clip().duration).toBe(2);
+  });
+});
+
+describe('a held pad', () => {
+  const pads = () => { const t = kit(); return show(PadGrid, { track: t, pads: [{ pitch: 36, name: 'Kick' }, { pitch: 38, name: 'Snare' }] }); };
+  test('ends when the focus leaves it, once', () => {
+    const ui = pads();
+    ui.get('Kick').focus();
+    press(ui.get('Kick'), 'Enter');
+    ui.get('Snare').focus();
+    expect(now).toMatchObject({ on: [36], off: [36] });
+    fire(ui.get('Kick'), 'onKeyUp', { key: 'Enter' });
+    onWindow('blur');
+    expect(now.off).toEqual([36]);
+  });
+  test('ends when the window loses the focus, also when held with the mouse', () => {
+    const ui = pads();
+    fire(ui.get('Kick'), 'onPointerDown');
+    onWindow('blur');
+    expect(now.off).toEqual([36]);
+  });
+  test('ends when the panel goes away', () => {
+    const ui = pads();
+    press(ui.get('Kick'), ' ');
+    ui.close();
+    expect(now.off).toEqual([36]);
+  });
+  test('letting go of a key ends only its own pad', () => {
+    const ui = pads();
+    press(ui.get('Kick'), 'Enter');
+    fire(ui.get('Snare'), 'onPointerDown');
+    fire(ui.get('Kick'), 'onKeyUp', { key: 'Enter' });
+    expect(now.off).toEqual([36]);
+    onWindow('pointerup');
+    expect(now.off).toEqual([36, 38]);
+  });
+});
+
+test('pictures and their keys follow automation at the playhead', () => {
+  const effect = toEffect({ type: 'three-band-eq', params: { midGain: 0 } });
+  const key = lane.effect(effect.id, 'midGain');
+  expect(effectById('three-band-eq')).toBeDefined();
+  open({ ...newTrack('audio', 'Voice'), effects: [effect], automation: { [key]: [{ time: 0, value: 0 }, { time: 4, value: 8 }] } });
+  now.position = 2;
+  const ui = live((t) => EffectCard({ track: t, effect: t.effects[0]!, index: 0, onGrab() {} } as never));
+  expect(attribute(ui.get('Mid'), 'aria-valuenow')).toBeCloseTo(4);
+  press(ui.get('Mid'), 'ArrowUp');
+  press(ui.get('Mid'), 'ArrowUp');
+  expect(track().automation[key]!.find((pt) => pt.time === 2)!.value).toBeCloseTo(5);
+});

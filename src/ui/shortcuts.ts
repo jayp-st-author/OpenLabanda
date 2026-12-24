@@ -1,0 +1,109 @@
+/** Every shortcut, once: the key handler and the list behind Ctrl+/ both read this. */
+import { clamp } from '../model/ops.ts';
+import {
+  copy, copyTrack, createTrack, cut, deleteSelection, deleteTrack, duplicateSelection, mergeSelection, nudge, paste, quantizeSelection, redo, run,
+  selectAll, song, splitAt, stepClip, stepTrack, toggleAutomationArm, toggleLoop, toggleMute, toggleSolo, transposeSelection, undo,
+} from './actions.ts';
+import { isTyping, matches, pianoStep } from './keys.ts';
+import { toggleTyping } from './midi-input.ts';
+import { toggleRecording } from './recording.ts';
+import { showDock, transport, useTransportState, useView } from './session.ts';
+import { keepVersion, saveNow } from './song.ts';
+import { zoomTo } from './view.ts';
+
+export interface Shortcut {
+  keys: string;
+  label: string;
+  group: 'Play and record' | 'Clips and notes' | 'Tracks' | 'View' | 'Song';
+  /** Absent for things done with the mouse, which are only listed. */
+  run?(): void;
+}
+
+const toggle = (key: 'automation' | 'snapOn' | 'velocityLane') => () => useView.setState((v) => ({ [key]: !v[key] }));
+const rows = (k: number) => () => useView.setState((v) => ({ rowScale: clamp(v.rowScale * k, 0.5, 3) }));
+export const playOrStop = (): void => {
+  const { playing, recording } = useTransportState.getState();
+  if (recording) run(toggleRecording());
+  else if (playing) transport.stop();
+  else run(transport.play());
+};
+export const toStart = (): void => transport.seek(0);
+
+/** Filled in by the app, which owns the dialogs. */
+export const openers = { shortcuts: () => {}, addTrack: () => { createTrack('audio'); } };
+
+export const SHORTCUTS: Shortcut[] = [
+  { keys: 'Space', label: 'Play or stop', group: 'Play and record', run: playOrStop },
+  { keys: 'Shift+Space', label: 'Play from the loop, or from the start', group: 'Play and record', run: () => run(transport.play(song().loop.enabled ? song().loop.start : 0)) },
+  { keys: 'Enter', label: 'Go to the start', group: 'Play and record', run: toStart },
+  { keys: 'Enter on the ruler', label: 'Ruler menu, with the marker at the playhead', group: 'Play and record' },
+  { keys: 'R', label: 'Record, or stop recording', group: 'Play and record', run: () => run(toggleRecording()) },
+  { keys: 'C', label: 'Loop on or off', group: 'Play and record', run: toggleLoop },
+  { keys: 'M', label: 'Metronome on or off', group: 'Play and record', run: () => transport.setMetronome(!useTransportState.getState().metronome) },
+  { keys: 'K', label: 'Play notes with the letter keys', group: 'Play and record', run: toggleTyping },
+
+  { keys: 'S', label: 'Slice at the playhead', group: 'Clips and notes', run: () => splitAt(transport.position()) },
+  { keys: 'Q', label: 'Quantize notes', group: 'Clips and notes', run: quantizeSelection },
+  { keys: 'Delete', label: 'Delete', group: 'Clips and notes', run: deleteSelection },
+  { keys: 'Backspace', label: 'Delete', group: 'Clips and notes', run: deleteSelection },
+  { keys: 'Ctrl+C', label: 'Copy', group: 'Clips and notes', run: copy },
+  { keys: 'Ctrl+X', label: 'Cut', group: 'Clips and notes', run: cut },
+  { keys: 'Ctrl+V', label: 'Paste at the playhead', group: 'Clips and notes', run: () => paste() },
+  { keys: 'Ctrl+D', label: 'Duplicate', group: 'Clips and notes', run: duplicateSelection },
+  { keys: 'Ctrl+J', label: 'Merge clips', group: 'Clips and notes', run: () => run(mergeSelection()) },
+  { keys: 'Ctrl+A', label: 'Select everything', group: 'Clips and notes', run: selectAll },
+  { keys: 'Alt+drag', label: 'Duplicate while moving', group: 'Clips and notes' },
+  { keys: 'ArrowUp', label: 'Up a semitone', group: 'Clips and notes', run: () => transposeSelection(1) },
+  { keys: 'ArrowDown', label: 'Down a semitone', group: 'Clips and notes', run: () => transposeSelection(-1) },
+  { keys: 'Shift+ArrowUp', label: 'Up an octave', group: 'Clips and notes', run: () => transposeSelection(12) },
+  { keys: 'Shift+ArrowDown', label: 'Down an octave', group: 'Clips and notes', run: () => transposeSelection(-12) },
+  { keys: 'ArrowRight', label: 'Next clip', group: 'Clips and notes', run: () => stepClip(1) },
+  { keys: 'ArrowLeft', label: 'Previous clip', group: 'Clips and notes', run: () => stepClip(-1) },
+  { keys: 'Shift+ArrowRight', label: 'Move clip later', group: 'Clips and notes', run: () => nudge(1) },
+  { keys: 'Shift+ArrowLeft', label: 'Move clip earlier', group: 'Clips and notes', run: () => nudge(-1) },
+  { keys: 'Ctrl+Shift+ArrowUp', label: 'Move clip a track up', group: 'Clips and notes', run: () => nudge(0, -1) },
+  { keys: 'Ctrl+Shift+ArrowDown', label: 'Move clip a track down', group: 'Clips and notes', run: () => nudge(0, 1) },
+  { keys: 'V', label: 'Show or hide velocities', group: 'Clips and notes', run: toggle('velocityLane') },
+
+  { keys: 'Shift+T', label: 'Add a track', group: 'Tracks', run: () => openers.addTrack() },
+  { keys: 'Shift+D', label: 'Duplicate track', group: 'Tracks', run: () => copyTrack() },
+  { keys: 'Shift+Delete', label: 'Delete track', group: 'Tracks', run: () => deleteTrack() },
+  { keys: 'Shift+M', label: 'Mute track', group: 'Tracks', run: () => toggleMute() },
+  { keys: 'Shift+S', label: 'Solo track', group: 'Tracks', run: () => toggleSolo() },
+  { keys: 'Ctrl+ArrowUp', label: 'Previous track', group: 'Tracks', run: () => stepTrack(-1) },
+  { keys: 'Ctrl+ArrowDown', label: 'Next track', group: 'Tracks', run: () => stepTrack(1) },
+  { keys: 'Shift+A', label: 'Arm automation', group: 'Tracks', run: () => toggleAutomationArm() },
+
+  { keys: 'A', label: 'Show or hide automation', group: 'View', run: toggle('automation') },
+  { keys: 'L', label: 'Sounds', group: 'View', run: () => showDock('sound') },
+  { keys: 'G', label: 'Snap on or off (hold Ctrl or Cmd while dragging to skip it)', group: 'View', run: toggle('snapOn') },
+  { keys: 'Ctrl++', label: 'Zoom in', group: 'View', run: () => zoomTo(useView.getState().pps * 1.3) },
+  { keys: 'Ctrl+-', label: 'Zoom out', group: 'View', run: () => zoomTo(useView.getState().pps / 1.3) },
+  { keys: 'Alt++', label: 'Taller tracks', group: 'View', run: rows(1.2) },
+  { keys: 'Alt+-', label: 'Lower tracks', group: 'View', run: rows(1 / 1.2) },
+
+  { keys: 'Ctrl+Z', label: 'Undo', group: 'Song', run: undo },
+  { keys: 'Ctrl+Shift+Z', label: 'Redo', group: 'Song', run: redo },
+  { keys: 'Ctrl+S', label: 'Save now', group: 'Song', run: () => void saveNow() },
+  { keys: 'Ctrl+Shift+S', label: 'Save a version', group: 'Song', run: () => run(keepVersion(new Date().toLocaleString())) },
+  { keys: 'Ctrl+/', label: 'Show this list', group: 'Song', run: () => openers.shortcuts() },
+];
+
+const PIANO_EXTRAS = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'];
+/** Keys that keep repeating while held. All others act once. */
+const REPEATS = /Arrow|Ctrl\+Z|Ctrl\+Shift\+Z|\+\+$|\+-$/;
+
+export function handleKey(e: KeyboardEvent): void {
+  if (e.defaultPrevented || e.isComposing || isTyping(e.target)) return;
+  const target = e.target instanceof HTMLElement ? e.target : null;
+  if (target?.closest('dialog, [popover]')) return;
+  // A focused button or tab answers Space and Enter itself.
+  if ((e.key === ' ' || e.key === 'Enter') && target?.closest('button, a, [role="button"]')) return;
+  const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+  if (plain && useView.getState().typingNotes && (pianoStep(e.code) !== null || PIANO_EXTRAS.includes(e.code))) return;
+  const hit = SHORTCUTS.find((s) => s.run && matches(s.keys, e));
+  if (!hit) return;
+  e.preventDefault();
+  if (e.repeat && !REPEATS.test(hit.keys)) return;
+  hit.run!();
+}

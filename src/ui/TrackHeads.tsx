@@ -1,0 +1,252 @@
+/** The column beside the timeline: one head per track, one bar per group. Scrolls with the clips. */
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
+import type { Id, Track, TrackKind } from '../model/types.ts';
+import { lane } from '../model/types.ts';
+import { TRACK_COLORS } from '../model/ops.ts';
+import { useStudio } from '../model/store.ts';
+import {
+  changeTrack, copyTrack, createGroup, createTrack, deleteTrack, edit, endGesture, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
+} from './actions.ts';
+import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
+import { InputDialog } from './dialogs/InputDialog.tsx';
+import { askText, showDialog } from './dialogs/ask.tsx';
+import { dropTrack, groupVolume, setGroup, setGroupVolume, ungroup, updateGroup } from './edits.ts';
+import { formatDb, formatPan } from './format.ts';
+import type { IconName } from './icons.tsx';
+import { Icon } from './icons.tsx';
+import { lanesOf, shownLane } from './lanes.ts';
+import { arm, useInput } from './recording.ts';
+import { player, useView } from './session.ts';
+import type { Row, TrackRow } from './timeline/layout.ts';
+import { rowsHeight } from './timeline/layout.ts';
+import { useRows } from './timeline/Timeline.tsx';
+import './heads.css';
+
+export const KIND_ICON: Record<TrackKind, IconName> = { audio: 'wave', instrument: 'keys', drums: 'drums' };
+const COLOR_NAMES = ['Amber', 'Teal', 'Orange', 'Green', 'Pink', 'Blue', 'Tan', 'Violet'];
+
+export const addTrackMenu = (): MenuItem[] => [
+  { label: 'Audio', icon: 'wave', run: () => { createTrack('audio'); } },
+  { label: 'Instrument', icon: 'keys', run: () => { createTrack('instrument'); } },
+  { label: 'Drums', icon: 'drums', run: () => { createTrack('drums'); } },
+];
+
+/** A name that turns into a field on double-click. */
+function Name({ value, label, onChange }: { value: string; label: string; onChange(name: string): void }) {
+  const [editing, setEditing] = useState(false);
+  if (!editing) return <span className="head-name" title={value} onDoubleClick={() => setEditing(true)}>{value}</span>;
+  const done = (text: string) => { setEditing(false); if (text.trim() && text !== value) onChange(text.trim()); };
+  return (
+    <input
+      className="ctl-input head-name" aria-label={label} defaultValue={value} autoFocus onFocus={(e) => e.target.select()}
+      onBlur={(e) => done(e.target.value)}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.stopPropagation(); setEditing(false); } }}
+    />
+  );
+}
+
+/** M and S: letters every musician knows, with names for everyone else. */
+export function LetterButton({ letter, label, on, onClick }: { letter: string; label: string; on: boolean; onClick(): void }) {
+  return (
+    <Tooltip text={label}>
+      <button type="button" className={`head-letter${on ? ' on' : ''}`} aria-label={label} aria-pressed={on} onClick={onClick}>{letter}</button>
+    </Tooltip>
+  );
+}
+
+const colorItems = (current: string, choose: (color: string) => void): MenuItem[] => (
+  TRACK_COLORS.map((color, i) => ({ label: COLOR_NAMES[i]!, swatch: color, checked: color === current, run: () => choose(color) }))
+);
+
+export function trackMenu(t: Track): MenuItem[] {
+  const { groups } = song();
+  return [
+    { label: 'Rename', icon: 'pencil', run: () => askText({ title: 'Rename track', label: 'Name', value: t.name, action: 'Rename', done: (name) => changeTrack('Rename track', t.id, { name }) }) },
+    { label: 'Duplicate', icon: 'copy', shortcut: 'Shift+D', run: () => copyTrack(t.id) },
+    { label: 'Delete', icon: 'trash', shortcut: 'Shift+Delete', run: () => deleteTrack(t.id) },
+    { label: 'Arm automation', icon: 'automation', shortcut: 'Shift+A', run: () => toggleAutomationArm(t.id) },
+    ...(t.kind === 'audio' ? [{ label: 'Recording input', icon: 'mic' as const, run: () => showDialog(<InputDialog />) }] : []),
+    'line', { heading: 'Group' },
+    ...groups.map((g): MenuItem => ({ label: g.name, checked: t.groupId === g.id, run: () => edit('Group track', (p) => setGroup(p, t.id, t.groupId === g.id ? null : g.id)) })),
+    { label: 'New group', icon: 'group', run: () => createGroup(t.id) },
+    'line', { heading: 'Colour' },
+    ...colorItems(t.color, (color) => changeTrack('Change colour', t.id, { color })),
+  ];
+}
+
+export function PlaybackSwitch({ track }: { track: Track }) {
+  if (!track.exact) return null;
+  const set = (playback: Track['playback']) => { if (playback !== track.playback) changeTrack(playback === 'exact' ? 'Play Exact' : 'Play Editable', track.id, { playback }); };
+  return (
+    <div className="head-switch" role="radiogroup" aria-label={`How ${track.name} plays`}>
+      {([['exact', 'Exact', 'BandLab\'s own sound of this track'], ['editable', 'Editable', 'Your clips with OpenLab\'s effects']] as const).map(([value, text, tip]) => (
+        <Tooltip key={value} text={tip}>
+          <button type="button" role="radio" aria-checked={track.playback === value} onClick={() => set(value)}>
+            {value === 'exact' && <Icon name="lock" size={11} />}{text}
+          </button>
+        </Tooltip>
+      ))}
+    </div>
+  );
+}
+
+type Place = { y: number; beforeId: Id | null; groupId: Id | null };
+interface Dragging { place(clientY: number): Place; show(place: Place | null): void }
+
+function Grip({ id, dragging }: { id: Id; dragging: Dragging }) {
+  const moved = useRef(false);
+  const from = useRef(0);
+  return (
+    <span
+      className="head-grip" title="Drag to reorder"
+      onPointerDown={(e: PointerEvent<HTMLElement>) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); moved.current = false; from.current = e.clientY; } }}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        moved.current ||= Math.abs(e.clientY - from.current) >= 4;
+        if (moved.current) dragging.show(dragging.place(e.clientY));
+      }}
+      onPointerUp={(e) => {
+        const to = dragging.place(e.clientY);
+        if (moved.current) edit('Move track', (p) => dropTrack(p, id, to.beforeId, to.groupId));
+        moved.current = false;
+        dragging.show(null);
+      }}
+      onPointerCancel={() => { moved.current = false; dragging.show(null); }}
+    >
+      <Icon name="grip" size={12} />
+    </span>
+  );
+}
+
+/** Dragging a clip changes the song many times a second; only heads whose own track changed draw again. */
+const same = (a: { row: TrackRow }, b: { row: TrackRow }) => (
+  a.row.track === b.row.track && a.row.height === b.row.height && a.row.clipHeight === b.row.clipHeight && a.row.inGroup === b.row.inGroup
+);
+
+const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }) => {
+  const t = row.track;
+  const selected = useStudio((s) => s.selection.trackId === t.id);
+  const armed = useInput((s) => s.armedId === t.id);
+  const automation = useView((s) => s.automation);
+  const writes = useView((s) => s.armedAutomation.has(t.id));
+  // With a lane in charge, the fader would move without being heard.
+  const led = (key: string) => !!t.automation[key]?.length && !writes;
+  const small = row.clipHeight < 60;
+  return (
+    <div
+      className={`head${selected ? ' selected' : ''}${row.inGroup ? ' in-group' : ''}${small ? ' small' : ''}`} role="group" aria-label={t.name}
+      style={{ height: row.height }} onPointerDown={() => { if (!selected) useStudio.getState().selectTrack(t.id); }}
+      onContextMenu={(e) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, trackMenu(t), t.name); }}
+    >
+      <div className="head-color" style={{ background: t.color }}><Grip id={t.id} dragging={dragging} /></div>
+      <div className="head-main" style={{ height: row.clipHeight - 1 }}>
+        <div className="head-row">
+          {!t.exact && <Icon name={KIND_ICON[t.kind]} className="head-kind" />}
+          <Name value={t.name} label="Track name" onChange={(name) => changeTrack('Rename track', t.id, { name })} />
+          <PlaybackSwitch track={t} />
+          <Menu label={`More for ${t.name}`} items={() => trackMenu(t)} className="ctl-icon small"><Icon name="more" /></Menu>
+        </div>
+        <div className="head-row head-controls">
+          <LetterButton letter="M" label="Mute" on={t.muted} onClick={() => toggleMute(t.id)} />
+          <LetterButton letter="S" label="Solo" on={t.solo} onClick={() => toggleSolo(t.id)} />
+          <IconButton small icon="record" rec label={armed ? 'Disarm recording' : 'Arm for recording'} on={armed} onClick={() => void arm(t)} />
+          <Fader
+            label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} showValue
+            disabled={led(lane.volume)} onChange={(v) => setVolume(t.id, v)} onCommit={endGesture}
+          />
+          <Knob bare size={24} label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
+        </div>
+        <Meter read={() => player.level(t.id)} label={`Level of ${t.name}`} />
+      </div>
+      {automation && <LaneChooser track={t} />}
+    </div>
+  );
+}, same);
+
+function LaneChooser({ track }: { track: Track }) {
+  const chosen = useView((s) => s.automationLane);
+  const p = useStudio((s) => s.project);
+  const info = shownLane(p, track, chosen);
+  const armed = useView((s) => s.armedAutomation.has(track.id));
+  return (
+    <div className="head-lane">
+      <Select
+        hideLabel label={`Automation of ${track.name}`} value={info.key}
+        options={lanesOf(p, track).map((l) => ({ value: l.key, label: `${track.automation[l.key]?.length ? '• ' : ''}${l.label}` }))}
+        onChange={(key) => useView.setState((s) => ({ automationLane: { ...s.automationLane, [track.id]: key } }))}
+      />
+      <IconButton small icon="automation" label={armed ? 'Stop writing automation' : 'Write moves as automation while playing'} on={armed} onClick={() => toggleAutomationArm(track.id)} />
+    </div>
+  );
+}
+
+function GroupHead({ row }: { row: Extract<Row, { type: 'group' }> }) {
+  const { group, tracks } = row;
+  const muted = tracks.every((t) => t.muted);
+  const solo = tracks.every((t) => t.solo);
+  const from = useRef<Track[] | null>(null);
+  const all = (label: string, change: Partial<Track>) => edit(label, (p) => ({ ...p, tracks: p.tracks.map((t) => (t.groupId === group.id ? { ...t, ...change } : t)) }));
+  const change = (label: string, to: Parameters<typeof updateGroup>[2]) => edit(label, (p) => updateGroup(p, group.id, to));
+  const items = (): MenuItem[] => [
+    { label: 'Rename', icon: 'pencil', run: () => askText({ title: 'Rename group', label: 'Name', value: group.name, action: 'Rename', done: (name) => change('Rename group', { name }) }) },
+    { label: 'Ungroup', icon: 'group', run: () => edit('Ungroup tracks', (p) => ungroup(p, group.id)) },
+    'line', { heading: 'Colour' }, ...colorItems(group.color, (color) => change('Change colour', { color })),
+  ];
+  return (
+    <div className="head group" role="group" aria-label={`Group ${group.name}`} style={{ height: row.height }} onContextMenu={(e) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, items(), group.name); }}>
+      <div className="head-color" style={{ background: group.color }} />
+      <IconButton small icon={group.collapsed ? 'chevronRight' : 'chevron'} label={group.collapsed ? 'Show tracks' : 'Hide tracks'} aria-expanded={!group.collapsed} onClick={() => change(group.collapsed ? 'Show group' : 'Hide group', { collapsed: !group.collapsed })} />
+      <Name value={group.name} label="Group name" onChange={(name) => change('Rename group', { name })} />
+      <LetterButton letter="M" label="Mute group" on={muted} onClick={() => all(muted ? 'Unmute group' : 'Mute group', { muted: !muted })} />
+      <LetterButton letter="S" label="Solo group" on={solo} onClick={() => all(solo ? 'Unsolo group' : 'Solo group', { solo: !solo })} />
+      <Fader
+        label={`Volume of group ${group.name}`} value={groupVolume(tracks)} min={0} max={2} defaultValue={1} curve="gain" format={formatDb}
+        onChange={(v) => { from.current ??= tracks; const base = from.current; edit('Change group volume', (p) => setGroupVolume(p, group.id, base, v), `group ${group.id}`); }}
+        onCommit={() => { from.current = null; endGesture(); }}
+      />
+      <Menu label={`More for group ${group.name}`} items={items} className="ctl-icon small"><Icon name="more" /></Menu>
+    </div>
+  );
+}
+
+export function TrackHeads() {
+  const rows = useRows();
+  const scrollY = useView((s) => s.scrollY);
+  const list = useRef<HTMLDivElement>(null);
+  const [drop, setDrop] = useState<Place | null>(null);
+
+  useEffect(() => {
+    const el = list.current!;
+    const onWheel = (e: WheelEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey) return;
+      const v = useView.getState();
+      const most = Math.max(0, rowsHeight(rows) + 120 - v.height);
+      useView.setState({ scrollY: Math.max(0, Math.min(most, v.scrollY + e.deltaY * (e.deltaMode === 1 ? 33 : 1))) });
+    };
+    el.addEventListener('wheel', onWheel, { passive: true });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [rows]);
+
+  const latest = useRef(rows);
+  latest.current = rows;
+  const place = useCallback((clientY: number): Place => {
+    const all = latest.current;
+    const y = clientY - list.current!.getBoundingClientRect().top + useView.getState().scrollY;
+    const tracks = all.filter((r) => r.type === 'track');
+    const next = tracks.find((r) => y < r.y + r.height / 2);
+    const before = next && tracks[tracks.indexOf(next) - 1];
+    // Between two tracks of a group it joins the group; at a group's edge it stays outside.
+    const groupId = next?.inGroup && before?.track.groupId === next.track.groupId ? next.track.groupId : null;
+    return { y: next ? next.y : rowsHeight(all), beforeId: next?.track.id ?? null, groupId };
+  }, []);
+  const dragging = useRef<Dragging>({ place, show: setDrop }).current;
+  return (
+    <div className="heads" ref={list} role="region" aria-label="Tracks">
+      <div className="heads-list" style={{ transform: `translateY(${-scrollY}px)` }}>
+        {rows.map((row) => (row.type === 'group' ? <GroupHead key={row.group.id} row={row} /> : <TrackHead key={row.track.id} row={row} dragging={dragging} />))}
+        {drop && <div className="heads-drop" style={{ top: drop.y - 1 }} />}
+      </div>
+    </div>
+  );
+}

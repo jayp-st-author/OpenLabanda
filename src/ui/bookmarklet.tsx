@@ -1,0 +1,49 @@
+/** "Send to OpenLab": the whole exporter as a bookmark, so there is nothing to install. */
+import { useState } from 'react';
+import exporter from '../../exporter/openlab-exporter.js?raw';
+import { Button } from './controls.tsx';
+import { toast, toastError } from './session.ts';
+
+const EXPORTER = 'https://github.com/jayp-st-author/openlab-studio/tree/main/exporter#readme';
+const OPENLAB = /^const OPENLAB = .*;$/m;
+
+/** The bookmark's address. `home` is where this copy of the studio runs; the song is sent there. */
+export function bookmarklet(home: string): string {
+  if (!OPENLAB.test(exporter)) throw new Error('The exporter no longer has an OPENLAB line to put the address in.');
+  return `javascript:${encodeURIComponent(exporter.replace(OPENLAB, () => `const OPENLAB = ${JSON.stringify(home)};`))}`;
+}
+
+const ownLink = () => bookmarklet(location.origin + location.pathname);
+// React refuses javascript: links, so the address is set on the element itself.
+const setLink = (a: HTMLAnchorElement | null) => { if (a) a.href = ownLink(); };
+
+export function SendToOpenLab() {
+  const [clicked, setClicked] = useState(false);
+  const copy = () => navigator.clipboard.writeText(ownLink()).then(
+    () => toast({ text: 'Copied. Add a bookmark in your browser and paste this as its address.' }), toastError,
+  );
+  return (
+    <div className="send">
+      <ol className="steps">
+        <li>
+          Drag this button to your bookmarks bar:
+          <a ref={setLink} className="ctl-button primary large send-link" onClick={(e) => { e.preventDefault(); setClicked(true); }}>Send to OpenLab</a>
+          <span className="dim">No bookmarks bar? Press Ctrl+Shift+B, or Cmd+Shift+B on a Mac.</span>
+          <div role="status">
+            {clicked && (
+              <div className="send-hint">
+                <p>It works on BandLab's page, not here, so drag it instead of clicking it. If you can't drag, copy it and paste it as the address of a new bookmark.</p>
+                <Button icon="copy" onClick={() => void copy()}>Copy</Button>
+              </div>
+            )}
+          </div>
+        </li>
+        <li>Open your song on bandlab.com.</li>
+        <li>Click <b>Send to OpenLab</b> in the bookmarks bar there.</li>
+      </ol>
+      <p className="dim send-terms">
+        BandLab's terms restrict automated tools, and this is one, even though you start it yourself. Using it is your decision. Use it only for songs that are yours. <a href={EXPORTER} target="_blank" rel="noreferrer">What it does</a>
+      </p>
+    </div>
+  );
+}

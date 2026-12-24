@@ -1,0 +1,291 @@
+/** The clip area: a scrolling canvas, the playhead over it, and the pointer. */
+import { useEffect, useMemo, useRef } from 'react';
+import type { MouseEvent, PointerEvent } from 'react';
+import type { Id, Project, Region } from '../../model/types.ts';
+import { useStudio } from '../../model/store.ts';
+import { createClip, selectedRegions, song } from '../actions.ts';
+import { IconButton, openMenu } from '../controls.tsx';
+import { takesOf } from '../edits.ts';
+import { formatBars } from '../format.ts';
+import { divisionSeconds } from '../grid.ts';
+import { type LaneInfo, shownLane } from '../lanes.ts';
+import { gridSeconds, onFrame, showDock, transport, useTransportState, useView } from '../session.ts';
+import { liveTakes } from '../recording.ts';
+import { type Box, clipGesture, type Gesture, type Keys, laneGesture, marqueeGesture, type Point, pointAt } from './gestures.ts';
+import { type ClipHit, contentEnd, hitClip, layoutRows, type Row, rowAt, rowsHeight, type TrackRow } from './layout.ts';
+import { clipMenu, emptyMenu, laneMenu, takeMenu } from './menus.ts';
+import { paintTimeline } from './paint.ts';
+import { peaksOf } from './peak-store.ts';
+import { usePoints } from './points.ts';
+import { useRedraw } from './redraw.ts';
+import { Ruler } from './Ruler.tsx';
+import { usePinch } from './pinch.ts';
+import { zoomTo } from '../view.ts';
+import './timeline.css';
+
+/** The rows of the open song, shared by the timeline and the track heads. */
+export function useRows(): Row[] {
+  const project = useStudio((s) => s.project);
+  const rowScale = useView((s) => s.rowScale);
+  const automation = useView((s) => s.automation);
+  return useMemo(() => layoutRows(project, rowScale, automation), [project, rowScale, automation]);
+}
+
+/** Room to work after the last clip. */
+const widthOf = (p: Project, pps: number, visible: number, scrollX: number): number => (
+  Math.max(visible + scrollX, (Math.max(contentEnd(p), p.loop.end) + divisionSeconds(p, 'bar', pps) * 8) * pps + visible / 2)
+);
+
+const CURSORS = { body: 'default', left: 'ew-resize', right: 'ew-resize', fadeIn: 'ew-resize', fadeOut: 'ew-resize', loop: 'cell', takes: 'pointer' } as const;
+
+/** Takes of each clip, worked out once per version of the song. */
+let known: { project: Project | null; labels: Map<Id, string> } = { project: null, labels: new Map() };
+function takeLabels(p: Project): Map<Id, string> {
+  if (known.project === p) return known.labels;
+  const labels = new Map<Id, string>();
+  if (Object.keys(p.assets).some((id) => id.startsWith('take-'))) {
+    for (const t of p.tracks) {
+      for (const r of t.regions) {
+        const takes = takesOf(p, r);
+        if (takes.length) labels.set(r.id, `${takes.find((x) => r.type === 'audio' && x.assetId === r.assetId)?.number}/${takes.length}`);
+      }
+    }
+  }
+  known = { project: p, labels };
+  return labels;
+}
+
+export function Timeline() {
+  const rows = useRows();
+  const scroller = useRef<HTMLDivElement>(null);
+  const sizer = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const playhead = useRef<HTMLDivElement>(null);
+  const box = useRef<Box>(null);
+  const gesture = useRef<{ run: Gesture; at: { x: number; y: number }; keys: Keys } | null>(null);
+  const latest = useRef(rows);
+  latest.current = rows;
+  const lane = (row: TrackRow): LaneInfo | null => (
+    useView.getState().automation ? shownLane(song(), row.track, useView.getState().automationLane) : null
+  );
+
+  const draw = useRedraw(canvas, (ctx, width, height) => {
+    const v = useView.getState();
+    const { project, selection } = useStudio.getState();
+    const { chosen } = usePoints.getState();
+    const labels = takeLabels(project);
+    paintTimeline({
+      ctx, width, height, scrollX: v.scrollX, scrollY: v.scrollY, pps: v.pps, project, selected: selection.regionIds, trackId: selection.trackId,
+      rows: layoutRows(project, v.rowScale, v.automation), snapSeconds: gridSeconds(project), peaks: peaksOf, lane,
+      takeLabel: (r: Region) => labels.get(r.id) ?? null,
+      pointSelected: (trackId, key, time) => chosen?.trackId === trackId && chosen.key === key && chosen.times.has(time),
+      box: box.current, live: liveTakes(),
+    });
+  });
+  const showBox = (next: Box) => { box.current = next; draw(); };
+
+  // The view store holds the scroll position; the browser's scrollbars and the store follow each other.
+  useEffect(() => {
+    const el = scroller.current!;
+    const apply = () => {
+      const v = useView.getState();
+      sizer.current!.style.width = `${widthOf(song(), v.pps, el.clientWidth, v.scrollX)}px`;
+      sizer.current!.style.height = `${Math.max(rowsHeight(latest.current) + 120, el.clientHeight)}px`;
+      if (Math.abs(el.scrollLeft - v.scrollX) >= 1) el.scrollLeft = v.scrollX;
+      if (Math.abs(el.scrollTop - v.scrollY) >= 1) el.scrollTop = v.scrollY;
+    };
+    const resize = new ResizeObserver(() => { 
+      canvas.current!.style.width = `${el.clientWidth}px`;
+      canvas.current!.style.height = `${el.clientHeight}px`;
+      useView.setState({ width: el.clientWidth, height: el.clientHeight });
+      apply();
+    });
+    resize.observe(el);
+    const off = [useView.subscribe(apply), useStudio.subscribe(apply)];
+    apply();
+    return () => { resize.disconnect(); for (const stop of off) stop(); };
+  }, []);
+  usePinch(scroller);
+
+  useEffect(() => {
+    let shown = NaN;
+    let wasVisible = true;
+    let wasPlaying = false;
+    return onFrame(() => {
+      const v = useView.getState();
+      const { playing, recording } = useTransportState.getState();
+      const x = transport.position() * v.pps - v.scrollX;
+      if (x !== shown) {
+        shown = x;
+        playhead.current!.style.transform = `translateX(${Math.round(x)}px)`;
+        playhead.current!.style.visibility = x < -1 || x > v.width ? 'hidden' : 'visible';
+      }
+      const visible = x >= 0 && x <= v.width - 20;
+      // Only when it walks out of sight, so scrolling away by hand while listening is left alone.
+      // Starting from a place out of sight goes there too.
+      if (playing && v.follow && !visible && (wasVisible || !wasPlaying) && !gesture.current) {
+        useView.setState({ scrollX: Math.max(0, x + v.scrollX - v.width * 0.1) });
+      }
+      wasVisible = visible;
+      wasPlaying = playing;
+      if (recording) draw();
+
+      const g = gesture.current;
+      if (g) {
+        const past = (at: number, size: number) => (at < 16 ? at - 16 : at > size - 16 ? at - size + 16 : 0) * 0.35;
+        const [dx, dy] = [past(g.at.x, v.width), past(g.at.y, v.height)];
+        const next = { scrollX: Math.max(0, v.scrollX + dx), scrollY: Math.max(0, Math.min(v.scrollY + dy, scroller.current!.scrollHeight - v.height)) };
+        if (next.scrollX !== v.scrollX || next.scrollY !== v.scrollY) {
+          useView.setState(next);
+          g.run.move({ x: g.at.x + next.scrollX, y: g.at.y + next.scrollY }, g.keys);
+        }
+      }
+    });
+  }, [draw]);
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || !gesture.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      gesture.current.run.cancel();
+      gesture.current = null;
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
+  const locate = (e: { clientX: number; clientY: number }) => {
+    const b = canvas.current!.getBoundingClientRect();
+    const v = useView.getState();
+    const at = { x: e.clientX - b.left, y: e.clientY - b.top };
+    const point: Point = { x: at.x + v.scrollX, y: at.y + v.scrollY };
+    return { at, point, time: Math.max(0, point.x / v.pps), row: rowAt(rows, point.y) };
+  };
+  const find = (point: Point): ClipHit | null => (
+    hitClip(rows, point.x, point.y, useView.getState().pps, { selected: useStudio.getState().selection.regionIds, takes: new Set(takeLabels(song()).keys()) })
+  );
+  /** The row whose automation lane is at `y`, if one is. */
+  const laneRow = (row: Row | undefined, y: number): TrackRow | null => (row?.type === 'track' && y - row.y >= row.clipHeight ? row : null);
+
+  const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    const { at, point, row } = locate(e);
+    const hit = find(point);
+    if (hit?.part === 'takes') {
+      useStudio.getState().selectRegions([hit.region.id], hit.row.track.id);
+      openMenu({ x: e.clientX, y: e.clientY }, takeMenu(hit.region), 'Takes');
+      return;
+    }
+    // A finger scrolls; it moves only a clip that was tapped first.
+    if (e.pointerType === 'touch' && !(hit && useStudio.getState().selection.regionIds.has(hit.region.id))) {
+      if (hit) useStudio.getState().selectRegions([hit.region.id], hit.row.track.id);
+      else if (row?.type === 'track') useStudio.getState().selectTrack(row.track.id);
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const over = laneRow(row, point.y);
+    const run = over ? laneGesture(over, lane(over)!, point, e, showBox)
+      : hit ? clipGesture(hit, point, e, rows) : marqueeGesture(point, e, rows, showBox);
+    gesture.current = { run, at, keys: e };
+  };
+  const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
+    const { at, point, row } = locate(e);
+    const g = gesture.current;
+    if (g) {
+      g.at = at;
+      g.keys = { ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey };
+      g.run.move(point, e);
+      return;
+    }
+    const hit = find(point);
+    const over = laneRow(row, point.y);
+    e.currentTarget.style.cursor = over ? (pointAt(over, lane(over)!, point) ? 'grab' : 'crosshair') : hit ? CURSORS[hit.part] : 'default';
+  };
+  const finish = () => { gesture.current?.run.end(); gesture.current = null; };
+
+  const onDoubleClick = (e: MouseEvent) => {
+    const { point, time, row } = locate(e);
+    if (laneRow(row, point.y)) return;
+    if (find(point)) showDock('clip');
+    else if (row?.type === 'track' && row.track.kind !== 'audio') createClip(row.track.id, time);
+  };
+  const onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    const { point, time, row } = locate(e);
+    const at = { x: e.clientX, y: e.clientY };
+    const over = laneRow(row, point.y);
+    if (over) {
+      const info = lane(over)!;
+      openMenu(at, laneMenu(over.track.id, info, pointAt(over, info, point)?.time ?? null), info.label);
+      return;
+    }
+    const hit = find(point);
+    const studio = useStudio.getState();
+    if (hit) {
+      if (!studio.selection.regionIds.has(hit.region.id)) studio.selectRegions([hit.region.id], hit.row.track.id);
+      openMenu(at, clipMenu(hit.region, time), hit.region.name);
+    } else {
+      if (row?.type === 'track') studio.selectTrack(row.track.id);
+      openMenu(at, emptyMenu(row?.type === 'track' ? row : null, time), 'Timeline');
+    }
+  };
+
+  return (
+    <div className="tl">
+      <Ruler />
+      <div
+        ref={scroller} className="tl-scroll" tabIndex={0} role="group"
+        aria-label="Timeline. Left and Right choose a clip, Shift with Left and Right moves it."
+        onContextMenu={(e) => {
+          // The menu key: the pointer isn't over any clip, so it is about the chosen one.
+          if (e.target !== e.currentTarget) return;
+          e.preventDefault();
+          const [region] = selectedRegions();
+          const b = e.currentTarget.getBoundingClientRect();
+          if (region) openMenu({ x: b.left + 40, y: b.top + 40 }, clipMenu(region, transport.position()), region.name);
+        }}
+        onScroll={(e) => {
+          const { scrollLeft: scrollX, scrollTop: scrollY } = e.currentTarget;
+          const v = useView.getState();
+          if (Math.abs(v.scrollX - scrollX) >= 1 || Math.abs(v.scrollY - scrollY) >= 1) useView.setState({ scrollX, scrollY });
+        }}
+      >
+        <div ref={sizer} className="tl-sizer">
+          <canvas
+            ref={canvas} className="tl-canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={finish}
+            onPointerCancel={finish} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
+          />
+        </div>
+      </div>
+      <div ref={playhead} className="tl-playhead" />
+      <ZoomButtons />
+      <Announcer />
+    </div>
+  );
+}
+
+function ZoomButtons() {
+  const zoom = (k: number) => () => zoomTo(useView.getState().pps * k);
+  return (
+    <div className="tl-zoom">
+      <IconButton icon="zoomOut" label="Zoom out" onClick={zoom(1 / 1.5)} />
+      <IconButton icon="zoomIn" label="Zoom in" onClick={zoom(1.5)} />
+    </div>
+  );
+}
+
+/** Tells screen readers which clip is chosen, since the canvas can't. */
+function Announcer() {
+  const text = useStudio((s) => {
+    const ids = s.selection.regionIds;
+    if (ids.size > 1) return `${ids.size} clips selected`;
+    for (const t of s.project.tracks) {
+      const r = t.regions.find((x) => ids.has(x.id));
+      if (r) return `${r.name} on ${t.name}, at bar ${formatBars(r.start, s.project).split('.').slice(0, 2).join(' beat ')}${r.muted ? ', muted' : ''}, selected`;
+    }
+    const track = s.project.tracks.find((t) => t.id === s.selection.trackId);
+    return track ? `Track ${track.name} selected` : '';
+  });
+  return <div className="sr-only" role="status">{text}</div>;
+}

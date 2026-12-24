@@ -1,0 +1,203 @@
+/** Everything a pointer can do on the clip area. A gesture starts on pointer down and hears every move until it ends. */
+import type { AutomationPoint, Id, Project, Region } from '../../model/types.ts';
+import {
+  clamp, duplicateRegions, loopTo, mapRegions, moveRegions, regionEnd, setAutomation, snap, stretchTo, trimEnd, trimStart,
+} from '../../model/ops.ts';
+import { useStudio } from '../../model/store.ts';
+import { edit, endGesture, selectedIds, song } from '../actions.ts';
+import { trimWithin } from '../edits.ts';
+import type { LaneInfo } from '../lanes.ts';
+import { fromPosition, toPosition } from '../range.ts';
+import { audio, gridSeconds, transport, useTransportState, useView } from '../session.ts';
+import { type ClipHit, clipsInBox, type Row, rowAt, type TrackRow } from './layout.ts';
+import { laneY, lanePosition } from './paint.ts';
+import { choosePoints, movePoints, pointsOf, usePoints } from './points.ts';
+
+/** Timeline pixels, scroll included. */
+export interface Point { x: number; y: number }
+export interface Keys { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }
+export interface Gesture {
+  move(to: Point, keys: Keys): void;
+  end(): void;
+  /** Escape: leave everything as it was. */
+  cancel(): void;
+}
+
+const DRAG = 3;
+const seconds = (px: number) => px / useView.getState().pps;
+const grid = (keys: Keys) => (keys.ctrlKey || keys.metaKey ? 0 : gridSeconds(song()));
+let count = 0;
+
+/** A drag that edits: every move starts again from the song as it was, and all of it undoes as one step. */
+function editing(label: string, apply: (base: Project, to: Point, keys: Keys) => Project, from: Point, onClick?: () => void): Gesture {
+  const base = song();
+  const key = `drag ${++count}`;
+  let moved = false;
+  return {
+    move(to, keys) {
+      if (!moved && Math.abs(to.x - from.x) < DRAG && Math.abs(to.y - from.y) < DRAG) return;
+      moved = true;
+      edit(label, () => apply(base, to, keys), key);
+    },
+    end() { if (moved) endGesture(); else onClick?.(); },
+    cancel() { if (moved && useStudio.getState().past.at(-1)?.project === base) useStudio.getState().undo(); },
+  };
+}
+
+const one = (id: Id, change: (r: Region) => Region) => (p: Project) => mapRegions(p, new Set([id]), change);
+
+export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonly Row[]): Gesture {
+  const { region, row, part } = hit;
+  const id = region.id;
+  const studio = useStudio.getState();
+  const wasSelected = selectedIds().has(id);
+  choosePoints(null);
+  if (keys.shiftKey || keys.ctrlKey || keys.metaKey) {
+    const next = new Set(selectedIds());
+    if (!next.delete(id)) next.add(id);
+    studio.selectRegions(next, row.track.id);
+    if (wasSelected) return { move() {}, end() {}, cancel() {} };
+  } else studio.selectRegions(wasSelected ? selectedIds() : [id], row.track.id);
+
+  const at = (to: Point, k: Keys) => snap(seconds(to.x), grid(k));
+  const length = (() => {
+    if (region.type !== 'audio') return undefined;
+    const clip = audio.clip(region.assetId);
+    return clip ? clip.length / clip.sampleRate : song().assets[region.assetId]?.duration;
+  })();
+  const stretching = useView.getState().tool === 'stretch';
+  switch (part) {
+    case 'fadeIn':
+      return editing('Change fade', (p, to) => one(id, (r) => ({ ...r, fadeIn: clamp(seconds(to.x) - r.start, 0, r.duration - r.fadeOut) }))(p), from);
+    case 'fadeOut':
+      return editing('Change fade', (p, to) => one(id, (r) => ({ ...r, fadeOut: clamp(regionEnd(r) - seconds(to.x), 0, r.duration - r.fadeIn) }))(p), from);
+    case 'loop':
+      return editing('Loop clip', (p, to, k) => one(id, (r) => loopTo(r, at(to, k)))(p), from);
+    case 'left':
+      if (stretching) {
+        return editing('Stretch clip', (p, to, k) => one(id, (r) => {
+          const start = clamp(at(to, k), 0, regionEnd(r) - 0.05);
+          return { ...stretchTo(r, regionEnd(r) - start), start };
+        })(p), from);
+      }
+      return editing('Trim clip', (p, to, k) => one(id, (r) => (length === undefined ? trimStart(r, at(to, k)) : trimWithin(r, 'left', at(to, k), length)))(p), from);
+    case 'right':
+      if (stretching) return editing('Stretch clip', (p, to, k) => one(id, (r) => stretchTo(r, Math.max(0.05, at(to, k) - r.start)))(p), from);
+      return editing('Trim clip', (p, to, k) => one(id, (r) => (length === undefined ? trimEnd(r, at(to, k)) : trimWithin(r, 'right', at(to, k), length)))(p), from);
+  }
+
+  const tracks = rows.filter((r) => r.type === 'track');
+  const down = (to: Point) => {
+    const target = rowAt(rows, clamp(to.y, 0, (rows.at(-1)?.y ?? 0) + 1));
+    return target?.type === 'track' && tracks.includes(target) ? target.index - row.index : 0;
+  };
+  const shift = (to: Point, k: Keys) => snap(region.start + seconds(to.x - from.x), grid(k)) - region.start;
+  // The copies keep their ids through the whole drag, so they can stay selected.
+  let copies: ReturnType<typeof duplicateRegions> | null = null;
+  const ids = selectedIds();
+  const deselectOthers = () => { if (wasSelected && !keys.shiftKey) studio.selectRegions([id], row.track.id); };
+  return editing(keys.altKey ? 'Duplicate clip' : 'Move clip', (p, to, k) => {
+    if (keys.altKey && !copies) {
+      copies = duplicateRegions(p, ids, 0);
+      queueMicrotask(() => studio.selectRegions(copies!.ids));
+    }
+    return moveRegions(copies?.project ?? p, copies?.ids ?? ids, shift(to, k), down(to));
+  }, from, deselectOthers);
+}
+
+export type Box = { x0: number; y0: number; x1: number; y1: number } | null;
+
+/** Drag over empty space to choose clips; a plain click moves the playhead there. */
+export function marqueeGesture(from: Point, keys: Keys, rows: readonly Row[], show: (box: Box) => void): Gesture {
+  const studio = useStudio.getState();
+  const before = selectedIds();
+  const keep = keys.shiftKey || keys.ctrlKey || keys.metaKey ? before : new Set<Id>();
+  const row = rowAt(rows, from.y);
+  let moved = false;
+  choosePoints(null);
+  return {
+    move(to) {
+      if (!moved && Math.hypot(to.x - from.x, to.y - from.y) < DRAG) return;
+      moved = true;
+      show({ x0: Math.min(from.x, to.x), y0: Math.min(from.y, to.y), x1: Math.max(from.x, to.x), y1: Math.max(from.y, to.y) });
+      studio.selectRegions([...keep, ...clipsInBox(rows, from, to, useView.getState().pps)]);
+    },
+    end() {
+      show(null);
+      if (moved) return;
+      if (row?.type === 'track') studio.selectTrack(row.track.id);
+      else studio.selectRegions([]);
+      if (!useTransportState.getState().playing) transport.seek(snap(seconds(from.x), grid(keys)));
+    },
+    cancel() { show(null); studio.selectRegions(before); },
+  };
+}
+
+const REACH = 8;
+
+/** The automation point under the pointer, if any. */
+export function pointAt(row: TrackRow, info: LaneInfo, at: Point): AutomationPoint | undefined {
+  const { pps } = useView.getState();
+  return (row.track.automation[info.key] ?? []).find((pt) => (
+    Math.abs(pt.time * pps - at.x) <= REACH && Math.abs(row.y + laneY(row, info, pt.value) - at.y) <= REACH
+  ));
+}
+
+/** Press on a point to move it, elsewhere to add one. Shift adds to the choice, or draws a box around points. */
+export function laneGesture(row: TrackRow, info: LaneInfo, from: Point, keys: Keys, show: (box: Box) => void): Gesture {
+  const trackId = row.track.id;
+  const { key } = info;
+  useStudio.getState().selectTrack(trackId);
+  const old = usePoints.getState().chosen;
+  const kept = old?.trackId === trackId && old.key === key ? old.times : new Set<number>();
+  const hit = pointAt(row, info, from);
+
+  if (!hit && keys.shiftKey) {
+    return {
+      move(to) {
+        const box = { x0: Math.min(from.x, to.x), y0: Math.min(from.y, to.y), x1: Math.max(from.x, to.x), y1: Math.max(from.y, to.y) };
+        show(box);
+        const { pps } = useView.getState();
+        const inside = pointsOf(song(), trackId, key).filter((pt) => {
+          const y = row.y + laneY(row, info, pt.value);
+          return pt.time * pps >= box.x0 && pt.time * pps <= box.x1 && y >= box.y0 && y <= box.y1;
+        });
+        choosePoints({ trackId, key, times: new Set([...kept, ...inside.map((pt) => pt.time)]) });
+      },
+      end() { show(null); },
+      cancel() { show(null); choosePoints(old); },
+    };
+  }
+
+  let time = hit?.time;
+  const mergeKey = `point ${++count}`;
+  if (time === undefined) {
+    time = Math.max(0, snap(seconds(from.x), grid(keys)));
+    const value = fromPosition(lanePosition(row, from.y - row.y), info);
+    const added = { time, value };
+    edit('Add point', (p) => setAutomation(p, trackId, key, [...pointsOf(p, trackId, key).filter((pt) => pt.time !== added.time), added]), mergeKey);
+  }
+  const times = hit && kept.has(hit.time) ? kept : new Set([...(hit && keys.shiftKey ? kept : []), time]);
+  choosePoints({ trackId, key, times });
+
+  const base = song();
+  const points = pointsOf(base, trackId, key);
+  const start = time;
+  let moved = false;
+  return {
+    move(to, k) {
+      if (!moved && Math.hypot(to.x - from.x, to.y - from.y) < DRAG) return;
+      moved = true;
+      const dt = snap(start + seconds(to.x - from.x), grid(k)) - start;
+      const dv = lanePosition(row, to.y - row.y) - lanePosition(row, from.y - row.y);
+      const next = movePoints(points, times, dt, (v) => fromPosition(toPosition(v, info) + dv, info));
+      edit(hit ? 'Move point' : 'Add point', () => setAutomation(base, trackId, key, next.points), mergeKey);
+      choosePoints({ trackId, key, times: next.times });
+    },
+    end: endGesture,
+    cancel() {
+      if (useStudio.getState().mergeKey === mergeKey) useStudio.getState().undo();
+      choosePoints(null);
+    },
+  };
+}

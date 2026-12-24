@@ -1,0 +1,226 @@
+/** The sampler: sixteen pads, and the chosen pad's sound. */
+import { useEffect, useRef, useState } from 'react';
+import type { Asset, ParamValue, SamplerPad, Track } from '../../model/types.ts';
+import { editTrack, findTrack, newId } from '../../model/ops.ts';
+import { useStudio } from '../../model/store.ts';
+import { sampler } from '../../instruments/sampler.ts';
+import { formatDb, formatPan, plural } from '../format.ts';
+import { Button, IconButton, Knob, Select } from '../controls.tsx';
+import { openInput, recorder, useInput } from '../recording.ts';
+import { audio, toast, toastError, useTransportState } from '../session.ts';
+import { readSound, storeSound } from '../sounds.ts';
+import { PADS, clearPad, newPad, padPart, setPad, setPadEdge, slicePads } from './padEdits.ts';
+import { PadGrid } from './PadGrid.tsx';
+import { Params } from './Params.tsx';
+import { evenSlices, findHits } from './sound.ts';
+import { Choice, Pop, edit, endGesture } from './shared.tsx';
+import { Waveform } from './Waveform.tsx';
+import { noteName } from './music.ts';
+
+let copied: SamplerPad | null = null;
+/** An armed audio track keeps the input open for itself. */
+const audioArmed = () => findTrack(useStudio.getState().project, useInput.getState().armedId ?? '')?.kind === 'audio';
+const CHOKE = Array.from({ length: 9 }, (_, i) => ({ value: String(i), label: i ? `Group ${i}` : 'Off' }));
+
+export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: string, value: ParamValue): void }) {
+  const pads = track.instrument?.pads ?? [];
+  const assets = useStudio((s) => s.project.assets);
+  const [chosen, setChosen] = useState(pads[0]?.pitch ?? PADS[0]!);
+  const [recording, setRecording] = useState(false);
+  const [cuts, setCuts] = useState<number[] | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const pad = pads.find((p) => p.pitch === chosen);
+  const sound = pad && audio.clip(pad.assetId);
+  const duration = sound ? sound.length / sound.sampleRate : pad ? assets[pad.assetId]?.duration ?? 1 : 1;
+  const [start, end] = pad ? padPart(pad, duration) : [0, 1];
+
+  const change = (label: string, run: (list: SamplerPad[]) => SamplerPad[], drag?: string, asset?: Asset) => edit(label, (p) => {
+    const next = editTrack(p, track.id, (t) => (t.instrument ? { ...t, instrument: { ...t.instrument, pads: run(t.instrument.pads ?? []) } } : t));
+    return asset ? { ...next, assets: { ...next.assets, [asset.id]: asset } } : next;
+  }, drag && `pad-${drag}-${chosen}-${track.id}`);
+  const update = (label: string, to: Partial<SamplerPad>, drag?: string) => (
+    change(label, (list) => list.map((p) => (p.pitch === chosen ? { ...p, ...to } : p)), drag)
+  );
+  /** A new sound keeps the pad's level, place and group. */
+  const fill = (pitch: number, asset: Asset) => {
+    setChosen(pitch);
+    change('Load pad', (list) => {
+      const old = list.find((p) => p.pitch === pitch);
+      return setPad(list, old ? { ...old, assetId: asset.id, name: asset.name, offset: 0, length: 0 } : newPad(pitch, asset.id, asset.name));
+    }, undefined, asset);
+  };
+  const load = async (pitch: number, chosenFile: File | undefined) => {
+    if (!chosenFile) return;
+    try { fill(pitch, await readSound(chosenFile)); } catch (e) { toastError(e); }
+  };
+
+  const take = useRef<'none' | 'opening' | 'running'>('none');
+  const opened = useRef(false);
+  /** Let go of the microphone if it was opened here, unless an audio track has been armed with it since. */
+  const release = () => {
+    if (opened.current && !audioArmed()) recorder.close();
+    opened.current = false;
+  };
+  const begin = async () => {
+    if (recorder.recording) { toast({ text: 'Stop recording the song first' }); return; }
+    take.current = 'opening';
+    opened.current = !recorder.isOpen;
+    try {
+      if (opened.current) await openInput();
+      // The panel may have closed while the browser was asking for the microphone.
+      if (take.current !== 'opening') return;
+      recorder.start();
+      take.current = 'running';
+      setRecording(true);
+    } catch (e) {
+      take.current = 'none';
+      release();
+      toastError(e);
+    }
+  };
+  const finish = async () => {
+    take.current = 'none';
+    setRecording(false);
+    try {
+      const { audio: sound } = await recorder.stop();
+      release();
+      const asset = await storeSound(newId(), `Recording ${noteName(chosen)}`, sound);
+      // By now the track may have another instrument, or be gone.
+      if (findTrack(useStudio.getState().project, track.id)?.instrument?.id === 'sampler') fill(chosen, asset);
+    } catch (e) {
+      release();
+      toastError(e);
+    }
+  };
+  const record = () => { if (take.current === 'running') void finish(); else if (take.current === 'none') void begin(); };
+  /** Leaving the panel ends its recording as the button does, so nothing sung is lost. */
+  const leave = useRef(() => {});
+  leave.current = () => {
+    if (take.current === 'opening') { take.current = 'none'; release(); }
+    // A song recording that began on the same input since then goes on, and ends the take itself.
+    else if (take.current === 'running' && !(audioArmed() && useTransportState.getState().recording)) void finish();
+  };
+  useEffect(() => () => leave.current(), []);
+
+  const extra = pads.map((p) => p.pitch).filter((p) => !PADS.includes(p));
+  const pitches = [...PADS, ...extra].sort((a, b) => a - b);
+  // Low notes at the bottom left, as on a pad controller.
+  const rows = Array.from({ length: Math.ceil(pitches.length / 4) }, (_, i) => pitches.slice(i * 4, i * 4 + 4)).reverse().flat();
+  const shown = rows.map((pitch) => {
+    const p = pads.find((x) => x.pitch === pitch);
+    return { pitch, name: p?.name ?? '', empty: !p };
+  });
+  const params = track.instrument?.params ?? {};
+  const keys = params.mode === 'keys';
+
+  return (
+    <div className="dock-sampler">
+      <PadGrid track={track} pads={shown} selected={chosen} onSelect={(p) => { setChosen(p); setCuts(null); }} onFile={(pitch, f) => void load(pitch, f)} />
+      <div className="dock-pad-editor">
+        <div className="dock-tools">
+          <strong className="dock-pad-name">{pad ? pad.name : `Pad ${noteName(chosen)}`}</strong>
+          <Button icon="folder" onClick={() => file.current?.click()}>Load sound</Button>
+          <Button icon={recording ? 'stop' : 'mic'} danger={recording} aria-pressed={recording} onClick={record}>{recording ? 'Stop recording' : 'Record'}</Button>
+          <input ref={file} type="file" accept="audio/*" hidden onChange={(e) => { void load(chosen, e.target.files?.[0]); e.target.value = ''; }} />
+          {pad && (
+            <Pop label="Slice across pads">
+              {(close) => (
+                <Slicer
+                  pad={pad} duration={duration} onCuts={setCuts}
+                  onSlice={(at) => {
+                    change('Slice across pads', (list) => slicePads(list, pad, at, duration));
+                    toast({ text: `${pad.name} is spread over ${plural(Math.min(at.length, PADS.length), 'pad')}` });
+                    setChosen(PADS[0]!);
+                    close();
+                  }}
+                />
+              )}
+            </Pop>
+          )}
+          <span className="dock-push" />
+          <IconButton icon="copy" label="Copy pad" disabled={!pad} onClick={() => { copied = pad ?? null; toast({ text: 'Pad copied' }); }} />
+          <IconButton
+            icon="bring" label="Paste pad" onClick={() => {
+              if (copied) change('Paste pad', (list) => setPad(list, { ...copied!, pitch: chosen }));
+              else toast({ text: 'Copy a pad first' });
+            }}
+          />
+          <IconButton icon="trash" label="Clear pad" disabled={!pad} onClick={() => change('Clear pad', (list) => clearPad(list, chosen))} />
+        </div>
+        {pad ? (
+          <>
+            <Waveform
+              key={pad.assetId} assetId={pad.assetId} length={duration} color={track.color} gain={pad.gain} label={pad.name} start={start} end={end}
+              marks={cuts ?? undefined} onCommit={endGesture}
+              onEdge={(edge, to) => change('Trim pad', (list) => list.map((p) => (p.pitch === chosen ? setPadEdge(p, edge, to, duration) : p)), 'trim')}
+            />
+            <div className="dock-audio-controls">
+              <Knob label="Gain" value={pad.gain} min={0} max={4} defaultValue={1} curve="gain" format={formatDb} onChange={(gain) => update('Change pad gain', { gain }, 'gain')} onCommit={endGesture} />
+              <Knob label="Pan" value={pad.pan} min={-1} max={1} defaultValue={0} format={formatPan} onChange={(pan) => update('Change pad pan', { pan }, 'pan')} onCommit={endGesture} />
+              <Knob
+                label="Tune" value={pad.tune} min={-24} max={24} defaultValue={0} format={(v) => `${v.toFixed(1)} st`} onCommit={endGesture}
+                onChange={(v) => update('Tune pad', { tune: Math.round(v * 10) / 10 }, 'tune')}
+              />
+              <div className="dock-stack">
+                <Select label="Choke group" value={String(pad.chokeGroup)} options={CHOKE} onChange={(v) => update('Change choke group', { chokeGroup: Number(v) })} />
+              </div>
+              <div className="dock-stack">
+                <span className="dim">When pressed</span>
+                <Choice
+                  label="When pressed" value={pad.oneShot ? 'shot' : 'hold'} options={[{ value: 'shot', label: 'Play it all' }, { value: 'hold', label: 'While held' }]}
+                  onChange={(v) => update('Change pad mode', { oneShot: v === 'shot' })}
+                />
+              </div>
+            </div>
+          </>
+        ) : <p className="dock-pad dim">This pad is empty. Drop a sound on it, load one, or record one.</p>}
+        <div className="dock-row dock-sampler-all">
+          <Params defs={sampler.params.filter((d) => d.key !== 'pad')} values={params} onChange={(d, v) => onParam(d.key, v)} onCommit={endGesture} />
+          {keys && pads.length > 0 && (
+            <Select
+              label="Pad for the keys" value={String(pads.some((p) => p.pitch === params.pad) ? params.pad : pads[0]!.pitch)}
+              options={pads.map((p) => ({ value: String(p.pitch), label: `${p.name} (${noteName(p.pitch)})` }))} onChange={(v) => { onParam('pad', Number(v)); endGesture(); }}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Slicer({ pad, duration, onCuts, onSlice }: {
+  pad: SamplerPad; duration: number; onCuts(cuts: number[] | null): void; onSlice(cuts: number[]): void;
+}) {
+  const [how, setHow] = useState<'hits' | 'even'>('hits');
+  const [sensitivity, setSensitivity] = useState(0.5);
+  const [count, setCount] = useState('8');
+  const find = (to: { how: 'hits' | 'even'; sensitivity: number; count: string }) => {
+    const [start, end] = padPart(pad, duration);
+    const buffer = audio.get(pad.assetId);
+    if (to.how === 'even' || !buffer) return evenSlices(end - start, Number(to.count)).map((t) => t + start);
+    const rate = buffer.sampleRate;
+    const part = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c).subarray(Math.floor(start * rate), Math.ceil(end * rate)));
+    return findHits(part, rate, to.sensitivity, PADS.length).map((t) => t + start);
+  };
+  const [cuts, setCuts] = useState(() => find({ how, sensitivity, count }));
+  useEffect(() => { onCuts(cuts); return () => onCuts(null); }, []);
+  const set = (to: Partial<{ how: 'hits' | 'even'; sensitivity: number; count: string }>) => {
+    const next = { how, sensitivity, count, ...to };
+    setHow(next.how);
+    setSensitivity(next.sensitivity);
+    setCount(next.count);
+    const found = find(next);
+    setCuts(found);
+    onCuts(found);
+  };
+  return (
+    <>
+      <Choice label="Where to cut" value={how} options={[{ value: 'hits', label: 'At each hit' }, { value: 'even', label: 'Evenly' }]} onChange={(v) => set({ how: v })} />
+      {how === 'hits'
+        ? <Knob label="Sensitivity" value={sensitivity} min={0} max={1} defaultValue={0.5} format={(v) => `${Math.round(v * 100)} %`} onChange={(v) => set({ sensitivity: v })} />
+        : <Choice label="Slices" value={count} options={['2', '4', '8', '16'].map((n) => ({ value: n, label: n }))} onChange={(v) => set({ count: v })} />}
+      <p className="dim">{plural(cuts.length, 'slice')}, placed from pad {noteName(PADS[0]!)} up. Pads there are replaced.</p>
+      <Button onClick={() => onSlice(cuts)}>Slice across pads</Button>
+    </>
+  );
+}

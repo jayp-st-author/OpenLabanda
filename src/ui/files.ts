@@ -1,0 +1,173 @@
+/** Files coming in, by dialog or by drop: project files, BandLab exports, sounds and MIDI. */
+import type { Asset, Id, Project, Track } from '../model/types.ts';
+import { addTrack, barLength, findTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, setTempo, TRACK_COLORS } from '../model/ops.ts';
+import { effectForBandlab, resolveParams } from '../effects/registry.ts';
+import { finishImport } from '../import/finish.ts';
+import type { ImportDeps, OnProgress } from '../import/types.ts';
+import { type BandlabExport, importBandlab } from '../import/bandlab/import.ts';
+import { receiveBandlab } from '../import/receive.ts';
+import { defaultInstrumentParams, fallbackInstrument, instrumentById, matchImported } from '../instruments/registry.ts';
+import { readMidi } from '../midi/file.ts';
+import { readBundle } from '../storage/bundle.ts';
+import { openZip } from '../storage/zip.ts';
+import { edit, song } from './actions.ts';
+import { plural } from './format.ts';
+import { db, toast, toastError, transport } from './session.ts';
+import { readSound } from './sounds.ts';
+import { openProject, useApp } from './song.ts';
+import { messageOf } from './toast.ts';
+
+export const SOUND = /\.(wav|wave|mp3|m4a|aac|flac|ogg|opus|webm|aiff?)$/i;
+const MIDI = /\.midi?$/i;
+export const ACCEPT = '.olab,.zip,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.webm,.aif,.aiff,.mid,.midi';
+
+export const importDeps: ImportDeps = {
+  openZip,
+  readMidi: (bytes) => {
+    const m = readMidi(bytes);
+    return { ...m, bpm: m.bpm ?? 120, timeSignature: m.timeSignature ?? [4, 4] };
+  },
+  effectForBandlab, resolveParams, matchImported,
+};
+
+const busy = (text: string, fraction = 0) => useApp.setState({ busy: { text, fraction } });
+
+/** Ask for files with the browser's own dialog. */
+export function chooseFiles(accept = ACCEPT, multiple = true): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.multiple = multiple;
+    input.onchange = () => resolve([...input.files ?? []]);
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+
+export interface DropPlace { time: number; trackId: Id | null }
+
+/** Take in whatever was chosen or dropped. `askStems` handles files that need a tempo first. */
+export async function takeFiles(files: File[], askStems: (files: File[]) => void, showReport: () => void, place?: DropPlace): Promise<void> {
+  if (!files.length) return;
+  try {
+    const bundle = files.find((f) => /\.olab$/i.test(f.name));
+    if (bundle) { await openBundle(bundle); return; }
+    const zip = files.find((f) => /\.zip$/i.test(f.name));
+    if (zip) {
+      busy('Opening the file');
+      if ((await openZip(zip)).names.includes('manifest.json')) { await openBandlab(zip); showReport(); } else askStems(files);
+      return;
+    }
+    const usable = files.filter((f) => SOUND.test(f.name) || MIDI.test(f.name) || f.type.startsWith('audio/'));
+    if (!usable.length) throw new Error(`"${files[0]!.name}" is not something the studio can open. It opens .olab songs, BandLab exports, audio and MIDI files.`);
+    if (useApp.getState().screen === 'start') await openProject(newProject(usable[0]!.name.replace(/\.\w+$/, '')), new Map());
+    await addFiles(usable, place);
+  } catch (e) {
+    toastError(e);
+  } finally {
+    useApp.setState({ busy: null });
+  }
+}
+
+async function openBundle(file: File): Promise<void> {
+  busy('Opening the song');
+  const { project, assets } = await readBundle(file);
+  // Opening an older file of a song that is also here must not replace the newer one.
+  const taken = (await db.list()).some((s) => s.id === project.id);
+  await openProject(taken ? { ...project, id: newId() } : project, assets);
+  if (taken) toast({ text: 'Opened as a new song. The one you already had is still on the start screen.' });
+}
+
+/** From a ZIP, or from what the exporter sent straight here. */
+async function openBandlab(source: File | BandlabExport, tell: OnProgress = (fraction, text) => busy(text, fraction), signal?: AbortSignal): Promise<void> {
+  const result = await importBandlab(source, importDeps, tell);
+  const project = await finishImport(result, tell);
+  signal?.throwIfAborted();
+  await openProject(project, result.assets);
+}
+
+/**
+ * The exporter opened this page at #receive and sends a song from BandLab's tab. Ends with that song
+ * and its report, or on the start screen with a sentence about what went wrong.
+ */
+export async function receiveSong(showReport: () => void, win: Window = window): Promise<void> {
+  // Dropped at once, so a reload doesn't wait for a tab that has given up by then.
+  win.history.replaceState(null, '', win.location.pathname + win.location.search);
+  const stop = new AbortController();
+  const { signal } = stop;
+  const cancel = () => stop.abort(new Error('You cancelled, so the song was not brought over.'));
+  const tell: OnProgress = (fraction, text) => {
+    if (!signal.aborted) useApp.setState({ busy: { text: text.replace('Receiving the song', 'Receiving your song from BandLab'), fraction, cancel } });
+  };
+  const cancelled = new Promise<never>((_, reject) => {
+    signal.addEventListener('abort', () => {
+      // receiveBandlab tells BandLab's tab when this page is left, and has no other way to be stopped.
+      win.dispatchEvent(new Event('pagehide'));
+      reject(signal.reason);
+    });
+  });
+  try {
+    await Promise.race([cancelled, receiveBandlab(win, tell).then((sent) => openBandlab(sent, tell, signal))]);
+    showReport();
+  } catch (e) {
+    if (useApp.getState().screen === 'studio') toastError(e);
+    else useApp.setState({ notice: messageOf(e) });
+  } finally {
+    useApp.setState({ busy: null });
+  }
+}
+
+/** Add sounds and notes to the open song: one track each, except that a sound dropped on an audio track goes there. */
+async function addFiles(files: File[], place?: DropPlace): Promise<void> {
+  const at = place?.time ?? transport.position();
+  const made: { track: Track; asset?: Asset }[] = [];
+  let tempo: Pick<Project, 'bpm' | 'timeSignature'> | null = null;
+  const failed: string[] = [];
+  const color = () => TRACK_COLORS[(song().tracks.length + made.length) % TRACK_COLORS.length];
+  for (const [i, file] of files.entries()) {
+    busy(`Reading ${file.name}`, i / files.length);
+    try {
+      if (MIDI.test(file.name)) {
+        const midi = readMidi(new Uint8Array(await file.arrayBuffer()));
+        const p = song();
+        if (!p.tracks.length && midi.bpm) tempo ??= { bpm: midi.bpm, timeSignature: midi.timeSignature ?? p.timeSignature };
+        const scale = (midi.bpm ?? 120) / (tempo?.bpm ?? p.bpm);
+        const bar = barLength({ ...p, ...tempo });
+        for (const part of midi.tracks.filter((t) => t.notes.length)) {
+          const name = part.name.trim() || file.name.replace(/\.\w+$/, '');
+          const drums = part.channel === 9;
+          const track = newTrack(drums ? 'drums' : 'instrument', name, color());
+          const def = instrumentById(matchImported(name, drums ? 'drum-machine' : '').id) ?? fallbackInstrument(track.kind);
+          track.instrument = { id: def.id, params: defaultInstrumentParams(def) };
+          const notes = part.notes.map((n) => ({ ...n, start: n.start * scale, duration: n.duration * scale }));
+          const end = Math.max(...notes.map((n) => n.start + n.duration));
+          track.regions = [newMidiRegion(at, Math.max(bar, Math.ceil(end / bar - 1e-6) * bar), notes, name)];
+          made.push({ track });
+        }
+      } else {
+        const asset = await readSound(file);
+        const track = newTrack('audio', asset.name, color());
+        track.regions = [newAudioRegion(asset.id, at, asset.duration!, asset.name)];
+        made.push({ track, asset });
+      }
+    } catch (e) {
+      failed.push((e as Error).message);
+    }
+  }
+  if (made.length) {
+    edit(made.length > 1 ? 'Add files' : 'Add file', (p) => {
+      const assets = Object.fromEntries(made.flatMap((m) => (m.asset ? [[m.asset.id, m.asset]] : [])));
+      let next: Project = tempo ? { ...setTempo(p, tempo.bpm), timeSignature: tempo.timeSignature } : p;
+      next = { ...next, assets: { ...p.assets, ...assets } };
+      const target = place?.trackId ? findTrack(next, place.trackId) : undefined;
+      for (const [i, m] of made.entries()) {
+        if (i === 0 && m.asset && target?.kind === 'audio') {
+          next = { ...next, tracks: next.tracks.map((t) => (t === target ? { ...t, playback: 'editable', regions: [...t.regions, ...m.track.regions] } : t)) };
+        } else next = addTrack(next, m.track);
+      }
+      return next;
+    });
+  }
+  if (failed.length) toast({ text: failed.length === 1 ? failed[0]! : `${plural(failed.length, 'file')} can't be read: ${failed.join(' ')}`, tone: 'error' });
+}

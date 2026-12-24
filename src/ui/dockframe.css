@@ -1,0 +1,15 @@
+.dock { position: relative; background: var(--panel); border-top: 1px solid var(--line); min-width: 0; min-height: 0; }
+.dock-resize { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: ns-resize; touch-action: none; z-index: 2; }
+.dock-bar { display: flex; align-items: center; justify-content: space-between; height: 32px; padding-right: 8px; border-bottom: 1px solid var(--line); }
+.dock-bar [role='tablist'] { display: flex; height: 100%; }
+.dock-bar [role='tab'] { display: flex; align-items: center; gap: 6px; padding: 0 16px; background: none; border: 0; border-right: 1px solid var(--line); color: var(--dim); font-weight: 500; }
+.dock-bar [role='tab']:hover { color: var(--text); }
+.dock-bar [role='tab'][aria-selected='true'] { background: var(--raised); color: var(--text); }
+.dock-bar [role='tab']:focus-visible { outline-offset: -2px; }
+.dock-up svg { transform: rotate(180deg); }
+.dock-panel { overflow: hidden; min-height: 0; }
+@media (max-width: 899px) {
+  .dock.open { position: fixed; inset: var(--topbar) 0 0; z-index: 3; display: flex; flex-direction: column; }
+  .dock.open .dock-panel { flex: 1; height: auto !important; }
+  .dock-resize { display: none; }
+}

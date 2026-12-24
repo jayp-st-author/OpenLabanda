@@ -1,0 +1,117 @@
+/** Bringing a song over from BandLab: the three ways, and what the downloads can't tell us. */
+import { useState } from 'react';
+import { finishImport } from '../../import/finish.ts';
+import { importStems } from '../../import/stems.ts';
+import { SendToOpenLab } from '../bookmarklet.tsx';
+import { Button, Dialog, NumberField, Progress, Select } from '../controls.tsx';
+import { plural } from '../format.ts';
+import { chooseFiles, importDeps, takeFiles } from '../files.ts';
+import { openProject } from '../song.ts';
+import { messageOf } from '../toast.ts';
+import { TIME_SIGNATURES } from '../music.ts';
+import { closeDialog, showDialog } from './ask.tsx';
+import { ReportDialog } from './ReportDialog.tsx';
+
+export const openReport = (): void => showDialog(<ReportDialog />);
+export const askStems = (files: File[]): void => showDialog(<StemsDialog files={files} />);
+export const openBandlabDialog = (): void => showDialog(<BandlabDialog />);
+
+export const DEADLINE = 'From January 22, 2027, opening projects on BandLab needs a paid plan, so bring your songs over before then.';
+
+/** A place to drop files, with a button for those who would rather choose them. */
+function DropZone({ text, action, accept, multiple = false, onFiles }: { text: string; action: string; accept: string; multiple?: boolean; onFiles(files: File[]): void }) {
+  const [over, setOver] = useState(false);
+  return (
+    <div
+      className={`drop${over ? ' over' : ''}`}
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); onFiles([...e.dataTransfer.files]); }}
+    >
+      <span>{text}</span>
+      <Button icon="folder" onClick={() => void chooseFiles(accept, multiple).then(onFiles)}>{action}</Button>
+    </div>
+  );
+}
+
+const take = (files: File[]) => {
+  if (!files.length) return;
+  closeDialog();
+  void takeFiles(files, askStems, openReport);
+};
+/** Loose stems belong together as one song; anything else says itself what it is. */
+export const takeDownloads = (files: File[]): void => {
+  if (files.length && !files.some((f) => /\.(zip|olab)$/i.test(f.name))) askStems(files);
+  else take(files);
+};
+
+export function BandlabDialog() {
+  return (
+    <Dialog title="Bring a song from BandLab" wide onClose={closeDialog}>
+      <p className="notice">{DEADLINE}</p>
+      <div className="ways">
+        <section className="way way-best">
+          <h3>Send it straight here</h3>
+          <p className="dim">Brings the sound of every track, and the clips, notes, effects and mixer settings behind it.</p>
+          <SendToOpenLab />
+        </section>
+        <section className="way">
+          <h3>Open a ZIP from the exporter</h3>
+          <p className="dim">Brings just as much. For when you chose "Save as a file instead" on BandLab's page.</p>
+          <DropZone text="Drop the ZIP file here" action="Choose the file" accept=".zip" onFiles={take} />
+        </section>
+        <section className="way">
+          <h3>Use BandLab's own downloads</h3>
+          <p className="dim">Stems, MIDI and the finished mix. Brings the sound of every track, but the clips, effects and mixer settings are lost, and so are the notes of tracks without a MIDI file.</p>
+          <DropZone text="Drop all the files here together" action="Choose the files" accept=".zip,.wav,.m4a,.mp3,.mid,.midi" multiple onFiles={takeDownloads} />
+        </section>
+      </div>
+    </Dialog>
+  );
+}
+
+/** "My Song - Stems.zip" says what the song is called. */
+const songName = (files: File[]): string => {
+  const zip = files.find((f) => /\.zip$/i.test(f.name)) ?? files[0];
+  return zip?.name.replace(/\.\w+$/, '').replace(/[\s_-]*(stems?|tracks?|midi|\(\d+\))$/i, '').replaceAll('_', ' ').trim() || 'Imported song';
+};
+
+function StemsDialog({ files }: { files: File[] }) {
+  const [name, setName] = useState(() => songName(files));
+  const [bpm, setBpm] = useState(120);
+  const [signature, setSignature] = useState('4/4');
+  const [working, setWorking] = useState<{ text: string; fraction: number } | null>(null);
+  const [error, setError] = useState('');
+  const start = async () => {
+    setWorking({ text: 'Reading the files', fraction: 0 });
+    setError('');
+    try {
+      const timeSignature = signature.split('/').map(Number) as [number, number];
+      const result = await importStems(files.map((f) => ({ name: f.name, blob: f })), { bpm, timeSignature, name }, importDeps);
+      const project = await finishImport(result, (fraction, text) => setWorking({ text, fraction }));
+      await openProject(project, result.assets);
+      openReport();
+    } catch (e) {
+      setError(messageOf(e));
+      setWorking(null);
+    }
+  };
+  return (
+    <Dialog title="Import from BandLab's downloads" onClose={() => { if (!working) closeDialog(); }}>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); void start(); }}>
+        <p>{plural(files.length, 'file')} chosen. Downloads don't say how fast the song is, so copy the tempo from BandLab. It decides where bars and beats fall.</p>
+        <label className="ctl-field"><span>Song name</span><input className="ctl-input" value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <div className="form-row">
+          <NumberField label="Tempo" value={bpm} min={20} max={400} unit="BPM" width={96} onChange={setBpm} />
+          <Select label="Time signature" value={signature} options={TIME_SIGNATURES.map((value) => ({ value, label: value }))} onChange={setSignature} />
+        </div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {working && <><p role="status">{working.text}</p><Progress value={working.fraction} label={working.text} /></>}
+        <div className="ctl-dialog-actions">
+          <Button onClick={closeDialog} disabled={!!working}>Cancel</Button>
+          <Button primary type="submit" disabled={!!working}>Import</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

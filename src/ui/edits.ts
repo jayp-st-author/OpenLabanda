@@ -1,0 +1,167 @@
+/** Edits the interface needs on top of `model/ops.ts`. Pure: a song in, a new song out. */
+import type { Asset, AudioRegion, Id, Marker, Project, Region, Track, TrackGroup } from '../model/types.ts';
+import {
+  addRegion, clamp, editTrack, MIN_LENGTH, moveTrack, newId, regionEnd, renderToClips, trimEnd, trimStart, updateTrack,
+} from '../model/ops.ts';
+
+// --- Clips ----------------------------------------------------------------------------------
+
+export const allRegions = (p: Project): Region[] => p.tracks.flatMap((t) => t.regions);
+export const trackOf = (p: Project, regionId: Id): Track | undefined => p.tracks.find((t) => t.regions.some((r) => r.id === regionId));
+
+/** Seconds of its sound that a clip uses, before speed: [from, to]. */
+export function usedContent(r: AudioRegion): [number, number] {
+  return [r.offset, r.offset + (r.loopLength || r.duration) * r.playbackRate];
+}
+
+/** Turn a clip's sound around in place, so the same stretch of sound is heard backwards. */
+export function reverseRegion(r: Region, contentLength: number): Region {
+  if (r.type !== 'audio') return r;
+  const [, to] = usedContent(r);
+  return { ...r, reversed: !r.reversed, offset: contentLength - to, fadeIn: r.fadeOut, fadeOut: r.fadeIn };
+}
+
+/** Trim an edge without running past the ends of the recording. Looped clips and notes have no such ends. */
+export function trimWithin(r: Region, edge: 'left' | 'right', to: number, contentLength: number | undefined): Region {
+  const bounded = r.type === 'audio' && !r.loopLength && contentLength !== undefined;
+  if (edge === 'left') {
+    const earliest = bounded ? r.start - Math.max(0, r.offset) / r.playbackRate : 0;
+    return trimStart(r, Math.max(to, earliest));
+  }
+  const latest = bounded ? r.start + Math.max(r.duration, (contentLength - r.offset) / r.playbackRate) : Infinity;
+  return trimEnd(r, Math.min(to, latest));
+}
+
+/** Copied clips, with the sounds they need in a song that doesn't have them: their own and their other takes. */
+export interface Clipboard { items: { region: Region; trackIndex: number; assets: Asset[] }[] }
+
+export function copyRegions(p: Project, ids: ReadonlySet<Id>): Clipboard {
+  const assetsOf = (r: Region) => (r.type === 'audio' ? [r.assetId, ...takesOf(p, r).map((t) => t.assetId)].flatMap((id) => p.assets[id] ?? []) : []);
+  return {
+    items: p.tracks.flatMap((t, trackIndex) => t.regions.filter((r) => ids.has(r.id)).map((region) => ({ region, trackIndex, assets: assetsOf(region) }))),
+  };
+}
+
+const takes = (t: Track | undefined, r: Region): t is Track => !!t && (t.kind === 'audio') === (r.type === 'audio');
+
+/** Paste with the first clip at `at`. The topmost copied track lands on the chosen track when every clip fits there. */
+export function pasteRegions(p: Project, { items }: Clipboard, at: number, trackId: Id | null): { project: Project; ids: Set<Id> } {
+  const ids = new Set<Id>();
+  if (!items.length) return { project: p, ids };
+  const first = Math.min(...items.map((i) => i.region.start));
+  const top = Math.min(...items.map((i) => i.trackIndex));
+  const chosen = p.tracks.findIndex((t) => t.id === trackId);
+  const wanted = chosen < 0 ? 0 : chosen - top;
+  const down = items.every((i) => takes(p.tracks[i.trackIndex + wanted], i.region)) ? wanted : 0;
+  let project = p;
+  for (const { region, trackIndex, assets } of items) {
+    const track = p.tracks[trackIndex + down];
+    if (!takes(track, region)) continue;
+    const copy = { ...region, id: newId(), start: at + region.start - first };
+    ids.add(copy.id);
+    project = addRegion(project, track.id, copy);
+    const missing = assets.filter((a) => !project.assets[a.id]);
+    if (missing.length) project = { ...project, assets: { ...project.assets, ...Object.fromEntries(missing.map((a) => [a.id, a])) } };
+  }
+  return { project, ids };
+}
+
+/** Swap some clips of a track for one, such as their merged sound. */
+export function replaceRegions(p: Project, trackId: Id, ids: ReadonlySet<Id>, region: Region): Project {
+  return editTrack(p, trackId, (t) => ({ ...t, regions: [...t.regions.filter((r) => !ids.has(r.id)), region] }));
+}
+
+// --- Takes ----------------------------------------------------------------------------------
+// The project format has no field for takes. Each pass over the loop is its own sound, and the ids of
+// sounds recorded together share a stem, so the takes of a clip can always be found again.
+
+const TAKE = /^(take-[0-9a-f-]{36})-(\d+)$/;
+export const takeAssetId = (session: Id, number: number): Id => `take-${session}-${number}`;
+
+export function takesOf(p: Project, r: Region): { assetId: Id; number: number }[] {
+  const stem = r.type === 'audio' ? TAKE.exec(r.assetId)?.[1] : undefined;
+  if (!stem) return [];
+  const found = Object.keys(p.assets).flatMap((assetId) => {
+    const m = TAKE.exec(assetId);
+    return m?.[1] === stem ? [{ assetId, number: Number(m[2]) }] : [];
+  });
+  return found.length > 1 ? found.sort((a, b) => a.number - b.number) : [];
+}
+
+// --- Tracks and groups ----------------------------------------------------------------------
+
+/** What a clip drag onto an Exact track, or any other first edit, replaced. */
+export function switchedTracks(before: Project, after: Project): Track[] {
+  return before.tracks.filter((t) => t.playback === 'exact' && after.tracks.some((x) => x.id === t.id && x.playback === 'editable'));
+}
+
+/** Put a track back as it was, or as ordinary clips of the original render. Everything else stays. */
+export function restoreTrack(p: Project, before: Project, id: Id, as: 'exact' | 'clips'): Project {
+  const source = as === 'clips' ? renderToClips(before, id) : before;
+  const old = source.tracks.find((t) => t.id === id);
+  return old ? updateTrack(p, id, () => old) : p;
+}
+
+export function groupTracks(p: Project, trackIds: readonly Id[], group: TrackGroup): Project {
+  return { ...p, groups: [...p.groups, group], tracks: p.tracks.map((t) => (trackIds.includes(t.id) ? { ...t, groupId: group.id } : t)) };
+}
+
+export function setGroup(p: Project, trackId: Id, groupId: Id | null): Project {
+  return dropEmptyGroups(updateTrack(p, trackId, { groupId }));
+}
+
+export const updateGroup = (p: Project, id: Id, change: Partial<TrackGroup>): Project => (
+  { ...p, groups: p.groups.map((g) => (g.id === id ? { ...g, ...change } : g)) }
+);
+
+export const ungroup = (p: Project, id: Id): Project => (
+  { ...p, groups: p.groups.filter((g) => g.id !== id), tracks: p.tracks.map((t) => (t.groupId === id ? { ...t, groupId: null } : t)) }
+);
+
+export function dropEmptyGroups(p: Project): Project {
+  const groups = p.groups.filter((g) => p.tracks.some((t) => t.groupId === g.id));
+  return groups.length === p.groups.length ? p : { ...p, groups };
+}
+
+/** A group has no fader of its own: it shows its loudest track, and moving it moves them all by the same amount of dB. */
+export const groupVolume = (tracks: readonly Track[]): number => Math.max(0, ...tracks.map((t) => t.volume));
+
+export function setGroupVolume(p: Project, groupId: Id, from: readonly Track[], volume: number): Project {
+  const loudest = groupVolume(from);
+  const start = new Map(from.map((t) => [t.id, t.volume]));
+  return {
+    ...p,
+    tracks: p.tracks.map((t) => (t.groupId !== groupId ? t : {
+      ...t, volume: clamp(loudest > 0 ? (start.get(t.id) ?? t.volume) * volume / loudest : volume, 0, 2),
+    })),
+  };
+}
+
+/** Drop a track before another one (or last), joining the group it lands in. */
+export function dropTrack(p: Project, id: Id, beforeId: Id | null, groupId: Id | null): Project {
+  const rest = p.tracks.filter((t) => t.id !== id);
+  const index = beforeId === null ? rest.length : rest.findIndex((t) => t.id === beforeId);
+  if (index < 0 || beforeId === id) return p;
+  if (p.tracks[index]?.id === id && p.tracks[index].groupId === groupId) return p;
+  return setGroup(moveTrack(p, id, index), id, groupId);
+}
+
+// --- Song -----------------------------------------------------------------------------------
+
+export const addMarker = (p: Project, marker: Marker): Project => (
+  { ...p, markers: [...p.markers, marker].sort((a, b) => a.time - b.time) }
+);
+export const updateMarker = (p: Project, id: Id, change: Partial<Marker>): Project => (
+  { ...p, markers: p.markers.map((m) => (m.id === id ? { ...m, ...change } : m)).sort((a, b) => a.time - b.time) }
+);
+export const removeMarker = (p: Project, id: Id): Project => ({ ...p, markers: p.markers.filter((m) => m.id !== id) });
+
+export function setLoopRange(p: Project, a: number, b: number): Project {
+  const [start, end] = [Math.max(0, Math.min(a, b)), Math.max(a, b)];
+  return end - start < MIN_LENGTH ? p : { ...p, loop: { start, end, enabled: true } };
+}
+
+export function loopAround(p: Project, ids: ReadonlySet<Id>): Project {
+  const chosen = allRegions(p).filter((r) => ids.has(r.id));
+  return chosen.length ? setLoopRange(p, Math.min(...chosen.map((r) => r.start)), Math.max(...chosen.map(regionEnd))) : p;
+}

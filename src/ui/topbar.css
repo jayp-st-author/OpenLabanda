@@ -1,0 +1,44 @@
+.bar { display: flex; align-items: center; gap: 12px; height: var(--topbar); padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
+.bar-song { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 90px; }
+.bar-song > img { flex: none; }
+.bar-name { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 6px; background: none; border: 0; border-radius: 4px; font-size: 15px; font-weight: 600; }
+.bar-name:hover { background: var(--raised); }
+.bar-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-name svg { flex: none; color: var(--dim); }
+.bar-save { color: var(--dim); white-space: nowrap; }
+.bar-save.failed { height: 28px; padding: 0 8px; background: none; border: 1px solid var(--rec); border-radius: 4px; color: var(--text); }
+.bar-group { display: flex; align-items: center; gap: 2px; flex: none; }
+.bar-group .ctl-input { text-align: center; background: var(--raised); }
+.bar-group .ctl-input, .bar-group .ctl-select, .bar-tap { margin-right: 4px; }
+.bar-tap.ctl-button { padding: 0 8px; }
+.bar-play.ctl-icon { width: 34px; color: var(--text); }
+.bar-play.ctl-icon.on { color: var(--lamp); }
+.bar-record.ctl-icon { color: var(--rec); }
+.bar-record.ctl-icon.on { background: var(--rec); color: var(--ink); }
+.bar-position { display: flex; align-items: baseline; gap: 10px; flex: none; width: 146px; height: 32px; padding: 0 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; line-height: 30px; }
+.bar-position span:first-child { font-size: 18px; font-weight: 500; flex: 1; text-align: left; }
+.bar-master { display: flex; flex-direction: column; gap: 1px; flex: none; width: 110px; }
+.bar-master .ctl-fader { flex: none; height: 18px; }
+.bar-mix { line-height: 0; }
+.bar-mix .dock-pop-button { height: 18px; padding: 0; background: none; border: 0; color: var(--dim); font-size: 12px; font-weight: 400; }
+.bar-mix .dock-pop-button:hover, .bar-mix .dock-pop-button[aria-expanded='true'] { color: var(--text); background: none; }
+.bar-mix .dock-pop { line-height: 1.35; }
+.bar-mix-about { max-width: 280px; }
+
+.tools { display: flex; align-items: center; gap: 2px; padding: 0 6px 0 8px; background: var(--panel); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; }
+.tools-add { margin-right: auto; height: 26px; }
+
+@media (max-width: 1180px) {
+  .bar { gap: 8px; padding: 0 8px; }
+  .bar-master { width: 76px; }
+  .bar-mix .dock-pop-button svg { display: none; }
+}
+@media (max-width: 1060px) { .bar-save:not(.failed) { display: none; } }
+@media (max-width: 899px) {
+  .bar { overflow-x: auto; }
+  .bar-tap, .bar-master > :not(.bar-mix) { display: none; }
+  .bar-master { width: auto; }
+  .tools > *:not(.tools-add) { display: none; }
+  .tools-add { margin: auto; padding: 0 8px; }
+  .tools-add span { display: none; }
+}

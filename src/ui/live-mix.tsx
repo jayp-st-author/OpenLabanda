@@ -1,0 +1,52 @@
+/** An imported song plays BandLab's finished mix until its sound changes. This says which one you hear. */
+import type { Id, Project } from '../model/types.ts';
+import { usableMix } from '../model/ops.ts';
+import { useStudio } from '../model/store.ts';
+import { Pop } from './dock/shared.tsx';
+import { toast, useTransportState } from './session.ts';
+
+export type HeardMix = 'bandlab' | 'live' | null;
+
+/** Working this out reads the whole song, and several places ask about the same one. */
+const known = new WeakMap<Project, HeardMix>();
+/** The mix this version of the song calls for. Null for songs that have no finished mix. */
+export function heardMix(p: Project): HeardMix {
+  if (!p.exactMix) return null;
+  if (!known.has(p)) known.set(p, usableMix(p) ? 'bandlab' : 'live');
+  return known.get(p)!;
+}
+
+/** `playedOver`: the player has switched to the live mix by itself, though the song hasn't changed. */
+export function about(mix: HeardMix, playedOver: boolean): string {
+  if (mix === 'bandlab' && playedOver) return 'BandLab\'s mix can\'t contain the notes you play yourself, so you hear OpenLab\'s live mix for now. BandLab\'s mix comes back when you stop.';
+  if (mix === 'bandlab') return 'You hear BandLab\'s own finished mix. When you change how the song sounds, OpenLab\'s live mix takes over.';
+  const changed = 'The song has changed, so you hear OpenLab\'s live mix.';
+  // A song that was closed in between has nothing left to undo.
+  return useStudio.getState().past.some((step) => heardMix(step.project) === 'bandlab')
+    ? `${changed} Undo your changes to go back to BandLab's mix.`
+    : `${changed} You can still listen to BandLab's mix in the import report, in the song menu.`;
+}
+
+export function MixIndicator() {
+  const mix = useStudio((s) => heardMix(s.project));
+  // While the finished mix is still being read, the player doesn't have it yet.
+  const playedOver = useTransportState((s) => !s.loading && !s.heardMix);
+  return mix && (
+    <div className="bar-mix">
+      <Pop label={mix === 'bandlab' && !playedOver ? 'BandLab\'s mix' : 'Live mix'} title="Which mix you hear">{() => <p className="bar-mix-about">{about(mix, playedOver)}</p>}</Pop>
+    </div>
+  );
+}
+
+/** Says so the first time a song leaves BandLab's mix; after that the indicator is enough. */
+export function watchMix(): () => void {
+  const told = new Set<Id>();
+  return useStudio.subscribe((s, old) => {
+    const { id } = s.project;
+    // Without a past, the song was opened, not edited.
+    if (s.project === old.project || id !== old.project.id || !s.past.length || told.has(id)) return;
+    if (heardMix(old.project) !== 'bandlab' || heardMix(s.project) !== 'live') return;
+    told.add(id);
+    toast({ text: 'You now hear OpenLab\'s live mix instead of BandLab\'s finished one. Undo brings BandLab\'s back.' });
+  });
+}
