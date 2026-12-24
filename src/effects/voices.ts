@@ -113,10 +113,11 @@ class Bank {
     this.m = new Float64Array(40); this.mm = new Float64Array(40);
     this.s = new Float64Array(40); this.ss = new Float64Array(40);
     this.env = new Float64Array(40);
-    this.count = 0;
+    this.from = new Int32Array(40); this.part = new Float64Array(40);
+    this.count = 0; this.shift = NaN;
   }
   tune(count) {
-    this.count = count;
+    this.count = count; this.shift = NaN;
     this.step = Math.log2(Math.min(10000, sampleRate * 0.43) / 90) / (count - 1);
     const width = 2 ** this.step - 1;
     for (let j = 0; j < count; j++) {
@@ -130,21 +131,35 @@ class Bank {
   run(x, y, attack, release, shift) {
     const dx = x - this.xx, dy = y - this.yy;
     this.xx = this.x; this.x = x; this.yy = this.y; this.y = y;
-    for (let j = 0; j < this.count; j++) {
-      const v = quiet(this.b[j]*dx + this.c[j]*this.m[j] + this.d[j]*this.mm[j]);
-      this.mm[j] = this.m[j]; this.m[j] = v;
-      const delta = Math.abs(v) - this.env[j];
-      this.env[j] = quiet(this.env[j] + delta * (delta > 0 ? attack : release));
+    const { b, c, d, m, mm, s, ss, env, from, part, count } = this;
+    for (let j = 0; j < count; j++) {
+      const was = m[j], v = b[j]*dx + c[j]*was + d[j]*mm[j];
+      mm[j] = was; m[j] = v;
+      const e = env[j], delta = Math.abs(v) - e;
+      env[j] = e + delta * (delta > 0 ? attack : release);
+    }
+    if (shift !== this.shift) {
+      // Which envelope each band gets only changes while the formants are being moved.
+      this.shift = shift;
+      this.loud = Math.sqrt(count / 24);
+      const offset = shift / (12 * this.step);
+      for (let j = 0; j < count; j++) {
+        const pos = Math.min(count-1, Math.max(0, j - offset)), k = Math.min(count-2, Math.floor(pos));
+        from[j] = k; part[j] = pos-k;
+      }
     }
     let sum = 0;
-    const offset = shift / (12 * this.step);
-    for (let j = 0; j < this.count; j++) {
-      const v = quiet(this.b[j]*dy + this.c[j]*this.s[j] + this.d[j]*this.ss[j]);
-      this.ss[j] = this.s[j]; this.s[j] = v;
-      const pos = Math.min(this.count-1, Math.max(0, j - offset)), k = Math.floor(pos);
-      sum += v * (this.env[k] + (pos-k) * (this.env[Math.min(k+1,this.count-1)] - this.env[k]));
+    for (let j = 0; j < count; j++) {
+      const was = s[j], v = b[j]*dy + c[j]*was + d[j]*ss[j];
+      ss[j] = was; s[j] = v;
+      const e = env[from[j]];
+      sum += v * (e + part[j] * (env[from[j]+1] - e));
     }
-    return sum * Math.sqrt(this.count / 24);
+    return sum * this.loud;
+  }
+  /** Once per block is often enough to keep what dies away from becoming tiny numbers that are slow to work with. */
+  settle() {
+    for (const line of [this.m, this.mm, this.s, this.ss, this.env]) for (let j = 0; j < this.count; j++) line[j] = quiet(line[j]);
   }
 }
 // Smooth both discontinuities in the pulse and the wrap of the saw.
@@ -183,6 +198,8 @@ registerProcessor('ol-vocoder', class extends PitchTracker {
     for (let j = 0; j < chord.length; j++) this.freq[j] = base * 2 ** (chord[j]/12) / sampleRate;
     const gain = 1 / Math.sqrt(chord.length);
     if (this.mix < 0) { this.mix = p.mix[0]; this.formant = p.formant[0]; }
+    this.bank.settle();
+    if (this.fade > 0) this.old.settle();
     for (let i = 0; i < out[0].length; i++) {
       const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a, x = (a+b)*0.5;
       if (this.track(a, b, follow) && this.voiced) this.follow = sampleRate / this.period;

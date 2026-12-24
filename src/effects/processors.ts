@@ -40,6 +40,7 @@ registerProcessor('ol-dynamics', class extends Base {
     this.count = 0; this.now = 0; this.before = 0;
     this.gr = this.gate ? 80 : 0;
     this.gain = -1;
+    this.idle = 0;
   }
   process([main, key], [out], p) {
     if (this.dead) return false;
@@ -50,6 +51,25 @@ registerProcessor('ol-dynamics', class extends Base {
     const up = 1 - Math.exp(-4 / (sampleRate * Math.max(1e-5, p.att[0])));
     const down = 1 - Math.exp(-4 / (sampleRate * Math.max(1e-5, p.rel[0])));
     const frames = out[0].length, size = this.ahead + 1;
+    // With silence coming in and nothing but silence held, the output is silent whatever the gain does.
+    let loud = false;
+    for (const side of [main, src]) for (let c = 0; c < side.length && !loud; c++) for (let j = 0; j < frames; j++) if (side[c][j] !== 0) { loud = true; break; }
+    this.idle = loud ? 0 : this.idle + frames;
+    if (this.idle > size + 2 * this.bucket + frames && this.gain >= 0) {
+      const over = -200 - thr;
+      let r = over * 2 >= knee ? slope * over : over * 2 > -knee ? slope * (over + knee / 2) ** 2 / (2 * knee) : 0;
+      if (r > range) r = range;
+      if (-200 < expThr) r += expSlope * (expThr + 200);
+      if (-200 < shut || r > 80) r = 80;
+      for (let i = 0; i < frames; i += 4) {
+        this.count += 4;
+        if (this.count >= this.bucket) { this.count = 0; this.before = this.now; this.now = 0; }
+        this.gr = quiet(this.gr + (r - this.gr) * ((r > this.gr) !== this.gate ? up : down));
+      }
+      this.gain = Math.pow(10, (makeup - this.gr) / 20);
+      this.at = (this.at + frames) % size;
+      return true;
+    }
     for (let i = 0; i < frames; i += 4) {
       const end = Math.min(frames, i + 4);
       let peak = 0;
@@ -127,28 +147,71 @@ for (let i = 0; i < TAPS; i++) {
   total += fir[i];
 }
 for (let i = 0; i < TAPS; i++) fir[i] /= total;
-// Every fourth tap from the middle is zero and both halves are alike, so few are left to add up.
-const far = [];
-for (let i = 1; i < 64; i++) if (i % 4) far.push(i);
-const offset = Int32Array.from(far), half = Float64Array.from(far, (i) => fir[64 + i]), PAIRS = far.length;
+// Every fourth tap is zero, except the middle one. The others make three filters of WIDE taps, one for each new
+// sample between two old ones. The first and the last mirror each other and the second mirrors itself, so
+// pairs of samples share their multiplications.
+const WIDE = 32, HALF = 16, BLOCK = 128;
+const side = new Float64Array(WIDE), mid = new Float64Array(HALF), even = new Float64Array(HALF), odd = new Float64Array(HALF);
+for (let i = 0; i < WIDE; i++) side[i] = fir[4 * i + 1];
+for (let i = 0; i < HALF; i++) { mid[i] = fir[4 * i + 2]; even[i] = (side[i] + side[WIDE - 1 - i]) / 2; odd[i] = (side[i] - side[WIDE - 1 - i]) / 2; }
 const shapes = [
   // Close to tanh and much cheaper.
   (x) => (x > 3 ? 1 : x < -3 ? -1 : x * (27 + x * x) / (27 + 9 * x * x)),
   (x) => (x > 1 ? 1 : x < -1 ? -1 : x),
   (x) => (x > 0 ? 1 - Math.exp(-x) : 0.6 * (Math.exp(x / 0.6) - 1)),
 ];
+// A loop for each shape, because a function that is only known while running can't be built into the loop.
+const bend = [
+  (y, n, bias, rest) => { for (let i = WIDE; i < n; i++) { const x = y[i] + bias, q = x * x; y[i] = (x > 3 ? 1 : x < -3 ? -1 : x * (27 + q) / (27 + 9 * q)) - rest; } },
+  (y, n, bias, rest) => { for (let i = WIDE; i < n; i++) { const x = y[i] + bias; y[i] = (x > 1 ? 1 : x < -1 ? -1 : x) - rest; } },
+  (y, n, bias, rest) => { for (let i = WIDE; i < n; i++) { const x = y[i] + bias; y[i] = (x > 0 ? 1 - Math.exp(-x) : 0.6 * (Math.exp(x / 0.6) - 1)) - rest; } },
+];
 registerProcessor('ol-drive', class extends Base {
   static get parameterDescriptors() { return k({ gain: 1, bias: 0, shape: 0 }); }
   constructor() {
     super();
-    // Written twice, so the newest samples can always be read in one straight run.
-    this.x = [new Float64Array(128), new Float64Array(128)];
-    this.y = [new Float64Array(512), new Float64Array(512)];
-    this.i = 0; this.gain = -1; this.idle = 1e9;
+    // For each side the sound and its four oversampled parts: the last WIDE frames, then the new block.
+    this.lines = [0, 1].map(() => [0, 1, 2, 3, 4].map(() => new Float64Array(WIDE + BLOCK)));
+    // Frames for which both sides have been the same; what came before them no longer counts after two filters.
+    this.alike = 1e9;
+    // Whether the second side has been left behind.
+    this.stale = false;
+    this.sum = new Float64Array(BLOCK);
+    this.gain = -1; this.idle = 1e9;
+  }
+  side([x, y0, y1, y2, y3], input, out, from, step, bend, bias, rest) {
+    const frames = out.length, n = WIDE + frames;
+    let gain = from;
+    for (let j = 0; j < frames; j++) { gain += step; x[WIDE + j] = input ? ok(input[j]) * gain : 0; }
+    y1.fill(0, WIDE); y2.fill(0, WIDE); y3.fill(0, WIDE);
+    // Four pairs of taps at a time over the whole block, which is quicker than one sample after another.
+    for (let t = 0; t < HALF; t += 4) {
+      const e0 = even[t], e1 = even[t + 1], e2 = even[t + 2], e3 = even[t + 3], o0 = odd[t], o1 = odd[t + 1], o2 = odd[t + 2], o3 = odd[t + 3];
+      const m0 = mid[t], m1 = mid[t + 1], m2 = mid[t + 2], m3 = mid[t + 3];
+      for (let i = WIDE, a = WIDE - t, b = t + 1; i < n; i++, a++, b++) {
+        const a0 = x[a], a1 = x[a - 1], a2 = x[a - 2], a3 = x[a - 3], b0 = x[b], b1 = x[b + 1], b2 = x[b + 2], b3 = x[b + 3];
+        const s0 = a0 + b0, s1 = a1 + b1, s2 = a2 + b2, s3 = a3 + b3;
+        const both = e0 * s0 + e1 * s1 + e2 * s2 + e3 * s3, turn = o0 * (a0 - b0) + o1 * (a1 - b1) + o2 * (a2 - b2) + o3 * (a3 - b3);
+        y1[i] += 4 * (both + turn); y3[i] += 4 * (both - turn); y2[i] += 4 * (m0 * s0 + m1 * s1 + m2 * s2 + m3 * s3);
+      }
+    }
+    for (let i = WIDE; i < n; i++) y0[i] = x[i - HALF];
+    bend(y0, n, bias, rest); bend(y1, n, bias, rest); bend(y2, n, bias, rest); bend(y3, n, bias, rest);
+    const sum = this.sum, middle = fir[64];
+    for (let j = 0; j < frames; j++) sum[j] = middle * y0[j + HALF];
+    for (let t = 0; t < HALF; t += 2) {
+      const l0 = side[t], l1 = side[t + 1], r0 = side[WIDE - 1 - t], r1 = side[WIDE - 2 - t], m0 = mid[t], m1 = mid[t + 1];
+      for (let j = 0, a = t, b = WIDE - 1 - t; j < frames; j++, a++, b++) {
+        sum[j] += l0 * (y1[a] + y3[b]) + r0 * (y1[b] + y3[a]) + m0 * (y2[a] + y2[b])
+          + l1 * (y1[a + 1] + y3[b - 1]) + r1 * (y1[b - 1] + y3[a + 1]) + m1 * (y2[a + 1] + y2[b - 1]);
+      }
+    }
+    out.set(sum.subarray(0, frames));
+    x.copyWithin(0, frames, n); y0.copyWithin(0, frames, n); y1.copyWithin(0, frames, n); y2.copyWithin(0, frames, n); y3.copyWithin(0, frames, n);
   }
   process([main], [out], p) {
     if (this.dead) return false;
-    const f = shapes[Math.round(p.shape[0])] || shapes[0], bias = p.bias[0], rest = f(bias);
+    const kind = shapes[Math.round(p.shape[0])] ? Math.round(p.shape[0]) : 0, bias = p.bias[0], rest = shapes[kind](bias);
     const frames = out[0].length;
     let loud = false;
     for (let c = 0; c < main.length && !loud; c++) for (let j = 0; j < frames; j++) if (Math.abs(main[c][j]) > 1e-9) { loud = true; break; }
@@ -156,30 +219,17 @@ registerProcessor('ol-drive', class extends Base {
     if (this.idle > 1024) { this.gain = p.gain[0]; return true; }
     if (this.gain < 0) this.gain = p.gain[0];
     const step = (p.gain[0] - this.gain) / frames;
-    const same = main.length < 2;
-    for (let j = 0; j < frames; j++) {
-      this.gain += step;
-      const i = this.i = (this.i + 1) & 63;
-      for (let c = 0; c < (same ? 1 : out.length); c++) {
-        const x = this.x[c], y = this.y[c];
-        x[i] = x[i + 64] = main[c] ? ok(main[c][j]) * this.gain : 0;
-        y[i * 4] = y[i * 4 + 256] = f(x[i + 48] + bias) - rest;
-        for (let s = 1; s < 4; s++) {
-          let v = 0;
-          for (let t = s, n = i + 64; t < TAPS; t += 4, n--) v += fir[t] * x[n];
-          const at = i * 4 + s;
-          y[at] = y[at + 256] = f(4 * v + bias) - rest;
-        }
-        const mid = i * 4 + 192;
-        let v = fir[64] * y[mid];
-        for (let t = 0; t < PAIRS; t++) { const d = offset[t]; v += half[t] * (y[mid - d] + y[mid + d]); }
-        out[c][j] = v;
-        if (same) this.x[1][i] = this.x[1][i + 64] = x[i];
-      }
-      if (same) {
-        for (let s = 0; s < 4; s++) { const at = i * 4 + s; this.y[1][at] = this.y[1][at + 256] = this.y[0][at]; }
-        if (out[1]) out[1][j] = out[0][j];
-      }
+    let same = true;
+    if (main.length > 1) for (let j = 0; j < frames; j++) if (main[0][j] !== main[1][j]) { same = false; break; }
+    this.alike = same ? this.alike + frames : 0;
+    // The same sound on both sides, as most voices have it, is worked out once.
+    const once = this.alike > 2 * WIDE + frames;
+    if (this.stale && !once) this.lines[0].forEach((line, i) => this.lines[1][i].set(line));
+    this.stale = once;
+    this.side(this.lines[0], main[0], out[0], this.gain, step, bend[kind], bias, rest);
+    if (out[1]) {
+      if (once) out[1].set(out[0]);
+      else this.side(this.lines[1], main[1] || main[0], out[1], this.gain, step, bend[kind], bias, rest);
     }
     this.gain = p.gain[0];
     return true;
@@ -301,8 +351,13 @@ class Splicer {
   tap(ring, d) {
     const whole = Math.floor(d), frac = d - whole;
     if (frac === 0) return ring[(this.w - whole) & MASK];
-    const row = Math.round((1 - frac) * PHASES) * TAPS, from = this.w - whole - 1 - 7 + SIZE;
+    const row = Math.round((1 - frac) * PHASES) * TAPS, from = (this.w - whole - 1 - 7 + SIZE) & MASK;
     let v = 0;
+    // Nearly always in one piece.
+    if (from <= SIZE - TAPS) {
+      for (let t = 0; t < TAPS; t += 4) v = v + sinc[row + t] * ring[from + t] + sinc[row + t + 1] * ring[from + t + 1] + sinc[row + t + 2] * ring[from + t + 2] + sinc[row + t + 3] * ring[from + t + 3];
+      return v;
+    }
     for (let t = 0; t < TAPS; t++) v += sinc[row + t] * ring[(from + t) & MASK];
     return v;
   }
@@ -380,19 +435,25 @@ class PitchTracker extends Base {
     this.longest = Math.ceil(this.rate / 65);
     this.small = new Float32Array(1024); this.sw = 0; this.acc = 0; this.n = 0;
     this.diff = new Float32Array(this.longest + 2);
-    this.period = 0; this.voiced = false; this.note = -1; this.want = 0; this.shift = 0; this.mix = -1;
+    // Straight copies of what a search looks at, newest first.
+    this.near = new Float64Array(WINDOW + this.longest + 1); this.recent = new Float64Array(FULL + 4 * this.longest + 8);
+    this.period = 0; this.voiced = false; this.note = -1; this.want = 0; this.shift = 0; this.mix = -1; this.idle = 0;
   }
   /** YIN on a quarter-rate copy, then a precise search at full rate. Returns the period in frames, or 0. */
   detect() {
-    const x = this.small, end = this.sw + 4096, diff = this.diff;
+    const small = this.small, end = this.sw + 4096, diff = this.diff, x = this.near;
     let sum = 0, energy = 0, tau = 0;
-    for (let i = 0; i < WINDOW; i++) { const v = x[(end - i) & 1023]; energy += v * v; }
+    for (let i = 0; i < WINDOW; i++) { const v = small[(end - i) & 1023]; energy += v * v; }
     if (energy < WINDOW * 1e-7) return 0;
+    for (let i = 0; i < x.length; i++) x[i] = small[(end - i) & 1023];
     const limit = this.voiced ? 0.3 : 0.15, shortest = Math.floor(this.rate / 1100);
     diff[0] = 1;
     for (let t = 1; t <= this.longest; t++) {
       let d = 0;
-      for (let i = 0; i < WINDOW; i++) { const v = x[(end - i) & 1023] - x[(end - i - t) & 1023]; d += v * v; }
+      for (let i = 0, j = t; i < WINDOW; i += 4, j += 4) {
+        const a = x[i] - x[j], b = x[i + 1] - x[j + 1], c = x[i + 2] - x[j + 2], e = x[i + 3] - x[j + 3];
+        d += a * a + b * b + c * c + e * e;
+      }
       sum += d;
       diff[t] = sum > 0 ? d * t / sum : 1;
       // A strong high harmonic can make a shallow dip just before the true period.
@@ -404,14 +465,19 @@ class PitchTracker extends Base {
     }
     if (!tau) return 0;
     let best = 0, low = Infinity;
+    const s = this.s.sum, w = this.s.w + SIZE, recent = this.recent;
+    for (let i = 0, n = FULL + tau * 4 + 7; i < n; i++) recent[i] = s[(w - i) & MASK];
     for (let t = tau * 4 - 5; t <= tau * 4 + 5; t++) { const d = this.cost(t); if (d < low) { low = d; best = t; } }
     const a = this.cost(best - 1), b = this.cost(best + 1), bend = a - 2 * low + b;
     return best + (bend > 0 ? (a - b) / (2 * bend) : 0);
   }
   cost(t) {
-    const s = this.s.sum, w = this.s.w + SIZE;
+    const x = this.recent;
     let d = 0;
-    for (let i = 0; i < FULL; i++) { const v = s[(w - i) & MASK] - s[(w - i - t) & MASK]; d += v * v; }
+    for (let i = 0, j = t; i < FULL; i += 4, j += 4) {
+      const a = x[i] - x[j], b = x[i + 1] - x[j + 1], c = x[i + 2] - x[j + 2], e = x[i + 3] - x[j + 3];
+      d += a * a + b * b + c * c + e * e;
+    }
     return d;
   }
   /** Semitones from the sung pitch to the nearest note of the scale, staying put near a boundary. */
@@ -452,19 +518,30 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
     const s = this.s, goal = p.mix[0], frames = out[0].length;
     if (this.mix < 0) this.mix = goal;
     const strength = Math.min(1, Math.max(0, p.strength[0]));
+    // Once everything a search or a tap can reach is silent and all has settled, only the clock goes on.
+    let loud = false;
+    for (let c = 0; c < main.length && !loud; c++) for (let i = 0; i < frames; i++) if (main[c][i] !== 0) { loud = true; break; }
+    this.idle = loud ? 0 : this.idle + frames;
+    if (this.idle > Math.max(4096, this.center + 512) && !this.voiced && s.fade <= 0 && s.d === this.center && this.mix === goal) { this.n += frames; return true; }
     const glide = 1 - Math.exp(-256 / (sampleRate * (0.0005 + 0.25 * (1 - strength) ** 2)));
+    let speed = Math.pow(2, this.shift / 12);
     for (let i = 0; i < frames; i++) {
       const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
       if (this.track(a, b, goal > 0)) {
         if (this.voiced) this.want += (this.correction(this.period, Math.round(p.tonic[0]), Math.round(p.scale[0])) - this.want) * glide;
-        else { this.want = 0; this.shift = 0; this.note = -1; }
+        else { this.want = 0; this.shift = 0; speed = 1; this.note = -1; }
       }
       const off = s.d - this.center;
       if (s.fade <= 0) {
         if (!this.voiced) { if (off !== 0) s.hopTo(this.center); }
         else if (Math.abs(off) > this.period * 0.55) s.hop(-Math.sign(off) * this.period);
       }
-      if (this.voiced) this.shift += (this.want - this.shift) * 0.01;
+      if (this.voiced) {
+        const by = (this.want - this.shift) * 0.01, x = by * Math.LN2 / 12;
+        this.shift += by;
+        // The start of the series of exp is exact for steps this small.
+        speed *= 1 + x * (1 + x / 2 * (1 + x / 3 * (1 + x / 4)));
+      }
       this.mix += (goal - this.mix) * 0.003;
       if (Math.abs(goal - this.mix) < 1e-4) this.mix = goal;
       const mix = this.mix, same = mix === 1;
@@ -472,7 +549,7 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
         const wet = mix > 0 ? s.read(c) : 0;
         out[c][i] = same ? wet : wet * mix + s.tap(s.ring[c], this.center) * (1 - mix);
       }
-      if (this.voiced) s.move(Math.pow(2, this.shift / 12)); else if (s.fade > 0) s.move(1);
+      if (this.voiced) s.move(speed); else if (s.fade > 0) s.move(1);
     }
     return true;
   }

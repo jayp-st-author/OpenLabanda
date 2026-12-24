@@ -32,23 +32,40 @@ describe('finished mix', () => {
 
   test('an unchanged song exports as the file itself, sample for sample', async () => {
     const [l, r] = await render(p);
-    expect(l).toEqual(left.subarray(DELAY));
-    expect(r).toEqual(right.subarray(DELAY));
+    expect(l).toEqual(left);
+    expect(r).toEqual(right);
+    expect((await render(p, { start: 0 }))[0]).toEqual(left.subarray(DELAY));
     const [part] = await render(p, { start: 0.5, end: 1.25 });
     expect(part).toEqual(left.subarray(SR / 2 + DELAY, 1.25 * SR + DELAY));
     // The sounds of the tracks aren't needed for it.
     const [alone] = await render(p, {}, new Map([['mix', sounds.get('mix')!]]));
-    expect(alone).toEqual(left.subarray(DELAY));
+    expect(alone).toEqual(left);
   });
 
-  test('it is as long as the longer of the mix and the tracks', async () => {
-    const [l] = await render(imported(song(audioTrack('t', [{ assetId: 'clip', start: 2 }])), { delay: 0 }));
-    expect(l).toEqual(scaled(left, 1, 3 * SR));
+  test('a longer track never pads the finished mix unless the export asks for a longer range', async () => {
+    const longer = imported(song(audioTrack('t', [{ assetId: 'clip', start: 2 }])), { delay: 0 });
+    expect((await render(longer))[0]).toEqual(left);
+    expect((await render(longer, { end: 3 }))[0]).toEqual(scaled(left, 1, 3 * SR));
+  });
+
+  test('a whole mix with packed silence is copied independently, including both sides of a mono file', async () => {
+    const data = Float32Array.of(0.2, 0.3, 0.4);
+    const source = {
+      get: () => undefined,
+      clip: () => ({ channels: [data], sampleRate: SR, length: 8, segments: [{ at: 1, from: 0, frames: 2 }, { at: 6, from: 2, frames: 1 }] }),
+    };
+    const progress: number[] = [];
+    const out = await renderProject(p, source, { onProgress: (value) => progress.push(value) });
+    expect(progress.at(-1)).toBe(1);
+    for (const c of [0, 1]) expect(out.getChannelData(c)).toEqual(Float32Array.of(0, 0.2, 0.3, 0, 0, 0, 0.4, 0));
+    out.getChannelData(0).fill(0);
+    expect(data).toEqual(Float32Array.of(0.2, 0.3, 0.4));
+    await expect(renderProject(p, source, { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   test('the master volume only scales it', async () => {
     const [l] = await render({ ...p, masterVolume: 0.35 });
-    expect(error(l, scaled(left.subarray(DELAY), 0.5))).toBeLessThan(1e-7);
+    expect(error(l, scaled(left, 0.5))).toBeLessThan(1e-7);
   });
 
   test('the tracks play after an edit, and whenever the mix can\'t stand in for them', async () => {

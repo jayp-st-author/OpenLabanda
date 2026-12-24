@@ -1,5 +1,6 @@
 /** Making files out of the song. */
 import type { Project } from '../model/types.ts';
+import { usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { renderProject } from '../engine/offline.ts';
 import { exportMidi } from '../export/midi.ts';
@@ -47,7 +48,8 @@ export async function exportSong(project: Project, options: ExportOptions, signa
     onProgress(from + fraction * share);
   };
   const work = async (): Promise<Exported> => {
-    await restMeasured();
+    // Only a changed mix needs the correction being measured in the background.
+    if (kind !== 'stems' && !usableMix(project)) await restMeasured();
     await syncPlayer();
     if (kind === 'stems') return { blob: await exportStems(project, audio, { bits, fader, onProgress: tell(0, 1) }), ext: 'zip' };
     const part = range === 'loop' ? { start: project.loop.start, end: project.loop.end, tail: 0 } : {};

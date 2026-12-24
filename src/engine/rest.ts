@@ -116,9 +116,14 @@ function keptOf(was: RestTrack, now: RestTrack, blocks: number, seconds: number)
   const out = new Float32Array(blocks * 2);
   for (let b = 0; b < blocks; b++) for (const c of [0, 1] as const) out[b * 2 + c] = steady ? still[c] : ratio((b + 0.5) * seconds, c);
   const ring = Math.max(was.ring, now.ring);
+  const sounds = was.sounds.toSorted((a, b) => a.from - b.from);
+  let next = 0;
   for (const { from, to } of changed) {
+    // What rings on in the finished mix goes with the sound before it, up to the track's next one.
+    while (next < sounds.length && sounds[next]!.to <= to + 1e-3) next++;
+    const after = sounds[next]?.from ?? Infinity;
     // The sound around a block matters as well, because blocks fade into each other.
-    out.fill(0, 2 * Math.max(0, Math.floor(from / seconds - 0.5)), 2 * Math.max(0, Math.ceil((to + ring) / seconds + 0.5)));
+    out.fill(0, 2 * Math.max(0, Math.floor(from / seconds - 0.5)), 2 * Math.max(0, Math.ceil(Math.max(to + ring, after) / seconds + 0.5)));
   }
   return out;
 }
@@ -149,6 +154,23 @@ export function keptParts(p: Project, rest: MixRest, shares: Shares, rate: numbe
     if (result?.was !== was) results.set(known.as, result = { was, kept: keptOf(was, known.as, blocks, shares.block / rate) });
     return result.kept;
   });
+}
+
+/** Seconds into the song until which any of the rest is still heard. It ends with the clips when a song was cut short. */
+export function restEnd(kept: Kept | null, shares: Shares, { length, sampleRate }: { length: number; sampleRate: number }): number {
+  if (!kept) return 0;
+  const { tracks, block, data } = shares;
+  const row = BANDS * 2 * tracks;
+  for (let b = data.length / row - 1; b >= 0; b--) {
+    for (let t = 0; t < tracks; t++) {
+      const k = kept[t]!;
+      const i = k.length > 2 ? b * 2 : 0;
+      if (!k[i] && !k[i + 1]) continue;
+      // Left and right take turns.
+      for (let n = 0; n < BANDS * 2; n++) if (k[i + (n % 2)] && data[b * row + n * tracks + t]) return Math.min(length, (b + 1) * block) / sampleRate;
+    }
+  }
+  return 0;
 }
 
 // --- The file -------------------------------------------------------------------------------------

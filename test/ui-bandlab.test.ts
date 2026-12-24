@@ -21,6 +21,18 @@ describe('a song from BandLab', () => {
 
     // Measured on a song that was changed, the numbers say so, and are measured again once the changes are undone.
     const p = () => studio().project;
+    expect(renderToString(createElement(ui.exportDialog.ExportDialog))).toMatch(/<option value="32" selected="">32-bit float/);
+    const { blob, lowered } = await ui.exporting.exportSong(p(), {
+      kind: 'wav', bits: 32, range: 'song', kbps: 320, normalise: false, fader: 'post',
+    }, new AbortController().signal, () => {});
+    expect(lowered).toBe(1);
+    const wav = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await blob.arrayBuffer());
+    const mix = await ui.session.audio.load(p().exactMix!.assetId);
+    expect([wav.length, wav.numberOfChannels]).toEqual([mix.length, 2]);
+    for (const c of [0, 1]) {
+      const original = mix.getChannelData(c);
+      expect(wav.getChannelData(c).every((v, i) => v === original[i])).toBe(true);
+    }
     const title = () => /(With your changes|On its own), our mixer/.exec(renderToString(createElement(ui.report.ReportDialog)))?.[1];
     expect([title(), ui.comparison.uncompared(p())]).toEqual(['On its own', false]);
     ui.comparison.useComparison.setState({ result: null });

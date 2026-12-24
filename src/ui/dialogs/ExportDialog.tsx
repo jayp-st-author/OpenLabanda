@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { M4aBitrate } from '../../export/m4a.ts';
+import { usableMix } from '../../model/ops.ts';
 import { song } from '../actions.ts';
 import { Button, Dialog, Progress, Select, Switch } from '../controls.tsx';
 import { type ExportOptions, exportSong, type Kind, wasCancelled } from '../exporting.ts';
@@ -20,7 +21,9 @@ const KINDS: { value: Kind | 'olab'; label: string; about: string }[] = [
 export function ExportDialog() {
   const project = song();
   const [kind, setKind] = useState<Kind | 'olab'>('wav');
-  const [options, setOptions] = useState<Omit<ExportOptions, 'kind'>>({ bits: 24, kbps: 320, m4aKbps: 256, range: 'song', normalise: false, fader: 'post' });
+  const [options, setOptions] = useState<Omit<ExportOptions, 'kind'>>(() => ({
+    bits: usableMix(project) ? 32 : 24, kbps: 320, m4aKbps: 256, range: 'song', normalise: false, fader: 'post',
+  }));
   const [progress, setProgress] = useState<number | null>(null);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   /** What this browser can encode as AAC: nothing in some, and null until it has answered. */

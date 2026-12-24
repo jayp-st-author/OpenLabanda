@@ -53,10 +53,19 @@ describe('unchanged audio', () => {
     });
     const exact = audioTrack('e', [], { playback: 'exact', exact: { assetId: 'one' } });
     await render(song(exact, audioTrack('t', [{ assetId: 'one', duration: 20 }])), { allAtOnce: true });
+    const tracks = ends.splice(0);
     const p = song(audioTrack('t', []));
-    await render({ ...p, exactMix: { assetId: 'one', delay: 0, masterVolume: 1, signature: soundSignature(p) } });
+    const untouched = { ...p, exactMix: { assetId: 'one', delay: 0, masterVolume: 1, signature: soundSignature(p) } };
+    // A range of the finished mix is played like everything else. The whole of it is copied, without any pieces.
+    await render(untouched, { start: 0, end: 20 });
+    const range = ends.splice(0);
+    const [whole] = await render(untouched);
     start.mockRestore();
-    expect(ends.length).toBeGreaterThanOrEqual(6);
+    expect(ends).toEqual([]);
+    expect(whole).toEqual(ones);
+    expect(tracks.length).toBeGreaterThanOrEqual(2);
+    expect(range.length).toBeGreaterThanOrEqual(4);
+    ends.push(...tracks, ...range);
     for (const end of ends) expect(end).toMatchObject({ over: 0, loudest: 0 });
     // The silence is extra: pieces that go on in the next one have sound right up to it.
     expect(ends.filter((end) => end.before === 1).length).toBeGreaterThanOrEqual(3);

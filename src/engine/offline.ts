@@ -1,9 +1,12 @@
 /** Rendering a project to audio, through the same mixer that plays it. */
-import type { Id, Project } from '../model/types.ts';
+import type { Id, Project, Track } from '../model/types.ts';
 import { soundSignature } from '../model/ops.ts';
-import { createGraph, heardMix, projectEnd, type GraphDeps } from './graph.ts';
+import type { EffectCategory } from '../effects/types.ts';
+import { effectById } from '../effects/registry.ts';
+import { createGraph, heardMix, isPlain, openSends, projectEnd, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
 import type { AudioSource } from './regions.ts';
+import { keptParts, restEnd } from './rest.ts';
 
 export { projectEnd };
 
@@ -23,6 +26,8 @@ export interface RenderOptions {
   signal?: AbortSignal;
   /** Schedule the whole song before rendering instead of in pieces. Needs more memory. */
   allAtOnce?: boolean;
+  /** Most groups of tracks to render side by side; 1 for a single pass. By default as many as pay off. */
+  groups?: number;
   deps?: GraphDeps;
 }
 
@@ -31,13 +36,110 @@ const CHUNK = 5;
 /** Room for effects and mastering that delay the sound; what isn't used is cut off. */
 const HEADROOM = 1;
 
+/** Rough milliseconds of work for a second of sound. Only good for telling heavy tracks from light ones. */
+const WORK: Record<EffectCategory, number> = {
+  dynamics: 3, eq: 2, reverb: 12, delay: 3, modulation: 4, drive: 12, amp: 20, pitch: 12, creative: 8, utility: 1,
+};
+/** Milliseconds of such work below which groups cost more than they save. */
+const WORTH = 1500;
+/** How much of the progress is left for the last pass. */
+const LAST = 0.2;
+
+function workOf(t: Track): number {
+  if (isPlain(t)) return 0;
+  const effects = t.effects.filter((e) => !e.bypass).map((e) => WORK[effectById(e.type)?.category ?? 'utility']);
+  return effects.reduce((a, b) => a + b, (t.autoPitch && !t.autoPitch.bypass ? 10 : 0) + (t.kind === 'audio' ? 0 : 8));
+}
+
+/**
+ * How many groups there is room for. Each puts out its whole length as 32-bit samples, all of them there at once
+ * until the last pass is over: together at most 1 GB, where a computer has 8 or more, and an eighth of its memory
+ * elsewhere. Six minutes of stereo are 127 MB, and as much again for every bus. Browsers that don't tell
+ * how much memory there is count as a computer, or with a touch screen as a phone with 4 GB.
+ */
+function room(bytes: number): number {
+  const { hardwareConcurrency = 1, maxTouchPoints, deviceMemory = maxTouchPoints > 0 ? 4 : 8 } = navigator as Navigator & { deviceMemory?: number };
+  return Math.min(8, hardwareConcurrency - 1, Math.floor((Math.min(8, deviceMemory) / 8) * 2 ** 30 / bytes));
+}
+
+/** Share tracks out so that all groups have about the same work: the heaviest first, each to who has least. */
+function shareOut(tracks: Track[], count: number): Track[][] {
+  const groups = Array.from({ length: Math.min(count, tracks.length) }, () => ({ work: 0, tracks: [] as Track[] }));
+  for (const t of tracks.toSorted((a, b) => workOf(b) - workOf(a))) {
+    const least = groups.reduce((a, b) => (b.work < a.work ? b : a));
+    least.tracks.push(t);
+    least.work += workOf(t);
+  }
+  return groups.map((g) => g.tracks);
+}
+
+/** Thrown when a render got ahead of what had been scheduled for it. */
+const LATE = new Error('The render was ahead of its schedule.');
+
+/** Render what `graph` plays between two song seconds, scheduling it piece by piece unless `ahead`. */
+async function play(
+  ctx: OfflineAudioContext, graph: Graph, [start, end]: [number, number], ahead: boolean, stopped: () => boolean, onProgress: (fraction: number) => void,
+): Promise<AudioBuffer> {
+  // Firefox can't pause a render, so there everything is scheduled up front.
+  const pausable = !ahead && typeof ctx.suspend === 'function';
+  const seconds = ctx.length / ctx.sampleRate;
+  const run = graph.schedule(start, 0, end, pausable ? Math.min(end, start + 2 * CHUNK) : end);
+  let problem: { error: unknown } | undefined;
+  // Each pause arranges the next.
+  const pauseAt = (t: number): void => {
+    if (!pausable || t >= seconds) return;
+    ctx.suspend(t).then(() => {
+      // By now it is taken apart. Running through the silence that is left frees its memory; a paused render would keep it.
+      if (stopped() || problem) return ctx.resume();
+      try {
+        run.advance(t + 2 * CHUNK);
+        onProgress(t / seconds);
+      } catch (error) {
+        problem = { error };
+        graph.dispose();
+      }
+      pauseAt(t + CHUNK);
+      return ctx.resume();
+    }).catch(() => { /* Missed pauses are dealt with below. */ });
+  };
+  pauseAt(CHUNK);
+  const out = await ctx.startRendering();
+  if (problem) throw problem.error;
+  // Under Node, a busy computer can render past a pause before it is in place.
+  if (run.scheduled < run.end - 1e-6) throw LATE;
+  onProgress(1);
+  return out;
+}
+
 /**
  * What you hear when you press play. While the original app's finished mix stands in for the tracks that is
  * the file itself, sample for sample; `onlyTracks` and `includeMaster: false` always play the tracks.
+ *
+ * Tracks that take a lot of work are rendered in groups, each in a context of its own, which browsers can run side by
+ * side. A last pass adds them to the other tracks and does what needs the whole mix: buses, mastering, the rest.
  */
 export async function renderProject(project: Project, audio: AudioSource, options: RenderOptions = {}): Promise<AudioBuffer> {
-  const { start = 0, sampleRate = 44100, onlyTracks, includeMaster = true, onProgress = () => {}, signal, deps } = options;
+  const { start = 0, sampleRate = 44100, onlyTracks, includeMaster = true, signal, deps } = options;
+  // A range follows the timeline. A whole-song export keeps even the mix's leading mastering delay.
+  if (project.exactMix?.delay && options.start === undefined && options.end === undefined) {
+    project = { ...project, exactMix: { ...project.exactMix, delay: 0 } };
+  }
   const finished = heardMix(project, audio, { onlyTracks, includeMaster });
+  // Scheduling a source through Web Audio can round samples at block boundaries. Keep an unchanged
+  // whole mix out of the graph, and copy it so normalising the export can never change the original.
+  if (finished && options.start === undefined && options.end === undefined && !options.tail
+      && finished.mix.masterVolume === project.masterVolume && finished.clip.sampleRate === sampleRate) {
+    signal?.throwIfAborted();
+    const { length, channels, segments } = finished.clip;
+    const out = new AudioBuffer({ length, numberOfChannels: 2, sampleRate });
+    for (const c of [0, 1]) {
+      const dest = out.getChannelData(c);
+      const source = channels[c] ?? channels[0]!;
+      for (const s of segments) dest.set(source.subarray(s.from, s.from + s.frames), s.at);
+    }
+    options.onProgress?.(1);
+    return out;
+  }
   const tracks = finished ? [] : project.tracks.filter((t) => !onlyTracks || onlyTracks.includes(t.id));
   const heard = tracks.filter((t) => !t.muted);
   for (const t of heard) {
@@ -55,56 +157,98 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const rest = !finished && !onlyTracks && includeMaster ? project.exactMix?.rest : null;
   const delayed = processed || (!finished && includeMaster && project.mastering !== null) || !!rest;
   const rings = processed || editable.some((t) => t.kind !== 'audio' && t.regions.length);
-  const renders = tracks.filter((t) => !editable.includes(t)).map((t) => audio.clip?.(t.exact!.assetId) ?? audio.get(t.exact!.assetId));
-  const end = options.end ?? Math.max(finished ? Math.max(finished.end, projectEnd(project)) : projectEnd({ ...project, tracks }), ...renders.map((r) => (r ? r.length / r.sampleRate : 0)));
+  const whole = tracks.filter((t) => !editable.includes(t)).map((t) => t.exact!.assetId);
+  const renders = whole.map((id) => audio.clip?.(id) ?? audio.get(id));
+  const shares = rest && options.end === undefined && audio.shares?.(rest.assetId);
+  const whatElse = shares && (audio.clip?.(rest.assetId) ?? audio.get(rest.assetId));
+  // The finished mix may ring on after the last clip, and what it has besides the tracks does too.
+  const ringing = rest && shares && whatElse ? restEnd(keptParts(project, rest, shares, whatElse.sampleRate), shares, whatElse) : 0;
+  const end = options.end ?? finished?.end ?? Math.max(ringing, projectEnd({ ...project, tracks }), ...renders.map((r) => (r ? r.length / r.sampleRate : 0)));
   const frames = Math.round((end - start + (options.tail ?? (rings ? 2 : 0))) * sampleRate);
   if (!(frames > 0)) throw new Error('There is nothing to export yet. Add a clip, or choose a longer range.');
 
   const total = frames + (delayed ? HEADROOM * sampleRate : 0);
-  const ctx = new OfflineAudioContext(2, total, sampleRate);
   // Build only what is heard: the finished mix or the tracks.
   const bare = { ...project, tracks: [], buses: [], mastering: null };
   const heardProject = finished
     ? { ...bare, exactMix: { ...finished.mix, signature: soundSignature(bare), rest: null } }
     : { ...project, exactMix: rest ? { ...project.exactMix!, signature: '' } : null };
-  const graph = await createGraph(ctx, heardProject, audio, { deps, onlyTracks, includeMaster, render: true });
-  // Firefox can't pause a render, so there everything is scheduled up front.
-  const pausable = !options.allAtOnce && typeof ctx.suspend === 'function';
-  const seconds = total / sampleRate;
-  const run = graph.schedule(start, 0, end, pausable ? Math.min(end, start + 2 * CHUNK) : end);
-  let problem: { error: unknown } | undefined;
-  // Each pause arranges the next.
-  const pauseAt = (t: number): void => {
-    if (!pausable || t >= seconds) return;
-    ctx.suspend(t).then(() => {
-      // Left where it is, it costs nothing more.
-      if (signal?.aborted) return undefined;
-      try {
-        run.advance(t + 2 * CHUNK);
-        onProgress(t / seconds);
-      } catch (error) {
-        problem ??= { error };
-      }
-      pauseAt(t + CHUNK);
-      return ctx.resume();
-    }).catch(() => { /* Missed pauses are dealt with below. */ });
+
+  let told = 0;
+  const onProgress = (fraction: number) => { if (fraction > told) options.onProgress?.(told = fraction); };
+  const graphs: Graph[] = [];
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    for (const g of graphs) g.dispose();
   };
-  pauseAt(CHUNK);
-  signal?.throwIfAborted();
-  const out = await (signal ? Promise.race([ctx.startRendering(), new Promise<never>((_, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
-  })]) : ctx.startRendering());
-  if (problem) throw problem.error;
-  if (run.scheduled < run.end - 1e-6) {
-    // Under Node, a busy computer can render past a pause before it is in place. Do it without any.
-    graph.dispose();
-    return renderProject(project, audio, { ...options, end, allAtOnce: true });
+  const build = async (channels: number, part?: GraphOptions['part']) => {
+    signal?.throwIfAborted();
+    const ctx = new OfflineAudioContext(channels, total, sampleRate);
+    const graph = await createGraph(ctx, heardProject, audio, { deps, onlyTracks, includeMaster, render: true, part });
+    graphs.push(graph);
+    if (stopped) graph.dispose();
+    signal?.throwIfAborted();
+    return { ctx, graph };
+  };
+  const playAll = ({ ctx, graph }: { ctx: OfflineAudioContext; graph: Graph }, tell: (fraction: number) => void) => (
+    play(ctx, graph, [start, end], !!options.allAtOnce, () => stopped, tell)
+  );
+
+  const work = async (): Promise<AudioBuffer> => {
+    const solo = project.tracks.some((t) => t.solo);
+    const heavy = tracks.filter((t) => !t.muted && (t.solo || !solo) && workOf(t) > 0);
+    const busesOf = (some: Track[]) => project.buses.filter((b) => some.some((t) => openSends(t).some((s) => s.busId === b.id))).length;
+    const channels = 2 + 2 * busesOf(heavy);
+    const pays = heavy.reduce((sum, t) => sum + workOf(t), 0) * (total / sampleRate) > WORTH;
+    // A context has at most 32 channels.
+    const count = channels > 32 ? 1 : options.groups ?? (pays ? room(4 * channels * total) : 1);
+    const groups = count > 1 && heavy.length > 1 ? shareOut(heavy, count) : [];
+
+    const parts = await Promise.all(groups.map((g) => build(2 + 2 * busesOf(g), { only: new Set(g.map((t) => t.id)) })));
+    // Sound has to reach every effect at the same moment as in a single pass, or some would come out a little different.
+    const latency = Math.max(0, ...parts.map((p) => p.graph.trackLatency));
+    const done = parts.map(() => 0);
+    const sounds = await Promise.all(parts.map((p, i) => {
+      p.graph.trackLatency = latency;
+      return playAll(p, (f) => {
+        done[i] = f;
+        onProgress(((1 - LAST) * done.reduce((a, b) => a + b, 0)) / done.length);
+      });
+    }));
+
+    const last = await build(2, parts.length ? { without: new Set(groups.flat().map((t) => t.id)), latency } : undefined);
+    parts.forEach((p, i) => {
+      last.graph.join(sounds[i]!, [...p.graph.buses.keys()]);
+      p.graph.dispose();
+    });
+    const from = parts.length ? 1 - LAST : 0;
+    const out = await playAll(last, (f) => { if (f < 1) onProgress(from + f * (1 - from)); });
+    if (total === frames) return out;
+    const late = Math.min(Math.round(last.graph.latency * sampleRate), total - frames);
+    const cut = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
+    for (let c = 0; c < 2; c++) cut.copyToChannel(out.getChannelData(c).subarray(late, late + frames), c);
+    return cut;
+  };
+
+  let abort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => {
+      stop();
+      reject(signal!.reason as Error);
+    };
+  });
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const out = await Promise.race([work(), aborted]);
+    onProgress(1);
+    return out;
+  } catch (error) {
+    if (error !== LATE) throw error;
+  } finally {
+    stop();
+    signal?.removeEventListener('abort', abort);
   }
-  const late = Math.min(Math.round(graph.latency * sampleRate), total - frames);
-  graph.dispose();
-  onProgress(1);
-  if (total === frames) return out;
-  const cut = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
-  for (let c = 0; c < 2; c++) cut.copyToChannel(out.getChannelData(c).subarray(late, late + frames), c);
-  return cut;
+  // Do it without any pauses.
+  return renderProject(project, audio, { ...options, end, onProgress, allAtOnce: true });
 }

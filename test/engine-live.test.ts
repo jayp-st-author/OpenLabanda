@@ -158,6 +158,21 @@ describe('finished mix and mastering', () => {
     return true;
   };
 
+  test('play from zero includes the mix before beat one, with no duplicate at a loop join', async () => {
+    const ctx = new OfflineAudioContext(2, SR, SR);
+    const g = await createGraph(ctx, original, sounds(), { deps: standIns() });
+    const at = 0.05;
+    g.schedule(0, at, 0.4);
+    g.schedule(0, at + 0.4, 0.4);
+    const left = (await ctx.startRendering()).getChannelData(0);
+    const first = Math.round(at * SR) + LATE - DELAY;
+    const join = Math.round((at + 0.4) * SR) + LATE;
+    expect(left[first - 1]).toBe(0);
+    expect(left.subarray(first, join).every((s, i) => s === ramp[i])).toBe(true);
+    expect(left[join]).toBe(ramp[DELAY]);
+    g.dispose();
+  });
+
   test('an edit changes over to the tracks and undoing it changes back, without a gap', async () => {
     const away = await play(original, (g) => g.update(louder), sounds());
     expect(mixAt(away, 0.1, 0.499)).toBe(true);
