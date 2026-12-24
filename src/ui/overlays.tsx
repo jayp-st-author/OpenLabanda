@@ -43,7 +43,7 @@ export function Tooltip({ text, shortcut, children }: { text: string; shortcut?:
 }
 
 export type MenuItem =
-  | { label: string; run(): void; icon?: IconName; swatch?: string; checked?: boolean; shortcut?: string; disabled?: boolean }
+  | { label: string; run(): void; about?: string; icon?: IconName; swatch?: string; checked?: boolean; shortcut?: string; disabled?: boolean }
   | { heading: string }
   | 'line';
 
@@ -123,7 +123,7 @@ export function MenuHost() {
               <span className="ctl-menu-mark">{item.checked && <Icon name="check" size={14} />}</span>
               {item.swatch && <span className="ctl-swatch" style={{ background: item.swatch }} />}
               {item.icon && <Icon name={item.icon} />}
-              <span className="ctl-menu-text">{item.label}</span>
+              <span className="ctl-menu-text">{item.label}{item.about && <small> {item.about}</small>}</span>
               {item.shortcut && <kbd>{item.shortcut}</kbd>}
             </button>
           )}

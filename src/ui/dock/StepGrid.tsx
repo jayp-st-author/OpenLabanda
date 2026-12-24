@@ -9,13 +9,16 @@ import { Button, IconButton, Knob, NumberField, Switch, openMenu } from '../cont
 import { toast, transport, useTransportState } from '../session.ts';
 import { PadGrid } from './PadGrid.tsx';
 import { launch, liveNow, machine, playPattern, toggleLive, usePatternPlay, withPatterns } from './pattern-play.ts';
+import { type DrumPattern, drumNotes } from './drum-patterns.ts';
+import { changedSound, soundMenu } from './drumSounds.ts';
 import { toContent } from './noteEdits.ts';
 import { noteName } from './music.ts';
+import { PatternList } from './PatternList.tsx';
 import {
   type StepGrid as Grid, SLOT_NAMES, type StepKind, clearRow, clipFromPattern, fillRow, freeBar, inGrid, patternKey, patternLength, patternNotes,
-  patternSlots, readRow, readSwing, rebase, setPatternLength, setStep, setSwing, snapToSteps, stepCount, stepGrid, stepOf, stepStart,
+  patternSlots, readRow, readSwing, rebase, roomFor, setPatternLength, setStep, setSwing, snapToSteps, stepCount, stepGrid, stepOf, stepStart,
 } from './patterns.ts';
-import { Choice, type PadInfo, edit, endGesture, flash, holdNote, padsOf, useFrame, usePlayedNotes } from './shared.tsx';
+import { Choice, type PadInfo, Pop, edit, endGesture, flash, holdNote, padsOf, useFrame, usePlayedNotes } from './shared.tsx';
 
 const LEVELS = [{ value: 'soft', label: 'Soft', velocity: 0.4 }, { value: 'medium', label: 'Medium', velocity: 0.75 }, { value: 'loud', label: 'Loud', velocity: 1 }] as const;
 const KINDS = [{ value: '16', label: '1/16' }, { value: '32', label: '1/32' }, { value: '16T', label: 'Triplet' }] as const;
@@ -44,6 +47,10 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
     setPage(0);
     setPlannedSwing(0);
   }
+
+  // A drum track without any notes offers patterns first. Once this clip has had notes or was left empty on purpose, it is a grid.
+  const [begun, setBegun] = useState('');
+  if (clip.notes.length > 0 && begun !== clip.id) setBegun(clip.id);
 
   const length = patternLength(clip);
   const allBars = Math.max(1, Math.ceil(length / bar - 1e-3));
@@ -122,7 +129,6 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   };
   const onPointerUp = () => { if (stroke.current) { stroke.current = null; endGesture(); } };
 
-  const table = useRef<HTMLDivElement>(null);
   const onKeyDown = (e: KeyboardEvent) => {
     const cell = (e.target as HTMLElement).closest<HTMLElement>('[data-step]');
     if (!cell || e.altKey) return;
@@ -155,6 +161,25 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
     if (!from) { toast({ text: 'Copy a pattern first' }); return; }
     change('Paste pattern', (r) => ({ ...setPatternLength(r, from.length), offset: 0, notes: from.notes.map((n) => ({ ...n })) }));
   };
+
+  const table = useRef<HTMLDivElement>(null);
+  const begin = () => {
+    // The pressed button goes away, so someone using the keyboard goes on in the grid.
+    if (document.activeElement?.closest('.dock-start')) requestAnimationFrame(() => table.current?.querySelector<HTMLElement>('[data-step][tabindex="0"]')?.focus());
+    setBegun(clip.id);
+  };
+  const choosePattern = (d: DrumPattern) => {
+    begin();
+    const notes = drumNotes(d, bar, project.bpm, new Set(padsOf(track).map((p) => p.pitch)));
+    change(`Pattern: ${d.name}`, (r) => {
+      const long = roomFor(track.regions, r, d.bars * bar, bar);
+      return { ...setPatternLength(r, long), offset: 0, notes: notes.filter((n) => n.start < long - 1e-6) };
+    });
+    setKind(d.steps);
+    setPlannedSwing(d.swing);
+    setPage(0);
+  };
+  const clearPattern = () => change('Clear pattern', (r) => ({ ...r, notes: [] }));
 
   const place = (notes: readonly Note[], long: number, name: string, label: string, start = transport.position()) => {
     const made = clipFromPattern(notes, long, freeBar(track.regions, start, long, bar), name);
@@ -205,37 +230,44 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   // Rows draw only when their notes change, so they reach the newest menu through this.
   const openRow = useRef<(el: Element, pad: PadInfo) => void>(() => {});
   openRow.current = (el, pad) => openMenu(el, rowMenu(pad, grid, project, velocity, changeNotes), pad.name);
+  const openSound = useRef<(el: Element, pad: PadInfo) => void>(() => {});
+  openSound.current = (el, pad) => openMenu(el, soundMenu(track, pad), `Sound of ${pad.name}`);
+  const start = !live && pads.length > 0 && begun !== clip.id && !track.regions.some((r) => r.type === 'midi' && r.notes.length > 0);
   return (
     <div ref={box} className="dock-steps">
-      <div className="dock-tools" role="toolbar" aria-label="Step grid">
-        <IconButton
-          icon={alone ? 'stop' : 'play'} on={alone} label={alone ? 'Stop the pattern' : 'Play this pattern alone'}
-          onClick={() => { if (playing && !alone) transport.stop(); playPattern(track.id, clip); }}
-        />
-        <Button aria-pressed={live} className={live ? 'dock-live-on' : ''} title="Pattern buttons switch at the next bar (Shift+L)" onClick={toggleLive}>Live</Button>
-        <Button icon="keys" onClick={onRoll}>Piano roll</Button>
-        <Choice label="Pattern length" value={BARS.includes(allBars as 1) ? String(allBars) : null} options={BARS.map((n) => ({ value: String(n), label: n === 1 ? '1 bar' : `${n} bars` }))} onChange={(v) => setBars(Number(v))} />
-        <Choice label="Steps" value={kind} options={KINDS} onChange={(v) => setKind(v)} />
-        <Choice label="Level of new hits" value={level} options={LEVELS} onChange={(v) => setVelocity(LEVELS.find((l) => l.value === v)!.velocity)} />
-        <NumberField label="Exact level" hideLabel width={56} unit="%" min={1} max={100} digits={0} value={velocity * 100} onChange={(v) => setVelocity(v / 100)} />
-        <Knob
-          bare size={26} label="Swing" value={swing} min={0} max={1} defaultValue={0} format={formatPercent} disabled={kind === '16T'}
-          onCommit={() => { group.current = null; endGesture(); }}
-          onChange={(v) => { setPlannedSwing(v); changeNotes('Swing', (g, notes) => setSwing(g, notes, v), 'steps-swing', { ...whole, swing }); }}
-        />
-        <span className="dim">Swing {formatPercent(swing)}</span>
-        <span className="dock-push" />
-        {loose > 0 && <Button title="Move them to the nearest step" onClick={() => changeNotes('Snap to steps', snapToSteps)}>{plural(loose, 'hit')} off the grid: snap</Button>}
-        {pages > 1 && (
-          <>
-            <IconButton icon="chevron" className="dock-turn-left" label="Earlier bars" disabled={at === 0} onClick={() => setPage(at - 1)} />
-            <span className="num">Bars {at * PAGE + 1}–{at * PAGE + bars} of {allBars}</span>
-            <IconButton icon="chevronRight" label="Later bars" disabled={at === pages - 1} onClick={() => setPage(at + 1)} />
-          </>
-        )}
-        <IconButton icon="copy" label="Copy pattern" onClick={copy} />
-        <IconButton icon="bring" label="Paste pattern here" onClick={paste} />
-      </div>
+      {!start && (
+        <div className="dock-tools" role="toolbar" aria-label="Step grid">
+          <IconButton
+            icon={alone ? 'stop' : 'play'} on={alone} label={alone ? 'Stop the pattern' : 'Play this pattern alone'}
+            onClick={() => { if (playing && !alone) transport.stop(); playPattern(track.id, clip); }}
+          />
+          <Button aria-pressed={live} className={live ? 'dock-live-on' : ''} title="Pattern buttons switch at the next bar (Shift+L)" onClick={toggleLive}>Live</Button>
+          <Button icon="keys" onClick={onRoll}>Piano roll</Button>
+          <Choice label="Pattern length" value={BARS.includes(allBars as 1) ? String(allBars) : null} options={BARS.map((n) => ({ value: String(n), label: n === 1 ? '1 bar' : `${n} bars` }))} onChange={(v) => setBars(Number(v))} />
+          <Choice label="Steps" value={kind} options={KINDS} onChange={(v) => setKind(v)} />
+          <Choice label="Level of new hits" value={level} options={LEVELS} onChange={(v) => setVelocity(LEVELS.find((l) => l.value === v)!.velocity)} />
+          <NumberField label="Exact level" hideLabel width={56} unit="%" min={1} max={100} digits={0} value={velocity * 100} onChange={(v) => setVelocity(v / 100)} />
+          <Knob
+            bare size={26} label="Swing" value={swing} min={0} max={1} defaultValue={0} format={formatPercent} disabled={kind === '16T'}
+            onCommit={() => { group.current = null; endGesture(); }}
+            onChange={(v) => { setPlannedSwing(v); changeNotes('Swing', (g, notes) => setSwing(g, notes, v), 'steps-swing', { ...whole, swing }); }}
+          />
+          <span className="dim">Swing {formatPercent(swing)}</span>
+          <span className="dock-push" />
+          {loose > 0 && <Button title="Move them to the nearest step" onClick={() => changeNotes('Snap to steps', snapToSteps)}>{plural(loose, 'hit')} off the grid: snap</Button>}
+          {pages > 1 && (
+            <>
+              <IconButton icon="chevron" className="dock-turn-left" label="Earlier bars" disabled={at === 0} onClick={() => setPage(at - 1)} />
+              <span className="num">Bars {at * PAGE + 1}–{at * PAGE + bars} of {allBars}</span>
+              <IconButton icon="chevronRight" label="Later bars" disabled={at === pages - 1} onClick={() => setPage(at + 1)} />
+            </>
+          )}
+          {pads.length > 0 && <Pop label="Patterns">{(close) => <PatternList track={track} onPick={(d) => { close(); choosePattern(d); }} />}</Pop>}
+          <Button icon="trash" disabled={!clip.notes.length} onClick={clearPattern}>Clear pattern</Button>
+          <IconButton icon="copy" label="Copy pattern" onClick={copy} />
+          <IconButton icon="bring" label="Paste pattern here" onClick={paste} />
+        </div>
+      )}
       <div className="dock-slots" role="group" aria-label="Patterns">
         {SLOT_NAMES.map((name, i) => {
           const s = slots[i];
@@ -271,20 +303,41 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
         {twins > 1 && <Switch label={`Change all ${twins} clips with this pattern`} checked={linked} onChange={setLinked} />}
       </div>
       <div className="dock-grid-scroll">
-        {pads.length === 0 ? <p className="dim dock-pad">Choose a drum kit in the Sound tab to get pads here.</p> : live ? <PadGrid track={liveTrack} pads={pads} /> : (
+        {pads.length === 0 ? <p className="dim dock-pad">Choose a drum kit in the Sound tab to get pads here.</p> : live ? <PadGrid track={liveTrack} pads={pads} /> : start ? (
+          <div className="dock-start">
+            <div className="dock-row">
+              <h3>Start with a pattern</h3>
+              <span className="dim">or</span>
+              <Button title="Start with an empty grid" onClick={begin}>Empty</Button>
+              <span className="dim">Each shows the tempo it is made for. Your song keeps its own.</span>
+            </div>
+            <PatternList track={track} onPick={choosePattern} />
+          </div>
+        ) : (
           <div
             ref={table} className="dock-grid" role="grid" aria-label={`Steps of ${clip.name}. Arrow keys move, Space sets a step, 1 to 3 set its level.`}
             style={{ '--steps': steps, '--pad-color': track.color, minWidth: 210 + steps * 14 } as CSSProperties}
             // Clicked steps don't take the focus, so Space still plays.
             onMouseDown={(e) => { if (cellOf(e)) e.preventDefault(); }}
             onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onKeyDown={onKeyDown}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              // Holding a finger on a step is drawing.
+              if (stroke.current) return;
+              openMenu({ x: e.clientX, y: e.clientY }, [
+                { label: 'Copy pattern', icon: 'copy', run: copy },
+                { label: 'Paste pattern here', icon: 'bring', run: paste },
+                'line',
+                { label: 'Clear pattern', icon: 'trash', disabled: !clip.notes.length, run: clearPattern },
+              ], 'Pattern');
+            }}
           >
             <div className="dock-grid-head" aria-hidden="true"><Counts grid={grid} project={project} first={at * PAGE} /></div>
             {pads.map((pad, i) => (
               <Row
                 key={pad.pitch} pad={pad} index={i} trackId={track.id} grid={grid} notes={notesFor(clip.notes, pad.pitch)}
                 cursor={cursor.row === i ? cursor.step : -1} count={countLengthOf(project, grid)}
-                menu={openRow}
+                menu={openRow} sound={changedSound(track, pad.pitch)} soundMenu={openSound}
               />
             ))}
             <div className="dock-grid-over"><div ref={pick} className="dock-grid-playhead" /></div>
@@ -346,8 +399,10 @@ function Counts({ grid, project, first }: { grid: Grid; project: Project; first:
   return out;
 }
 
-const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count, menu }: {
+const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count, menu, sound, soundMenu: openSound }: {
   pad: PadInfo; index: number; trackId: string; grid: Grid; notes: Note[]; cursor: number; count: number; menu: RefObject<(el: Element, pad: PadInfo) => void>;
+  /** Where its sound is from when it isn't the kit's own; null when it can't be changed here. */
+  sound: string | null; soundMenu: RefObject<(el: Element, pad: PadInfo) => void>;
 }) {
   const { on, off } = readRow(grid, notes, pad.pitch);
   const total = grid.bars * grid.barLength;
@@ -372,11 +427,19 @@ const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count,
     <div className="dock-grid-row" role="row">
       <div className="dock-grid-pad" role="rowheader">
         <button
-          type="button" data-pad={pad.pitch} title={`Play ${pad.name}`}
+          type="button" data-pad={pad.pitch} title={sound === null ? `Play ${pad.name}` : `${pad.name}, ${sound ? `sound from ${sound}` : 'the kit\'s own sound'}. Click to change it`}
+          aria-haspopup={sound === null ? undefined : 'menu'} aria-label={sound ? `${pad.name}, sound from ${sound}` : undefined}
+          onClick={(e) => { if (sound !== null) openSound.current(e.currentTarget, pad); }}
           onPointerDown={(e) => { if (e.button === 0) { e.stopPropagation(); holdNote(trackId, pad.pitch, 0.85); } }}
-          onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); e.stopPropagation(); tapNote(trackId, pad.pitch); } }}
+          onKeyDown={(e) => {
+            if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return;
+            e.stopPropagation();
+            // The key goes on to press the button, which opens the menu.
+            if (sound === null) e.preventDefault();
+            tapNote(trackId, pad.pitch);
+          }}
         >
-          {pad.name}
+          {pad.name}{sound && <small> {sound}</small>}
         </button>
         <IconButton small icon="more" label={`Fill or clear ${pad.name}`} onClick={(e) => menu.current(e.currentTarget, pad)} />
       </div>
@@ -391,7 +454,7 @@ const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count,
       </div>
     </div>
   );
-}, (a, b) => a.notes === b.notes && a.grid === b.grid && a.pad.name === b.pad.name && a.pad.pitch === b.pad.pitch && a.cursor === b.cursor
+}, (a, b) => a.notes === b.notes && a.grid === b.grid && a.sound === b.sound && a.pad.name === b.pad.name && a.pad.pitch === b.pad.pitch && a.cursor === b.cursor
   && a.index === b.index && a.trackId === b.trackId && a.count === b.count);
 
 function tapNote(trackId: string, pitch: number): void {

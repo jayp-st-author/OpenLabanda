@@ -12,6 +12,10 @@ export interface Clip {
   rate: number;
   channels: Float32Array[];
 }
+export const clipOf = (buffer: AudioBuffer): Clip => ({
+  rate: buffer.sampleRate,
+  channels: Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c).slice()),
+});
 
 export interface SynthOptions {
   /** Fixed settings of the sound; macros of the same name override them. */

@@ -1,18 +1,24 @@
 /** The column beside the timeline: one head per track, one bar per group. Scrolls with the clips. */
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
+import { defaultInstrumentParams } from '../instruments/registry.ts';
+import { sampler } from '../instruments/sampler.ts';
 import type { Id, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
 import { TRACK_COLORS } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import {
-  changeTrack, copyTrack, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
+  changeTrack, copyTrack, createDrums, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
 } from './actions.ts';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
 import { InputDialog, openInputMenu } from './dialogs/InputDialog.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
+import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
+import { type Chain, toEffect } from './dock/chain.ts';
 import { showBus } from './dock/fxBus.ts';
+import { bassRig, guitarRig } from './dock/presets.ts';
 import { dropTrack, groupVolume, setGroup, setGroupVolume, ungroup, updateGroup } from './edits.ts';
+import { chooseFiles, takeFiles } from './files.ts';
 import { formatDb, formatPan } from './format.ts';
 import type { IconName } from './icons.tsx';
 import { Icon } from './icons.tsx';
@@ -21,7 +27,7 @@ import { lanesOf, shownLane } from './lanes.ts';
 import { useLongPress } from './long-press.ts';
 import { Others } from './online/Others.tsx';
 import { arm, useInput } from './recording.ts';
-import { player, useView } from './session.ts';
+import { player, showDock, useView } from './session.ts';
 import type { Row, TrackRow } from './timeline/layout.ts';
 import { rowsHeight } from './timeline/layout.ts';
 import { TakeHeads } from './timeline/TakeLanes.tsx';
@@ -44,10 +50,20 @@ export function levelOf(id: Id, listening: boolean): { peak: number; rms: number
 
 const COLOR_NAMES = ['Amber', 'Teal', 'Orange', 'Green', 'Pink', 'Blue', 'Tan', 'Purple'];
 
+/** To record on. A phone opens its sheet, where its input and volume are. */
+function addAudio(name?: string, rig?: Chain): void {
+  createTrack('audio', name, rig && { effects: rig.effects.map(toEffect), fxMix: rig.fxMix });
+  if (useView.getState().size === 'phone') showDock('track'); else if (rig) showDock('effects');
+}
+
 export const addTrackMenu = (): MenuItem[] => [
-  { label: 'Audio', icon: 'wave', run: () => { createTrack('audio'); } },
-  { label: 'Instrument', icon: 'keys', run: () => { createTrack('instrument'); } },
-  { label: 'Drums', icon: 'drums', run: () => { createTrack('drums'); } },
+  { label: 'Voice or audio', icon: 'mic', about: 'Record with a microphone', run: () => addAudio() },
+  { label: 'Guitar', icon: 'effects', about: 'Plug in: an amp and a cabinet are ready', run: () => addAudio('Guitar', guitarRig) },
+  { label: 'Bass', icon: 'effects', about: 'Plug in: a bass amp and cabinet are ready', run: () => addAudio('Bass', bassRig) },
+  { label: 'Instrument', icon: 'keys', about: 'Play or draw notes for piano, synths, strings and more', run: () => { createTrack('instrument'); showDock('sound'); } },
+  { label: 'Drum machine', icon: 'drums', about: 'Start with a ready-made pattern or an empty one', run: () => { createDrums(); showDock('clip'); } },
+  { label: 'Sampler', icon: 'wave', about: 'Play your own sounds on 16 pads', run: () => { createDrums('Sampler', { id: 'sampler', params: defaultInstrumentParams(sampler), pads: [] }); showDock('sound'); } },
+  { label: 'Import a file', icon: 'folder', about: 'Audio, video, MIDI or a whole song', run: () => void chooseFiles().then((files) => takeFiles(files, askStems, openReport)) },
 ];
 
 /** A name that turns into a field on double-click. */

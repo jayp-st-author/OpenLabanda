@@ -1,7 +1,8 @@
 /** Drum kits. Every hit is synthesised once per sample rate, then played by the sample engine. */
+import type { ParamValue } from '../model/types.ts';
 import type { ParamDef } from '../effects/types.ts';
 import type { InstrumentDef } from './types.ts';
-import { createSynth, type Clip } from './synth.ts';
+import { clipOf, createSynth, type Clip } from './synth.ts';
 import { knobs } from './presets.ts';
 
 /** One ingredient of a hit. Times in seconds; `decay` is the time to fall 60 dB. */
@@ -264,39 +265,93 @@ const defs: ParamDef[] = [
 ];
 const preset = { kind: 'sample', gain: 0.85, mode: 0, tune: 0, length: 1, tone: 20000, veltone: true, drive: 0, drivebus: 80, width: 1, release: 0.05 };
 
-const rendered = new Map<string, Record<string, Clip>>();
+const rendered = new Map<string, Clip>();
 
-function clips(kit: Kit, rate: number): Record<string, Clip> {
-  const key = `${kit.id}@${rate}`;
-  let all = rendered.get(key);
-  if (!all) {
-    all = Object.fromEntries(Object.entries(kit.hits).map(([pitch, hit]) => [
-      pitch, { rate, channels: [renderHit(hit, kit.finish ?? {}, rate, Number(pitch) * 7919)] },
-    ]));
-    rendered.set(key, all);
+function clip(kit: Kit, pitch: number, rate: number): Clip {
+  const key = `${kit.id}/${pitch}@${rate}`;
+  let made = rendered.get(key);
+  if (!made) {
+    made = { rate, channels: [renderHit(kit.hits[pitch]!, kit.finish ?? {}, rate, pitch * 7919)] };
+    rendered.set(key, made);
   }
-  return all;
+  return made;
 }
 
-export const kits: InstrumentDef[] = list.map((kit) => {
-  const pads = Object.keys(kit.hits).map(Number).map((pitch) => ({ pitch, name: (kit.names ?? names)[pitch]! }));
-  return {
-    id: kit.id,
-    name: kit.name,
-    category: 'drums',
-    params: defs,
-    pads,
-    create: (ctx, params) => createSynth(ctx, {
+// --- Another sound for one drum --------------------------------------------------------------
+
+/** `sound.36` = 'boom-kit/36' plays that kit's kick on note 36, whatever the track's own kit is. */
+export const SOUND = 'sound.';
+
+/** The drum such a setting names, or null when we don't have it: then the kit's own is heard. */
+export function drumSound(value: ParamValue | undefined): { kit: Kit; pitch: number; name: string } | null {
+  const [id, note] = String(value).split('/');
+  const kit = list.find((k) => k.id === id), pitch = Number(note);
+  return kit?.hits[pitch] ? { kit, pitch, name: (kit.names ?? names)[pitch]! } : null;
+}
+
+const families = [[41, 45, 48, 60, 61, 62, 63, 64], [36, 41], [38, 37, 39], [54, 70, 75, 56, 76, 67, 68, 81], [42, 44, 46, 70], [49, 51]];
+
+/** What can take a drum's place: first the same drum of the other kits, then related ones. A sound that kits share is listed once. */
+export function soundsFor(kitId: string, pitch: number): { drum: string; sounds: { value: string; label: string }[] }[] {
+  const own = list.find((k) => k.id === kitId);
+  const same = nearestPad(pitch, (p) => list.some((k) => k.hits[p]))!;
+  const seen = new Set<Hit>(own?.finish || !own?.hits[same] ? [] : [own.hits[same]]);
+  return [same, ...(families.find((f) => f.includes(same)) ?? []).filter((p) => p !== same)].map((p) => {
+    const drum = names[p] ?? list.find((k) => k.names?.[p])!.names![p]!;
+    const sounds = list.flatMap((kit) => {
+      const hit = kit.hits[p];
+      if (!hit || (p === same && kit === own) || (!kit.finish && seen.has(hit))) return [];
+      if (!kit.finish) seen.add(hit);
+      const name = (kit.names ?? names)[p]!;
+      return [{ value: `${kit.id}/${p}`, label: name === drum ? kit.name : `${kit.name}: ${name}` }];
+    });
+    return { drum, sounds };
+  }).filter((group) => group.sounds.length);
+}
+
+const NOTES = Array.from({ length: 128 }, (_, pitch) => pitch);
+
+export const kits: InstrumentDef[] = list.map((kit) => ({
+  id: kit.id,
+  name: kit.name,
+  category: 'drums',
+  params: defs,
+  pads: Object.keys(kit.hits).map(Number).map((pitch) => ({ pitch, name: (kit.names ?? names)[pitch]! })),
+  /** `pads` are drums the user has given a sound from a file. */
+  create(ctx, params, { pads, getAudio }) {
+    const own = Object.fromEntries(Object.keys(kit.hits).map((pitch) => [pitch, clip(kit, Number(pitch), ctx.sampleRate)]));
+    const chosen = (value: ParamValue): Clip | null => {
+      const sound = drumSound(value);
+      return sound && clip(sound.kit, sound.pitch, ctx.sampleRate);
+    };
+    const swapped = new Map(Object.entries(params).flatMap(([key, value]) => {
+      const sound = key.startsWith(SOUND) && chosen(value);
+      return sound ? [[Number(key.slice(SOUND.length)), sound] as const] : [];
+    }));
+    const files = pads.flatMap((p) => { const buffer = getAudio(p.assetId); return buffer ? [[p.assetId, clipOf(buffer)] as const] : []; });
+    const synth = createSynth(ctx, {
       preset,
       defs,
       params,
-      audio: clips(kit, ctx.sampleRate),
-      pads: pads.map(({ pitch, name }) => ({
-        pitch, name, assetId: String(pitch), gain: 1, pan: kit.hits[pitch]!.pan ?? 0, tune: 0, offset: 0, length: 0,
+      audio: { ...own, ...Object.fromEntries(swapped), ...Object.fromEntries(files) },
+      // Every note has a place, also those the kit has no drum for, because they can be given a sound too.
+      // A new sound stays where the drum was, left or right, and hats go on cutting each other off.
+      pads: NOTES.map((pitch) => ({
+        pitch, name: '', assetId: pads.find((p) => p.pitch === pitch)?.assetId ?? String(pitch), gain: 1, pan: kit.hits[pitch]?.pan ?? 0, tune: 0, offset: 0, length: 0,
         chokeGroup: pitch === 42 || pitch === 44 || pitch === 46 ? 1 : 0, oneShot: true,
       })),
-      map: (pitch) => nearestPad(pitch, (p) => p in kit.hits),
+      map: (pitch) => (swapped.has(pitch) || pads.some((p) => p.pitch === pitch) ? pitch : nearestPad(pitch, (p) => p in kit.hits)),
       oneShot: () => true,
-    }),
-  };
-});
+    });
+    return {
+      ...synth,
+      set(key, value) {
+        if (!key.startsWith(SOUND)) { synth.set(key, value); return; }
+        const pitch = Number(key.slice(SOUND.length)), sound = chosen(value);
+        if (sound) swapped.set(pitch, sound); else swapped.delete(pitch);
+        const now = sound ?? own[pitch];
+        if (now) (synth.output as AudioWorkletNode).port.postMessage({ audio: { [pitch]: now } });
+      },
+    };
+  },
+}));

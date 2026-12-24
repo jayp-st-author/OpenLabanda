@@ -76,6 +76,7 @@
 .ctl-menu button:focus-visible, .ctl-menu button:hover:not(:disabled) { background: #40382f; outline: none; }
 .ctl-menu-mark { width: 14px; flex: none; color: var(--lamp); line-height: 0; }
 .ctl-menu-text { flex: 1; }
+.ctl-menu-text small { display: block; max-width: 300px; color: var(--dim); font-size: 12px; }
 .ctl-menu kbd { font: inherit; color: var(--dim); margin-left: 16px; }
 .ctl-menu hr { border: 0; border-top: 1px solid #4a423b; margin: 4px 0; }
 .ctl-menu h3 { padding: 6px 10px 2px; color: var(--dim); font-weight: 500; font-size: 12px; }

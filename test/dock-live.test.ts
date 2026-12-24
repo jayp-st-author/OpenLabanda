@@ -15,7 +15,7 @@ vi.mock('../src/ui/session.ts', async (load) => {
   const real = await load<typeof import('../src/ui/session.ts')>();
   return {
     ...real, syncPlayer: async () => {}, noteOn: (_: string, pitch: number) => now.on.push(pitch), noteOff: (_: string, pitch: number) => now.off.push(pitch),
-    player: { noteOn() {}, noteOff() {} }, transport: { ...real.transport, position: () => now.position },
+    player: { noteOn() {}, noteOff() {}, preview() {} }, transport: { ...real.transport, position: () => now.position },
   };
 });
 vi.mock('../src/ui/controls.tsx', async (load) => ({ ...await load<object>(), openMenu: (_: unknown, items: typeof now.menu) => { now.menu = items; } }));
@@ -222,6 +222,7 @@ describe('step grid', () => {
   test('there is always exactly one step to tab to, and keys act on it', () => {
     kit(newMidiRegion(0, 4, []));
     const ui = grid();
+    fire(ui.get('Empty'), 'onClick');
     const stops = () => ui.all('[role=gridcell]').filter((el) => attribute(el, 'tabIndex') === 0);
     for (let i = 0; i < 20; i++) press(stops()[0]!, 'ArrowRight');
     press(stops().at(-1)!, 'ArrowDown');

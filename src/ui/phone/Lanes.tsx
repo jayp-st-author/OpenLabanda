@@ -10,11 +10,6 @@ import { NAME_HEIGHT, rowsHeight, type TrackRow } from '../timeline/layout.ts';
 import { useRows } from '../timeline/Timeline.tsx';
 import { addTrackMenu, chooseTrack, GroupHead } from '../TrackHeads.tsx';
 
-/** A new track opens its sheet, where its input and volume are. */
-const addItems = () => addTrackMenu().map((item) => (
-  typeof item === 'object' && 'run' in item ? { ...item, run: () => { item.run(); showDock('track'); } } : item
-));
-
 function LaneName({ row }: { row: TrackRow }) {
   const t = row.track;
   const selected = useStudio((s) => s.selection.trackId === t.id);
@@ -44,7 +39,7 @@ export function Lanes() {
           <div key={row.group.id} className="lane-group" style={{ top: row.y }}><GroupHead row={row} /></div>
         )))}
         <div className="lane-add" style={{ top: rowsHeight(rows) + 10 }}>
-          <Menu label="Add track" items={addItems} className="ctl-button"><Icon name="plus" />{rows.length ? 'Track' : 'Add a track to record on'}</Menu>
+          <Menu label="Add track" items={addTrackMenu} className="ctl-button"><Icon name="plus" />{rows.length ? 'Track' : 'Add a track to record on'}</Menu>
         </div>
       </div>
     </div>

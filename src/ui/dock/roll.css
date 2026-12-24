@@ -18,6 +18,14 @@
 .dock-slot.on button:first-child { color: var(--lamp); }
 
 .dock-grid-scroll { flex: 1; min-height: 0; overflow: auto; }
+.dock-start { padding: 10px 12px 12px; }
+.dock-start > .dock-row { padding-bottom: 6px; }
+.dock-patterns { columns: 210px; column-gap: 16px; }
+.dock-pop .dock-patterns { width: min(590px, calc(100vw - 42px)); }
+.dock-patterns section { break-inside: avoid; padding-bottom: 6px; }
+.dock-patterns h3 { padding: 4px 8px 2px; color: var(--dim); font-weight: 500; }
+.dock-patterns .dock-picker-row > button:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.dock-patterns .dock-picker-row > button:first-child:focus-visible { outline-offset: -2px; }
 .dock-grid { position: relative; width: 100%; padding: 0 8px 8px 0; touch-action: none; user-select: none; }
 .dock-grid-head { position: sticky; top: 0; z-index: 3; height: 18px; margin-left: 150px; background: var(--panel); color: var(--dim); font-size: 11px; }
 .dock-grid-head span { position: absolute; top: 2px; padding-left: 2px; }
@@ -26,6 +34,8 @@
 .dock-grid-pad { position: sticky; left: 0; z-index: 2; flex: none; display: flex; align-items: center; width: 150px; padding: 1px 2px 1px 8px; background: var(--panel); }
 .dock-grid-pad button:first-child { flex: 1; min-width: 0; height: 100%; padding: 0 8px; background: var(--raised); border: 0; border-radius: 4px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-grid-pad button:first-child:hover { background: #3a332d; }
+.dock-grid-pad small { color: var(--dim); font-size: 11px; }
+.dock-grid-pad button.dock-lit small { color: var(--ink); }
 .dock-grid-cells { position: relative; flex: 1; display: flex; padding: 1px 0; }
 .dock-step { position: relative; flex: none; display: flex; align-items: flex-end; background: #2b2622; border-left: 1px solid var(--panel); cursor: pointer; }
 .dock-step.odd { background: #231f1b; }

@@ -30,6 +30,10 @@ const keys = make('Keys');
 const mix = make('Mix');
 const creative = make('Creative');
 
+/** What a new guitar or bass track plays through. */
+export const guitarRig: Chain = { fxMix: 1, effects: [fx('amp-head', { staticModel: 'crunch', drive: 4, volume: 5 }), fx('miked-cabinet')] };
+export const bassRig: Chain = { fxMix: 1, effects: [fx('amp-head', { staticModel: 'crunch', drive: 2.5, bass: 6, treble: 4, volume: 7 }), fx('cabinet', { irType: '8x10Ampeg' })] };
+
 export const presets: Preset[] = [
   vocals('Pop Lead', curve([0, 'highpass', 90], [2, 'peaking', 280, -3], [5, 'peaking', 3800, 2.5], [6, 'highshelf', 9000, 2]),
     comp(-22, 3.5, 0.005, 0.12), fx('de-esser', { frequency: 5500, threshold: -28 }), fx('vocal-reverb', { dryWetMix: 0.12, size: 2.5 })),

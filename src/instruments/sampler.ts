@@ -2,7 +2,7 @@
 import type { SamplerPad } from '../model/types.ts';
 import type { ParamDef } from '../effects/types.ts';
 import type { InstrumentDef } from './types.ts';
-import { createSynth, type Clip } from './synth.ts';
+import { clipOf, createSynth, type Clip } from './synth.ts';
 import { knobs } from './presets.ts';
 
 const defs: ParamDef[] = [
@@ -31,10 +31,7 @@ export const sampler: InstrumentDef = {
         const buffer = sent.has(assetId) ? undefined : getAudio(assetId);
         if (!buffer) continue;
         sent.add(assetId);
-        clips[assetId] = {
-          rate: buffer.sampleRate,
-          channels: Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c).slice()),
-        };
+        clips[assetId] = clipOf(buffer);
       }
       return clips;
     };

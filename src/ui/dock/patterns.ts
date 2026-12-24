@@ -193,3 +193,10 @@ export function freeBar(regions: readonly Region[], from: number, length: number
 export const clipFromPattern = (notes: readonly Note[], length: number, start: number, name: string): MidiRegion => (
   newMidiRegion(start, length, notes.map((n) => ({ ...n })), name)
 );
+
+/** How long a pattern of this length can be in a clip: whole bars, and not into the next clip. */
+export function roomFor(regions: readonly Region[], r: Region, length: number, bar: number): number {
+  const next = Math.min(...regions.filter((x) => x.start > r.start + 1e-6).map((x) => x.start));
+  const room = Math.max(r.duration, next - r.start);
+  return room < bar - 1e-6 ? room : Math.min(length, Math.floor(room / bar + 1e-6) * bar);
+}

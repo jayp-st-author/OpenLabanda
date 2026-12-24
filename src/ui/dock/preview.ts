@@ -1,8 +1,10 @@
 /** A few notes that show what an instrument sounds like, rendered apart from the song. */
-import type { InstrumentCategory, InstrumentDef } from '../../instruments/types.ts';
+import type { Note, Track } from '../../model/types.ts';
+import type { InstrumentCategory, InstrumentDef, InstrumentNode } from '../../instruments/types.ts';
 import { defaultInstrumentParams } from '../../instruments/registry.ts';
 import { prepareWorklets } from '../../engine/worklet.ts';
-import { player } from '../session.ts';
+import { audio, player } from '../session.ts';
+import { instrumentOf } from './shared.tsx';
 
 type Phrase = [pitch: number, start: number, duration: number, velocity: number][];
 const melody: Phrase = [[60, 0, 0.3, 0.7], [64, 0.25, 0.3, 0.7], [67, 0.5, 0.3, 0.8], [72, 0.75, 0.9, 0.85]];
@@ -14,15 +16,26 @@ const phrases: Partial<Record<InstrumentCategory, Phrase>> = {
 };
 const LENGTH = 2.4;
 
-export async function renderPreview(def: InstrumentDef): Promise<AudioBuffer> {
-  const ctx = new OfflineAudioContext(2, Math.round(LENGTH * 44100), 44100);
+async function render(seconds: number, create: (ctx: BaseAudioContext) => InstrumentNode, notes: Phrase): Promise<AudioBuffer> {
+  const ctx = new OfflineAudioContext(2, Math.round(seconds * 44100), 44100);
   await prepareWorklets(ctx);
-  const node = def.create(ctx, defaultInstrumentParams(def), { bpm: 120, pads: [], getAudio: () => undefined });
+  const node = create(ctx);
   node.output.connect(ctx.destination);
+  for (const [pitch, start, duration, velocity] of notes) node.play(pitch, velocity, start, duration);
+  return ctx.startRendering();
+}
+
+export function renderPreview(def: InstrumentDef): Promise<AudioBuffer> {
   const has = (pitch: number) => def.pads?.some((p) => p.pitch === pitch) ?? false;
   const beat: Phrase = [36, 42, 38, 42, 36, 42, 38, 46].map((pitch, i) => [has(pitch) ? pitch : def.pads?.[i % def.pads.length]?.pitch ?? 36, i * 0.22, 0.2, 0.9]);
-  for (const [pitch, start, duration, velocity] of def.pads ? beat : phrases[def.category] ?? melody) node.play(pitch, velocity, start, duration);
-  return ctx.startRendering();
+  return render(LENGTH, (ctx) => def.create(ctx, defaultInstrumentParams(def), { bpm: 120, pads: [], getAudio: () => undefined }), def.pads ? beat : phrases[def.category] ?? melody);
+}
+
+export function renderNotes(track: Track, notes: readonly Note[], seconds: number, bpm: number): Promise<AudioBuffer> {
+  const { params = {}, pads = [] } = track.instrument ?? {};
+  // The last hits ring out.
+  return render(seconds + 0.6, (ctx) => instrumentOf(track).create(ctx, params, { bpm, pads, getAudio: (id) => audio.get(id) }),
+    notes.map((n) => [n.pitch, n.start, n.duration, n.velocity]));
 }
 
 const ready = new Map<string, Promise<AudioBuffer>>();
@@ -40,5 +53,13 @@ export async function hearInstrument(def: InstrumentDef): Promise<void> {
   }
   const buffer = await sound;
   if (wanted === def.id) player.preview(buffer);
+}
+/** Play notes on the track's own instrument, apart from the song. Resolves when they start, with how long they last, or 0 when something else was asked for. */
+export async function hearNotes(track: Track, notes: readonly Note[], seconds: number, bpm: number): Promise<number> {
+  const mine = wanted = crypto.randomUUID();
+  const buffer = await renderNotes(track, notes, seconds, bpm);
+  if (wanted !== mine) return 0;
+  player.preview(buffer);
+  return buffer.duration;
 }
 export const stopPreview = (): void => { wanted = ''; player.preview(null); };

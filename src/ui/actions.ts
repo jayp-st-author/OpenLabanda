@@ -2,7 +2,7 @@
 import type { AudioRegion, Id, MidiRegion, Project, Region, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
 import {
-  addTrack, clamp, duplicateRegions, duplicateTrack, findTrack, mapRegions, moveRegions, newAudioRegion, newId, newMidiRegion, newTrack,
+  addTrack, barLength, clamp, duplicateRegions, duplicateTrack, findTrack, mapRegions, moveRegions, newAudioRegion, newId, newMidiRegion, newTrack,
   quantize, regionEnd, removeRegions, removeTracks, setAutomation, setTempo, snap, splitRegions, TRACK_COLORS, transpose, updateTrack,
 } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
@@ -238,16 +238,28 @@ export function createClip(trackId: Id, time: number): void {
 
 const KIND_NAMES: Record<TrackKind, string> = { audio: 'Audio', instrument: 'Instrument', drums: 'Drums' };
 
-export function createTrack(kind: TrackKind): Id {
+/** `made` is what it has from the start. The second track of a name gets a number. */
+export function createTrack(kind: TrackKind, name = KIND_NAMES[kind], made: Partial<Track> = {}): Id {
   const p = song();
-  const track = newTrack(kind, `${KIND_NAMES[kind]} ${p.tracks.filter((t) => t.kind === kind).length + 1}`, TRACK_COLORS[p.tracks.length % TRACK_COLORS.length]);
-  if (kind !== 'audio') {
+  const taken = new Set(p.tracks.map((t) => t.name));
+  let free = name;
+  for (let n = 2; taken.has(free); n++) free = `${name} ${n}`;
+  const track = { ...newTrack(kind, free, TRACK_COLORS[p.tracks.length % TRACK_COLORS.length]), ...made };
+  if (kind !== 'audio' && !track.instrument) {
     const def = fallbackInstrument(kind);
     track.instrument = { id: def.id, params: defaultInstrumentParams(def) };
   }
   edit('Add track', (x) => addTrack(x, track));
   studio().selectTrack(track.id);
   return track.id;
+}
+/** A drum track with an empty beat at the playhead, chosen and ready to be filled. */
+export function createDrums(name = 'Drums', instrument: Track['instrument'] = null): Id {
+  const bar = barLength(song());
+  const beat = newMidiRegion(Math.floor(transport.position() / bar + 1e-6) * bar, bar, [], 'Beat');
+  const id = createTrack('drums', name, { regions: [beat], instrument });
+  studio().selectRegions([beat.id], id);
+  return id;
 }
 export function copyTrack(id = currentTrack()?.id): void {
   if (!id) return;

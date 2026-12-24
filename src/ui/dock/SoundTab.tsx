@@ -1,6 +1,7 @@
 /** What a track sounds like before effects: its instrument, drum kit or sampler, or vocal tuning for audio. */
 import { useEffect, useState } from 'react';
 import type { ParamValue, Track } from '../../model/types.ts';
+import { SOUND } from '../../instruments/kits.ts';
 import { defaultInstrumentParams, instruments } from '../../instruments/registry.ts';
 import type { InstrumentCategory, InstrumentDef } from '../../instruments/types.ts';
 import { IconButton, Select } from '../controls.tsx';
@@ -32,7 +33,10 @@ function InstrumentPanel({ track }: { track: Track }) {
     stopPreview();
     changeTrack('Change instrument', track.id, (t) => {
       const { pads, ...old } = t.instrument ?? { id: '', params: {} };
-      return { ...t, instrument: { ...old, id: next.id, params: defaultInstrumentParams(next), ...(next.id === 'sampler' ? { pads: pads ?? [] } : {}) } };
+      // Drums that were given a sound of their own keep it in another kit. A sampler's pads would replace the kit.
+      const kept = Object.entries(old.params).filter(([key]) => key.startsWith(SOUND));
+      const keepPads = next.id === 'sampler' ? { pads: pads ?? [] } : pads && old.id !== 'sampler' ? { pads } : {};
+      return { ...t, instrument: { ...old, id: next.id, params: { ...defaultInstrumentParams(next), ...Object.fromEntries(kept) }, ...keepPads } };
     });
   };
   const stand = track.instrument?.importedName;
