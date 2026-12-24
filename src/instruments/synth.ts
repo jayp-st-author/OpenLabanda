@@ -1,0 +1,101 @@
+/** The main-thread half of the synth worklet: turns `play` calls into sample-accurate param events. */
+import type { ParamValue, SamplerPad } from '../model/types.ts';
+import type { ParamDef } from '../effects/types.ts';
+import type { InstrumentNode } from './types.ts';
+import { LANES } from './synth-worklet.ts';
+
+/** Audio as the worklet keeps it. */
+export interface Clip {
+  rate: number;
+  channels: Float32Array[];
+}
+
+export interface SynthOptions {
+  /** Fixed settings of the sound; macros of the same name override them. */
+  preset: object;
+  defs: ParamDef[];
+  params: Record<string, ParamValue>;
+  pads?: SamplerPad[];
+  audio?: Record<string, Clip>;
+  /** Pitch to play instead, or null for silence. Runs just before each note. */
+  map?(pitch: number, node: AudioWorkletNode): number | null;
+  /** Notes that ignore how long the key is held. */
+  oneShot?(pitch: number): boolean;
+}
+
+const number = (def: ParamDef, value: ParamValue | undefined): number => {
+  if (def.type === 'number') {
+    const n = typeof value === 'number' && Number.isFinite(value) ? value : def.default;
+    return Math.min(def.max, Math.max(def.min, n));
+  }
+  if (def.type === 'switch') return Number(value ?? def.default);
+  return Math.max(0, def.options.findIndex((o) => o.value === (value ?? def.default)));
+};
+
+export function createSynth(ctx: BaseAudioContext, options: SynthOptions): InstrumentNode {
+  const { preset, defs, params, pads, audio, map, oneShot } = options;
+  const node = new AudioWorkletNode(ctx, 'openlab-synth', {
+    numberOfInputs: 0,
+    outputChannelCount: [2],
+    processorOptions: { preset, keys: defs.map((d) => d.key), pads, audio },
+    parameterData: Object.fromEntries(defs.map((d, i) => [`m${i}`, number(d, params[d.key])])),
+  });
+  const param = (name: string) => node.parameters.get(name)!;
+  const lanes = Array.from({ length: LANES }, (_, i) => ({ param: param(`l${i}`), notes: [] as { from: number; to: number }[] }));
+  let flip = 0;
+  let kills = 0;
+
+  return {
+    output: node,
+    play(pitch, velocity, at, duration) {
+      const target = map ? map(pitch, node) : Math.round(pitch);
+      if (target === null || target < 0 || target > 127 || !(velocity > 0)) return () => {};
+      const from = Math.max(at, ctx.currentTime);
+      const single = oneShot?.(target) ?? false;
+      const note = { from, to: single ? from + 0.005 : duration === null ? Infinity : from + Math.max(duration, 0.003) };
+      for (const l of lanes) if (l.notes[0] && l.notes[0].to < ctx.currentTime) l.notes = l.notes.filter((n) => n.to >= ctx.currentTime);
+      // A lane needs a moment of zero between notes, or the release would hide the next start.
+      let lane = lanes.find((l) => l.notes.every((n) => n.to + 0.0005 <= note.from || note.to + 0.0005 <= n.from));
+      if (!lane) {
+        // ponytail: past 24 held keys the longest-held lane is cut, along with notes queued later on it.
+        const start = (l: (typeof lanes)[number]) => l.notes.find((n) => n.to > from)!.from;
+        lane = lanes.reduce((a, b) => (start(b) < start(a) ? b : a));
+        lane.param.cancelScheduledValues(from);
+        lane.notes = lane.notes.filter((n) => n.to <= from);
+      }
+      const { param: gate } = lane;
+      lane.notes.push(note);
+      flip ^= 1;
+      gate.setValueAtTime(1 + Math.round(Math.min(1, velocity) * 4095) + target * 4096 + flip * 524288, from);
+      if (note.to < Infinity) gate.setValueAtTime(0, note.to);
+      return (time) => {
+        if (single || !lane.notes.includes(note)) return;
+        const end = Math.max(time, ctx.currentTime, from + 0.003);
+        if (end >= note.to) return;
+        gate.setValueAtTime(0, end);
+        // A scheduled note keeps its lane until its own end, which is still in the timeline.
+        if (note.to === Infinity) note.to = end;
+      };
+    },
+    set(key, value) {
+      // `bend` (semitones) works on every instrument, for pitch wheels; it is not a stored param.
+      const i = defs.findIndex((d) => d.key === key);
+      if (i >= 0) param(`m${i}`).setValueAtTime(number(defs[i]!, value), ctx.currentTime);
+      else if (key === 'bend') param('bend').setValueAtTime(Number(value) || 0, ctx.currentTime);
+    },
+    stopAll() {
+      const now = ctx.currentTime;
+      for (const lane of lanes) {
+        if (!lane.notes.length) continue;
+        lane.param.cancelScheduledValues(0);
+        lane.param.setValueAtTime(0, now);
+        lane.notes = [];
+      }
+      param('kill').setValueAtTime(++kills, now);
+    },
+    dispose() {
+      node.port.postMessage({ dispose: true });
+      node.disconnect();
+    },
+  };
+}
