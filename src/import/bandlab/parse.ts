@@ -38,6 +38,8 @@ const own = <T>(map: Record<string, T>, key: string): T | undefined => (Object.h
 const DAY = 86_400;
 /** Samples per second of BandLab's songs. */
 const RATE = 44100;
+/** Seconds, measured on clips at 0.6 to 1.5 times the speed and two semitones up and down, forwards and backwards. */
+const STRETCH_LAG = 0.055;
 const and = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 /** BandLab's own name for a mastering preset where we know it, else its id made readable. */
@@ -362,6 +364,10 @@ export function parseRevision(
       const origin = Math.round(start * RATE) - Math.round(offset * RATE);
       if (!midi && speed === 1 && origin !== Math.round((start - offset) * RATE)) offset = start - origin / RATE;
       const loopLength = num(r.loopLength, 0, 0, DAY);
+      const preservePitch = r.pitchTimeCorrection !== false;
+      // Its time stretching misses the beat by this much for every time longer it makes a sound, which is then higher
+      // and shorter again. Ours doesn't, so the clip begins elsewhere in the sound. Repeats never begin with a gap.
+      if (!midi && preservePitch) offset = Math.max(loopLength ? Math.min(0, offset) : -DAY, offset + STRETCH_LAG * (2 ** (pitchShift / 12) - rate));
       const placing = {
         offset, loopLength: loopLength >= MIN_LOOP ? loopLength : 0, gain: num(r.gain, 1, 0, 100),
         fadeIn: num(r.fadeIn, 0, 0, duration), fadeOut: num(r.fadeOut, 0, 0, duration),
@@ -369,7 +375,7 @@ export function parseRevision(
       if (!midi) {
         return [{
           ...newAudioRegion(assetFor(path, str(sample.name) || clip), start, duration, clip), ...placing,
-          playbackRate: rate, pitchShift, preservePitch: r.pitchTimeCorrection !== false, reversed: speed < 0,
+          playbackRate: rate, pitchShift, preservePitch, reversed: speed < 0,
         }];
       }
       return [{ ...newMidiRegion(start, duration, notesOf(midi, rate, pitchShift), clip), ...placing }];

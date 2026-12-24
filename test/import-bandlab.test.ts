@@ -103,9 +103,21 @@ test.each([[true, true], [false, false], [null, true], [undefined, true]])('pitc
 test('a negative speed plays the clip backwards, at that speed', () => {
   const of = (playbackRate: number) => parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 0, endPosition: 2, sampleOffset: 0.5, playbackRate }] }] },
     files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0];
-  expect(of(-0.8)).toMatchObject({ playbackRate: 0.8, reversed: true, offset: 0.4 });
+  expect(of(-0.8)).toMatchObject({ playbackRate: 0.8, reversed: true, offset: expect.closeTo(0.411) });
   expect(of(-1)).toMatchObject({ playbackRate: 1, reversed: true, offset: 0.5 });
   expect(of(0)).toMatchObject({ playbackRate: 1, reversed: false });
+});
+
+test('clips with another speed or pitch land where BandLab puts them, a little beside the beat', () => {
+  const offset = (more: object) => (parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 1, endPosition: 3, sampleOffset: 1, ...more }] }] },
+    files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0] as AudioRegion).offset;
+  // Slower comes early in BandLab and faster late: 24 ms at 0.7 times the speed, 18 ms at 1.5 times.
+  expect((offset({ playbackRate: 0.7 }) - 0.7) / 0.7).toBeCloseTo(0.0236, 3);
+  expect((offset({ playbackRate: 1.5 }) - 1.5) / 1.5).toBeCloseTo(-0.0183, 3);
+  expect(offset({ pitchShift: 2 }) - 1).toBeCloseTo(0.0067, 3);
+  expect(offset({})).toBe(1);
+  expect(offset({ playbackRate: 0.7, pitchTimeCorrection: false })).toBeCloseTo(0.7, 9);
+  expect(offset({ pitchShift: -2, sampleOffset: 0, loopLength: 1 })).toBe(0);
 });
 
 test('a track of plain clips plays from them, any other from BandLab\'s render', () => {
