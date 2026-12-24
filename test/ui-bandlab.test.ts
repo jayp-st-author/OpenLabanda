@@ -37,6 +37,12 @@ describe('a song from BandLab', () => {
     await ui.session.player.play(0);
     ui.session.player.stop();
     expect(bar()).toContain('BandLab\'s mix');
+    // The import report keeps the tracks ready for comparing; that is not a change of the song.
+    const release = ui.session.holdTracks();
+    await ui.session.syncPlayer();
+    expect([ui.session.useTransportState.getState().heardMix, bar().includes('BandLab\'s mix')]).toEqual([false, true]);
+    release();
+    await ui.session.syncPlayer();
     ui.actions.edit('Rename song', (p) => ({ ...p, name: 'Other' }));
     expect([ui.mix.heardMix(studio().project), told()]).toEqual(['bandlab', 0]);
     const { id, volume } = studio().project.tracks.find((t) => !t.muted)!;

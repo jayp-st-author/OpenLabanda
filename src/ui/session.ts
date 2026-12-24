@@ -26,8 +26,10 @@ interface Transport {
   loading: boolean;
   /** The player plays an imported song's finished mix right now, and not the tracks. */
   heardMix: boolean;
+  /** The import report holds the tracks ready to compare them with the finished mix. */
+  holding: boolean;
 }
-export const useTransportState = create<Transport>(() => ({ playing: false, recording: false, metronome: false, countIn: true, loading: false, heardMix: false }));
+export const useTransportState = create<Transport>(() => ({ playing: false, recording: false, metronome: false, countIn: true, loading: false, heardMix: false, holding: false }));
 
 let timer = 0;
 let request = 0;
@@ -37,9 +39,10 @@ export const tracksOnly = (p: Project): Project => ({ ...p, exactMix: null });
 /** Play the tracks and not the finished mix until the returned function is called. */
 export function holdTracks(): () => void {
   let held = true;
-  if (++holds === 1) void syncPlayer();
+  const changed = () => { useTransportState.setState({ holding: holds > 0 }); void syncPlayer(); };
+  if (++holds === 1) changed();
   return () => {
-    if (held && --holds === 0) void syncPlayer();
+    if (held && --holds === 0) changed();
     held = false;
   };
 }

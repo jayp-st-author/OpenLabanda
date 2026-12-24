@@ -4,3 +4,13 @@ import * as webaudio from 'node-web-audio-api';
 for (const [name, value] of Object.entries(webaudio)) {
   if (!(name in globalThis) && typeof value === 'function') Object.assign(globalThis, { [name]: value });
 }
+
+// In this library a planned pause only counts once another thread has taken it in; on a slow machine, playing could begin first.
+const offline = webaudio.OfflineAudioContext.prototype;
+const { suspend, startRendering } = offline;
+const pausing = new WeakSet<object>();
+offline.suspend = function (time) { pausing.add(this); return suspend.call(this, time); };
+offline.startRendering = async function () {
+  if (pausing.has(this)) await new Promise((done) => { setTimeout(done, 50); });
+  return startRendering.call(this);
+};

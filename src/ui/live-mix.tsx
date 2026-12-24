@@ -30,7 +30,7 @@ export function about(mix: HeardMix, playedOver: boolean): string {
 export function MixIndicator() {
   const mix = useStudio((s) => heardMix(s.project));
   // While the finished mix is still being read, the player doesn't have it yet.
-  const playedOver = useTransportState((s) => !s.loading && !s.heardMix);
+  const playedOver = useTransportState((s) => !s.loading && !s.heardMix && !s.holding);
   return mix && (
     <div className="bar-mix">
       <Pop label={mix === 'bandlab' && !playedOver ? 'BandLab\'s mix' : 'Live mix'} title="Which mix you hear">{() => <p className="bar-mix-about">{about(mix, playedOver)}</p>}</Pop>

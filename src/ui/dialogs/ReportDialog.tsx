@@ -57,6 +57,8 @@ export function ReportDialog() {
 
   useEffect(() => {
     const release = holdTracks();
+    // Start with what the song itself plays.
+    useComparison.setState({ side: heardMix(useStudio.getState().project) === 'bandlab' ? 'bandlab' : 'openlab' });
     if (hasMix && !(useComparison.getState().projectId === project.id && (useComparison.getState().result || useComparison.getState().working))) void compareWithMixdown();
     const off = onFrame(() => { if (clock.current) clock.current.textContent = formatTime(abPosition()); });
     return () => { off(); if (useComparison.getState().playing) abStop(); useComparison.setState({ side: 'openlab' }); release(); };
