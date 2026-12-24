@@ -10,6 +10,7 @@ import { useStudio } from '../model/store.ts';
 import {
   changeTrack, copyTrack, createDrums, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
 } from './actions.ts';
+import { exportTrackMidi } from './clip-work.ts';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
 import { InputDialog, openInputMenu } from './dialogs/InputDialog.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
@@ -100,7 +101,8 @@ export function trackMenu(t: Track): MenuItem[] {
     { label: 'Duplicate', icon: 'copy', shortcut: 'Shift+D', run: () => copyTrack(t.id) },
     { label: 'Delete', icon: 'trash', shortcut: 'Shift+Delete', run: () => deleteTrack(t.id) },
     { label: 'Arm automation', icon: 'automation', shortcut: 'Shift+A', run: () => toggleAutomationArm(t.id) },
-    ...(t.kind === 'audio' ? [{ label: 'Recording input', icon: 'mic' as const, run: () => showDialog(<InputDialog trackId={t.id} />) }] : []),
+    ...(t.kind === 'audio' ? [{ label: 'Recording input', icon: 'mic' as const, run: () => showDialog(<InputDialog trackId={t.id} />) }]
+      : [{ label: 'Export MIDI', icon: 'send' as const, disabled: !t.regions.some((r) => r.type === 'midi' && !r.muted && r.notes.length), run: () => exportTrackMidi(t) }]),
     'line', { heading: 'Group' },
     ...groups.map((g): MenuItem => ({ label: g.name, checked: t.groupId === g.id, run: () => edit('Group track', (p) => setGroup(p, t.id, t.groupId === g.id ? null : g.id)) })),
     { label: 'New group', icon: 'group', run: () => createGroup(t.id) },

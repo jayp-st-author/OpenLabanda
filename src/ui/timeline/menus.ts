@@ -1,19 +1,21 @@
 /** Right-click menus of the clip area. */
-import type { Id, Region } from '../../model/types.ts';
+import type { AudioRegion, Id, Region } from '../../model/types.ts';
 import { mapRegions, regionEnd, setAutomation, snap } from '../../model/ops.ts';
 import {
   canPaste, copy, copyTrack, createClip, createMarker, cut, deleteSelection, deleteTrack, duplicateSelection, edit, mergeSelection,
-  normaliseSelection, paste, renameClip, reverseSelection, run, selectedRegions, song, splitAt, toggleClipMute,
+  normaliseSelection, nudgeMs, paste, renameClip, reverseSelection, run, selectedRegions, song, splitAt, toggleClipMute, trimToPlayhead,
 } from '../actions.ts';
 import { askText } from '../dialogs/ask.tsx';
-import type { MenuItem } from '../controls.tsx';
+import { backToOriginal, clipIntoNotes, exportSelection, guessDrums, originalOf, removeNoise, STRENGTHS, type Strength } from '../clip-work.ts';
+import { type MenuItem, openMenu } from '../controls.tsx';
 import { withoutEdits } from '../dock/audioEdits.ts';
 import { loopAround, takesOf, trackOf } from '../edits.ts';
+import type { IconName } from '../icons.tsx';
 import { showKeys } from '../keys.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { chooseTake, type Comp, compOf, findComp, type Join, joinNear, moveJoin, setJoin } from '../takes.ts';
 import { flatten, openComp, toggleTakes } from '../takes-view.ts';
-import { gridSeconds, showDock, transport } from '../session.ts';
+import { gridSeconds, setNudge, showDock, toast, transport, useView } from '../session.ts';
 import { choosePoints, deletePoints } from './points.ts';
 import type { TrackRow } from './layout.ts';
 
@@ -54,6 +56,34 @@ export function takeMenu(region: Region): MenuItem[] {
   ];
 }
 
+const submenu = (label: string, items: () => MenuItem[], icon?: IconName): MenuItem => (
+  { label, icon, more: true, run: (place) => { if (place) openMenu(place, items(), label); } }
+);
+
+const nudgeMenu = (): MenuItem[] => {
+  const { nudge } = useView.getState();
+  return [
+    { label: `${nudge} ms later`, shortcut: showKeys('Ctrl+ArrowRight'), run: () => nudgeMs(nudge) },
+    { label: `${nudge} ms earlier`, shortcut: showKeys('Ctrl+ArrowLeft'), run: () => nudgeMs(-nudge) },
+    { label: `${nudge * 10} ms later`, shortcut: showKeys('Ctrl+Shift+ArrowRight'), run: () => nudgeMs(nudge * 10) },
+    { label: `${nudge * 10} ms earlier`, shortcut: showKeys('Ctrl+Shift+ArrowLeft'), run: () => nudgeMs(-nudge * 10) },
+    'line',
+    { label: 'Change the amount', run: () => askText({
+      title: 'Nudge amount', label: 'Milliseconds, 1 to 500', value: String(nudge), action: 'Set', inputMode: 'decimal',
+      done: (text) => { const ms = parseFloat(text.replace(',', '.')); if (Number.isNaN(ms)) toast({ text: 'Type a number of milliseconds, such as 10.' }); else setNudge(ms); },
+    }) },
+  ];
+};
+
+/** Which kind comes first is a guess from the sound, as far as it is loaded. */
+function notesMenu(clip: AudioRegion): MenuItem[] {
+  const kinds: MenuItem[] = [
+    { label: 'Melody', icon: 'keys', run: () => run(clipIntoNotes('melody', clip)) },
+    { label: 'Drums', icon: 'drums', run: () => run(clipIntoNotes('drums', clip)) },
+  ];
+  return guessDrums(clip) ? kinds.reverse() : kinds;
+}
+
 export function clipMenu(region: Region, time: number): MenuItem[] {
   const chosen = selectedRegions();
   const sound = chosen.some((r) => r.type === 'audio');
@@ -66,6 +96,11 @@ export function clipMenu(region: Region, time: number): MenuItem[] {
     'line',
     { label: 'Split here', icon: 'split', run: () => splitAt(inside, new Set(chosen.map((r) => r.id))) },
     { label: 'Split at playhead', shortcut: 'S', run: () => splitAt(transport.position()) },
+    submenu('Trim', () => [
+      { label: 'Begin at the playhead', run: () => trimToPlayhead(region, 'left') },
+      { label: 'End at the playhead', run: () => trimToPlayhead(region, 'right') },
+    ]),
+    submenu('Nudge', nudgeMenu),
     'line',
     { label: 'Cut', icon: 'cut', shortcut: showKeys('Ctrl+X'), run: cut },
     { label: 'Copy', icon: 'copy', shortcut: showKeys('Ctrl+C'), run: copy },
@@ -76,9 +111,14 @@ export function clipMenu(region: Region, time: number): MenuItem[] {
     ...(sound ? [
       { label: 'Normalise', icon: 'wave' as const, run: () => run(normaliseSelection()) },
       { label: 'Reverse', icon: 'reverse' as const, run: () => run(reverseSelection()) },
+      submenu('Remove noise', () => Object.keys(STRENGTHS).map((s) => ({ label: s, run: () => run(removeNoise(s as Strength)) }))),
     ] : []),
+    ...(chosen.some((r) => originalOf(song(), r)) ? [{ label: 'Back to the original', run: () => run(backToOriginal()) }] : []),
     { label: 'Merge', disabled: chosen.length < 2, run: () => run(mergeSelection()) },
     { label: 'Loop around', icon: 'loop', run: () => edit('Loop clips', (p) => loopAround(p, new Set(chosen.map((r) => r.id)))) },
+    'line',
+    ...(region.type === 'audio' ? [submenu('Turn into notes', () => notesMenu(region), 'keys')] : []),
+    { label: chosen.length > 1 ? 'Export clips' : 'Export clip', icon: 'send', run: () => run(exportSelection()) },
     ...(takes.length ? ['line' as const, ...takes] : []),
   ];
 }

@@ -110,6 +110,8 @@ export interface Asset {
    * all takes of the group share. Which takes belong together is in their ids; see `takesOf` in src/ui/edits.ts.
    */
   takeAt?: number;
+  /** On the sound of a clip without its noise: the sound it was made from, and at which second of that it begins. */
+  cleaned?: { assetId: Id; at: number };
 }
 
 export interface Mastering {

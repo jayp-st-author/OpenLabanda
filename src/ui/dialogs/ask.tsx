@@ -14,11 +14,11 @@ export function DialogHost() {
   return shown ? <div key={count} style={{ display: 'contents' }}>{shown}</div> : null;
 }
 
-interface Question { title: string; label: string; value: string; action: string; done(text: string): void }
+interface Question { title: string; label: string; value: string; action: string; inputMode?: 'decimal'; done(text: string): void }
 
 export const askText = (question: Question): void => showDialog(<AskText {...question} />);
 
-function AskText({ title, label, value, action, done }: Question) {
+function AskText({ title, label, value, action, inputMode, done }: Question) {
   const [text, setText] = useState(value);
   const ready = text.trim() !== '';
   return (
@@ -26,7 +26,7 @@ function AskText({ title, label, value, action, done }: Question) {
       <form onSubmit={(e) => { e.preventDefault(); if (ready) { closeDialog(); done(text.trim()); } }}>
         <label className="ctl-field" style={{ width: '100%' }}>
           <span>{label}</span>
-          <input className="ctl-input" value={text} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} />
+          <input className="ctl-input" inputMode={inputMode} value={text} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} />
         </label>
         <div className="ctl-dialog-actions">
           <Button onClick={closeDialog}>Cancel</Button>

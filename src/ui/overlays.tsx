@@ -42,8 +42,10 @@ export function Tooltip({ text, shortcut, children }: { text: string; shortcut?:
   );
 }
 
+interface Place { x: number; y: number }
 export type MenuItem =
-  | { label: string; run(): void; about?: string; icon?: IconName; swatch?: string; checked?: boolean; shortcut?: string; disabled?: boolean }
+  /** `more` for an item that opens another menu, at the place it is given. */
+  | { label: string; run(at?: Place): void; more?: boolean; about?: string; icon?: IconName; swatch?: string; checked?: boolean; shortcut?: string; disabled?: boolean }
   | { heading: string }
   | 'line';
 
@@ -52,11 +54,11 @@ const closed = { by: null as Element | null, at: 0 };
 const useMenu = create<{ menu: OpenMenu | null }>(() => ({ menu: null }));
 
 /** Open a menu at a point (right-click) or under an element. */
-export function openMenu(at: { x: number; y: number } | Element, items: MenuItem[], label = 'Menu'): void {
+export function openMenu(at: Place | Element, items: MenuItem[], label = 'Menu'): void {
   const box = at instanceof Element ? at.getBoundingClientRect() : null;
   // The press that closed this button's menu ends in a click on the button; that must not open it again.
   if (at instanceof Element && at === closed.by && performance.now() - closed.at < 400) return;
-  const point = box ? { x: box.left, y: box.bottom + 4 } : at as { x: number; y: number };
+  const point = box ? { x: box.left, y: box.bottom + 4 } : at as Place;
   useMenu.setState({ menu: { ...point, items, label, anchor: at instanceof Element ? at : null, from: document.activeElement } });
 }
 
@@ -106,7 +108,7 @@ export function MenuHost() {
   };
   const run = (item: Exclude<MenuItem, 'line' | { heading: string }>) => {
     close();
-    item.run();
+    item.run({ x: menu.x, y: menu.y });
   };
   return (
     <div
@@ -117,7 +119,7 @@ export function MenuHost() {
         <Fragment key={i}>
           {item === 'line' ? <hr /> : 'heading' in item ? <h3>{item.heading}</h3> : (
             <button
-              type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked}
+              type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.more && 'menu'}
               disabled={item.disabled} onClick={() => run(item)}
             >
               <span className="ctl-menu-mark">{item.checked && <Icon name="check" size={14} />}</span>
@@ -125,6 +127,7 @@ export function MenuHost() {
               {item.icon && <Icon name={item.icon} />}
               <span className="ctl-menu-text">{item.label}{item.about && <small> {item.about}</small>}</span>
               {item.shortcut && <kbd>{item.shortcut}</kbd>}
+              {item.more && <Icon name="chevronRight" size={14} />}
             </button>
           )}
         </Fragment>

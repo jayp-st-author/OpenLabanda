@@ -44,7 +44,7 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
 
   return (
     <div className="dock-audio">
-      <div className="dock-audio-head">{switcher}<ClipAnalysis track={track} clip={clip} /></div>
+      <div className="dock-audio-head">{switcher}<ClipAnalysis clip={clip} /></div>
       <Waveform
         key={clip.assetId} assetId={clip.assetId} length={length} color={track.color} gain={clip.gain} reversed={clip.reversed} label={clip.name}
         start={from} end={to} onCommit={endGesture}

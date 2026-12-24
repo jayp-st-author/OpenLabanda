@@ -5,6 +5,8 @@ export interface Toast {
   text: string; actions?: { label: string; run(): void }[]; tone?: 'plain' | 'error';
   /** With this it stays until somebody closes it, which calls this. */
   closed?(): void;
+  /** For work in progress: how far it is, 0..1. Read on every frame. */
+  progress?(): number;
 }
 export interface ShownToast extends Toast { id: number }
 
@@ -23,6 +25,21 @@ export function toast(message: Toast): () => void {
   });
   if (!message.closed) setTimeout(() => dismissToast(id), message.actions?.length || message.tone === 'error' ? 14_000 : 6000);
   return () => dismissToast(id);
+}
+
+/** Do something long while the studio stays in use, with a message that shows how far it is and can stop it. Undefined when stopped. */
+export async function inBackground<T>(text: string, work: (signal: AbortSignal, tell: (fraction: number) => void) => Promise<T>): Promise<T | undefined> {
+  const stop = new AbortController();
+  const cancel = () => stop.abort(new Error('Cancelled.'));
+  let done = 0;
+  const dismiss = toast({ text, progress: () => done, closed: cancel, actions: [{ label: 'Cancel', run: cancel }] });
+  try {
+    const result = await work(stop.signal, (fraction) => { done = fraction; });
+    return stop.signal.aborted ? undefined : result;
+  } catch (e) {
+    if (!stop.signal.aborted) throw e;
+    return undefined;
+  } finally { dismiss(); }
 }
 
 export const messageOf = (error: unknown): string => (error instanceof Error && error.message ? error.message : 'Something went wrong. Try again.');

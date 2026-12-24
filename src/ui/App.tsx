@@ -17,7 +17,7 @@ import { NotesPanel } from './NotesPanel.tsx';
 import { ChatPanel } from './online/Chat.tsx';
 import { Others } from './online/Others.tsx';
 import { watchOnline } from './online/session.ts';
-import { gridSeconds, toastError, useView } from './session.ts';
+import { gridSeconds, onFrame, toastError, useView } from './session.ts';
 import { handleKey, openers, saveKey } from './shortcuts.ts';
 import { reopenLast, useApp, watchLeaving } from './song.ts';
 import { StartScreen } from './StartScreen.tsx';
@@ -170,6 +170,13 @@ export function Busy() {
   );
 }
 
+function Working({ read, label }: { read(): number; label: string }) {
+  const [done, setDone] = useState(0);
+  // In whole percent, so most frames draw nothing.
+  useEffect(() => onFrame(() => setDone(Math.floor(read() * 100) / 100)), [read]);
+  return <Progress value={done} label={label} />;
+}
+
 function Toasts() {
   const toasts = useToasts((s) => s.toasts);
   const ref = useRef<HTMLDivElement>(null);
@@ -183,6 +190,7 @@ function Toasts() {
       {toasts.map((t) => (
         <div key={t.id} className={`toast ${t.tone ?? 'plain'}`}>
           <span>{t.text}</span>
+          {t.progress && <Working read={t.progress} label={t.text} />}
           {t.actions?.map((a) => <Button key={a.label} onClick={() => { dismissToast(t.id); a.run(); }}>{a.label}</Button>)}
           <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => { dismissToast(t.id); t.closed?.(); }}>×</button>
         </div>

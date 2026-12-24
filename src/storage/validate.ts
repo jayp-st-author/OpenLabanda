@@ -99,7 +99,7 @@ const project = object({
   tracks: list(track), groups: list(object({ id: str, name: str, collapsed: bool })),
   buses: list(object({ id: str, name: str, returnLevel: volume, effects })), markers: list(object({ id: str, time: num, name: str })),
   loop: object({ start: num, end: num, enabled: bool }), notes: str,
-  assets: record(object({ id: str, name: str, kind: oneOf('audio', 'midi'), ext: when((v) => typeof v === 'string' && /^[a-z0-9]{1,8}$/i.test(v)), duration: optional(num), takeAt: optional(num) })),
+  assets: record(object({ id: str, name: str, kind: oneOf('audio', 'midi'), ext: when((v) => typeof v === 'string' && /^[a-z0-9]{1,8}$/i.test(v)), duration: optional(num), takeAt: optional(num), cleaned: optional(object({ assetId: str, at: min(0) })) })),
   origin: optional(object({
     app: oneOf('bandlab'), revisionId: str, importedAt: str, mixdownAssetId: orNull(str),
     notes: list(object({ level: oneOf('info', 'approximate', 'missing'), trackId: orNull(str), text: str })),

@@ -21,7 +21,7 @@ function setup(data: Float32Array, overrides = {}) {
   other.regions = [newAudioRegion(track.id, 4, 2, 'Other')];
   studio().open({ ...newProject(), bpm: 90, tracks: [track, other] });
   studio().selectRegions([clip.id], track.id);
-  const panel = show(ClipAnalysis, { clip, track });
+  const panel = show(ClipAnalysis, { clip });
   const click = (name: string) => fire(panel.get(name), 'onClick');
   const wait = (text: RegExp) => vi.waitFor(() => { refresh(); expect(panel.text()).toMatch(text); });
   return { panel, click, wait, clip };
