@@ -35,6 +35,8 @@ const num = (v: unknown, fallback: number, min = -Infinity, max = Infinity) =>
 const own = <T>(map: Record<string, T>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
 /** Seconds. No song is longer, and numbers up to here stay finite in every sum we make. */
 const DAY = 86_400;
+/** Samples per second of BandLab's songs. */
+const RATE = 44100;
 const and = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 /** BandLab's own name for a mastering preset where we know it, else its id made readable. */
@@ -286,8 +288,13 @@ export function parseRevision(
       const clip = str(r.name) || str(sample.name) || name;
       // BandLab counts the offset in timeline seconds; we count it in the sound's own. Notes are
       // already on the timeline by the time they are placed.
+      let offset = num(r.sampleOffset, 0, -DAY, DAY) * (midi ? 1 : rate);
+      // It rounds the start and the offset to samples one by one. We round their difference, which can come
+      // out one sample off, enough to dull the treble against its own mix.
+      const origin = Math.round(start * RATE) - Math.round(offset * RATE);
+      if (!midi && rate === 1 && origin !== Math.round((start - offset) * RATE)) offset = start - origin / RATE;
       const placing = {
-        offset: num(r.sampleOffset, 0, -DAY, DAY) * (midi ? 1 : rate), loopLength: num(r.loopLength, 0, 0, DAY), gain: num(r.gain, 1, 0, 100),
+        offset, loopLength: num(r.loopLength, 0, 0, DAY), gain: num(r.gain, 1, 0, 100),
         fadeIn: num(r.fadeIn, 0, 0, duration), fadeOut: num(r.fadeOut, 0, 0, duration),
       };
       if (!midi) {
@@ -410,10 +417,12 @@ export function parseRevision(
   }
 
   const songName = str(obj(rev.song).name) || str(rev.name) || 'Imported song';
+  const words = [str(rev.description), str(rev.lyrics) || str(obj(rev.lyrics).text)].filter(Boolean).join('\n\n');
+  if (words) note('info', null, 'Lyrics and description are under Lyrics and notes.');
   const project: Project = {
     ...newProject(songName), bpm, timeSignature: [beatsPerBar, beatUnit], key: readKey(str(rev.key)),
     masterVolume: num(rev.volume, 1, 0, 2), mastering, tracks, groups, buses, assets,
-    notes: [str(rev.description), str(rev.lyrics) || str(obj(rev.lyrics).text)].filter(Boolean).join('\n\n'),
+    notes: words,
     origin: {
       app: 'bandlab', revisionId: str(rev.id), importedAt: new Date().toISOString(),
       mixdownAssetId: files.mixdown ? assetFor(files.mixdown, `${songName} (BandLab mix)`) : null, notes,

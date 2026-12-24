@@ -370,7 +370,11 @@ export function soundSignature(p: Project): string {
     return trackSounds.get(t)!;
   }).sort();
   const fed = (id: Id) => p.tracks.some((t) => heard(t) && t.sends.some((s) => s.busId === id && (s.level > 0 || t.automation[lane.send(id)])));
-  const text = describe([p.bpm, p.mastering, p.buses.filter((b) => fed(b.id))]) + tracks.join();
+  return digest(describe([p.bpm, p.mastering, p.buses.filter((b) => fed(b.id))]) + tracks.join());
+}
+
+/** A short text that stands for a long one. */
+export function digest(text: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {

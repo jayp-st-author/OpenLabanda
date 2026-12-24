@@ -32,7 +32,7 @@ test('song settings', () => {
   expect(p.tracks.map((t) => t.groupId)).toEqual([p.groups[0]!.id, null]);
   expect(p.tracks[0]!.color).toBe('#aabbcc');
   expect(p.assets[p.origin!.mixdownAssetId!]).toMatchObject({ kind: 'audio', ext: 'm4a' });
-  expect(texts(p)).toEqual([]);
+  expect(texts(p)).toEqual(['Lyrics and description are under Lyrics and notes.']);
 });
 
 test.each([['C', 'C'], ['F#m', 'F#m'], ['A minor', 'Am'], ['A major', 'A'], ['C# minor', 'C#m'], ['Db major', 'C#'], ['CM', 'C'], ['H', null], ['', null], [7, null]])('key %s', (given, key) => {
@@ -155,6 +155,18 @@ test('notes follow the beat, and a speed that says the same is applied once', ()
   expect(start(120, 0.5).at).toBe(2);
   expect(start(60, 1, 'piano', 5).pitch).toBe(65);
   expect(start(60, 1, 'drum-machine', 5)).toMatchObject({ kind: 'drums', pitch: 60 });
+});
+
+test('a clip lands on the sample where BandLab puts it, which rounds its start and its offset one by one', () => {
+  const place = (start: number, offset: number) => {
+    const r = parse({
+      tracks: [{ id: 't', type: 'voice', regions: [{ sampleId: 's', startPosition: start / 44100, endPosition: 9, sampleOffset: offset / 44100 }] }],
+    }, files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0]!;
+    return Math.round((r.start - r.offset) * 44100);
+  };
+  expect(place(1000.4, 99.6)).toBe(900);
+  expect(place(1000.6, 99.4)).toBe(902);
+  expect(place(1000.2, 100.1)).toBe(900);
 });
 
 test('the offset of notes is timeline time, whatever the clip\'s speed', () => {

@@ -6,7 +6,7 @@ import type { Mastering } from '../src/model/types.ts';
 import { audio, noise, SR } from './engine-kit.ts';
 
 async function master(sound: AudioBuffer, m: Mastering, during?: (update: (m: Mastering) => void, ctx: OfflineAudioContext) => void): Promise<AudioBuffer> {
-  const ctx = new OfflineAudioContext(2, sound.length + 2048, SR);
+  const ctx = new OfflineAudioContext(2, sound.length + 2176, SR);
   await prepareWorklets(ctx);
   const node = createMastering(ctx, m);
   const source = new AudioBufferSourceNode(ctx, { buffer: sound });

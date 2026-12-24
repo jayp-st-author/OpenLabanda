@@ -1,6 +1,8 @@
 /** Decoded audio of the open project. Holds only what the current playback modes need. */
 import type { Id, Project } from '../model/types.ts';
+import type { Shares } from './mastering.ts';
 import { clipOf, type AudioSource, type Clip } from './regions.ts';
+import { readShares } from './rest.ts';
 
 export type AudioBytes = Blob | ArrayBuffer | Uint8Array<ArrayBuffer>;
 /** `done` of `total` files are ready. */
@@ -11,6 +13,7 @@ export function neededAssets(project: Project): Id[] {
   const ids = new Set<Id>();
   // Also while it isn't what you hear, because undoing an edit can bring it back.
   if (project.exactMix) ids.add(project.exactMix.assetId);
+  if (project.exactMix?.rest) ids.add(project.exactMix.rest.assetId);
   for (const t of project.tracks) {
     if (t.playback === 'exact' && t.exact) ids.add(t.exact.assetId);
     else for (const r of t.regions) if (r.type === 'audio') ids.add(r.assetId);
@@ -135,6 +138,8 @@ export class AudioStore implements AudioSource {
   private readonly loading = new Map<Id, Promise<void>>();
   /** Files put here that the project storage may not have yet. */
   private readonly own = new Map<Id, AudioBytes>();
+  /** What files of a rest say besides their sound. */
+  private readonly parts = new Map<Id, Shares>();
   /** Recordings with no file behind them. They can't be decoded again, so they stay. */
   private readonly keep = new Set<Id>();
   private wanted: ReadonlySet<Id> | null = null;
@@ -159,8 +164,18 @@ export class AudioStore implements AudioSource {
     return x && ('segments' in x ? x : clipOf(x));
   }
 
+  /** Which track the rest of an imported song belongs to, when `id` is one. */
+  shares = (id: Id): Shares | undefined => this.parts.get(id);
   has = (id: Id): boolean => this.loaded.has(id);
   needed = neededAssets;
+
+  /** The sounds as they are loaded now, for work that goes on while the song changes. */
+  hold(): AudioSource {
+    const loaded = new Map(this.loaded);
+    const parts = new Map(this.parts);
+    const clip = (id: Id) => { const x = loaded.get(id); return x && ('segments' in x ? x : clipOf(x)); };
+    return { clip, get: (id) => { const x = loaded.get(id); return x && 'segments' in x ? unpack(x) : x; }, shares: (id) => parts.get(id) };
+  }
 
   async load(id: Id): Promise<AudioBuffer> {
     await this.ensure(id, false);
@@ -188,7 +203,10 @@ export class AudioStore implements AudioSource {
     this.song = project.id;
     const ids = neededAssets(project);
     this.wanted = new Set(ids);
-    for (const id of this.loaded.keys()) if (!this.wanted.has(id) && !this.keep.has(id)) this.loaded.delete(id);
+    for (const id of this.loaded.keys()) if (!this.wanted.has(id) && !this.keep.has(id)) {
+      this.loaded.delete(id);
+      this.parts.delete(id);
+    }
     // Only whole renders can have silences left out; clips and pads need their audio in one piece.
     const whole = new Set(neededAssets({
       ...project, exactMix: null, tracks: project.tracks.map((t) => (t.playback === 'exact' && t.exact ? { ...t, exact: null, regions: [] } : t)),
@@ -233,6 +251,8 @@ export class AudioStore implements AudioSource {
     const file = await toBuffer(bytes);
     // Tags are read first, because decoding takes the file's memory.
     const trim = tagged(file);
+    const shares = readShares(file);
+    if (shares) this.parts.set(id, shares);
     let buffer: AudioBuffer;
     try {
       buffer = await this.decoder.decodeAudioData(file);

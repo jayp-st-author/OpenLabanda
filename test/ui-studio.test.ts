@@ -142,10 +142,17 @@ describe('files', () => {
     expect(project.tracks[0]!.regions[0]).toMatchObject({ start: 0, duration: 1, name: 'Loud guitar' });
     const options = { kind: 'wav', bits: 16, kbps: 320, range: 'song', normalise: true, fader: 'post' } as const;
     const seen: number[] = [];
-    const { blob, peak } = await ui.exporting.exportSong(project, options, new AbortController().signal, (f) => seen.push(f));
+    const { blob } = await ui.exporting.exportSong(project, options, new AbortController().signal, (f) => seen.push(f));
     expect(blob.size).toBe(44 + 44100 * 4);
-    expect(peak).toBeCloseTo(0.891, 2);
+    const loudest = async (b: Blob) => new Int16Array((await b.arrayBuffer()).slice(44)).reduce((m, v) => Math.max(m, Math.abs(v) / 32768), 0);
+    expect(await loudest(blob)).toBeCloseTo(0.891, 2);
     expect(seen.at(-1)).toBe(1);
+    // Too loud for 16 bits: quieter as a whole instead of cut off, and no blame.
+    const hot = { ...project, masterVolume: 4 };
+    const quieter = await ui.exporting.exportSong(hot, { ...options, normalise: false }, new AbortController().signal, () => {});
+    expect(quieter.lowered).toBeCloseTo(2, 1);
+    expect(await loudest(quieter.blob)).toBeCloseTo(1, 2);
+    expect((await ui.exporting.exportSong(project, { ...options, normalise: false }, new AbortController().signal, () => {})).lowered).toBe(1);
   });
   it('stops an export that is cancelled', async () => {
     const control = new AbortController();

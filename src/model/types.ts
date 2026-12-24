@@ -48,6 +48,33 @@ export interface ExactMix {
   signature: string;
   /** Master fader when the mix was made. Moving that fader only scales the mix, so it stays in use. */
   masterVolume: number;
+  /** What of it our mixer can't make again. Absent when the tracks have too little in common with the mix. */
+  rest?: MixRest | null;
+}
+
+/**
+ * The finished mix minus our own mix of the untouched song. Played along with the tracks it completes them to
+ * that very mix, so an edit changes only what was edited. The file also says, for every moment and band, how
+ * much of it belongs to which track (see src/engine/rest.ts); a track that changes loses its part.
+ */
+export interface MixRest {
+  assetId: Id;
+  /** How much louder it plays than its file, which is stored at full level. */
+  gain: number;
+  /** Whether it was measured behind a learned mastering, or without any. */
+  mastered: boolean;
+  tracks: RestTrack[];
+}
+
+/** What a track sounded like when the rest was measured. */
+export interface RestTrack {
+  id: Id;
+  volume: number;
+  pan: number;
+  volumes: AutomationPoint[];
+  pans: AutomationPoint[];
+  /** What sounds from when to when. */
+  sounds: { from: number; to: number; what: string }[];
 }
 
 export interface Origin {
@@ -74,6 +101,11 @@ export interface Asset {
   ext: string;
   /** Seconds, when known. */
   duration?: number;
+  /**
+   * On recordings that others can be alternative takes of: where this sound begins, in seconds, in the time that
+   * all takes of the group share. Which takes belong together is in their ids; see `takesOf` in src/ui/edits.ts.
+   */
+  takeAt?: number;
 }
 
 export interface Mastering {
@@ -101,6 +133,8 @@ export interface LearnedMastering {
   ceiling: number;
   /** Gain for each band and level; the layout is in src/engine/mastering.ts. */
   table: number[];
+  /** Seconds that each band comes later than in our mix; fractions of a sample. */
+  delays?: number[];
 }
 
 export interface TrackGroup {
@@ -209,6 +243,21 @@ export interface AudioRegion extends RegionBase {
   /** When true, `playbackRate` changes speed but not pitch. */
   preservePitch: boolean;
   reversed: boolean;
+  /**
+   * Sung notes that were moved, steadied or sliced. In order, never overlapping. They belong to the sound and not
+   * to the clip, so splits and trims leave the list as it is.
+   */
+  pitchEdits?: PitchEdit[];
+}
+
+export interface PitchEdit {
+  /** Seconds of the sound played forwards, also when the clip is reversed. */
+  start: number;
+  end: number;
+  /** Semitones, -12..12, with cents as decimals. 0 only marks where the note was sliced. */
+  shift: number;
+  /** 0..1: how much of the wobble and sliding inside the note is flattened. */
+  drift?: number;
 }
 
 export interface MidiRegion extends RegionBase {

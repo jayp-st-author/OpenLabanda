@@ -19,6 +19,8 @@ export interface RenderOptions {
   includeMaster?: boolean;
   /** 0..1 */
   onProgress?: (fraction: number) => void;
+  /** Stops the render, which then fails with the signal's reason. Browsers that can't pause one notice it at the end. */
+  signal?: AbortSignal;
   /** Schedule the whole song before rendering instead of in pieces. Needs more memory. */
   allAtOnce?: boolean;
   deps?: GraphDeps;
@@ -34,7 +36,7 @@ const HEADROOM = 1;
  * the file itself, sample for sample; `onlyTracks` and `includeMaster: false` always play the tracks.
  */
 export async function renderProject(project: Project, audio: AudioSource, options: RenderOptions = {}): Promise<AudioBuffer> {
-  const { start = 0, sampleRate = 44100, onlyTracks, includeMaster = true, onProgress = () => {}, deps } = options;
+  const { start = 0, sampleRate = 44100, onlyTracks, includeMaster = true, onProgress = () => {}, signal, deps } = options;
   const finished = heardMix(project, audio, { onlyTracks, includeMaster });
   const tracks = finished ? [] : project.tracks.filter((t) => !onlyTracks || onlyTracks.includes(t.id));
   const heard = tracks.filter((t) => !t.muted);
@@ -49,7 +51,9 @@ export async function renderProject(project: Project, audio: AudioSource, option
 
   const editable = tracks.filter((t) => t.playback !== 'exact' || !t.exact);
   const processed = !finished && (project.buses.some((b) => b.effects.length) || editable.some((t) => t.effects.length || t.autoPitch));
-  const delayed = processed || (!finished && includeMaster && project.mastering !== null);
+  // What the finished mix has besides the tracks plays along with them, unless only the tracks are wanted.
+  const rest = !finished && !onlyTracks && includeMaster ? project.exactMix?.rest : null;
+  const delayed = processed || (!finished && includeMaster && project.mastering !== null) || !!rest;
   const rings = processed || editable.some((t) => t.kind !== 'audio' && t.regions.length);
   const renders = tracks.filter((t) => !editable.includes(t)).map((t) => audio.clip?.(t.exact!.assetId) ?? audio.get(t.exact!.assetId));
   const end = options.end ?? Math.max(finished ? Math.max(finished.end, projectEnd(project)) : projectEnd({ ...project, tracks }), ...renders.map((r) => (r ? r.length / r.sampleRate : 0)));
@@ -61,7 +65,8 @@ export async function renderProject(project: Project, audio: AudioSource, option
   // Build only what is heard: the finished mix or the tracks.
   const bare = { ...project, tracks: [], buses: [], mastering: null };
   const heardProject = finished
-    ? { ...bare, exactMix: { ...finished.mix, signature: soundSignature(bare) } } : { ...project, exactMix: null };
+    ? { ...bare, exactMix: { ...finished.mix, signature: soundSignature(bare), rest: null } }
+    : { ...project, exactMix: rest ? { ...project.exactMix!, signature: '' } : null };
   const graph = await createGraph(ctx, heardProject, audio, { deps, onlyTracks, includeMaster, render: true });
   // Firefox can't pause a render, so there everything is scheduled up front.
   const pausable = !options.allAtOnce && typeof ctx.suspend === 'function';
@@ -72,6 +77,8 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const pauseAt = (t: number): void => {
     if (!pausable || t >= seconds) return;
     ctx.suspend(t).then(() => {
+      // Left where it is, it costs nothing more.
+      if (signal?.aborted) return undefined;
       try {
         run.advance(t + 2 * CHUNK);
         onProgress(t / seconds);
@@ -83,7 +90,10 @@ export async function renderProject(project: Project, audio: AudioSource, option
     }).catch(() => { /* Missed pauses are dealt with below. */ });
   };
   pauseAt(CHUNK);
-  const out = await ctx.startRendering();
+  signal?.throwIfAborted();
+  const out = await (signal ? Promise.race([ctx.startRendering(), new Promise<never>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+  })]) : ctx.startRendering());
   if (problem) throw problem.error;
   if (run.scheduled < run.end - 1e-6) {
     // Under Node, a busy computer can render past a pause before it is in place. Do it without any.

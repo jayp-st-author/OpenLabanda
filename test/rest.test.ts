@@ -1,0 +1,144 @@
+/** What the finished mix of an imported song has besides our tracks: played with them, and split between them. */
+import { beforeAll, describe, expect, test } from 'vitest';
+import { finishImport } from '../src/import/finish.ts';
+import { measureRest } from '../src/import/rest.ts';
+import { AudioStore } from '../src/engine/audio-store.ts';
+import { compareMixes } from '../src/engine/compare.ts';
+import { createGraph } from '../src/engine/graph.ts';
+import { renderProject } from '../src/engine/offline.ts';
+import { readShares } from '../src/engine/rest.ts';
+import { encodeWav } from '../src/export/wav.ts';
+import { newMastering, splitRegions, updateTrack, usableMix } from '../src/model/ops.ts';
+import type { Mastering, MixRest, Project } from '../src/model/types.ts';
+import { audio, audioTrack, noise, song, SR } from './engine-kit.ts';
+
+const SECONDS = 6;
+/** Noise in bursts, silent outside `from`..`to`. */
+const bursts = (seed: number, period: number, from = 0, to = SECONDS) => audio(...[seed, seed + 9].map((s) => noise(SECONDS * SR, s).map((v, i) => (
+  i < from * SR || i >= to * SR ? 0 : v * 0.3 * Math.max(0.05, Math.sin((i / SR) * period)) ** 2
+))));
+const db = (x: number) => 10 * Math.log10(x + 1e-20);
+/** What is left of `a` against `b`, in dB, between two moments. */
+const left = (a: AudioBuffer, b: AudioBuffer, from = 0, to = SECONDS) => {
+  let [r, e] = [0, 0];
+  for (const c of [0, 1]) {
+    const [x, y] = [a.getChannelData(c), b.getChannelData(c)];
+    for (let i = Math.round(from * SR); i < Math.min(x.length, y.length, to * SR); i++) { r += (x[i]! - y[i]!) ** 2; e += y[i]! ** 2; }
+  }
+  return db(r / e);
+};
+
+/**
+ * A song made elsewhere: `b` plays only in its first half, and sounds different there each time, so the finished
+ * mix has a version of it that fits ours nowhere.
+ */
+async function imported(mastering: Mastering | null) {
+  const ours: Record<string, AudioBuffer> = { a: bursts(1, 5), b: bursts(2, 9, 0, 3), c: bursts(3, 7) };
+  const theirs = { ...ours, b: bursts(50, 9, 0, 3) };
+  const whole = (id: string) => [{ assetId: id, duration: SECONDS }];
+  const tracks = [audioTrack('a', whole('a')), audioTrack('b', whole('b'), { pan: 0.3 }), audioTrack('c', whole('c'), { volume: 0.7 })];
+  const base: Project = { ...song(...tracks), masterVolume: 0.8 };
+  const there = new AudioStore();
+  for (const [id, x] of Object.entries(theirs)) there.put(id, x);
+  const mixOf = (p: Project) => renderProject({ ...p, exactMix: null, mastering }, there, { tail: 0 });
+  const mix = await mixOf(base);
+  const assets = new Map([...Object.entries(ours), ['mix', mix] as const].map(([id, x]) => [id, encodeWav(x, 32)]));
+  const project: Project = {
+    ...base, assets: Object.fromEntries([...assets.keys()].map((id) => [id, { id, name: id, kind: 'audio', ext: 'wav' }])),
+    mastering: mastering && { ...newMastering('balanced', 0.5), learned: { name: 'Theirs', intensity: 0.5, ceiling: 1, table: [] } },
+    origin: { app: 'bandlab', revisionId: 'r', importedAt: '', mixdownAssetId: 'mix', notes: [] },
+  };
+  const done = await finishImport({ project, assets });
+  const store = new AudioStore(async (id) => assets.get(id));
+  await store.loadProject(done);
+  const { rest, file } = (await measureRest(done, store, mix))!;
+  assets.set(rest.assetId, file);
+  const p: Project = { ...done, exactMix: { ...done.exactMix!, rest }, assets: { ...done.assets, [rest.assetId]: { id: rest.assetId, name: '', kind: 'audio', ext: 'wav' } } };
+  await store.loadProject(p);
+  const play = (x: Project, options = {}) => renderProject(x, store, { tail: 0, ...options });
+  return { p, rest, file, mix, mixOf, play, store };
+}
+/** The same sound, but no longer the untouched song, so the tracks play. */
+const touched = (p: Project): Project => ({ ...p, exactMix: { ...p.exactMix!, signature: '' } });
+
+describe.each([['with mastering', newMastering('punchy', 0.6)], ['without mastering', null]] as const)('a song %s', (_, mastering) => {
+  let s: Awaited<ReturnType<typeof imported>>;
+  beforeAll(async () => { s = await imported(mastering); }, 30_000);
+
+  test('tracks and rest are the finished mix again, wherever playback starts', async () => {
+    expect(usableMix(s.p)).toBeTruthy();
+    expect(left(await s.play({ ...s.p, exactMix: null }), s.mix)).toBeGreaterThan(-12);
+    expect(left(await s.play(touched(s.p)), s.mix)).toBeLessThan(-75);
+    const late = await s.play(touched(s.p), { start: 1.2345 });
+    const same = audio(...[0, 1].map((c) => s.mix.getChannelData(c).slice(Math.round(1.2345 * SR))));
+    expect(left(late, same, 0.1, SECONDS - 1.5)).toBeLessThan(-75);
+  });
+
+  test('muting a track takes its part of the rest along and leaves everything else alone', async () => {
+    const muted = await s.play(updateTrack(s.p, 'b', { muted: true }));
+    // It is silent in the second half, so nothing at all changes there.
+    expect(left(muted, s.mix, 3.2)).toBeLessThan(-75);
+    // Where it played, the mix comes close to how it would have been made without it.
+    expect(left(muted, await s.mixOf(updateTrack(s.p, 'b', { muted: true })), 0, 3)).toBeLessThan(-25);
+    // Without another one, the track that sounds different each time still sounds as it did in the mix.
+    const without = updateTrack(s.p, 'a', { muted: true });
+    const truth = await s.mixOf(without);
+    expect(left(await s.play({ ...without, exactMix: null }), truth, 0, 3)).toBeGreaterThan(-8);
+    expect(left(await s.play(without), truth, 0, 3)).toBeLessThan(-20);
+  });
+
+  test('muting while it plays goes over from the finished mix without a trace', async () => {
+    const ctx = new OfflineAudioContext(2, (SECONDS + 1) * SR, SR);
+    const graph = await createGraph(ctx, s.p, s.store);
+    expect(graph.mixHeard).toBe(true);
+    graph.schedule(0, 0);
+    void ctx.suspend(3.5).then(() => {
+      // It has just fallen silent, so nothing may change, not even at that moment.
+      graph.update(updateTrack(s.p, 'b', { muted: true }));
+      return ctx.resume();
+    });
+    const out = await ctx.startRendering();
+    expect(graph.mixHeard).toBe(false);
+    const late = Math.round(graph.latency * SR);
+    const heard = audio(...[0, 1].map((c) => out.getChannelData(c).slice(late, late + SECONDS * SR)));
+    expect(left(heard, s.mix, 0, SECONDS - 0.1)).toBeLessThan(-75);
+    graph.dispose();
+  });
+
+  test('with every track muted there is silence', async () => {
+    const silent = s.p.tracks.reduce((p, t) => updateTrack(p, t.id, { muted: true }), s.p);
+    const out = await s.play(silent, { end: SECONDS });
+    expect(Math.max(...[0, 1].map((c) => out.getChannelData(c).reduce((m, v) => Math.max(m, Math.abs(v)), 0)))).toBeLessThan(1e-4);
+  });
+
+  test('cutting a clip in two changes nothing, and moving one half only that half', async () => {
+    const id = s.p.tracks[2]!.regions[0]!.id;
+    const cut = splitRegions(s.p, new Set([id]), 4);
+    expect(left(await s.play(touched(cut)), s.mix)).toBeLessThan(-75);
+    const moved = updateTrack(cut, 'c', { regions: cut.tracks[2]!.regions.map((r) => (r.start >= 4 ? { ...r, start: r.start + 0.5 } : r)) });
+    expect(left(await s.play(moved), s.mix, 0, 3.8)).toBeLessThan(-75);
+  });
+
+  test('another mastering, a stem or a plain mix leaves the rest out', async () => {
+    const other = await s.play({ ...s.p, mastering: newMastering('warm') });
+    expect(left(other, await s.play({ ...s.p, mastering: newMastering('warm'), exactMix: null }))).toBeLessThan(-100);
+    const stem = await s.play(s.p, { onlyTracks: ['a'], includeMaster: false });
+    expect(left(stem, bursts(1, 5))).toBeLessThan(-100);
+  });
+});
+
+test('nothing is measured against a mix of another song', async () => {
+  const { p, store } = await imported(null);
+  expect(await measureRest(p, store, bursts(80, 3))).toBeNull();
+});
+
+test('the file is an ordinary WAV that says whose it is', async () => {
+  const { file, rest, mix } = await imported(null);
+  const bytes = await file.arrayBuffer();
+  expect(new DataView(bytes).getUint32(4, true)).toBe(bytes.byteLength - 8);
+  expect(readShares(bytes)).toMatchObject({ tracks: 3, block: 2048 });
+  expect((await new OfflineAudioContext(2, 1, SR).decodeAudioData(bytes.slice(0))).length).toBe(mix.length);
+  expect(readShares(await encodeWav(mix, 16).arrayBuffer())).toBeNull();
+  expect((rest satisfies MixRest).tracks.map((t) => t.id)).toEqual(['a', 'b', 'c']);
+  expect((await compareMixes(mix, mix)).residualDb).toBe(-200);
+});

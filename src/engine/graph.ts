@@ -5,17 +5,20 @@
  *   original render -----------------------------+-> gate (mute/solo) -> volume -> pan -> mastering -> master -+-> out
  *                                                                    \-> send -> bus effects -> return ^      |
  *   the original app's finished mix, heard instead of the tracks while nothing has changed ------------------+
+ *
+ * After a change, what that mix has besides our tracks (the rest, see rest.ts) joins them in the mastering step.
  */
 import type { EffectEnv, EffectNode } from '../effects/types.ts';
 import type { InstrumentDef, InstrumentNode } from '../instruments/types.ts';
-import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Effect, ExactMix, Id, Project, Track, TrackKind } from '../model/types.ts';
+import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
 import { automationAt, regionEnd, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch } from '../effects/autopitch.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
-import { createMastering, type MasteringNode } from './mastering.ts';
+import { createMastering, type MasteringNode, type Shares } from './mastering.ts';
 import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, type AudioSource, type Clip } from './regions.ts';
+import { keptParts, UNMASTERED } from './rest.ts';
 import { covers, forgetStretched, joinSpans, spanOf, stretched, type Span } from './stretch.ts';
 import { prepareWorklets } from './worklet.ts';
 
@@ -519,7 +522,13 @@ export class Graph {
   /** Where tracks and buses meet. */
   private readonly sum: GainNode;
   /** From there on, through mastering if the song has any. */
-  private route: { mastering: MasteringNode | null; gate: GainNode };
+  private route: { mastering: MasteringNode | null; gate: GainNode; shares: Shares | null };
+  /** The rest arrives here: left, right and the frame of the song. */
+  readonly restInput: GainNode;
+  /** What of an imported song's finished mix our tracks lack, once it is loaded. */
+  rest: { rest: MixRest; clip: Clip; shares: Shares } | null = null;
+  private restKey = '';
+  private disposed = false;
   /** Open while the tracks are what you hear. */
   private readonly live: GainNode;
   readonly master: GainNode;
@@ -547,6 +556,8 @@ export class Graph {
   /** The part of `latency` that comes from track effects. */
   trackLatency = 0;
   private busLatency = 0;
+  /** Seconds after which tracks and buses reach mastering. */
+  get restWait(): number { return this.trackLatency + this.busLatency; }
   /** How the direct sound and each bus reach `sum`: held back by `wait` seconds. */
   private readonly routes = new Map<AudioNode, { wait: number; delay: DelayNode | null }>();
   private masterMeter: Meter | null = null;
@@ -566,8 +577,10 @@ export class Graph {
     this.master = new GainNode(ctx, { gain: this.masterLevel() });
     this.finished = new GainNode(ctx, { gain: 0 });
     this.out = new GainNode(ctx);
+    this.restInput = new GainNode(ctx, { channelCount: 3, channelCountMode: 'explicit', channelInterpretation: 'discrete' });
     this.live.connect(this.master).connect(this.out).connect(ctx.destination);
     this.finished.connect(this.out);
+    this.findRest();
     this.route = this.openRoute(1);
     const tracks = this.tracks();
     for (const b of project.buses) {
@@ -579,21 +592,51 @@ export class Graph {
     }
     this.align();
     this.chooseMix(false);
+    this.joinRest();
   }
 
   private masterLevel = (): number => (this.options.includeMaster === false ? 1 : this.project.masterVolume);
-  private mastering = (p: Project) => (this.options.includeMaster === false ? null : p.mastering);
+  private mastering = (p: Project) => (this.options.includeMaster === false ? null : p.mastering ?? (this.rest ? UNMASTERED : null));
+
+  private findRest(): void {
+    const { audio, options, project: { exactMix } } = this;
+    const rest = options.onlyTracks || options.includeMaster === false ? null : exactMix?.rest;
+    const shares = rest && audio.shares?.(rest.assetId);
+    const clip = shares && loadedClip(audio, rest.assetId);
+    if (!clip) this.rest = null;
+    else if (this.rest?.clip !== clip || this.rest.rest !== rest) this.rest = { rest, clip, shares };
+  }
+
+  /** Keep the rest running in time with the tracks, and tell the mastering step how much of it still belongs to the song. */
+  private joinRest(): void {
+    const { rest, project, ctx } = this;
+    const key = rest ? `${rest.rest.assetId} ${this.restWait}` : '';
+    if (key !== this.restKey) for (const run of this.runs) run.restartRest(ctx.currentTime + LEAD);
+    this.restKey = key;
+    if (rest) this.route.mastering?.keep(keptParts(project, rest.rest, rest.shares, ctx.sampleRate));
+  }
 
   private openRoute(level: number): Graph['route'] {
     const settings = this.mastering(this.project);
     const gate = new GainNode(this.ctx, { gain: level });
-    const mastering = settings && createMastering(this.ctx, settings);
+    const shares = this.rest?.shares ?? null;
+    const mastering = settings && createMastering(this.ctx, settings, shares);
     if (mastering) {
       this.sum.connect(mastering.input);
+      this.restInput.connect(mastering.input, 0, 1);
       mastering.output.connect(gate);
     } else this.sum.connect(gate);
     gate.connect(this.live);
-    return { mastering, gate };
+    return { mastering, gate, shares };
+  }
+
+  /** The rest between two timeline frames, with the frames themselves as a third channel. */
+  restBetween(from: number, to: number): Float32Array<ArrayBuffer>[] | null {
+    const { rest } = this;
+    const sound = rest && this.whole(rest.clip, 0, from, to);
+    if (!sound) return null;
+    for (const data of sound) for (let i = 0; i < data.length; i++) data[i]! *= rest.rest.gain;
+    return [sound[0]!, sound[1] ?? sound[0]!, new Float32Array(to - from).map((_, i) => from + i)];
   }
 
   /** Put mastering in or take it out. The old way stays open until sound has come through the new one. */
@@ -609,7 +652,11 @@ export class Graph {
       param.linearRampToValueAtTime(to, ready + MIX_FADE);
     }
     setTimeout(() => {
-      this.sum.disconnect(mastering?.input ?? gate);
+      // Taking the whole mixer apart has undone these already.
+      if (!this.disposed) {
+        this.sum.disconnect(mastering?.input ?? gate);
+        if (mastering) this.restInput.disconnect(mastering.input);
+      }
       mastering?.dispose();
       gate.disconnect();
     }, (ready - now) * 1000 + 100);
@@ -618,7 +665,8 @@ export class Graph {
   /** Keep the finished mix running, in time with the tracks, and let either it or the tracks be heard. */
   private chooseMix(smooth = true): void {
     const now = this.ctx.currentTime;
-    this.playable = finishedMix(this.project, this.audio, this.options);
+    // A render knows from the start which of the two it is.
+    this.playable = this.options.render && !usableMix(this.project) ? null : finishedMix(this.project, this.audio, this.options);
     const { playable } = this;
     const key = playable ? `${playable.mix.assetId} ${playable.mix.delay} ${this.latency}` : '';
     if (key !== this.playableKey) for (const run of this.runs) run.restartMix(now + LEAD);
@@ -752,14 +800,12 @@ export class Graph {
       s.open = open;
     }
     if (project.masterVolume !== old.masterVolume) glide(this.master.gain, this.masterLevel(), now);
+    this.findRest();
     const mastering = this.mastering(project);
-    if (mastering !== this.mastering(old)) {
-      if (mastering && this.route.mastering) this.route.mastering.update(mastering);
-      else {
-        this.reroute(now);
-        rebuilt = true;
-      }
-    }
+    if (!!mastering !== !!this.route.mastering || (this.rest?.shares ?? null) !== this.route.shares) {
+      this.reroute(now);
+      rebuilt = true;
+    } else if (mastering && mastering !== this.mastering(old)) this.route.mastering!.update(mastering);
     if (rebuilt && this.align()) for (const id of this.strips.keys()) restart.add(id);
     // Sound reaches the buses at another time when the tracks' latency changes.
     const unsynced = trackLatency === this.trackLatency ? newBuses : this.buses.values();
@@ -768,6 +814,7 @@ export class Graph {
       for (const run of this.runs) run.syncBus(bus, now + LEAD);
     }
     this.refresh(restart, relane);
+    this.joinRest();
     this.chooseMix();
   }
 
@@ -864,6 +911,13 @@ export class Graph {
       waiting.add(id);
     }
     if (waiting.size) this.refresh(waiting);
+    const { rest } = this;
+    this.findRest();
+    if (this.rest !== rest) {
+      if ((this.rest?.shares ?? null) !== this.route.shares) this.reroute(now);
+      if (this.align()) this.refresh(new Set(this.strips.keys()));
+      this.joinRest();
+    }
     this.chooseMix();
   }
 
@@ -878,7 +932,10 @@ export class Graph {
     if (!span) return { channels: [new Float32Array()], sampleRate: source.sampleRate, length: 0, segments: [] };
     const copies = this.copies.get(source) ?? [];
     const joined = this.spans(r.assetId, source).find((s) => covers(s, span));
-    return ((joined && copies.find((c) => covers(c.span, joined))) ?? copies.find((c) => covers(c.span, span)))?.clip;
+    const made = (joined && copies.find((c) => covers(c.span, joined))) ?? copies.find((c) => covers(c.span, span))
+      // While notes are being tuned, it goes on with the tuning it had.
+      ?? copies.find((c) => covers({ ...c.span, edits: span.edits }, span));
+    return made?.clip ?? (span.edits && span.rate === 1 && !span.semitones ? this.clip(r.assetId) : undefined);
   }
 
   private stretchedRegions(): { id: Id; r: AudioRegion }[] {
@@ -1008,10 +1065,11 @@ export class Graph {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const s of this.strips.values()) s.dispose();
     for (const b of this.buses.values()) b.dispose();
     this.route.mastering?.dispose();
-    for (const n of [this.dry, this.sum, this.route.gate, this.live, this.master, this.finished, this.out, ...[...this.routes.values()].map((r) => r.delay)]) n?.disconnect();
+    for (const n of [this.dry, this.sum, this.restInput, this.route.gate, this.live, this.master, this.finished, this.out, ...[...this.routes.values()].map((r) => r.delay)]) n?.disconnect();
   }
 }
 
@@ -1055,6 +1113,7 @@ export class Run {
   /** The plain tracks of a render, one stream for the direct sound and one for each bus. */
   private readonly plain: Stream[] = [];
   private finished: Stream | null = null;
+  private rest: Stream | null = null;
 
   constructor(graph: Graph, from: number, at: number, until: number, fade = false) {
     this.graph = graph;
@@ -1072,6 +1131,7 @@ export class Run {
     }
     for (const bus of graph.buses.values()) this.syncBus(bus, this.at);
     this.beginMix(this.from, fade);
+    this.beginRest(this.from, fade);
   }
 
   contextTime = (time: number): number => this.at + time - this.from;
@@ -1108,6 +1168,12 @@ export class Run {
   private beginMix(since: number, fade: boolean): void {
     const { playable, finished, latency } = this.graph;
     this.finished = playable && this.open(finished, since, latency, fade, (from, to) => this.graph.whole(playable.clip, playable.mix.delay, from, to));
+  }
+
+  /** The rest meets the tracks where mastering begins. */
+  private beginRest(since: number, fade: boolean): void {
+    const { rest, restInput, restWait } = this.graph;
+    this.rest = rest && this.open(restInput, since, restWait, fade, (from, to) => this.graph.restBetween(from, to));
   }
 
   private beginLanes(strip: Strip, since: number, smooth: boolean): Pick<Voice, 'ramps' | 'steps' | 'stepTime'> {
@@ -1151,6 +1217,7 @@ export class Run {
     }
     for (const stream of this.plain) this.playAudio(stream);
     if (this.finished) this.playAudio(this.finished);
+    if (this.rest) this.playAudio(this.rest);
   }
 
   private fill(strip: Strip, voice: Voice): void {
@@ -1269,6 +1336,21 @@ export class Run {
     if (this.finished && this.scheduled > time) this.playAudio(this.finished);
   }
 
+  /** And for the rest. */
+  restartRest(at: number): void {
+    if (at >= this.end) return;
+    const time = Math.max(this.at, Math.round(at * this.rate) / this.rate);
+    const playing = time > this.at;
+    this.dropRest(playing ? time + this.graph.restWait : this.graph.ctx.currentTime);
+    this.beginRest(this.timelineTime(time), playing);
+    if (this.rest && this.scheduled > time) this.playAudio(this.rest);
+  }
+
+  private dropRest(at: number): void {
+    if (this.rest) this.fadeOut(this.rest, at);
+    this.rest = null;
+  }
+
   private dropMix(at: number): void {
     if (this.finished) this.fadeOut(this.finished, at);
     this.finished = null;
@@ -1301,7 +1383,7 @@ export class Run {
 
   /** All of it has been heard. */
   finish(): void {
-    for (const stream of [...this.voices.values(), this.finished]) stream?.gain.disconnect();
+    for (const stream of [...this.voices.values(), this.finished, this.rest]) stream?.gain.disconnect();
     this.graph.runs.delete(this);
   }
 
@@ -1316,6 +1398,7 @@ export class Run {
     }
     for (const bus of this.graph.buses.values()) bus.chain?.cancel?.(at + this.graph.trackLatency);
     this.dropMix(at + this.graph.latency);
+    this.dropRest(at + this.graph.restWait);
     this.graph.runs.delete(this);
   }
 }

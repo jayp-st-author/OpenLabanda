@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { Comparison } from '../../engine/compare.ts';
 import type { Id, ImportNote, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
-import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, soundsSame, useComparison, verdict } from '../comparison.ts';
+import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, stopComparing, useComparison, verdict } from '../comparison.ts';
 import { run } from '../actions.ts';
 import { Button, Dialog, Progress } from '../controls.tsx';
 import { formatTime, signed } from '../format.ts';
@@ -27,19 +27,33 @@ function groupNotes(p: Project): { groups: { name: string; notes: ImportNote[] }
 const laterTitle = (later: ImportNote[]) => `If you switch tracks to Editable (${later.length})`;
 const LATER = 'These tracks play BandLab\'s own sound now. These things may sound a little different when OpenLabanda\'s effects take over.';
 
-const worstOf = (c: Comparison) => (soundsSame(c) ? [] : c.worst.filter((w) => w.residualDb > -40).slice(0, 5));
+const worstOf = (c: Comparison) => c.worst.slice(0, 5);
 
+const MEANING = 'Difference left is what remains when one mix is taken away from the other, against the loudness of the song. Below -60 dB nobody hears it. BandLab compresses its finished mix, which alone leaves about -20 dB.';
 const numbersOf = (p: Project, c: Comparison): string => [
-  `Loudness ${signed(c.loudnessDifferenceDb)} dB`, `similarity ${(c.correlation * 100).toFixed(1)} %`,
+  `Similarity ${(c.correlation * 100).toFixed(2)} %`, `difference left ${c.residualDb.toFixed(1)} dB`,
+  ...(c.worst[0] ? [`worst second ${formatTime(c.worst[0].time, 0)} at ${c.worst[0].residualDb.toFixed(1)} dB`] : []),
+  `loudness ${signed(c.loudnessDifferenceDb)} dB`,
   // BandLab's file starts late by a known delay, which playback skips. The offset counts the other way, so adding removes it.
   `timing ${signed((c.offsetSeconds + (p.exactMix?.delay ?? 0)) * 1000)} ms`,
 ].join(', ');
+
+/** What you hear, untouched and after an edit. */
+const hearing = (p: Project): string => {
+  if (!p.exactMix) return '';
+  const { rest } = p.exactMix;
+  if (rest) return 'Until you change something, you hear BandLab\'s own mix. After that, everything you leave alone keeps BandLab\'s sound, and OpenLabanda plays only what you changed.';
+  if (rest === null) return 'Until you change something, you hear BandLab\'s own mix. The tracks have too little in common with it to keep its sound after a change, so then you hear OpenLabanda\'s mixer.';
+  return heardMix(p) === 'bandlab'
+    ? 'Until you change something, you hear BandLab\'s own mix. OpenLabanda is still working out how to keep its sound after a change. Until then, a change brings in our mixer for the whole song.'
+    : 'The song was changed before OpenLabanda could work out how to keep BandLab\'s sound, so you hear our mixer. Import the song again to get it.';
+};
 
 /** The report as text, for the Copy button. */
 export function reportText(p: Project, result: Comparison | null): string {
   const { groups, later } = groupNotes(p);
   return [
-    `${p.name}: import report`, result ? `${verdict(result)}. ${numbersOf(p, result)}` : '',
+    `${p.name}: import report`, hearing(p), result ? `On its own, our mixer is ${verdict(result)}. ${numbersOf(p, result)}. ${MEANING}` : '',
     ...(result ? worstOf(result).map((w) => `${formatTime(w.time, 0)}: ${w.residualDb.toFixed(1)} dB`) : []),
     ...groups.flatMap((g) => ['', g.name, ...g.notes.map((n) => `- ${LEVELS[n.level]}: ${n.text}`)]),
     ...(later.length ? ['', laterTitle(later), LATER, ...later.map((n) => `- ${n.text}`)] : []),
@@ -61,12 +75,11 @@ export function ReportDialog() {
     useComparison.setState({ side: heardMix(useStudio.getState().project) === 'bandlab' ? 'bandlab' : 'openlab' });
     if (hasMix && !(useComparison.getState().projectId === project.id && (useComparison.getState().result || useComparison.getState().working))) void compareWithMixdown();
     const off = onFrame(() => { if (clock.current) clock.current.textContent = formatTime(abPosition()); });
-    return () => { off(); if (useComparison.getState().playing) abStop(); useComparison.setState({ side: 'openlab' }); release(); };
+    return () => { off(); stopComparing(); if (useComparison.getState().playing) abStop(); useComparison.setState({ side: 'openlab' }); release(); };
   }, [project.id, hasMix]);
 
   const { groups, later } = groupNotes(project);
   const worst = result ? worstOf(result) : [];
-  const heard = heardMix(project);
   const copy = () => {
     navigator.clipboard.writeText(reportText(project, result)).then(() => toast({ text: 'Copied.' }), () => toast({ text: 'The browser didn\'t allow copying.', tone: 'error' }));
   };
@@ -74,21 +87,16 @@ export function ReportDialog() {
   return (
     <Dialog title="Import report" wide onClose={closeDialog}>
       {!hasMix && <p>There was no finished mix in this import, so the song could not be compared with BandLab's.</p>}
-      {heard && (
-        <p className="report-heard">
-          {heard === 'bandlab'
-            ? 'While nothing is changed, you hear BandLab\'s own mix. Change how the song sounds and OpenLabanda\'s live mix takes over. The report compares the two.'
-            : 'The song has changed, so you hear OpenLabanda\'s live mix. The report compares it with BandLab\'s own mix.'}
-        </p>
-      )}
+      {hasMix && <p className="report-heard">{hearing(project)}</p>}
       {working && <div className="form"><p>{working.text}</p><Progress value={working.fraction} label={working.text} /></div>}
       {known && state.error && (
         <div className="form"><p className="form-error" role="alert">The song could not be compared. {state.error}</p><Button onClick={() => void compareWithMixdown()}>Compare again</Button></div>
       )}
       {result && (
         <section className="report-result">
-          <h3>{verdict(result)}</h3>
-          <p className="dim num">{numbersOf(project, result)}</p>
+          <h3>On its own, our mixer is {verdict(result)}</h3>
+          <p className="num">{numbersOf(project, result)}</p>
+          <p className="dim">{MEANING}</p>
           {worst.length > 0 && (
             <>
               <p>The loudest differences, by time:</p>
@@ -104,9 +112,9 @@ export function ReportDialog() {
           <Button icon={state.playing ? 'stop' : 'play'} onClick={() => { if (state.playing) abStop(); else run(abPlay()); }}>{state.playing ? 'Stop' : 'Play'}</Button>
           <span ref={clock} className="num">0:00.0</span>
           <Button aria-pressed={state.side === 'bandlab'} onClick={() => run(abSwitch(state.side === 'openlab' ? 'bandlab' : 'openlab'))}>
-            Switch to {state.side === 'openlab' ? 'BandLab\'s mix' : 'the live mix'}
+            Switch to {state.side === 'openlab' ? 'BandLab\'s mix' : 'our mixer alone'}
           </Button>
-          <span role="status">You hear {state.side === 'openlab' ? 'the live mix' : 'BandLab\'s mix'}</span>
+          <span role="status">You hear {state.side === 'openlab' ? 'our mixer alone' : 'BandLab\'s mix'}</span>
         </div>
       )}
       {groups.map((g) => (

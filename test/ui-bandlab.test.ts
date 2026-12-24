@@ -56,11 +56,26 @@ describe('a song from BandLab', () => {
     expect([ui.mix.heardMix(studio().project), told()]).toEqual(['live', 0]);
     stop();
   });
-  it('puts the result in words', () => {
-    const say = (loudnessDifferenceDb: number, correlation: number) => ui.comparison.verdict({ loudnessDifferenceDb, correlation }).split(' BandLab')[0];
-    expect([say(-0.5, 0.98), say(0.6, 0.98), say(0, 0.95), say(-2, 0.99), say(0, 0.5)]).toEqual([
-      'Sounds the same as', 'Sounds close to', 'Sounds close to', 'Sounds different from', 'Sounds different from',
+  it('only calls two mixes the same when nothing that can be heard is left between them', () => {
+    const say = (loudnessDifferenceDb: number, correlation: number, residualDb: number, worst = residualDb) => (
+      ui.comparison.verdict({ loudnessDifferenceDb, correlation, residualDb, worst: [{ time: 0, residualDb: worst }] }).split(' BandLab')[0]
+    );
+    expect([say(0, 1, -70), say(0, 0.991, -17.5), say(0, 1, -70, -20), say(0, 0.95, -10), say(-2, 0.99, -14), say(0, 0.5, 0)]).toEqual([
+      'the same as', 'very close to', 'very close to', 'close to', 'different from', 'different from',
     ]);
+  });
+  it('always tells similarity, difference left and the worst second', () => {
+    const result = { offsetSeconds: 0, gainDb: 0, correlation: 0.991, residualDb: -17.5, loudnessDifferenceDb: 0, worst: [{ time: 152, residualDb: -7.1 }, { time: 28, residualDb: -7.2 }] };
+    const text = ui.report.reportText(studio().project, result);
+    for (const part of ['Similarity 99.10 %', 'difference left -17.5 dB', 'worst second 2:32 at -7.1 dB', '0:28: -7.2 dB']) expect(text).toContain(part);
+  });
+  it('stops comparing at once when another song opens', async () => {
+    const { zip } = await makeSong({ seconds: 4 });
+    await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+    const comparing = ui.comparison.compareWithMixdown();
+    await ui.song.newSong();
+    await comparing;
+    expect(ui.comparison.useComparison.getState()).toMatchObject({ working: null, result: null, error: '' });
   });
   it('keeps what only matters in Editable apart from the real notes, on screen and copied', () => {
     const p = studio().project;

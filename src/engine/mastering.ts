@@ -6,6 +6,9 @@
  * compressor with an equaliser is such a table, and so is whatever another app's mastering did to a song:
  * `learnMastering` measures it. A limiter keeps peaks under a ceiling.
  *
+ * A second input takes the rest: what the original app's finished mix has besides (see rest.ts). It joins the
+ * mastered sound before the limiter, each band as loud as the tracks it belongs to still are.
+ *
  * Table layout: for every band, one gain per level of the whole mix, then one per level of the band.
  * The gain that applies is the sum of the two, each read off between its nearest LEVELS.
  */
@@ -17,7 +20,7 @@ import { defineWorklet } from './worklet.ts';
 
 const SIZE = 2048;
 const HOP = 512;
-const BANDS = 16;
+export const BANDS = 16;
 /** Levels in dB that the table has entries for, `LEVEL_STEP` apart up to 0. */
 const LEVELS = 10;
 const LEVEL_STEP = 6;
@@ -33,7 +36,7 @@ const centres = Array.from({ length: BANDS }, (_, b) => {
 });
 
 /** Where each FFT bin lies between two bands: 3.25 is a quarter of the way from band 3 to band 4. */
-const binBands = (sampleRate: number): Float64Array => new Float64Array(SIZE / 2 + 1).map((_, k) => {
+export const binBands = (sampleRate: number): Float64Array => new Float64Array(SIZE / 2 + 1).map((_, k) => {
   const hz = (k * sampleRate) / SIZE;
   const above = centres.findIndex((c) => c > hz);
   if (above === 0) return 0;
@@ -82,9 +85,22 @@ function curveAt(hz: number, points: readonly [number, number][]): number {
 }
 
 /** What the processor works with. A band's gain is the table's, raised to `amount`, times its `knobs` entry. */
-interface Plan { table: Float64Array; amount: number; knobs: Float64Array; ceiling: number; width: number; input: number; bypass: boolean }
+interface Plan {
+  table: Float64Array; amount: number; knobs: Float64Array; ceiling: number; width: number; input: number; bypass: boolean;
+  /** Cosine and sine for each FFT bin of how far it is turned to come later. */
+  turn: [Float64Array, Float64Array] | null;
+}
 
-function plan(m: Mastering): Plan {
+/** Bins turned so that each band comes `delays` seconds later. */
+function turns(delays: number[], sampleRate: number): [Float64Array, Float64Array] {
+  const angles = binBands(sampleRate).map((x, k) => {
+    const b = Math.floor(x);
+    return (2 * Math.PI * k * sampleRate / SIZE) * (delays[b]! * (b + 1 - x) + (delays[b + 1] ?? 0) * (x - b));
+  });
+  return [angles.map(Math.cos), angles.map(Math.sin)];
+}
+
+function plan(m: Mastering, sampleRate: number): Plan {
   const learned = m.preset === 'learned' && m.learned?.table.length === BANDS * LEVELS * 2 ? m.learned : null;
   const preset = MASTERING_PRESETS.find((p) => p.id === m.preset) ?? MASTERING_PRESETS[0]!;
   const tones = [40, 150, 400, 1500, 4000, 12000].map((f, i): [number, number] => [f, preset.tone[i]!]);
@@ -105,6 +121,7 @@ function plan(m: Mastering): Plan {
     // The master fader comes after this, so a ceiling above 1 is normal for a mix with that fader pulled down.
     ceiling: learned ? clamp(learned.ceiling, CEILING, 8) : CEILING,
     width: learned ? 1 : 1 + (preset.width - 1) * amount,
+    turn: learned?.delays?.length === BANDS ? turns(learned.delays, sampleRate) : null,
   };
 }
 
@@ -126,12 +143,19 @@ function bandGains(power: Float64Array, { table, amount, knobs }: Plan, out: Flo
 }
 
 const LIMIT = 128;
+/** Frames the sound comes later: a whole window, and a block because windows can end inside one. */
+const LATE = SIZE + LIMIT;
+
+/** What the processor needs to play the rest; see rest.ts for the layout. */
+export interface Shares { tracks: number; block: number; data: Uint8Array }
+/** For every track of the rest, how loud it still is against back then: left and right, for the song or for each block. */
+export type Kept = (Float32Array | [number, number])[];
 
 defineWorklet('ol-mastering', `
 const fft = ${fft.toString()};
 const twiddles = ${twiddles.toString()};
 const bandGains = ${bandGains.toString()};
-const SIZE = ${SIZE}, HOP = ${HOP}, LIMIT = ${LIMIT}, MASK = SIZE * 2 - 1;
+const SIZE = ${SIZE}, HOP = ${HOP}, LIMIT = ${LIMIT}, LATE = ${LATE}, MASK = SIZE * 2 - 1;
 registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
   constructor({ processorOptions: o }) {
     super();
@@ -149,7 +173,88 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
     this.at = 0;
     this.hold = 1;
     this.edge = 1;
-    this.port.onmessage = ({ data }) => { if (data) this.plan = data; else this.dead = true; };
+    this.rest = [new Float64Array(SIZE * 2), new Float64Array(SIZE * 2)];
+    this.add = [new Float64Array(SIZE * 2), new Float64Array(SIZE * 2)];
+    this.left = new Float64Array(${BANDS});
+    this.right = new Float64Array(${BANDS});
+    this.kept = null;
+    this.whole = false;
+    // Which frame of the song comes next. Spectra are always taken at the same places of it, wherever playback began.
+    this.song = 0;
+    this.last = 0;
+    // How much of the windows each frame has got, because a jump leaves some places with more and some with less.
+    this.sum = new Float64Array(SIZE * 2);
+    this.ringing = 0;
+    this.port.onmessage = ({ data }) => {
+      if (!data) this.dead = true;
+      else if ('kept' in data) {
+        this.kept = data.kept;
+        // With every track as it was, the rest goes in unchanged.
+        this.whole = !!data.kept && data.kept.every((k) => k.length === 2 && k[0] === 1 && k[1] === 1);
+      } else this.plan = data;
+    };
+  }
+  /** How much of the rest is left at a moment of the song, for both sides of each band. */
+  shares(frame) {
+    const { left, right, kept, o: { shares } } = this, { tracks, block, data } = shares;
+    const at = Math.floor(frame / block);
+    const inside = at >= 0 && (at + 1) * tracks * ${BANDS * 2} <= data.length;
+    let any = false;
+    left.fill(1); right.fill(1);
+    for (let t = 0; t < tracks; t++) {
+      const k = kept[t], i = k.length === 2 ? 0 : Math.min(k.length / 2 - 1, Math.max(0, at)) * 2;
+      const l = k[i], r = k[i + 1];
+      if (l !== 0 || r !== 0) any = true;
+      if (!inside || (l === 1 && r === 1)) continue;
+      for (let b = 0, p = at * tracks * ${BANDS * 2} + t; b < ${BANDS}; b++) {
+        left[b] += data[p] / 255 * (l - 1); p += tracks;
+        right[b] += data[p] / 255 * (r - 1); p += tracks;
+      }
+    }
+    // Silence belongs to no track, but with all of them gone there is nothing to complete.
+    if (!any) { left.fill(0); right.fill(0); }
+  }
+  /** The rest that arrived in the last SIZE frames. */
+  complete(end, song) {
+    const { re, im, o, plan, t, left, right } = this, half = SIZE / 2;
+    const scale = 2 * HOP / SIZE;
+    let plain = this.whole && plan.input === 1;
+    for (let b = 0; plain && b < ${BANDS}; b++) plain = plan.knobs[b] === 1 || plan.bypass;
+    if (plain) {
+      for (let i = 0; i < SIZE; i++) {
+        const p = (end - SIZE + i) & MASK, w = o.window[i] * o.window[i] * scale;
+        this.add[0][p] += this.rest[0][p] * w;
+        this.add[1][p] += this.rest[1][p] * w;
+      }
+      return;
+    }
+    this.shares(song - half);
+    for (let i = 0; i < SIZE; i++) {
+      const p = (end - SIZE + i) & MASK;
+      re[i] = this.rest[0][p] * o.window[i];
+      im[i] = this.rest[1][p] * o.window[i];
+    }
+    fft(re, im, t.cos, t.sin);
+    for (let k = 0; k <= half; k++) {
+      const x = o.bins[k], b = Math.floor(x), m = (SIZE - k) % SIZE;
+      const c = Math.min(b + 1, ${BANDS - 1}), f = x - b, tone = plan.bypass ? 1 : plan.input;
+      const kb = tone * (plan.bypass ? 1 : plan.knobs[b]) * (1 - f), kc = tone * (plan.bypass ? 1 : plan.knobs[c]) * f;
+      const gl = Math.max(0, left[b]) * kb + Math.max(0, left[c]) * kc, gr = Math.max(0, right[b]) * kb + Math.max(0, right[c]) * kc;
+      // Left and right are the even and the odd part of the one complex signal.
+      const s = (gl + gr) / 2, d = (gl - gr) / 2;
+      const kr = re[k], ki = im[k], mr = re[m], mi = im[m];
+      re[k] = kr * s + mr * d; im[k] = ki * s - mi * d;
+      if (m !== k) { re[m] = mr * s + kr * d; im[m] = mi * s - ki * d; }
+    }
+    fft(im, re, t.cos, t.sin);
+    for (let i = 0; i < SIZE; i++) {
+      const p = (end - SIZE + i) & MASK, w = o.window[i] * scale / SIZE;
+      this.add[0][p] += re[i] * w;
+      this.add[1][p] += im[i] * w;
+    }
+  }
+  overlap(end) {
+    for (let i = 0; i < SIZE; i++) this.sum[(end - SIZE + i) & MASK] += this.o.window[i] * this.o.window[i] * 2 * HOP / SIZE;
   }
   frame(end) {
     const { re, im, o, plan, power, gains, t } = this;
@@ -172,8 +277,13 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
     for (let k = 0; k <= half; k++) {
       const x = o.bins[k], b = Math.floor(x), m = (SIZE - k) % SIZE;
       const g = gains[b] * (b + 1 - x) + (x > b ? gains[b + 1] * (x - b) : 0);
-      re[k] *= g; im[k] *= g;
-      if (m !== k) { re[m] *= g; im[m] *= g; }
+      const c = plan.turn ? plan.turn[0][k] * g : g, s = plan.turn && m !== k ? plan.turn[1][k] * g : 0;
+      const kr = re[k], ki = im[k];
+      re[k] = kr * c + ki * s; im[k] = ki * c - kr * s;
+      if (m !== k) {
+        const mr = re[m], mi = im[m];
+        re[m] = mr * c - mi * s; im[m] = mi * c + mr * s;
+      }
     }
     fft(im, re, t.cos, t.sin);
     // Overlapping windows add up to SIZE / HOP / 2.
@@ -186,10 +296,15 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
   }
   peak(from) {
     let v = 1e-9;
-    for (const ring of this.out) for (let i = 0; i < LIMIT; i++) v = Math.max(v, Math.abs(ring[(from + i) & MASK]));
+    for (let c = 0; c < 2; c++) {
+      for (let i = 0; i < LIMIT; i++) {
+        const p = (from + i) & MASK;
+        v = Math.max(v, Math.abs(this.out[c][p] + this.add[c][p]) / (this.sum[p] || 1));
+      }
+    }
     return v;
   }
-  process([input], [output]) {
+  process([input, rest], [output]) {
     if (this.dead) return false;
     const n = output[0].length, { at, plan } = this;
     for (let c = 0; c < 2; c++) {
@@ -197,23 +312,45 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
       // One broken sample would otherwise stay in the limiter for good.
       for (let i = 0; i < n; i++) this.in[c][(at + i) & MASK] = x && Number.isFinite(x[i]) ? x[i] : 0;
     }
+    // The rest brings along which frame of the song it is. Where that makes no jump, it can be trusted.
+    const songs = rest && rest.length > 2 ? rest[2] : null;
+    if (songs && Math.abs(songs[n - 1] - songs[0] - n + 1) < 5) this.song = songs[0];
+    this.song += n;
+    if (this.o.shares) {
+      const playing = this.kept && rest && rest.length;
+      this.ringing = playing ? SIZE + HOP : this.ringing - n;
+      for (let c = 0; c < 2; c++) {
+        const x = playing ? rest[c] : undefined;
+        for (let i = 0; i < n; i++) this.rest[c][(at + i) & MASK] = x && Number.isFinite(x[i]) ? x[i] : 0;
+      }
+    }
     this.at = at + n;
-    if (this.at % HOP === 0) this.frame(this.at);
+    const past = ((this.song % HOP) + HOP) % HOP;
+    const end = past < n ? this.at - past : this.last + HOP;
+    if (end > this.last && end <= this.at) {
+      this.overlap(end);
+      this.frame(end);
+      if (this.ringing > 0 && this.kept) this.complete(end, this.song - this.at + end);
+      this.last = end;
+    }
     // The next stretch is already known, so the limiter is down before a peak arrives.
-    const from = at - SIZE, target = plan.ceiling / Math.max(plan.ceiling, this.peak(from + LIMIT));
+    const from = at - LATE, target = plan.ceiling / Math.max(plan.ceiling, this.peak(from + LIMIT));
     const next = Math.min(target, this.hold + (1 - this.hold) * 0.04);
-    const end = Math.min(this.hold, next), start = this.edge;
+    const stop = Math.min(this.hold, next), start = this.edge;
     const wet = plan.bypass ? 0 : 1, was = this.wet;
     for (let i = 0; i < n; i++) {
       const p = (from + i) & MASK, k = (i + 1) / n;
-      const g = start + (end - start) * k, w = was + (wet - was) * k;
+      const g = start + (stop - start) * k, w = was + (wet - was) * k, full = this.sum[p] || 1;
       for (let c = 0; c < 2; c++) {
-        output[c][i] = w === 0 ? this.in[c][p] : this.in[c][p] * (1 - w) + this.out[c][p] * g * w;
+        const add = this.add[c][p] / full;
+        output[c][i] = w === 0 ? this.in[c][p] + add : this.in[c][p] * (1 - w) + this.out[c][p] / full * g * w + add * (1 - w + g * w);
         this.out[c][p] = 0;
+        this.add[c][p] = 0;
       }
+      this.sum[p] = 0;
     }
     this.hold = next;
-    this.edge = end;
+    this.edge = stop;
     this.wet = wet;
     return true;
   }
@@ -221,22 +358,26 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
 `);
 
 export interface MasteringNode {
+  /** Its second input takes the rest: left, right, and the frame of the song. */
   input: AudioNode;
   output: AudioNode;
   /** Seconds; the same when bypassed. */
   latency: number;
   update(m: Mastering): void;
+  /** How much of the rest to play; null for nothing. */
+  keep(kept: Kept | null): void;
   dispose(): void;
 }
 
-export function createMastering(ctx: BaseAudioContext, m: Mastering): MasteringNode {
+export function createMastering(ctx: BaseAudioContext, m: Mastering, shares: Shares | null = null): MasteringNode {
   const node = new AudioWorkletNode(ctx, 'ol-mastering', {
-    numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit',
-    processorOptions: { plan: plan(m), window, bins: binBands(ctx.sampleRate), scale: POWER },
+    numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [2],
+    processorOptions: { plan: plan(m, ctx.sampleRate), window, bins: binBands(ctx.sampleRate), scale: POWER, shares },
   });
   return {
-    input: node, output: node, latency: SIZE / ctx.sampleRate,
-    update: (next) => node.port.postMessage(plan(next)),
+    input: node, output: node, latency: LATE / ctx.sampleRate,
+    update: (next) => node.port.postMessage(plan(next, ctx.sampleRate)),
+    keep: (kept) => node.port.postMessage({ kept: shares && kept }),
     dispose() {
       node.disconnect();
       node.port.postMessage(null);
@@ -256,9 +397,10 @@ export async function learnMastering(dry: AudioBuffer, mix: AudioBuffer, { delay
   if (dry.sampleRate !== sampleRate) throw new Error('The two mixes have different sample rates and can\'t be compared.');
   const { cos, sin } = twiddles(SIZE);
   const bins = binBands(sampleRate);
-  const [re, im] = [new Float64Array(SIZE), new Float64Array(SIZE)];
+  const spectrum = () => [new Float64Array(SIZE), new Float64Array(SIZE)] as const;
+  const [mine, other, cross] = [spectrum(), spectrum(), spectrum()];
   const sides = (x: AudioBuffer) => [x.getChannelData(0), x.getChannelData(x.numberOfChannels > 1 ? 1 : 0)] as const;
-  const bandPower = ([l, r]: readonly [Float32Array, Float32Array], from: number, scale: number, out: Float64Array) => {
+  const bandPower = ([l, r]: readonly [Float32Array, Float32Array], from: number, scale: number, [re, im]: typeof mine, out: Float64Array) => {
     for (let i = 0; i < SIZE; i++) {
       re[i] = (l[from + i] ?? 0) * window[i]!;
       im[i] = (r[from + i] ?? 0) * window[i]!;
@@ -290,8 +432,14 @@ export async function learnMastering(dry: AudioBuffer, mix: AudioBuffer, { delay
   const rest = pacer();
   for (let from = 0; from + SIZE <= Math.min(dry.length, mix.length - shift); from += HOP) {
     await rest();
-    bandPower(a, from, POWER, ours);
-    bandPower(b, from + shift, POWER / (level * level), theirs);
+    bandPower(a, from, POWER, mine, ours);
+    bandPower(b, from + shift, POWER / (level * level), other, theirs);
+    for (let k = 1; k < SIZE / 2; k++) {
+      const m = SIZE - k;
+      const [[ar, ai], [br, bi], [cr, ci]] = [mine, other, cross];
+      cr[k]! += br[k]! * ar[k]! + bi[k]! * ai[k]! + br[m]! * ar[m]! + bi[m]! * ai[m]!;
+      ci[k]! += bi[k]! * ar[k]! - br[k]! * ai[k]! - bi[m]! * ar[m]! + br[m]! * ai[m]!;
+    }
     const [w, wx] = place(ours.reduce((x, y) => x + y, 0), 0);
     for (let band = 0; band < BANDS; band++) {
       const p = ours[band]!;
@@ -323,7 +471,28 @@ export async function learnMastering(dry: AudioBuffer, mix: AudioBuffer, { delay
   });
   let peak = 0;
   for (const side of b) for (const v of side) peak = Math.max(peak, Math.abs(v));
-  return { name, intensity, ceiling: Math.round((peak / level) * 1e4) / 1e4, table };
+  return { name, intensity, ceiling: Math.ceil((peak / level) * 1e4) / 1e4, table, delays: delaysOf(cross, sampleRate) };
+}
+
+/** How much later each band is, in seconds, from how far its bins are turned on average. */
+function delaysOf([re, im]: readonly [Float64Array, Float64Array], sampleRate: number): number[] {
+  const bins = binBands(sampleRate);
+  const [turned, weight] = [new Float64Array(BANDS), new Float64Array(BANDS)];
+  for (let k = 1; k < SIZE / 2; k++) {
+    const w = (2 * Math.PI * k * sampleRate) / SIZE;
+    const b = Math.floor(bins[k]!);
+    const f = bins[k]! - b;
+    for (const [at, share] of [[b, 1 - f], [b + 1, f]] as const) {
+      if (!share) continue;
+      turned[at]! -= share * w * im[k]!;
+      weight[at]! += share * w * w * re[k]!;
+    }
+  }
+  // A wrong guess would do harm, so no band turns by more than about a radian.
+  return centres.map((hz, b) => {
+    const most = Math.min(0.01, 1 / (2 * Math.PI * hz));
+    return weight[b]! > 0 ? Math.round(clamp(turned[b]! / weight[b]!, -most, most) * 1e9) / 1e9 : 0;
+  });
 }
 
 /** Solve a symmetric positive system in place by elimination. */

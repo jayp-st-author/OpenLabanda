@@ -1,4 +1,4 @@
-/** How close our live mix of an imported song is to BandLab's own mix, and listening to one against the other. */
+/** How close our mixer alone comes to BandLab's own mix of an imported song, and listening to one against the other. */
 import { create } from 'zustand';
 import type { Id } from '../model/types.ts';
 import { compareMixes, type Comparison } from '../engine/compare.ts';
@@ -18,13 +18,15 @@ interface State {
 }
 export const useComparison = create<State>(() => ({ projectId: null, working: null, result: null, error: '', side: 'openlab', playing: false }));
 
-type Heard = Pick<Comparison, 'loudnessDifferenceDb' | 'correlation'>;
-/** Judged by what can be heard. The residual stays large after mastering, even when both sound alike. */
-export const soundsSame = ({ loudnessDifferenceDb, correlation }: Heard): boolean => Math.abs(loudnessDifferenceDb) <= 0.5 && correlation > 0.97;
-export function verdict(c: Heard): string {
-  if (soundsSame(c)) return 'Sounds the same as BandLab\'s mix';
-  if (Math.abs(c.loudnessDifferenceDb) <= 1.5 && c.correlation > 0.9) return 'Sounds close to BandLab\'s mix';
-  return 'Sounds different from BandLab\'s mix';
+type Heard = Pick<Comparison, 'loudnessDifferenceDb' | 'correlation' | 'residualDb' | 'worst'>;
+/** Nobody hears a difference that stays below these, in dB against the mix: over the song, and in its worst second. */
+const UNHEARD = { song: -60, second: -45 };
+/** Never calls two mixes the same because their loudness and shape agree: what is left between them counts. */
+export function verdict({ loudnessDifferenceDb: loudness, correlation, residualDb, worst }: Heard): string {
+  if (residualDb <= UNHEARD.song && (worst[0]?.residualDb ?? -Infinity) <= UNHEARD.second) return 'the same as BandLab\'s mix';
+  if (Math.abs(loudness) <= 0.5 && correlation > 0.97) return 'very close to BandLab\'s mix, but not the same';
+  if (Math.abs(loudness) <= 1.5 && correlation > 0.9) return 'close to BandLab\'s mix, with differences you can hear';
+  return 'different from BandLab\'s mix';
 }
 
 let mixdown: { id: Id; buffer: AudioBuffer } | null = null;
@@ -34,26 +36,41 @@ async function loadMixdown(id: Id): Promise<AudioBuffer> {
   return mixdown.buffer;
 }
 
+let running: AbortController | null = null;
+/** Stop comparing at once, for a song that is on its way out or a report that was closed. */
+export function stopComparing(): void {
+  running?.abort();
+  running = null;
+}
+useStudio.subscribe((s, old) => { if (s.project.id !== old.project.id) stopComparing(); });
+
 export async function compareWithMixdown(): Promise<void> {
   const { project } = useStudio.getState();
   const id = project.origin?.mixdownAssetId;
-  if (!id || useComparison.getState().working) return;
-  const mine = () => useStudio.getState().project.id === project.id;
+  if (!id || running) return;
+  const control = running = new AbortController();
+  const { signal } = control;
+  const mine = () => running === control;
   useComparison.setState({ projectId: project.id, result: null, error: '', working: { text: 'Loading sounds', fraction: 0 } });
   const release = holdTracks();
   try {
     await syncPlayer();
     const theirs = await loadMixdown(id);
-    const text = 'Playing the live mix through to compare it with BandLab\'s';
-    const ours = await renderProject(tracksOnly(project), audio, { onProgress: (fraction) => { if (mine()) useComparison.setState({ working: { text, fraction } }); } });
-    const result = await compareMixes(ours, theirs);
+    signal.throwIfAborted();
+    const text = 'Playing the tracks through our mixer to compare it with BandLab\'s';
+    const ours = await renderProject(tracksOnly(project), audio, { signal, onProgress: (fraction) => { if (mine()) useComparison.setState({ working: { text, fraction } }); } });
+    const result = await compareMixes(ours, theirs, signal);
     if (mine()) useComparison.setState({ result });
   } catch (e) {
-    console.error(e);
-    if (mine()) useComparison.setState({ error: messageOf(e) });
+    if (mine()) {
+      console.error(e);
+      useComparison.setState({ error: messageOf(e) });
+    }
   } finally {
     release();
-    useComparison.setState({ working: null });
+    // Another comparison may have begun since this one was stopped.
+    if (mine() || !running) useComparison.setState({ working: null });
+    if (mine()) running = null;
   }
 }
 

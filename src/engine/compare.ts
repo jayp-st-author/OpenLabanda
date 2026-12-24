@@ -9,7 +9,7 @@ export interface Comparison {
   gainDb: number;
   /** 1 = same shape, 0 = nothing in common, -1 = upside down. */
   correlation: number;
-  /** What is left of `a` after taking `b` away, relative to `b`. Below -60 nobody hears a difference. */
+  /** What is left of `a` after taking `b` away, relative to `b`. Below -60 nobody hears it. */
   residualDb: number;
   /** Loudness of `a` minus `b`, weighted like hearing (the filters of BS.1770). */
   loudnessDifferenceDb: number;
@@ -95,7 +95,7 @@ async function weighted(channels: Float32Array[], from: number, count: number, s
   return sum;
 }
 
-export async function compareMixes(a: AudioBuffer, b: AudioBuffer): Promise<Comparison> {
+export async function compareMixes(a: AudioBuffer, b: AudioBuffer, signal?: AbortSignal): Promise<Comparison> {
   const { sampleRate } = b;
   if (a.sampleRate !== sampleRate) throw new Error('The two mixes have different sample rates and can\'t be compared.');
   // Mono counts as the same sound on both sides.
@@ -104,6 +104,7 @@ export async function compareMixes(a: AudioBuffer, b: AudioBuffer): Promise<Comp
   // ponytail: whole samples only. A fraction of a sample costs a few dB of residual in the highest
   // treble; refine with a parabola around the peak if an import ever needs it.
   const offset = await findOffset(left, right, Math.round(MAX_OFFSET * sampleRate));
+  signal?.throwIfAborted();
 
   let [aa, bb, ab, rr] = [0, 0, 0, 0];
   const windows: { residual: number; energy: number }[] = [];

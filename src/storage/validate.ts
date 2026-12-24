@@ -42,7 +42,14 @@ const points = list(object({ time: num, value: num }));
 const regionBase = {
   id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: min(0), gain, fadeIn: min(0), fadeOut: min(0), muted: bool,
 };
-const audioRegion = object({ ...regionBase, assetId: str, playbackRate: positive, pitchShift: num, preservePitch: bool, reversed: bool });
+/** Notes of a clip with their own pitch. The engine joins them from left to right. */
+const pitchEdits: Check = (v, path) => {
+  list(object({ start: min(0), end: positive, shift: between(-12, 12), drift: optional(between(0, 1)) }))(v, path);
+  (v as { start: number; end: number }[]).forEach((e, i, all) => {
+    if (e.end <= e.start || (i > 0 && e.start < all[i - 1]!.end)) fail(`${path}[${i}]`);
+  });
+};
+const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), assetId: str, playbackRate: positive, pitchShift: num, preservePitch: bool, reversed: bool });
 const midiRegion = object({ ...regionBase, notes: list(object({ start: num, duration: min(0), pitch: num, velocity: between(0, 1) })) });
 const region: Check = (v, path) => {
   const type = isObject(v) ? v.type : undefined;
@@ -77,13 +84,19 @@ const project = object({
   mastering: orNull(object({
     preset: str, intensity: num, bypass: bool, input: optional(num), low: optional(num), mid: optional(num), high: optional(num),
     // The ceiling is before the master fader, so a mix made with that far down has a high one.
-    learned: optional(orNull(object({ name: str, intensity: num, ceiling: between(0, 1e4), table: list(between(-8, 8)) }))),
+    learned: optional(orNull(object({ name: str, intensity: num, ceiling: between(0, 1e4), table: list(between(-8, 8)), delays: optional(list(between(-0.01, 0.01))) }))),
   })),
-  exactMix: optional(orNull(object({ assetId: str, delay: num, signature: str, masterVolume: volume }))),
+  exactMix: optional(orNull(object({
+    assetId: str, delay: num, signature: str, masterVolume: volume,
+    rest: optional(orNull(object({
+      assetId: str, gain: between(0, 1e4), mastered: bool,
+      tracks: list(object({ id: str, volume, pan: num, volumes: points, pans: points, sounds: list(object({ from: num, to: num, what: str })) })),
+    }))),
+  }))),
   tracks: list(track), groups: list(object({ id: str, name: str, color: str, collapsed: bool })),
   buses: list(object({ id: str, name: str, returnLevel: volume, effects })), markers: list(object({ id: str, time: num, name: str })),
   loop: object({ start: num, end: num, enabled: bool }), notes: str,
-  assets: record(object({ id: str, name: str, kind: oneOf('audio', 'midi'), ext: when((v) => typeof v === 'string' && /^[a-z0-9]{1,8}$/i.test(v)), duration: optional(num) })),
+  assets: record(object({ id: str, name: str, kind: oneOf('audio', 'midi'), ext: when((v) => typeof v === 'string' && /^[a-z0-9]{1,8}$/i.test(v)), duration: optional(num), takeAt: optional(num) })),
   origin: optional(object({
     app: oneOf('bandlab'), revisionId: str, importedAt: str, mixdownAssetId: orNull(str),
     notes: list(object({ level: oneOf('info', 'approximate', 'missing'), trackId: orNull(str), text: str })),
@@ -92,7 +105,7 @@ const project = object({
 
 /** Sounds that clips, pads and renders of the project play. Others are only listed, such as those of deleted clips. */
 export function usedAssets(p: Project): Set<Id> {
-  return new Set([p.exactMix?.assetId, ...p.tracks.flatMap((t) => [
+  return new Set([p.exactMix?.assetId, p.exactMix?.rest?.assetId, ...p.tracks.flatMap((t) => [
     t.exact?.assetId, ...t.regions.map((r) => (r.type === 'audio' ? r.assetId : undefined)), ...(t.instrument?.pads ?? []).map((x) => x.assetId),
   ])].filter((id) => id !== undefined));
 }
@@ -110,6 +123,7 @@ export function validateProject(value: unknown): Project {
   for (const [id, asset] of Object.entries(p.assets)) if (asset.id !== id || !/^[\w.-]+$/.test(id) || /^\.+$/.test(id)) fail(`assets.${id}`);
   const known = (id: string, path: string) => { if (!Object.hasOwn(p.assets, id)) fail(path); };
   if (p.exactMix) known(p.exactMix.assetId, 'exactMix');
+  if (p.exactMix?.rest) known(p.exactMix.rest.assetId, 'exactMix.rest');
   p.tracks.forEach((t, i) => {
     if (t.exact) known(t.exact.assetId, `tracks[${i}].exact`);
     if (t.playback === 'exact' && !t.exact) fail(`tracks[${i}].exact`);
