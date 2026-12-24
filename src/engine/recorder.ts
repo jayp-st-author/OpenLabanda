@@ -317,6 +317,9 @@ export class Recorder {
     if (this.blocks && !this.ended) {
       this.ended = { blocks: this.blocks, latency: this.latency };
       this.keepRest();
+      // It would go on without an input, and put its silence into the next recording.
+      this.capture!.port.onmessage = null;
+      this.capture!.port.postMessage('stop');
     }
     for (const track of this.stream?.getTracks() ?? []) track.stop();
     for (const node of [this.source, this.split, this.capture]) node?.disconnect();

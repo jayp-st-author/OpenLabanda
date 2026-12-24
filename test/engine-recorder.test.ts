@@ -187,5 +187,13 @@ test('closing the input or a second start never costs what was recorded', async 
   expect(() => recorder.start()).toThrow('recording already');
   recorder.close();
   expect([recorder.isOpen, recorder.recording, recorder.unfinished, pieces.length]).toEqual([false, false, true, 1]);
-  expect((await recorder.stop()).audio.duration).toBeGreaterThan(0.1);
+  expect((await recorder.stop()).audio.duration).toBeGreaterThan(0.05);
+  // And nothing of the closed input gets into the next recording.
+  await recorder.open();
+  recorder.start();
+  await new Promise((r) => setTimeout(r, 300));
+  const { audio } = await recorder.stop();
+  const data = new Float32Array(audio.length);
+  audio.copyFromChannel(data, 0);
+  expect(data.every((v, i) => !i || Math.round((v - data[i - 1]!) * 2 ** 20) === 1)).toBe(true);
 });
