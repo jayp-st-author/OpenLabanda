@@ -7,6 +7,7 @@ import { restFits } from '../engine/rest.ts';
 import { usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { Pop } from './dock/shared.tsx';
+import { isLearning, useRestFailed } from './rest-watch.ts';
 import { toast, useTransportState } from './session.ts';
 
 export type HeardMix = 'bandlab' | 'live' | null;
@@ -51,12 +52,26 @@ export function MixIndicator() {
 /** Says so the first time a song leaves BandLab's mix and nothing keeps its sound; after that the indicator is enough. */
 export function watchMix(): () => void {
   const told = new Set<Id>();
-  return useStudio.subscribe((s, old) => {
-    const { id } = s.project;
-    // Without a past, the song was opened, not edited.
-    if (s.project === old.project || id !== old.project.id || !s.past.length || told.has(id)) return;
-    if (heardMix(old.project) !== 'bandlab' || heardMix(s.project) !== 'live' || restFits(s.project)) return;
-    told.add(id);
+  /** The song that has just left BandLab's mix, until it is known whether its sound stays. */
+  let left: Id | null = null;
+  const tell = () => {
+    const { project } = useStudio.getState();
+    if (left !== project.id || isLearning(project)) return;
+    left = null;
+    if (restFits(project)) return;
+    told.add(project.id);
     toast({ text: 'You now hear OpenLabanda\'s live mix instead of BandLab\'s finished one. Undo brings BandLab\'s back.' });
-  });
+  };
+  const offs = [
+    useStudio.subscribe((s, old) => {
+      if (s.project === old.project) return;
+      const { id } = s.project;
+      if (id !== old.project.id || heardMix(s.project) !== 'live') left = null;
+      // Without a past, the song was opened, not edited.
+      else if (heardMix(old.project) === 'bandlab' && s.past.length && !told.has(id)) left = id;
+      tell();
+    }),
+    useRestFailed.subscribe(tell),
+  ];
+  return () => offs.forEach((off) => off());
 }

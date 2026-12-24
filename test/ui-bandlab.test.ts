@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { makeSong } from './fixtures/make-song.ts';
+import { restFits } from '../src/engine/rest.ts';
 import { soundSignature } from '../src/model/ops.ts';
 import { isLearning, useRestFailed, useRestProgress, watchRest } from '../src/ui/rest-watch.ts';
 import { studio, ui } from './ui-kit.ts';
@@ -138,6 +139,9 @@ describe('a song from BandLab', () => {
     const { id, volume } = studio().project.tracks.find((t) => !t.muted)!;
     ui.actions.setVolume(id, volume * 0.5);
     expect(bar()).toContain('Live mix');
+    // Not while BandLab's sound may still come back by itself, only once it is certain that it won't.
+    expect(told()).toBe(0);
+    useRestFailed.setState({ [studio().project.id]: true });
     expect(told()).toBe(1);
     studio().undo();
     expect(bar()).toContain('BandLab\'s mix');
@@ -145,6 +149,21 @@ describe('a song from BandLab', () => {
     ui.actions.setVolume(id, volume * 0.5);
     expect([ui.mix.heardMix(studio().project), told()]).toEqual(['live', 0]);
     stop();
+    useRestFailed.setState({}, true);
+  });
+  it('says nothing of a live mix when the changed song keeps BandLab\'s sound', async () => {
+    const { zip } = await makeSong({ seconds: 4 });
+    await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+    ui.toast.useToasts.setState({ toasts: [] });
+    // All of them, because a message goes away by itself.
+    const said = new Set<string>();
+    const stops = [ui.toast.useToasts.subscribe((t) => t.toasts.forEach((x) => said.add(x.text))), ui.mix.watchMix(), watchRest()];
+    ui.actions.setVolume(studio().project.tracks.find((t) => !t.muted)!.id, 0.1);
+    expect([ui.mix.heardMix(studio().project), isLearning(studio().project)]).toEqual(['live', true]);
+    await expect.poll(() => isLearning(studio().project), { timeout: 15_000 }).toBe(false);
+    expect(restFits(studio().project)).toBe(true);
+    expect([...said]).toEqual([]);
+    stops.forEach((stop) => stop());
   });
   it('only calls two mixes the same when nothing that can be heard is left between them', () => {
     const say = (loudnessDifferenceDb: number, correlation: number, residualDb: number, worst = residualDb) => (
