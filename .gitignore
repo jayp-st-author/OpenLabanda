@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.local
+.env*
+.DS_Store
+docs/brand/preview.html
+# imported songs stay on your own machine
+*.olab
+/private/

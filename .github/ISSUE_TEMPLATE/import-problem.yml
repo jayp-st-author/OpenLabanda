@@ -1,0 +1,29 @@
+name: An imported song sounds different
+description: Something changed between BandLab and OpenLab Studio
+labels: [import]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What sounds different?
+      description: Which track, roughly where in the song, and what you hear.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Import report
+      description: In OpenLab, open the import report and press Copy. It has settings only, not your audio.
+      render: text
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Was the track set to Exact or Editable?
+      options: [Exact, Editable, Both, Not sure]
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and system
+      placeholder: Chrome 143 on Windows 11
