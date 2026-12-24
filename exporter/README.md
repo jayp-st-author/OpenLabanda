@@ -40,6 +40,8 @@ If the panel says that BandLab doesn't seem to be signed in, sign in on that pag
 
 You get the saved version that the page's address names when you press the button. If you have unsaved changes, save first. On a page that isn't a project, the panel asks for the project's address.
 
+For a sampler or drum machine, use the latest exporter. It includes pad recordings and saved patterns that have no clips. If a previous ZIP lacks the pad sounds, export the original project again. Keep your edited copy separately.
+
 **Cancel** stops at once and saves nothing. If single files fail, you still get the song, with a list of what is missing.
 
 ## What it accesses

@@ -12,6 +12,11 @@ const END = [0, 0xff, 0x2f, 0];
 const notesOf = (...events: number[]) => readMidi(file(0, 100, [...events, ...END])).tracks[0]!.notes;
 
 describe('reading', () => {
+  test('a one-tick drum hit keeps its duration even below a millisecond', () => {
+    const midi = readMidi(file(0, 15360, [0, 0x99, 36, 100, 1, 0x89, 36, 0, ...END]));
+    expect(midi.tracks[0]!.notes[0]!.duration).toBe(0.5 / 15360);
+    expect(notesOf(0, 0x90, 60, 100, 0, 60, 0)[0]!.duration).toBe(0.001);
+  });
   test('running status, and note-on with velocity 0 as note-off', () => {
     expect(notesOf(0, 0x90, 60, 127, 100, 60, 0, 0, 64, 127, 100, 64, 0)).toEqual([
       { start: 0, duration: 0.5, pitch: 60, velocity: 1 }, { start: 0.5, duration: 0.5, pitch: 64, velocity: 1 },

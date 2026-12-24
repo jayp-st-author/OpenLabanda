@@ -404,8 +404,9 @@ async function exportSong({
   const samples = new Map(list(revision.samples).filter((s) => s.id && s.status !== 'Empty' && s.name !== 'regions-mix').map((s) => [String(s.id), s]));
   // The mix before mastering is large and not needed. Clips may name a sample the list leaves out.
   samples.delete(String(revision.mastering?.drySampleId));
-  const all = new Map(list(revision.samples).map((s) => [String(s.id), s]));
-  for (const clip of tracks.flatMap((t) => list(t.regions))) {
+  // Pad sounds live in their own list. A saved drum pattern need not be on the timeline.
+  const all = new Map([...list(revision.samplerKits?.samples), ...list(revision.samples)].map((s) => [String(s.id), s]));
+  for (const clip of tracks.flatMap((t) => [...list(t.regions), ...list(t.patterns), ...list(t.samplerKit?.kit?.layers)])) {
     const id = String(clip.sampleId ?? '');
     if (id && all.get(id)?.status !== 'Empty') samples.set(id, all.get(id) ?? { id });
   }

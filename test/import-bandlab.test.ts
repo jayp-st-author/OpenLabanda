@@ -110,7 +110,7 @@ test('a track of plain clips plays from them, any other from BandLab\'s render',
   expect(track({}, []).playback).toBe('exact');
 });
 
-test('mixer, automation in beats, sends and effects', () => {
+test('mixer, automation in timeline seconds, sends and effects', () => {
   const p = parse({
     metronome: { bpm: 90 }, auxChannels: [{ id: 'aux1', preset: 'sharedReverb', returnLevel: 0.6, effects: null }],
     tracks: [{
@@ -132,9 +132,9 @@ test('mixer, automation in beats, sends and effects', () => {
   expect(known).toMatchObject({ type: 'squash', bypass: false, params: { mix: 0.25, amount: 9 } });
   expect(unknown).toMatchObject({ type: 'bandlab:space-warp', bypass: true, params: { depth: 4, on: true } });
   expect(track.automation).toEqual({
-    volume: [{ time: 2, value: 1 }, { time: 4, value: 0.5 }],
-    [`send:${bus!.id}`]: [{ time: 1, value: 0.2 }],
-    [`fx:${known!.id}:mix`]: [{ time: 2, value: 0.75 }], // kept inside the effect's range
+    volume: [{ time: 3, value: 1 }, { time: 6, value: 0.5 }],
+    [`send:${bus!.id}`]: [{ time: 1.5, value: 0.2 }],
+    [`fx:${known!.id}:mix`]: [{ time: 3, value: 0.75 }], // kept inside the effect's range
     [`fx:${unknown!.id}:depth`]: [{ time: 0, value: 5 }],
   });
 });
@@ -142,8 +142,11 @@ test('mixer, automation in beats, sends and effects', () => {
 test('auto pitch reads tonic and scale, not the stale notes', () => {
   const tuned = (autoPitch: unknown) => parse({ tracks: [{ id: 't', autoPitch }] }).tracks[0]!.autoPitch;
   expect(tuned({ slug: 'classic', scale: 'scale_major', tonic: 'tonic_CSharp', targetNotes: [0, 5], responseTime: 0.25, mix: 0.9, bypass: false }))
-    .toEqual({ bypass: false, tonic: 1, scale: [0, 2, 4, 5, 7, 9, 11], strength: 0.75, mix: 0.9 });
+    .toEqual({ importedName: 'classic', bypass: false, tonic: 1, scale: [0, 2, 4, 5, 7, 9, 11], strength: 0.75, mix: 0.9 });
   expect(tuned({ slug: 'classic', scale: 'scale_martian', tonic: null })!.scale).toHaveLength(12);
+  expect(tuned({ tonic: 'tonic_Gs_Ab' })!.tonic).toBe(8);
+  expect(tuned({ tonic: 'tonic_As_Bb' })!.tonic).toBe(10);
+  expect(tuned({ tonic: 'tonic_B_Cb' })!.tonic).toBe(11);
   // A scale we have no name for still tunes to the notes that were chosen, here D, F# and A counted from D.
   expect(tuned({ slug: 'classic', scale: 'scale_custom', tonic: 'tonic_D', targetNotes: [9, 2, 6, 'x', 2] })).toMatchObject({ tonic: 2, scale: [0, 4, 7] });
   expect(tuned(null)).toBeNull();
@@ -151,6 +154,7 @@ test('auto pitch reads tonic and scale, not the stale notes', () => {
 
 test('nothing is lost silently: lyrics, kinds of tuning and fields BandLab adds later', () => {
   expect(parse({ description: 'About', lyrics: { content: 'La la\nla' } }).notes).toBe('About\n\nLa la\nla');
+  expect(parse({ tracks: [{ name: 'Take ' }], lyrics: { content: '  Verse\n' } })).toMatchObject({ tracks: [{ name: 'Take ' }], notes: '  Verse\n' });
   const said = (track: object, song: object = {}, f = files()) => texts(parse({ ...song, tracks: [{ id: 't', name: 'Vox', ...track }] }, f)).join('\n');
   expect(said({ autoPitch: { slug: 'bigHarmony', scale: 'scale_minor', bypass: false } })).toMatch(/kind 'Big Harmony'\. OpenLabanda only tunes/);
   expect(said({ autoPitch: { slug: 'bigHarmony', scale: 'scale_minor', bypass: true } })).toContain('\'Big Harmony\', turned off');
@@ -159,6 +163,23 @@ test('nothing is lost silently: lyrics, kinds of tuning and fields BandLab adds 
   expect(odd).toContain('something with \'Vox\' that OpenLabanda doesn\'t know: wobble and warp.');
   expect(odd).toContain('something with this song that OpenLabanda doesn\'t know: sparkle.');
   for (const empty of ['quiet', 'off', 'none']) expect(odd).not.toContain(empty);
+});
+
+test('a sampler exported without pad sounds stays Exact and says what is missing', () => {
+  const samplerKit = { kit: { layers: [{ pitch: 36, sampleId: 'lost' }] } };
+  const p = parse({ tracks: [{ id: 's', type: 'sampler', samplerKit }] }, files({ renders: { s: 's.wav' } }));
+  expect(p.tracks[0]).toMatchObject({ playback: 'exact', instrument: { id: 'sampler', pads: [] } });
+  expect(texts(p).join(' ')).toContain('0 of 1 sampler sounds');
+});
+
+test('a damaged pad is reported on import instead of failing later when played', async () => {
+  const result = await importBandlab({
+    manifest: { format: 'openlab-bandlab-export', version: 1, files: { samples: { pad: 'pad.wav' } } },
+    revision: { tracks: [{ type: 'sampler', samplerKit: { kit: { layers: [{ sampleId: 'pad', pitch: 36 }] } } }] },
+    files: new Map([['pad.wav', new Blob(['invalid'])]]),
+  }, deps);
+  expect(texts(result.project).join(' ')).toContain('0 of 1 sampler sounds');
+  expect(result.assets.size).toBe(0);
 });
 
 test('notes follow the beat, and a speed that says the same is applied once', () => {
@@ -330,6 +351,30 @@ test('effect settings that can\'t be used as given are reported, others are not'
     expect(said({ slug: 'compressor', bypass: true, ...e })).toEqual([]);
   }
   expect(said({ slug: 'delay', params: { syncDelay: 'nonsense' } })).toHaveLength(1);
+});
+
+test('translated effect settings retain the original values and automation uses the same units as the controls', () => {
+  const effects = [
+    { slug: 'octaver', params: { dry: 4.2, oct1: 3.3, oct2: 1, tone: 10 }, automation: { dry: [{ position: 2, value: 6 }] } },
+    { slug: 'la2aCompr', params: { threshold: -10 } },
+    { slug: 'cleanLimiter', params: { type: 'none' } },
+    { slug: 'tubeScreamer', params: { mode: 'overdrive' } },
+    { slug: 'filter', params: { filterType: 'highpass', q: 0 } },
+    { slug: 'delay', params: { syncDelay: 'dottedSixteenthNote', delayTime: 0, extra: 3 } },
+  ];
+  const p = parse({ tracks: [{ effects, autoPitch: { slug: 'modernRap' } }] }, files(), { effectForBandlab, resolveParams });
+  validateProject(p);
+  const t = p.tracks[0]!;
+  expect(t.autoPitch?.importedName).toBe('modernRap');
+  expect(t.effects).toMatchObject([
+    { params: { dry: 4.2 / 10, oct1: 3.3 / 10, oct2: 0.1, tone: 1 }, importedParams: effects[0]!.params },
+    { params: { threshold: 10 }, importedParams: { threshold: -10 } },
+    { params: { type: 'neutral' }, importedParams: { type: 'none' } },
+    { params: { mode: 'classic' }, importedParams: { mode: 'overdrive' } },
+    { params: { q: 0 } },
+    { params: { syncDelay: 'sixteenthNoteDotted', delayTime: 0 }, importedParams: { syncDelay: 'dottedSixteenthNote', extra: 3 } },
+  ]);
+  expect(t.automation[`fx:${t.effects[0]!.id}:dry`]).toEqual([{ time: 2, value: 0.6 }]);
 });
 
 test('what moves on a shared effect stays still, and that is said', () => {

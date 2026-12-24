@@ -6,6 +6,9 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Added
 
+- The BandLab exporter includes sampler sounds and unused drum patterns. The drum editor lets you place a saved pattern without adding it to the song on import.
+- Original effect values and vocal tuning preset names stay in the project when the editor uses different settings.
+
 - A new name, OpenLabanda, with a new logo and lavender in place of amber. It was called OpenLab Studio. Songs, `.olab` files and presets from before open as always.
 - Project page, licence, roadmap and contribution guide.
 - Project format, version 1.
@@ -41,10 +44,19 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Changed
 
+- The default WAV for a song using the original BandLab mix is 32-bit float. With normalization off, a whole-song export keeps the original decoded samples.
+- Additional amp, cabinet and room choices for imported tracks. Their editable sound is an approximation.
+
 - Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
 - Clips from BandLab start on the exact sample BandLab starts them on, and the learned mastering also learns delays. On its own, our mixer now leaves -17.2, -19.8 and -13.4 dB of difference in three test songs, instead of -16.7, -17.5 and -12.3 dB.
 
 ### Fixed
+
+- Imported volume changes sit at the right moment. They were read as beats and ended up too early or too late at any tempo but 60, so an edit could change the song's sound.
+- Short drum hits, keys like G sharp and spaces in names survive the import, and an untouched song keeps the very start and end of BandLab's mix.
+- A song whose drums sound different in BandLab's mix than in BandLab's own file of them keeps its sound after an edit as well.
+- After an edit, an imported song no longer stops at its last clip while the original mix still rings on, and a song you shortened ends with its clips.
+- What rings on in the original mix goes along with a clip you mute or cut.
 
 - "Reload to update" brings the newest version with one click, and the message stays until you use it.
 - Lyrics from BandLab were left behind by the import.

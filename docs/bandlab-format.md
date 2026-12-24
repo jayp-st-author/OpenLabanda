@@ -23,7 +23,7 @@ The importer treats every field as optional and ignores what it doesn't know. If
 | `mastering {inputGain, lowFreqGain, midFreqGain, highFreqGain, eqBypass}` | Level going in, in dB, and tone | Measured; tone in dB assumed |
 | `description`, `lyrics {content}` | Text and lyrics of the song | Measured |
 | `mixdown {id, status, file}` | The finished mix | Seen |
-| `samples[]`, `tracks[]`, `trackGroups[]`, `auxChannels[]`, `samplerKits[]` | See below | Seen |
+| `samples[]`, `tracks[]`, `trackGroups[]`, `auxChannels[]`, `samplerKits.samples[]` | See below | Seen |
 
 ## Samples
 
@@ -41,7 +41,10 @@ The importer treats every field as optional and ignores what it doesn't know. If
 | `colorName` or `color` | A name such as `Red`, or a hex colour | Seen |
 | `sampleId` | One sound for the whole track, when it has no regions. Ignored if the sample is `Empty` or called `regions-mix` | Seen |
 | `auxSends[] {id, sendLevel, automation}` | Send to a shared effect, before the fader | Seen; before the fader assumed |
-| `patterns`, `samplerKit` | Drum patterns and pads | **Unknown** |
+| `patterns[] {notes, sampleId}` | Drum rows and a MIDI file. Regions place the patterns on the timeline. A hit can be one tick at 15,360 ticks per beat | Seen |
+| `samplerKit.kit.layers[]` | Each pad has a pitch and a sample ID from `samplerKits.samples[]`, plus start and end times, volume, pan and pitch shift | Seen |
+
+The exporter includes referenced pad sounds and patterns even when no clip uses them. OpenLabanda keeps unused patterns off the timeline until you place them in the drum editor. For a pattern without a region, it estimates the length by rounding the last note up to a whole bar. An older export may lack the sounds behind a sampler. Export the original project again to recover them. A track recording alone cannot supply the individual pads.
 
 Every track also has a sample called `regions-mix`, status `Empty`, without a file. *Measured.*
 
@@ -50,7 +53,7 @@ Every track also has a sample called `regions-mix`, status `Empty`, without a fi
 BandLab's own WAV of a track includes its instrument, tuning and effects, and is taken before the fader and pan. *Seen.* The rest is *measured*:
 
 - All renders start at 0 and line up to the sample. Each ends with its last clip plus the tail of its effects, so their lengths differ.
-- With mastering on, the finished mix runs 44 samples (1 ms) behind the renders. The importer doesn't rely on this number: `src/import/finish.ts` measures the delay for each song, and learns BandLab's mastering from the same comparison.
+- On three mastered songs the finished mix ran 44 samples (1 ms) behind the tracks. `src/import/finish.ts` measures this delay for each song. Whole-song export includes the leading samples. Playback from zero uses the time available before the first beat to play them. Seeks and loops follow the aligned timeline.
 - Renders are 16-bit and clip where clips are boosted. If a track has only audio clips at normal speed and pitch, no active effects and no active tuning, playing its clips matches the render to -68 dB without the clipping. Such tracks arrive as Editable, all others with a render as Exact.
 - M4A files begin with 2048 samples of silence that only their `iTunSMPB` tag reveals. We leave it out.
 
@@ -70,9 +73,11 @@ A region on an instrument track points at a `.mid` file. Notes sit on beats, so 
 
 ## Automation
 
-`automation {volume, pan, fxMix}` on a track, `automation {parameter}` on an effect and `automation` on a send hold points `{position, value}`. `position` counts **beats**, unlike everything else. *Seen.* Lines between points are straight, and automation replaces the fixed value instead of adding to it. *Assumed.*
+`automation {volume, pan, fxMix}` on a track, `automation {parameter}` on an effect and `automation` on a send hold points `{position, value}`. `position` counts **seconds** on the timeline. *Measured for track volume against the mix and individual tracks at 84 and 120 BPM. Assumed for the other lanes.* Lines between points are straight, and automation replaces the fixed value. *Assumed.*
 
 ## Effects
+
+When a control has different units or choices here, the import keeps the original value in `importedParams` alongside the working controls. A dotted sixteenth, for example, lasts 3/8 of a beat in both studios. The octaver knobs are read on a 0–10 scale, and the leveler uses the magnitude of the threshold. These conversions also apply to automation. The preset name for vocal tuning is kept in `autoPitch.importedName`. Switching to Editable uses OpenLabanda's processors, so the sound may change even with matching controls.
 
 `effects` is a list, or `{effects: []}`. Each has `slug`, `bypass`, `params` and `automation`. *Seen.* `src/effects` lists which slugs have a counterpart; others are kept as `bandlab:<slug>` and pass sound through.
 

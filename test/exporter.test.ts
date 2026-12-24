@@ -12,6 +12,8 @@ import { bundle } from '../exporter/bundle.mjs';
 import { crc32, createTimers, createZip, exportSong, revisionIdFrom, signIn, tabSink, watchHeaders, withoutSecrets, zipSink } from '../exporter/core.js';
 import { openPanel } from '../exporter/panel.js';
 import { importBandlab } from '../src/import/bandlab/import.ts';
+import { setTempo } from '../src/model/ops.ts';
+import { readBundle, writeBundle } from '../src/storage/bundle.ts';
 import { receiveBandlab } from '../src/import/receive.ts';
 import { midiFile, wavFile } from './fixtures/make-song.ts';
 import { deps } from './fixtures/stand-ins.ts';
@@ -118,6 +120,35 @@ test('saves a whole song, slowly, one request at a time, and OpenLabanda opens i
 
   const { project } = await importBandlab(site.zip(), deps);
   expect(project.tracks.map((t) => [t.name, t.playback, t.regions.length])).toEqual([['Vox', 'editable', 2], ['Keys', 'exact', 1], ['Empty one', 'editable', 0]]);
+});
+
+test('pad sounds and spare patterns survive an export and a project save without adding clips', async () => {
+  const layer = { sampleId: 'pad', pitch: 40, startTime: 0.02, endTime: 0.08, pan: -0.4, volume: 0.5, pitchShift: -12, launchMode: 1 };
+  const region = { sampleId: 'notes', startPosition: 0, endPosition: 1 };
+  const site = await mock(({ path }) => path.endsWith('?edit=true') ? { json: {
+    id: 'rev-000001', metronome: { bpm: 90 }, samples: [{ id: 'notes', isMidi: true }, { id: 'extra', isMidi: true }],
+    samplerKits: { samples: [{ id: 'pad', file: `${site.url}/cdn/pad.wav` }, { id: 'unused', file: `${site.url}/cdn/unused.wav` }] },
+    tracks: [
+      { id: 't1', type: 'sampler', samplerKit: { kit: { layers: [layer, { ...layer, pitch: 60, launchMode: 0 }] } }, regions: [region] },
+      { id: 't2', type: 'drum-machine', patterns: [{ sampleId: 'notes' }, { sampleId: 'extra' }], regions: [region] },
+    ],
+  } } : undefined);
+  expect((await site.run()).problems).toEqual([]);
+  expect(site.calls.filter((c) => c.path === '/cdn/pad.wav')).toHaveLength(1);
+  expect(site.calls.some((c) => c.path.includes('unused'))).toBe(false);
+  const { project, assets } = await importBandlab(site.zip(), deps);
+  const saved = await readBundle(await writeBundle(project, async (id) => assets.get(id)));
+  const [sampler, drums] = saved.project.tracks;
+  expect(sampler!.instrument).toMatchObject({ id: 'sampler', pads: [
+    { pitch: 40, gain: 0.5, pan: -0.4, tune: -12, offset: 0.02, length: 0.06, oneShot: false }, { pitch: 60, oneShot: true },
+  ] });
+  const pads = sampler!.instrument!.pads!;
+  expect(pads[0]!.assetId).toBe(pads[1]!.assetId);
+  expect(new Uint8Array(await saved.assets.get(pads[0]!.assetId)!.arrayBuffer())).toEqual(wav);
+  expect(drums!.regions).toHaveLength(1);
+  expect(drums!.sparePatterns).toMatchObject([{ name: 'BandLab pattern 2', duration: 8 / 3, notes: [{ pitch: 60 }] }]);
+  expect(setTempo(saved.project, 180).tracks[1]!.sparePatterns![0]!.duration).toBe(4 / 3);
+  expect(saved.project.origin!.notes.filter((n) => n.level === 'missing')).toEqual([]);
 });
 
 test('takes the lossless mix when BandLab has one, and its compressed file when that goes wrong', async () => {

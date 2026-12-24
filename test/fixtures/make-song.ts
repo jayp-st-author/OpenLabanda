@@ -128,7 +128,6 @@ export async function makeSong({ seconds = 20 } = {}): Promise<Song> {
   const pick = (min: number, max: number) => min + (max - min) * random();
   const bpm = 87.5;
   const beat = 60 / bpm;
-  const beatsInSong = seconds / beat;
   const frames = Math.round(seconds * RATE);
   const files = new Map<string, Uint8Array>();
   const samples: Json[] = [];
@@ -138,10 +137,9 @@ export async function makeSong({ seconds = 20 } = {}): Promise<Song> {
   const slot = seconds / 8;
   const masterVolume = 0.9;
   const sweep = (from: number, to: number): Points => [
-    { position: 0, value: from }, { position: beatsInSong / 2, value: to }, { position: beatsInSong, value: from },
+    { position: 0, value: from }, { position: seconds / 2, value: to }, { position: seconds, value: from },
   ];
-  const at = (points: Points, time: number, still: number) => {
-    const p = time / beat;
+  const at = (points: Points, p: number, still: number) => {
     const i = points.findIndex((x) => x.position > p);
     if (!points.length) return still;
     if (i <= 0) return points.at(i)!.value;

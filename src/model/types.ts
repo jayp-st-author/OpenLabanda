@@ -176,6 +176,8 @@ export interface Track {
   solo: boolean;
   groupId: Id | null;
   regions: Region[];
+  /** Imported drum patterns that have no clip on the timeline. */
+  sparePatterns?: { name: string; duration: number; notes: Note[] }[];
   /** Instrument and drum tracks only. */
   instrument: InstrumentRef | null;
   autoPitch: AutoPitch | null;
@@ -314,9 +316,13 @@ export interface Effect {
   type: string;
   bypass: boolean;
   params: Record<string, ParamValue>;
+  /** Original values where the editor uses different units, limits or choices. */
+  importedParams?: Record<string, ParamValue>;
 }
 
 export interface AutoPitch {
+  /** Name of the tuning preset on the original recording. */
+  importedName?: string;
   bypass: boolean;
   /** Tonic, 0 = C .. 11 = B. */
   tonic: number;

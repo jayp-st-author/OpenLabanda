@@ -37,7 +37,7 @@ const volume = between(0, 8);
 const gain = between(0, 100);
 
 const params = record(when((v) => ['string', 'boolean'].includes(typeof v) || Number.isFinite(v)));
-const effects = list(object({ id: str, type: str, bypass: bool, params }));
+const effects = list(object({ id: str, type: str, bypass: bool, params, importedParams: optional(params) }));
 const points = list(object({ time: num, value: num }));
 
 const regionBase = {
@@ -51,7 +51,8 @@ const pitchEdits: Check = (v, path) => {
   });
 };
 const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), assetId: str, playbackRate: positive, pitchShift: between(-120, 120), preservePitch: bool, reversed: bool });
-const midiRegion = object({ ...regionBase, notes: list(object({ start: num, duration: min(0), pitch: num, velocity: between(0, 1) })) });
+const notes = list(object({ start: num, duration: min(0), pitch: num, velocity: between(0, 1) }));
+const midiRegion = object({ ...regionBase, notes });
 const region: Check = (v, path) => {
   const type = isObject(v) ? v.type : undefined;
   if (type === 'audio') audioRegion(v, path);
@@ -75,7 +76,8 @@ const lanes: Check = (v, path) => {
 const track = object({
   id: str, name: str, kind: oneOf('audio', 'instrument', 'drums'), volume, pan: num, muted: bool, solo: bool,
   groupId: orNull(str), regions: list(region), instrument: orNull(object({ id: str, params, pads: optional(list(pad)), importedName: optional(str) })),
-  autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num })),
+  sparePatterns: optional(list(object({ name: str, duration: positive, notes }))),
+  autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str) })),
   effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
   playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str })),
 });
@@ -128,6 +130,7 @@ export function tooMuch(p: Project): boolean {
   let pieces = p.markers.length;
   for (const t of p.tracks) {
     regions += t.regions.length;
+    for (const pattern of t.sparePatterns ?? []) pieces += 1 + pattern.notes.length;
     for (const r of t.regions) {
       const rounds = r.loopLength ? Math.ceil(r.duration / r.loopLength) : 1;
       if (rounds > 100_000) return true;

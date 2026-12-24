@@ -349,12 +349,13 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
       ...t,
       playback: 'editable',
       regions: t.regions.map(scaleRegion),
+      ...(t.sparePatterns && { sparePatterns: t.sparePatterns.map((r) => ({ ...r, duration: r.duration * k, notes: scaleNotes(r.notes, k) })) }),
       automation: Object.fromEntries(Object.entries(t.automation).map(([key, pts]) => [key, pts.map((pt) => ({ ...pt, time: pt.time * k }))])),
     })),
   };
 }
 
-const SILENT = new Set(['name', 'color', 'groupId', 'importedName']);
+const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns']);
 /** Settings of effects and instruments always count, whatever they are called. */
 const describe = (part: unknown): string => JSON.stringify(part, (key, value: unknown) => (
   key === 'params' ? JSON.stringify(value) : SILENT.has(key) ? undefined : value

@@ -118,7 +118,8 @@ function pairNotes(events: RawTrack['events'], end: number, time: (tick: number)
   const add = (map: Map<number, Open[]>, pitch: number, note: Open) => { const l = map.get(pitch); if (l) l.push(note); else map.set(pitch, [note]); };
   const finish = (pitch: number, { start, velocity }: Open, tick: number) => {
     const from = time(start);
-    notes.push({ start: from, duration: Math.max(0.001, time(tick) - from), pitch, velocity });
+    // Some drum hits last a single tick at 15,360 ticks per beat. Only simultaneous on/off needs a fallback.
+    notes.push({ start: from, duration: time(tick) - from || 0.001, pitch, velocity });
   };
   const damp = (tick: number) => { for (const [pitch, list] of ringing) for (const n of list) finish(pitch, n, tick); ringing.clear(); };
   for (const { tick, status, a, b } of events) {

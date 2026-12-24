@@ -1,8 +1,8 @@
-import { barLength, clamp, MIN_LOOP, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, TRACK_COLORS } from '../../model/ops.ts';
+import { barLength, clamp, MIN_LOOP, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, sortNotes, TRACK_COLORS } from '../../model/ops.ts';
 import { lane } from '../../model/types.ts';
 import type {
   Asset, AutomationPoint, AutoPitch, Bus, Effect, Id, ImportNote, InstrumentRef, Mastering, ParamValue, Project,
-  Region, Track, TrackGroup, TrackKind,
+  Region, SamplerPad, Track, TrackGroup, TrackKind,
 } from '../../model/types.ts';
 import type { EffectDef } from '../../effects/types.ts';
 import type { ImportDeps, MidiFile } from '../types.ts';
@@ -25,6 +25,7 @@ type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 const list = (v: unknown): Json[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
+const written = (v: unknown): string => (typeof v === 'string' && v.trim() ? v : str(v));
 const maybe = (v: unknown): number | undefined => {
   const n = typeof v === 'string' && v.trim() ? Number(v) : v;
   return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
@@ -79,10 +80,11 @@ const isEmpty = (v: unknown): boolean => v === null || v === undefined || v === 
 const unknownIn = (o: Json, fields: Set<string>): string[] => Object.keys(o).filter((k) => !fields.has(k) && !isEmpty(o[k]));
 
 function readNoteName(text: string): { tonic: number; rest: string } | undefined {
-  const m = /^(?:tonic_)?([A-G])[\s_-]*(sharp|flat|#|♯|♭|b(?!l))?/i.exec(text);
+  // BandLab also writes G sharp as tonic_Gs_Ab.
+  const m = /^(?:tonic_)?([A-G])[\s_-]*(sharp|flat|#|♯|♭|b(?!l)|s(?=_))?/i.exec(text);
   if (!m) return undefined;
   const step = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]!.toUpperCase()]!;
-  const shift = !m[2] ? 0 : /sharp|#|♯/i.test(m[2]) ? 1 : -1;
+  const shift = !m[2] ? 0 : /flat|b|♭/i.test(m[2]) ? -1 : 1;
   return { tonic: (step + shift + 12) % 12, rest: text.slice(m[0].length).trim() };
 }
 
@@ -142,9 +144,9 @@ export function parseRevision(
 
   const points = (v: unknown, fix: (value: number) => number): AutomationPoint[] =>
     list(v).flatMap((p) => {
-      const beats = maybe(p.position);
+      const time = maybe(p.position);
       const value = maybe(p.value);
-      return beats === undefined || value === undefined ? [] : [{ time: clamp((beats * 60) / bpm, 0, DAY), value: fix(value) }];
+      return time === undefined || value === undefined ? [] : [{ time: clamp(time, 0, DAY), value: fix(value) }];
     }).sort((a, b) => a.time - b.time);
   const within = (min: number, max: number) => (v: number) => num(v, 0, min, max);
 
@@ -160,7 +162,7 @@ export function parseRevision(
     const changed = new Set<string>();
     const effects = list(Array.isArray(source) ? source : obj(source).effects).map((raw): Effect => {
       const slug = str(raw.slug) || 'unknown';
-      const given: Record<string, ParamValue> = {};
+      const given: Record<string, ParamValue> = Object.create(null);
       for (const [key, value] of Object.entries(obj(raw.params))) {
         if (typeof value === 'string' || typeof value === 'boolean' || maybe(value) !== undefined) given[key] = value as ParamValue;
       }
@@ -171,13 +173,20 @@ export function parseRevision(
         if (!bypass) note('missing', trackId, `OpenLabanda doesn't have the effect '${slug}' yet. It is kept on ${where} but changes nothing${when}.`);
       } else if (match.def.match === 'similar' && !bypass) similar.add(match.def.name);
 
+      // The octaver has four 0–10 knobs. Here they run from 0 to 1.
+      const convert = (key: string, v: number) => {
+        if (slug === 'octaver' && ['dry', 'oct1', 'oct2', 'tone'].includes(key)) return v / 10;
+        if (slug === 'la2aCompr' && key === 'threshold') return Math.abs(v);
+        return v;
+      };
       for (const [key, value] of Object.entries(obj(raw.automation))) {
         const def = match?.def.params.find((p) => p.key === key);
         let isCut = false;
         const found = points(value, (v) => {
           if (def?.type !== 'number') return v;
-          const kept = clamp(v, def.min, def.max);
-          isCut ||= kept !== v;
+          const converted = convert(key, v);
+          const kept = clamp(converted, def.min, def.max);
+          isCut ||= kept !== converted;
           return kept;
         });
         if (!found.length) continue;
@@ -189,8 +198,14 @@ export function parseRevision(
         }
       }
       if (!match) return { id, type: `bandlab:${slug}`, bypass, params: given };
-      if (!bypass && !fits(match.def, obj(raw.params))) changed.add(match.def.name);
-      return { id, type: match.def.id, bypass, params: deps.resolveParams(match.def, { ...match.defaults, ...given }) };
+      const mapped = { ...given };
+      for (const [key, v] of Object.entries(given)) if (typeof v === 'number') mapped[key] = convert(key, v);
+      if (slug === 'cleanLimiter' && given.type === 'none') mapped.type = 'neutral';
+      if (slug === 'tubeScreamer' && given.mode === 'overdrive') mapped.mode = 'classic';
+      if (!bypass && !fits(match.def, { ...obj(raw.params), ...mapped })) changed.add(match.def.name);
+      const params = deps.resolveParams(match.def, { ...match.defaults, ...mapped });
+      const original = Object.entries(given).filter(([key, value]) => own(params, key) !== value);
+      return { id, type: match.def.id, bypass, params, ...(original.length && { importedParams: Object.fromEntries(original) }) };
     });
     if (changed.size) {
       note('approximate', trackId, `Some settings of ${and([...changed])} on ${where} don't exist here or go further than ours, so it may sound different${when}.`);
@@ -265,19 +280,36 @@ export function parseRevision(
     || Math.max(0, ...rawTracks.flatMap((t) => list(t.regions).map((r) => num(r.endPosition, 0, 0, DAY))));
 
   function readTrack(t: Json, index: number): Track {
-    const track = newTrack('audio', str(t.name) || `Track ${index + 1}`, readColor(t, index));
+    const track = newTrack('audio', written(t.name) || `Track ${index + 1}`, readColor(t, index));
     const { id, name } = track;
     const quoted = `'${name}'`;
     const type = str(t.type).toLowerCase();
     const renderPath = own(files.renders, str(t.id));
     const when = renderPath ? ' when the track is set to Editable' : '';
 
-    // Drum patterns have no known format. Entries shaped like clips are read as clips.
+    const isDrumType = /drum|creators-kit|sampler/.test(type);
+    // A pattern points at a MIDI file. Only regions place it on the timeline.
     const patterns = (typeof t.patterns === 'string' ? [t.patterns] : Object.values(t.patterns ?? {}))
       .filter((p) => (typeof p === 'string' ? p.trim() : p && typeof p === 'object' && Object.keys(p).length));
     const readable = list(patterns).filter((p) => str(p.sampleId) && maybe(p.endPosition) !== undefined);
-    const hasUnread = patterns.length > readable.length;
     let clips = [...list(t.regions), ...readable];
+    const placed = new Set(clips.map((r) => str(r.sampleId)));
+    const sparePatterns: Track['sparePatterns'] = [];
+    let hasUnread = false;
+    patterns.forEach((pattern, i) => {
+      const p = obj(pattern);
+      const sampleId = str(p.sampleId);
+      if (sampleId && (placed.has(sampleId) || maybe(p.endPosition) !== undefined)) return;
+      const path = own(files.samples, sampleId);
+      const midi = path && deps.midi?.get(path);
+      if (!midi || !isDrumType) { hasUnread = true; return; }
+      const notes = sortNotes(notesOf(midi, 1, 0));
+      const bar = (beatsPerBar * 4 / beatUnit) * 60 / bpm;
+      const last = notes.reduce((end, n) => Math.max(end, n.start + n.duration), 0);
+      // shortcut: a pattern without a clip has no loop length, use whole bars until the export gives one.
+      const duration = Math.max(1, Math.ceil(last / bar - 1e-5)) * bar;
+      sparePatterns.push({ name: `BandLab pattern ${i + 1}`, notes, duration });
+    });
     let lost = 0;
     const wholeId = str(t.sampleId);
     const whole = samples.get(wholeId);
@@ -288,7 +320,6 @@ export function parseRevision(
       else lost++;
     }
 
-    const isDrumType = /drum|creators-kit|sampler/.test(type);
     const regions = clips.flatMap((r): Region[] => {
       const sampleId = str(r.sampleId);
       const sample = samples.get(sampleId) ?? {};
@@ -305,7 +336,7 @@ export function parseRevision(
       const speed = num(r.playbackRate, 1) || 1;
       const rate = num(Math.abs(speed), 1, 0.05, 20);
       const pitchShift = num(r.pitchShift, 0, -48, 48);
-      const clip = str(r.name) || str(sample.name) || name;
+      const clip = written(r.name) || written(sample.name) || name;
       // BandLab counts the offset in timeline seconds; we count it in the sound's own, and both from the end
       // of a sound played backwards. Notes are already on the timeline by the time they are placed.
       let offset = num(r.sampleOffset, 0, -DAY, DAY) * (midi ? 1 : rate);
@@ -324,6 +355,10 @@ export function parseRevision(
           playbackRate: rate, pitchShift, preservePitch: r.pitchTimeCorrection !== false, reversed: speed < 0,
         }];
       }
+      return [{ ...newMidiRegion(start, duration, notesOf(midi, rate, pitchShift), clip), ...placing }];
+    });
+
+    function notesOf(midi: MidiFile, rate: number, pitchShift: number) {
       // Notes sit on beats, so a file written at another tempo (or with none, read as 120) follows the
       // song's. If the clip's speed says the same thing again, it is applied once.
       const tempo = midi.bpm > 0 ? bpm / midi.bpm : 1;
@@ -332,31 +367,51 @@ export function parseRevision(
       if (transpose !== pitchShift) {
         note('approximate', id, `A pitch change on the notes of ${quoted} was rounded or left out${when}.`);
       }
-      const midiNotes = midi.tracks.flatMap((m) => m.notes).map((n) => ({
+      return midi.tracks.flatMap((m) => m.notes).map((n) => ({
         start: n.start / tempo / extra, duration: n.duration / tempo / extra,
         pitch: num(n.pitch + transpose, 60, 0, 127), velocity: n.velocity,
       }));
-      return [{ ...newMidiRegion(start, duration, midiNotes, clip), ...placing }];
-    });
+    }
     if (lost) {
       note('missing', id, renderPath
         ? `${lost} ${lost > 1 ? 'clips' : 'clip'} on ${quoted} could not be saved from BandLab and will be missing${when}.`
         : `${lost} ${lost > 1 ? 'clips' : 'clip'} on ${quoted} could not be saved from BandLab and will be silent.`);
     }
 
-    const soundbank = str(t.soundbank) || str(obj(t.soundbank).name) || str(obj(t.samplerKit).name);
+    const kit = obj(t.samplerKit);
+    const layers = list(obj(kit.kit).layers);
+    const soundbank = str(t.soundbank) || str(obj(t.soundbank).name) || str(kit.displayName) || str(kit.name);
     const hasMidi = regions.some((r) => r.type === 'midi');
     const hasAudio = regions.some((r) => r.type === 'audio');
     const plays = hasMidi || (!hasAudio && (isDrumType || soundbank !== '' || /synth|piano|keys|organ|string|brass/.test(type)));
     const kind: TrackKind = !plays ? 'audio' : isDrumType ? 'drums' : 'instrument';
-    if (!hasMidi && hasUnread) {
+    if (hasUnread) {
       note('missing', id, renderPath
         ? `The drum pattern on ${quoted} could not be read. The track sounds right in Exact, but ${regions.length ? 'plays without it' : 'is empty'}${when}.`
         : `The drum pattern on ${quoted} could not be read, and BandLab's recording of the track is not in the export, so ${regions.length ? 'the track plays without it' : 'it is empty'}.`);
     }
 
     let instrument: InstrumentRef | null = null;
-    if (kind !== 'audio') {
+    if (kind !== 'audio' && layers.length) {
+      const pads: SamplerPad[] = [];
+      for (const layer of layers) {
+        const pitch = maybe(layer.pitch);
+        const path = own(files.samples, str(layer.sampleId));
+        if (pitch === undefined || !Number.isInteger(pitch) || pitch < 0 || pitch > 127 || !path || /\.midi?$/i.test(path) || pads.some((p) => p.pitch === pitch)) continue;
+        const offset = num(layer.startTime, 0, 0, DAY);
+        const name = str(layer.name) || `Pad ${pitch}`;
+        pads.push({
+          pitch, name, assetId: assetFor(path, name), offset, length: num(layer.endTime, offset, offset, DAY) - offset,
+          gain: num(layer.volume, 1, 0, 4), pan: num(layer.pan, 0, -1, 1), tune: num(layer.pitchShift, 0, -24, 24),
+          chokeGroup: 0, oneShot: layer.launchMode !== 1,
+        });
+      }
+      instrument = { id: 'sampler', params: {}, pads };
+      if (pads.length !== layers.length) {
+        note('missing', id, `Only ${pads.length} of ${layers.length} sampler sounds on ${quoted} could be loaded${when}. Export again with the latest exporter to include pad sounds.`);
+      }
+      if (pads.length) note('approximate', id, `The sampler on ${quoted} uses the original sounds. Tone, envelopes and how pads stop or repeat may differ${when}.`);
+    } else if (kind !== 'audio') {
       const match = deps.matchImported(soundbank || name, type);
       instrument = { id: match.id, params: {}, ...(soundbank ? { importedName: soundbank } : {}) };
       if (hasMidi) {
@@ -396,7 +451,7 @@ export function parseRevision(
       ...track, kind,
       volume: num(t.volume, 1, 0, 2), pan: num(t.pan, 0, -1, 1), muted: t.isMuted === true, solo: t.isSolo === true,
       groupId: groupIds.get(str(t.trackGroupId)) ?? null,
-      regions: regions.sort((a, b) => a.start - b.start), instrument,
+      regions: regions.sort((a, b) => a.start - b.start), instrument, ...(sparePatterns.length && { sparePatterns }),
       autoPitch, effects: chain.effects, fxMix: num(t.fxMix, 1, 0, 1), sends, automation: { ...automation, ...chain.automation },
       playback: renderPath && !isPlain ? 'exact' : 'editable',
       exact: renderPath ? { assetId: assetFor(renderPath, name) } : null,
@@ -425,7 +480,7 @@ export function parseRevision(
     // The unit of responseTime is not known. 0..1 is read as is, larger values as milliseconds up to 400.
     const response = num(a.responseTime, 0.5, 0);
     return {
-      bypass, tonic, scale: [...(scale ?? scales.chromatic!)],
+      bypass, tonic, scale: [...(scale ?? scales.chromatic!)], ...(kind && { importedName: kind }),
       strength: 1 - Math.min(1, response > 1 ? response / 400 : response), mix: num(a.mix, 1, 0, 1),
     };
   }
@@ -450,9 +505,9 @@ export function parseRevision(
     note('info', null, 'BandLab\'s finished mix is not in the export, so the song plays from its tracks and can\'t be compared with it.');
   }
 
-  const songName = str(obj(rev.song).name) || str(rev.name) || 'Imported song';
+  const songName = written(obj(rev.song).name) || written(rev.name) || 'Imported song';
   const lyrics = obj(rev.lyrics);
-  const text = [str(rev.description), str(rev.lyrics) || str(lyrics.content) || str(lyrics.text)].filter(Boolean).join('\n\n');
+  const text = [written(rev.description), written(rev.lyrics) || written(lyrics.content) || written(lyrics.text)].filter(Boolean).join('\n\n');
   const strange = unknownIn(rev, known.song);
   if (strange.length) note('info', null, `BandLab saved something with this song that OpenLabanda doesn't know: ${and(strange)}.`);
   if (text) note('info', null, 'Lyrics and description are under Lyrics and notes.');

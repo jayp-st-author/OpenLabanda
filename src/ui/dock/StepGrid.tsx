@@ -264,6 +264,10 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
           );
         })}
         {slots.length > 8 && <span className="dim">{plural(slots.length - 8, 'more pattern')} in the song{slot && slots.indexOf(slot) >= 8 ? `, this is number ${slot.name}` : ''}</span>}
+        {track.sparePatterns?.map((pattern) => (
+          <Button key={pattern.name} title="Place this saved pattern in the next free bar"
+            onClick={() => place(pattern.notes, pattern.duration, pattern.name, 'Place pattern')}>+ {pattern.name}</Button>
+        ))}
         {twins > 1 && <Switch label={`Change all ${twins} clips with this pattern`} checked={linked} onChange={setLinked} />}
       </div>
       <div className="dock-grid-scroll">

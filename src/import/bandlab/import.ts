@@ -82,7 +82,7 @@ export async function importBandlab(
   const samples = entries(listed.samples);
   const renders = entries(listed.renders);
   const mixdown = typeof listed.mixdown === 'string' && names.has(listed.mixdown) ? listed.mixdown : null;
-  const checked = new Set([...renders.map((e) => e[1]), ...(mixdown ? [mixdown] : []), ...wholeTrackSamples(revision, samples)]);
+  const checked = new Set([...renders.map((e) => e[1]), ...(mixdown ? [mixdown] : []), ...standaloneSamples(revision, samples)]);
   const paths = [...new Set([...samples.map((e) => e[1]), ...checked])];
   const blobs = new Map<string, Blob>();
   const midi = new Map<string, MidiFile>();
@@ -120,9 +120,13 @@ export async function importBandlab(
   return { project, assets };
 }
 
-/** Files that fill a whole track by themselves; their length isn't written down anywhere else. */
-function wholeTrackSamples(revision: Json, samples: [string, string][]): string[] {
-  const ids = new Set((Array.isArray(revision.tracks) ? revision.tracks : [])
-    .filter((t) => t?.sampleId && !t.regions?.length).map((t) => String(t.sampleId)));
+/** Check whole tracks and sampler pads, which have no clip to tell us their length. */
+function standaloneSamples(revision: Json, samples: [string, string][]): string[] {
+  const ids = new Set<string>();
+  for (const t of Array.isArray(revision.tracks) ? revision.tracks : []) {
+    if (t?.sampleId && !t.regions?.length) ids.add(String(t.sampleId));
+    const layers = t?.samplerKit?.kit?.layers;
+    if (Array.isArray(layers)) for (const layer of layers) if (layer?.sampleId) ids.add(String(layer.sampleId));
+  }
   return samples.filter(([id, path]) => ids.has(id) && !/\.midi?$/i.test(path)).map((e) => e[1]);
 }

@@ -186,6 +186,18 @@ describe('recording a pad', () => {
 
 describe('step grid', () => {
   const grid = (i = () => 0) => live((t) => StepGrid({ track: t, clip: t.regions[i()] as MidiRegion, onRoll() {} } as never));
+  test('a spare drum pattern only enters the song when placed, and undo keeps the spare', () => {
+    const spare = { name: 'BandLab pattern 2', notes: [note(0, 36)], duration: 2 };
+    open({ ...kit(newMidiRegion(0, 2, [])), sparePatterns: [spare] });
+    const ui = grid();
+    expect(track().regions).toHaveLength(1);
+    fire(ui.get('+ BandLab pattern 2'), 'onClick');
+    expect(clip(1)).toMatchObject(spare);
+    expect(clip(1).start).toBeGreaterThanOrEqual(2);
+    studio().undo();
+    expect(track().regions).toHaveLength(1);
+    expect(track().sparePatterns).toEqual([spare]);
+  });
   const fill = (ui: ReturnType<typeof show>) => {
     fire(ui.get(/^Fill or clear Kick/), 'onClick');
     now.menu.find((m) => m.label === 'Every beat')!.run();
