@@ -42,7 +42,7 @@ beforeEach(async () => {
     [`songs/${song}`]: { title: 'Ours', owner: 'olga0', by: 'Olga', created: 1 },
     [`members/${song}`]: { olga0: { role: 'owner', name: 'Olga' }, ed0: { role: 'editor', name: 'Ed' }, lisa0: { role: 'listener', name: 'Lisa' } },
     [`mine/ed0/${song}`]: 'editor', [`edits/${song}`]: { last: 0, at: 1 }, [`sounds/${song}/a`]: { file: 'f', bytes: 1, ready: true },
-    'invites/x': { song, mail: 'nina@example.test' }, 'files/f': { key: 'k' }, store: { used: 1 },
+    'invites/x': { song, mail: 'nina@example.test' }, 'files/f': { key: 'k' }, store: { used: 1 }, bucket: 'its id', look: { at: 1 },
   });
 });
 
@@ -56,7 +56,7 @@ const send = (b: Batch, more: Json = {}) => write(b.who === undefined ? ed : b.w
 
 test('members read their song and nothing else; nobody else reads anything', async () => {
   const places = [`songs/${song}`, `members/${song}`, `sounds/${song}`, `edits/${song}`, `saves/${song}`, `messages/${song}`, `here/${song}`];
-  const closed = ['', 'songs', 'members', 'edits', 'mine', 'passes', 'passes/ed@example,test', 'invites', 'invites/x', 'files', 'files/f', 'store', 'people', 'people/ed0', 'sounds', 'messages', 'here', 'saves'];
+  const closed = ['', 'songs', 'members', 'edits', 'mine', 'passes', 'passes/ed@example,test', 'invites', 'invites/x', 'files', 'files/f', 'store', 'bucket', 'look', 'people', 'people/ed0', 'sounds', 'messages', 'here', 'saves'];
   for (const who of [olga, ed, lisa]) for (const place of places) expect((await request(who, 'GET', place)).ok, `${who.uid} ${place}`).toBe(true);
   for (const [name, who] of outsiders) for (const place of places) expect((await request(who, 'GET', place)).ok, `${name}: ${place}`).toBe(false);
   for (const who of [olga, ed, stan, null]) for (const place of closed) expect((await request(who, 'GET', place)).ok, `${place}`).toBe(false);
@@ -68,7 +68,7 @@ test('nobody writes what only the doorman may, not even the owner', async () => 
   const before = await at('');
   const values: Json = {
     'passes/nina@example,test': { at: 1 }, [`members/${song}/ed0/role`]: 'owner', [`members/${song}/nina0`]: { role: 'editor', name: 'Nina' }, [`members/${song}/lisa0`]: null, [`songs/${song}/owner`]: 'ed0', [`songs/${song}`]: null,
-    [`songs/${randomUUID()}`]: { title: 'x', owner: 'ed0' }, [`mine/ed0/${song}`]: 'owner', [`sounds/${song}/b`]: { file: 'f', bytes: 1, ready: true }, [`sounds/${song}/a`]: null, 'files/f/gone': true, store: null, 'store/used': 0,
+    [`songs/${randomUUID()}`]: { title: 'x', owner: 'ed0' }, [`mine/ed0/${song}`]: 'owner', [`sounds/${song}/b`]: { file: 'f', bytes: 1, ready: true }, [`sounds/${song}/a`]: null, 'files/f/gone': true, store: null, 'store/used': 0, bucket: 'other',
     'invites/y': { song, role: 'owner' }, 'invites/x': null, 'people/ed0/name': 'Olga', [`edits/${song}`]: null, [`edits/${song}/list`]: null, [`edits/${song}/clients`]: null, [`saves/${song}`]: null, [`messages/${song}`]: null,
     [`here/${song}`]: null, [`here/${song}/lisa0`]: null, 'something/else': 1, [`edits/${song}/more`]: 1,
   };

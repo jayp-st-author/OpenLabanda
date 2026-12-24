@@ -98,9 +98,8 @@ function PersonRow({ person: p, room, owner }: { person: SongPerson; room: Room;
   const { busy, error, run } = useJob();
   const me = p.id === useOnline((s) => s.me?.id);
   const change = (work: () => Promise<unknown>) => void run(work);
-  const remove = async () => {
-    const { links = 0 } = await removeMember(room.song, p.id);
-    if (links) toast({ text: `${p.name} is out, but ${plural(links, 'invitation link')} to this song still ${links === 1 ? 'works' : 'work'}. If ${p.name} may have ${links === 1 ? 'it' : 'one'}, take ${links === 1 ? 'it' : 'them'} back under Share.`, closed() {} });
+  const warn = (what: string, links = 0) => {
+    if (links) toast({ text: `${p.name} ${what}, but ${plural(links, 'invitation link')} to this song still ${links === 1 ? 'works' : 'work'}. If ${p.name} may have ${links === 1 ? 'it' : 'one'}, take ${links === 1 ? 'it' : 'them'} back under Share.`, closed() {} });
   };
   return (
     <li>
@@ -108,8 +107,8 @@ function PersonRow({ person: p, room, owner }: { person: SongPerson; room: Room;
       <span className="rows-main">{p.name}{me && ' (you)'}<Failed>{error}</Failed></span>
       {owner && p.role !== 'owner' ? (
         <>
-          <Select hideLabel label={`What ${p.name} may do`} value={p.role} disabled={busy} options={ACCESS} onChange={(to) => change(() => setRole(room.song, p.id, to))} />
-          <IconButton icon="close" label={`Remove ${p.name}`} disabled={busy} onClick={() => change(remove)} />
+          <Select hideLabel label={`What ${p.name} may do`} value={p.role} disabled={busy} options={ACCESS} onChange={(to) => change(async () => { const { links } = await setRole(room.song, p.id, to); if (to === 'listener') warn('can only listen now', links); })} />
+          <IconButton icon="close" label={`Remove ${p.name}`} disabled={busy} onClick={() => change(async () => warn('is out', (await removeMember(room.song, p.id)).links))} />
         </>
       ) : <span className="dim">{ROLE[p.role]}</span>}
     </li>

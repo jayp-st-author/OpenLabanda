@@ -105,6 +105,10 @@ export class Database {
       if (url.searchParams.get('shallow') === 'true') return reply(value && Object.fromEntries(Object.keys(value).map((k) => [k, true])));
       const by = url.searchParams.get('orderBy');
       if (!by) return reply(value);
+      if (by === '"$key"') {
+        const [from, to] = ['startAt', 'endAt'].map((x) => JSON.parse(url.searchParams.get(x)!) as string);
+        return reply(Object.fromEntries(Object.entries(value ?? {}).filter(([k]) => k >= from! && k <= to!)));
+      }
       const index = (RULES.rules[path.slice(1)] as { '.indexOn'?: string[] } | undefined)?.['.indexOn'];
       if (!index?.includes(JSON.parse(by) as string)) return Response.json({ error: 'Index not defined' }, { status: 400 });
       const wanted = JSON.parse(url.searchParams.get('equalTo')!) as unknown;

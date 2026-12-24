@@ -33,7 +33,7 @@ In the examples the studio is at `https://example.github.io/studio/`. Its *origi
 
 1. Make an account with B2 Cloud Storage, and **don't add a credit card**. In **Buckets** press **Create a Bucket**, give it a name nobody else has, and keep the files **Private**.
 2. Note the bucket's name and its **Endpoint**, such as `s3.eu-central-003.backblazeb2.com`.
-3. In the bucket's **Lifecycle Settings** choose **Keep prior versions for this number of days** and enter `30`. The doorman deletes files by itself; this only clears away what it missed. Don't choose "Keep only the last version": links to sounds point to one exact version.
+3. In the bucket's **Lifecycle Settings** choose **Keep all versions**, and add no rule of your own. **Backblaze must never delete anything by itself.** A song points to one exact version of each file, and that isn't always the newest: a lifecycle rule would delete it one day, and the sound would be gone. Only the doorman deletes. The bucket has to be new and empty, and only for this studio.
 4. In **Application Keys** press **Add a New Application Key**. Allow access to only this bucket, with **Read and Write**, and leave the prefix and the duration empty. Note **keyID** and **applicationKey**. The second is secret and shown only this once. The master key at the top of that page doesn't work here.
 5. **Required: set the caps.** In **Caps & Alerts** press **Edit Caps**, take away every **No Cap**, enter `0` dollars everywhere and press **Update Caps**. It can take ten minutes. **This is the only hard stop.** The doorman stops at 9.5 GB, but it counts what it knows of: a link to send a sound works for ten minutes, and whoever uses it more than once stores more than was counted until the doorman notices. Only Backblaze itself can refuse that. Look at this page again afterwards: if it doesn't take `0`, or still shows **No Cap** somewhere, don't invite anyone yet. What is free stays free, and if a day's free downloads are used up, sounds come again the next day.
 6. The bucket has to allow the studio's page to send and get files. This needs the [Backblaze command line tool](https://www.backblaze.com/docs/cloud-storage-command-line-tools), once. Put this into a file `cors.json`, with the origin of your studio, without a path and without a slash at the end:
@@ -104,7 +104,7 @@ GitHub may warn about the Firebase key. It only says which project is meant and 
 ### 5. Trying it
 
 1. Open the studio, sign in with the address in `OWNER_EMAIL`, and open the link in the mail if you made a password.
-2. Put a song with a recording online. If the sounds don't go up, look at step 2.6 first.
+2. Put a song with a recording online. If that fails at once, look at the Backblaze values in step 3.3: with the first song the doorman leaves its mark in the bucket. If only the sounds don't go up, look at step 2.6.
 3. Invite a second address of your own and open the link in another browser. Change something on both sides.
 
 ## Who may come in
@@ -113,8 +113,8 @@ GitHub may warn about the Firebase key. It only says which project is meant and 
 - Nothing mails invitations. The Share window shows a link to send. One made for an address works only for that address, for 30 days. One without an address lets in one person who has a pass, within 7 days.
 - Only a fingerprint (SHA-256) of an invitation's code is stored, so nobody can read a working link out of the database.
 - Everyone who invites gets the same answer for every address, so nobody can find out this way who has an account or a pass. An invitation from someone who isn't an admin can be sent to anyone, but it lets nobody new into the studio.
-- Someone who is in the song already and accepts another invitation uses it up. They get its role if that allows more.
-- When the owner removes someone or changes their role, open invitations to that person's address end. A link has no address, so nobody can tell who has it: the owner is told how many links still work, and can take them back.
+- A link only lets in someone who isn't in the song. It never changes what a member may do. Someone who is in already and accepts an invitation to their address gets its role if that allows more. Either way the invitation is used up.
+- When the owner removes someone or changes their role, open invitations to that person's address end. A link has no address, so nobody can tell who has it. Someone who was removed could come back with one, and so could someone who may only listen now, by leaving the song first. So when the owner removes someone or lets them only listen, the studio says how many links still work. The owner can take them back in the Share window.
 - To let someone in by hand, add their address under `passes` in the database, with commas instead of points. For another admin, set `admin` to `true` below it.
 - Closing the owner's pass isn't possible while the address is in `OWNER_EMAIL`.
 
@@ -142,7 +142,7 @@ The browser writes edits, messages, presence and versions straight into the data
 | `edits/<song>` | `last` number, `list/<number>`, and how far each `clients/<client>` is | people in the song |
 | `saves/<song>` | versions, and in `base` where new people start | people in the song |
 | `messages/<song>`, `here/<song>` | chat; who has it open | people in the song |
-| `passes`, `people`, `invites`, `files`, `store`, `look` | who is let in, names and addresses, invitations, stored files, how full it is, how far the search for leftovers is | only the doorman |
+| `passes`, `people`, `invites`, `files`, `store`, `look`, `bucket` | who is let in, names and addresses, invitations, stored files, how full it is, how far the search for leftovers is, which bucket belongs to it | only the doorman |
 
 `edits`, `saves`, `messages` and `here` are the ones browsers write into as well. `test/online/rules.emulator.ts` and `test/doorman.test.ts` attack all of this as strangers, listeners, removed people and with forged sign-ins.
 
@@ -155,10 +155,11 @@ The browser writes edits, messages, presence and versions straight into the data
 - New people start from the newest version that the **owner** saved, plus every edit after it. The owner's app saves one by itself every 200 edits and keeps the newest 20 of those. Editors can save named versions to go back to, which changes nothing about where others start.
 - The same song in two tabs counts as two people. Edits that never went out are taken over by one tab only.
 - **Sounds** never pass through the doorman, because Vercel takes only small requests. The app asks for room, the doorman checks the role and the space, and answers with a link that takes one file of exactly that size for ten minutes. WAVs are packed without loss. Files above 16 MB go in parts, and an upload that broke off goes on at the next part. Others hear of a sound when all of it is there.
-- **A sound that doesn't get through** is tried four times, with longer and longer waits, and then given up until someone presses **Try again** or opens the song anew. The studio names it.
+- **A sound that doesn't get through** is tried four times, with longer and longer waits, and then given up until someone presses **Try again** or opens the song anew. The studio names it from the first time on. A sound that the song plays but that nobody has online, or not all of it, is named too. The app looks once a minute whether it has come.
 - Whoever sends the same sound again, in another of the same owner's songs, takes no new room. Every computer keeps the sounds it has, and never gets one twice.
 - Deleting a song deletes its sounds, unless another song uses them. A file is deleted, and counts until then, only an hour after the last link to send it ran out: Backblaze looks at the time when an upload begins, so a slow one may arrive later than that.
-- **Leftovers.** Backblaze keeps every version of a file. The doorman counts all versions it finds when a sound is finished, and clears away the extra ones, a few with each new sound that anyone sends. In the same way it looks through the bucket, page by page, for objects older than a day that no file in the database belongs to. Nothing else may be in this bucket under names like the studio's.
+- **Leftovers.** Backblaze keeps every version of a file. The doorman counts all versions it finds when a sound is finished, and clears away the extra ones, a few with each new sound that anyone sends. In the same way it looks through the bucket, page by page. There it deletes objects older than a day that no file in the database belongs to, and versions of finished sounds that are older than an hour and aren't the ones the database names.
+- **Which bucket belongs to which database.** With the wrong database, every sound would look like a leftover. So before the first song, while the bucket is empty and the database knows no files, the doorman makes up an id. It writes it into the database under `bucket`, and leaves an empty object `studio/<id>` in the bucket. It looks for leftovers only while both are there and equal. If not, Vercel's log says so, and all else goes on.
 - A link can't be made to work only once: Backblaze's [Put Object](https://www.backblaze.com/apidocs/s3-put-object) doesn't list `If-None-Match` among the headers it takes. That is why parts are small and the caps matter.
 
 ## Limits
@@ -188,6 +189,19 @@ What the free plans allow, as of December 2026:
 Nothing limits how many edits, messages or named versions someone makes, so a person you let in could fill the database on purpose. Old edits aren't cleared away yet. Every song keeps a full copy on the computers that opened it; never rely on the server as the only one.
 
 Someone who was removed can't read, write or get links from that moment on, also with a sign-in that is still valid. A link to a sound that they got before works for up to ten minutes more.
+
+## Moving to another database
+
+One bucket belongs to one database. Never let two databases use the same bucket at the same time, and never delete `studio/<id>` from the bucket.
+
+**Taking everything along:**
+
+1. In Vercel, empty `ALLOWED_ORIGINS` and press **Redeploy**, so that nobody can send sounds meanwhile.
+2. In the old database open the menu above the data and choose **Export JSON**. In the new one choose **Import JSON** with that file, at the very top. The id under `bucket` comes along, so the doorman goes on as before. Always take the whole and newest export: a day later, sounds that the new database doesn't know are deleted.
+3. Publish the rules in the new database (step 1.5). Enter its address in Vercel and in `.env.production`, put `ALLOWED_ORIGINS` back, redeploy and build the app.
+4. If the new database is in another Firebase project, accounts don't come along by themselves, and people's numbers have to stay the same. Move them first, with [`firebase auth:export` and `auth:import`](https://firebase.google.com/docs/cli/auth). The service account and the other values from step 1 are new too.
+
+**Starting anew, with an empty database:** make a new, empty bucket as in step 2, and enter its name and key in Vercel. Delete the old bucket when nobody needs its sounds any more. With the old bucket the studio would work, but the doorman wouldn't look for leftovers, and the old sounds would take room without being counted.
 
 ## Still by hand
 

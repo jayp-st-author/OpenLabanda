@@ -33,7 +33,8 @@ export async function songs(): Promise<OnlineSong[]> {
   }));
   return all.flat().sort((a, b) => b.at - a.at);
 }
-export const setRole = (song: string, who: string, role: Access) => ask('role', { song, person: who, role });
+/** `links`: how many open invitation links there are, with which they could leave and come in anew. */
+export const setRole = (song: string, who: string, role: Access) => ask<{ links?: number }>('role', { song, person: who, role });
 /** Also how someone leaves by themselves. `links`: how many open invitation links could let them in again. */
 export const removeMember = (song: string, who: string) => ask<{ links?: number }>('remove', { song, person: who });
 export const deleteSong = (song: string) => ask('delete', { song });

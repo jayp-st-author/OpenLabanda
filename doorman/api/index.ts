@@ -49,6 +49,8 @@ const SPAN = 3000;
 const LARGEST = 1_000_000_000;
 const SONGS = 100;
 const INVITES = 50;
+/** An empty object, whose name ends in the id that the database knows its bucket by. */
+const MARK = 'studio/';
 const RANK: Record<Role, number> = { listener: 0, editor: 1, owner: 2 };
 const SETTINGS = ['FIREBASE_SERVICE_ACCOUNT', 'FIREBASE_DATABASE_URL', 'B2_KEY_ID', 'B2_KEY', 'B2_BUCKET', 'B2_ENDPOINT', 'OWNER_EMAIL', 'ALLOWED_ORIGINS'];
 
@@ -335,17 +337,35 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       .sort(([, a], [, b]) => a.until - b.until).slice(0, most);
     for (let i = 0; i < due.length && now() < end; i += 5) await Promise.all(due.slice(i, i + 5).map(([file]) => settle(file)));
   }
-  /** Deletes objects that no file knows of: what arrived even later than `LATE`. One page now and then, and the next time the one after it. */
+  /** Before the first song, while both are empty, database and bucket are told that they belong together. */
+  const pair = () => change<string>('bucket', async (old) => {
+    if (old || await read('files', { shallow: 'true' }) || (await page('')).list.length) return undefined;
+    const id = randomUUID();
+    const got = await inStore('PUT', `${MARK}${id}`, {});
+    if (!got.ok) throw new Error(`Sounds, mark: ${got.status}`);
+    return id;
+  });
+  /**
+   * Deletes what arrived even later than `LATE`: objects that no file knows of, and versions of a finished one that aren't
+   * the ones it was finished with. One page now and then, and the next time the one after it.
+   */
   async function strays(): Promise<void> {
     interface Look { at: number; next?: Record<string, string> }
     let from: Look | null = null;
     if (!await change<Look>('look', (x) => { from = x; return x && x.at > now() - 10 * MINUTE ? undefined : { ...x, at: now() }; })) return;
+    // With the wrong database every sound would look like a leftover.
+    const id = await read<string>('bucket');
+    if (!id || !(await inStore('HEAD', `${MARK}${id}`, {})).ok) throw new Error('Sounds: this bucket isn\'t marked as the one of this database, so nothing in it is cleared up');
     const { list, more } = await page('', (from as Look | null)?.next);
+    const parts = list.filter((v) => /^[0-9a-f-]{36}\/\d+$/.test(v.key));
+    const fileOf = (v: Version) => v.key.slice(0, 36);
     // Asked for after the list, and a file is written down before its first link is given out.
-    const known = await read<Json>('files', { shallow: 'true' });
-    // Rather the wrong database than a studio without a single sound.
-    if (!known) return;
-    const left = await deleteVersions(list.filter((v) => /^[0-9a-f-]{36}\/\d+$/.test(v.key) && v.at < now() - DAY && !Object.hasOwn(known, v.key.slice(0, 36))));
+    const known = parts.length ? await read<Record<string, Stored>>('files', { orderBy: '"$key"', startAt: JSON.stringify(fileOf(parts[0]!)), endAt: JSON.stringify(fileOf(parts.at(-1)!)) }) ?? {} : {};
+    const left = await deleteVersions(parts.filter((v) => {
+      if (!Object.hasOwn(known, fileOf(v))) return v.at < now() - DAY;
+      const { ready, gone, versions } = known[fileOf(v)]!;
+      return !!ready && !gone && !!versions && !versions.includes(v.id) && v.at < now() - LATE;
+    }));
     if (!left.length) await change<Look>('look', (x) => ({ at: x?.at ?? now(), ...(more ? { next: more } : {}) }));
   }
   /** Counts again what is there, because an earlier request may have ended halfway. */
@@ -438,6 +458,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     async create(me, ask) {
       needsPass(me);
       const name = needsName(me);
+      await pair();
       const song = randomUUID();
       const list = `mine/${me.id}`;
       // First its place on the list, which only one request at a time can change.
@@ -523,7 +544,8 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       // Whoever deletes it is the one who gets in.
       if (!await change<Invite>(`invites/${id}`, (i) => (i ? null : undefined))) throw notAny();
       if (old) {
-        if (await change<Member>(`members/${song}/${me.id}`, (m) => (m && RANK[m.role] < RANK[role] ? { ...m, role } : undefined))) await write({ [`mine/${me.id}/${song}`]: role });
+        // A link has no address, so whoever was given less could have kept one. Only what was sent to this person gives them more.
+        if (it.mail && await change<Member>(`members/${song}/${me.id}`, (m) => (m && RANK[m.role] < RANK[role] ? { ...m, role } : undefined))) await write({ [`mine/${me.id}/${song}`]: role });
         return { song };
       }
       await write({
@@ -545,13 +567,15 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       await write({ [`invites/${id}`]: null });
       return {};
     },
+    /** The owner hears how many links are about: whoever is given less could leave and come back with one. */
     async role(me, ask) {
       const song = await songOf(me, ask, ['owner']);
       const person = text(ask.person, PERSON, 'person');
       const role = text(ask.role, /^(editor|listener)$/, 'role') as Role;
       if (!await change<Member>(`members/${song}/${person}`, (m) => (m && m.role !== 'owner' ? { ...m, role } : undefined))) throw new Refusal(404, 'This person is no longer in the song.');
-      await write({ [`mine/${person}/${song}`]: role, ...(await sentTo(song, person)).taken });
-      return {};
+      const { taken: old, links } = await sentTo(song, person);
+      await write({ [`mine/${person}/${song}`]: role, ...old });
+      return { links };
     },
     /** The owner removes anyone else, and everyone else themselves. The owner hears how many links could still let them in again. */
     async remove(me, ask) {
