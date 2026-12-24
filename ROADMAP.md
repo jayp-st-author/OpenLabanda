@@ -2,6 +2,8 @@
 
 A box is ticked only when the feature works in the app and has been tested. Items marked ◆ are paid features in BandLab that we intend to offer to everyone.
 
+What we will and won't build is in [docs/scope.md](docs/scope.md).
+
 ## 1. Bring your songs home
 
 - [ ] Exporter that packs one of your BandLab projects into a single file
@@ -45,10 +47,15 @@ A box is ticked only when the feature works in the app and has been tested. Item
 - [ ] Saved automatically in your browser, works offline
 - [ ] Version history
 
-## 6. Further out
+## 6. Make it together
+
+- [ ] Share a project with other people
+- [ ] Working on a song together
+- [ ] Community presets and plugins
+
+## 7. Further out
 
 - [ ] Stem separation ◆
 - [ ] Voice to MIDI ◆
 - [ ] Open sound library with clear licences
-- [ ] Working on a song together
 - [ ] Phone and tablet layout

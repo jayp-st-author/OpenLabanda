@@ -1,6 +1,6 @@
 # Architecture
 
-OpenLab Studio is a static web app. There is no server: audio is processed, stored and exported on the user's machine.
+OpenLab Studio is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs will add a server for those who sign in; see [scope.md](scope.md).
 
 ## Parts
 
@@ -11,6 +11,7 @@ OpenLab Studio is a static web app. There is no server: audio is processed, stor
 | `src/instruments` | Instruments and drum kits | `model`, `effects/types` |
 | `src/midi` | Standard MIDI file reading and writing | `model` |
 | `src/engine` | Playback, recording and offline rendering | `model`, `effects`, `instruments` |
+| `src/analysis` | Pitch, key, tempo and notes from sound | `engine/fft` |
 | `src/storage` | Autosave and `.olab` project files | `model` |
 | `src/import` | Turning other formats into projects | `model`, `midi`, `storage`, `effects`, `engine` |
 | `src/export` | WAV, MP3, stems, MIDI | `model`, `midi`, `engine` |
@@ -34,11 +35,14 @@ OpenLab Studio is a static web app. There is no server: audio is processed, stor
 
 ```
 editable:  regions / instrument -> auto pitch -> effects (fxMix wet/dry) --+
-exact:     the original app's render of the track ------------------------+-> volume -> pan -> mute/solo -> master
-                                                                           \-> send level -> bus effects -> return ^
+exact:     the original app's render of the track ------------------------+-> mute/solo -> volume -> pan -> mastering -> master -+-> out
+                                                                           \-> send level -> bus effects -> return ^         |
+finished:  the original app's mix of the whole song ---------------------------------------------------------------------------+
 ```
 
-Sends are taken before the fader, as BandLab does.
+Sends are taken before the fader, as BandLab does. Pan is a balance: each side keeps its own sound and only changes level, along an equal-power curve that is 1 in the middle.
+
+An imported song plays the original app's finished mix (`exactMix`) until something audible changes, and again when that is undone. The tracks run along silently, so changing over takes 10 ms. A key played by hand also changes over to the tracks, until playback stops or starts anew. Exports follow the same rule; stems always come from the tracks and leave out mastering.
 
 ## BandLab import
 

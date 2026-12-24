@@ -10,7 +10,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-A music studio that runs in your browser and belongs to the people who use it. Record, arrange, play instruments, mix and export. There is no account, no subscription and no server holding your songs.
+A music studio that runs in your browser and belongs to the people who use it. Record, arrange, play instruments, mix and export. It is free, without a paid plan and without ads.
 
 > [!IMPORTANT]
 > **This project is brand new.** Development started on December 23, 2026. The [roadmap](ROADMAP.md) shows exactly what works today and what doesn't yet, and nothing is ticked there until it has been tested.
@@ -24,29 +24,32 @@ For a lot of people, that free studio is where they made their first song. It is
 > [!WARNING]
 > **Export your BandLab projects before January 22, 2027.** After that, free accounts can still download finished mixes and stems, but BandLab says opening a project will need a paid plan.
 
-OpenLab Studio is a place for those songs to go. It is also a promise that this can't happen again: the code is public under a licence that keeps it public, your projects are ordinary files on your own computer, and the app keeps working offline. If this project ever loses its way, anyone can take the code and carry on.
+OpenLab Studio is a place for those songs to go. It is also a promise that this can't happen again: the code is public under a licence that keeps it public, and every song can be saved as an ordinary file on your own computer, in a documented format. If this project ever loses its way, anyone can take the code and carry on.
 
 ## Bring your BandLab songs
 
-An import is only good if the song still sounds like your song. So every track arrives in two forms at once:
+An import is only good if the song still sounds like your song. So until you change something, OpenLab Studio plays BandLab's own finished mix, sample for sample. Nothing is re-created, so nothing can sound different.
+
+Change something, and OpenLab's own mixer takes over, with mastering it has learned from that same mix. Undo, and BandLab's mix is back. For that, every track arrives in two forms at once:
 
 | | What it is | What it's for |
 |---|---|---|
-| **Exact** | BandLab's own lossless render of the track, with its effects and instruments | The song sounds the way you left it, from the first second |
+| **Exact** | BandLab's own render of the track, with its effects and instruments | The track sounds the way you left it while you change others |
 | **Editable** | Your original clips, notes, effects, automation and mixer settings | Keep working on it, one track at a time |
 
-Tracks start in Exact. Switch a track to Editable when you want to change what's inside it. The rest of the song stays untouched.
+Tracks with effects or instruments start in Exact. Plain recordings start in Editable, where they need nothing re-created. Changing what's inside a track switches just that track; the rest of the song stays untouched.
 
 ```mermaid
 flowchart LR
-  A[Your project on bandlab.com] -->|OpenLab exporter,<br>running in your own browser| B[One project file<br>on your computer]
-  B --> C[OpenLab Studio]
+  A[Your project on bandlab.com] -->|OpenLab exporter,<br>running in your own browser| C[OpenLab Studio]
+  C --> M[BandLab's finished mix,<br>until you change something]
   C --> D[Exact tracks]
   C --> E[Editable tracks]
-  D & E --> F[Compared against<br>BandLab's own mixdown]
+  D & E --> F[OpenLab's live mix]
+  M <-->|compared after every import| F
 ```
 
-The exporter works inside your own logged-in browser session. OpenLab never asks for your BandLab password and never receives it, and your music isn't uploaded anywhere.
+The [exporter](exporter/README.md) works inside your own signed-in browser. OpenLab never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
 
 ## What we're building
 
@@ -56,15 +59,17 @@ The goal is every feature of BandLab Studio, plus as many of the paid ones as ca
 - **Play**: synths, keys, drums and samplers, from a MIDI keyboard or your computer's
 - **Shape**: a full effects rack, vocal tuning, amps, sends and mastering
 - **Take it with you**: mixdown, stems, MIDI and complete project files
+- **Make it together**: accounts, shared songs, and presets and plugins from the community
 
-The [roadmap](ROADMAP.md) tracks all of it, feature by feature.
+The [roadmap](ROADMAP.md) tracks all of it, feature by feature, and the [scope](docs/scope.md) says what we won't build.
 
 ## Principles
 
 1. **Your files are yours.** Projects are a documented, open format. No lock-in, including to us.
-2. **Private by default.** Audio is processed on your machine. No analytics.
+2. **Private by default.** Audio is processed on your machine. Nobody hears a song you haven't shared. No analytics.
 3. **Honest about sound.** Where an effect is our own version of something, we say so and show how close it is.
 4. **Free means free.** No feature is held back for a paid plan.
+5. **No ads, ever.** No banners, no promotions, no sponsored sounds.
 
 ## Run it yourself
 

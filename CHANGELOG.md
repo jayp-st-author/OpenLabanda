@@ -9,3 +9,15 @@ Everything added, changed or fixed in OpenLab Studio, newest first. The format f
 - Project page, licence, roadmap and contribution guide.
 - Project format, version 1.
 - Editing core: split, trim, loop, stretch, move and duplicate clips; quantize, swing, humanize, legato and transpose notes; automation; tempo changes; undo and redo.
+- 64 effects with an effect chain, wet/dry mix, automation and presets; vocal tuning by key and scale.
+- 70 instruments, 9 drum kits and a sampler. MIDI files in and out, MIDI keyboards and the computer keyboard.
+- Audio engine: playback, looping, metronome and count-in, clip speed and pitch, sends and buses, automation, and exports that sound like playback.
+- Recording with takes, latency correction and monitoring. A take survives a full disk, an unplugged microphone and a stalled browser.
+- Mastering with seven presets, plus one learned from an imported song's own finished mix.
+- The studio itself: timeline, piano roll, step sequencer, waveform editor, sampler, effects, mixer, version history, keyboard shortcuts.
+- Songs are saved in the browser as you work, and as `.olab` files when you want one.
+- Export to WAV and MP3, stems and MIDI.
+- Import from BandLab: tracks, clips, notes, effects, sends, automation, groups, mixer and mastering. Until you change the sound, the song plays BandLab's own finished mix, sample for sample. A report compares it with OpenLab's live mix.
+- Exporter for BandLab projects, as a browser extension or a bookmark. It sends the song straight to the studio's tab.
+- Import of the stems, MIDI and mixdown you download from BandLab yourself.
+- Listening tools for what comes next: tuner, key, tempo, and turning a hummed melody into notes.
