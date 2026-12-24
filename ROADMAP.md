@@ -1,61 +1,289 @@
 # Roadmap
 
-A box is ticked only when the feature works in the app and has been tested. Items marked ◆ are paid features in BandLab that we intend to offer to everyone.
+This list has every feature of BandLab Studio that we know of, free and paid, and says honestly where OpenLabanda stands.
 
-What we will and won't build is in [docs/scope.md](docs/scope.md).
+- ✅ works: the whole feature is in the studio, on a computer and on a phone unless the last column says otherwise.
+- 🟡 partly: some of it is there. The last column says what is missing.
+- ⬜ missing: not there yet.
+- ➖ not planned: we decided against it.
+- ◆ paid on BandLab, free here.
 
-## 1. Bring your songs home
+**"Tests"** in the last column means that automatic tests check the feature, but nobody has confirmed it by hand in the studio yet.
 
-- [ ] Exporter that packs one of your BandLab projects into a single file
-- [ ] Import: tempo, time signature, key, tracks, clips, fades, gain, mixer settings
-- [ ] Import: MIDI notes and drum patterns
-- [ ] Import: effects, sends and automation
-- [ ] Exact playback using BandLab's own render of each track
-- [ ] Automatic comparison with BandLab's mixdown, with a readable report
+What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). BandLab's features come from its [public help pages](https://help.bandlab.com/hc/en-us). BandLab doesn't publish full lists of its effects and instruments, so a few may be missing here. From January 22, 2027, BandLab Studio needs a [paid plan](https://help.bandlab.com/hc/en-us/articles/63415042774553).
 
-## 2. Record and arrange
+| Section | ✅ | 🟡 | ⬜ | ➖ | Total |
+|---|--:|--:|--:|--:|--:|
+| [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
+| [Recording](#recording) | 7 | 5 | 0 | 0 | 12 |
+| [Arranging](#arranging) | 18 | 10 | 0 | 0 | 28 |
+| [Notes and drums](#notes-and-drums) | 13 | 8 | 3 | 3 | 27 |
+| [Instruments and sounds](#instruments-and-sounds) | 4 | 6 | 9 | 4 | 23 |
+| [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
+| [Mixing and mastering](#mixing-and-mastering) | 6 | 3 | 5 | 0 | 14 |
+| [Exporting](#exporting) | 2 | 3 | 2 | 0 | 7 |
+| [Sharing and working together](#sharing-and-working-together) | 5 | 7 | 0 | 0 | 12 |
+| [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
+| [Later](#later) | 0 | 1 | 4 | 1 | 6 |
+| **All** | 90 | 58 | 30 | 9 | 187 |
 
-- [ ] Multitrack timeline with zoom, snap, loop range and markers
-- [ ] Move, trim, split, duplicate, loop, reverse and fade clips
-- [ ] Time stretch and pitch shift per clip
-- [ ] Microphone recording with count-in, metronome and takes
-- [ ] Undo and redo for everything
-- [ ] Track groups, colours, freeze
+## Bringing your songs over
 
-## 3. Play
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Bring a whole BandLab project over with one press | 🟡 | Works on a computer with the bookmark or the extension. A phone can't run them, but it can open the finished file. Sign in to BandLab first. |
+| Tempo, time signature, key, tracks, clips, fades and mixer settings come along | ✅ | Tests. |
+| Notes and drum patterns come along | ✅ | Tests. |
+| Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
+| Sounds exactly as on BandLab until you change it | ✅ | Plays BandLab's finished mix, and BandLab's version of each track you leave alone. Tests. |
+| A report that compares the song with BandLab's mix | ✅ | Tests. |
+| Start from BandLab's own downloads: separate tracks, MIDI and the mix | ✅ | You type in the tempo. Clips, effects and mixer settings aren't in those files. Tests. |
+| Import MP3, WAV, M4A, AAC and OGG | ✅ | Your browser has to know the format. Tests. |
+| Import a video and use its sound | ✅ | The pictures are left out. Tests. |
+| Import MIDI files | ✅ | One track for each part. Tests. |
 
-- [ ] Piano roll with velocity, quantize and scale lock
-- [ ] Synths, keys, bass and pads
-- [ ] Drum machine with step patterns
-- [ ] Sampler with your own sounds
-- [ ] Computer keyboard and MIDI keyboard input
+## Recording
 
-## 4. Shape
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Tracks for voice and other sound | ✅ | Tests. |
+| Tracks for guitar and bass | 🟡 | No track type of their own. An audio track with an amp, a guitar or bass preset and the tuner does the job. |
+| Choose the input and channel for each track | ✅ | You can also give each track its own device, or a stereo pair. Tests. |
+| Record several tracks at once | ✅ | As many as your sound card has inputs. BandLab in the browser stops at two. Tests. |
+| Hear yourself while you record | 🟡 | Off, direct or through the effects, but one setting for all tracks. BandLab sets it for each track. |
+| Latency test, and a correction by hand | 🟡 | There is no test that measures the delay. It is estimated by itself, and you can correct it by hand. |
+| Record take after take over the same place ◆ | ✅ | Takes are saved with the song. Tests. |
+| Put the best parts of several takes together ◆ | ✅ | Tests. |
+| Metronome with a choice of sound, volume and count-in | ✅ | Four sounds of our own, and up to two bars of count-in. Tests. |
+| A metronome tool with tap tempo, subdivisions and accents you choose | 🟡 | Tapping the tempo works. No subdivisions, and only the first beat has an accent. |
+| Tuner | 🟡 | Tunes any note and shows how far off you are. No tuning modes for single strings, and no sound when you are in tune. |
+| Input level meter | ✅ | Tests. |
 
-- [ ] Mixer with volume, pan, mute, solo, meters and sends
-- [ ] Effects rack covering every BandLab effect type
-- [ ] Automation for volume, pan and effect settings
-- [ ] Vocal tuning
-- [ ] Guitar and bass amps
-- [ ] Mastering ◆
+## Arranging
 
-## 5. Take it with you
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Up to 32 tracks ◆ | ✅ | We set no limit. How many run smoothly depends on your computer or phone. Tests. |
+| Songs up to 15 minutes long | 🟡 | We set no limit, but nobody has tested a song that long yet. |
+| Slice a clip | ✅ | Tests. |
+| Merge clips | 🟡 | Works on a computer. On a phone you can't choose more than one clip, so there is nothing to merge. |
+| Copy, cut and paste clips | ✅ | Tests. |
+| Shorten or lengthen clips by their edges | 🟡 | One clip at a time. BandLab can do several together. |
+| Delete clips | ✅ | Tests. |
+| Rename clips | 🟡 | Works in the app, but no automatic test checks it yet. |
+| Choose several clips at once | 🟡 | Not on a phone, where you choose one clip at a time. |
+| Loop a clip | 🟡 | Drag its corner on a computer. A phone can loop sound in the Clip tab, but not clips with notes. |
+| Fade in and fade out | ✅ | Tests. |
+| Normalise a clip | ✅ | Tests. |
+| Reverse a clip | ✅ | Tests. |
+| Remove noise from one clip | 🟡 | Only as an effect on the whole track. |
+| Change the pitch, speed and level of a clip, and go back | ✅ | Tests. |
+| Stretch a clip without changing its pitch | ✅ | A phone has no stretch tool. Use Speed in the Clip tab there. Tests. |
+| Nudge a clip by a few milliseconds | 🟡 | Turn snap off and drag it. There is no setting in milliseconds. |
+| Loop part of the song | ✅ | Drag on the ruler, or fit it to the chosen clips. Tests. |
+| Snap to the grid | ✅ | A phone can turn it on and off, but not change the grid. Tests. |
+| Set the tempo and time signature | ✅ | Tests. |
+| Change the key, and move the whole song with it if you like | ✅ | Drums stay as they are. Tests. |
+| Automate volume, pan and every number in an effect | ✅ | On a phone, arm the track and move the control while the song plays. Tests. |
+| Draw and edit automation points | 🟡 | You can't copy points. A phone shows the line but can't change its points. |
+| Record automation with a MIDI knob | ✅ | Also with the mouse or a finger. Tests. |
+| Shortcuts for playing and recording | ✅ | Shift+Space plays from the start or the loop, but doesn't pause. For computers. Tests. |
+| Shortcuts for clips, notes and automation points | 🟡 | Shift+click chooses points and doesn't add one. For computers. |
+| Shortcuts for tracks, the view and saving | ✅ | For computers. The full list is behind Ctrl+/. Tests. |
+| Undo and redo | ✅ | Everything, step by step. Tests. |
 
-- [ ] Mixdown to WAV, and compressed formats
-- [ ] Stems and MIDI export
-- [ ] Complete project file in an open, documented format
-- [ ] Saved automatically in your browser, works offline
-- [ ] Version history
+## Notes and drums
 
-## 6. Make it together
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Draw and delete notes in a piano roll | ✅ | Tests. |
+| Move notes and change their length | ✅ | A new note is as long as the last one. Tests. |
+| Zoom, with a grid that follows the time signature | ✅ | Tests. |
+| Hear notes as you draw, and hide the empty rows | ✅ | Tests. |
+| Move notes by a semitone or an octave | ✅ | Tests. |
+| Show only the rows of a scale | 🟡 | The scale is highlighted, and you can lock notes to it. The other rows stay visible. |
+| How hard each note is played, with a random touch | ✅ | Shown in percent, not up to 127. Tests. |
+| Quantize | ✅ | With strength and swing. Tests. |
+| Humanize and legato | ✅ | Tests. |
+| Smart Tools: Generate parts ◆ | ➖ | We build tools for the music you make, not tools that make the music for you. |
+| Smart Tools: Extend a part ◆ | ➖ | It writes music for you, so the same reason. |
+| Smart Tools: Recompose a part ◆ | ➖ | It writes music for you, so the same reason. |
+| Play chords with one key | 🟡 | Chords can be put in as notes, in the key of the song. You can't play them live with one key, and there is no pad for simpler or richer chords. |
+| Arpeggiator | 🟡 | Has all five orders, rate, length and swing, but changes notes that are written. It doesn't play while you hold a chord. |
+| Drum machine with patterns A to H, one to four bars long | ✅ | In any time signature. BandLab only has 4/4. Tests. |
+| Swing in the drum machine | ✅ | Set for each pattern, not for all at once. Tests. |
+| Three levels for each drum hit | ✅ | You can set exact values as well. Tests. |
+| Copy, paste and clear a drum pattern | 🟡 | Clearing goes row by row, not the whole pattern at once. |
+| Ready-made drum patterns | ⬜ |  |
+| Swap the sound of one drum in a kit | ⬜ | You can only change the whole kit, or build your own in the sampler. |
+| Play patterns live | ✅ | The next pattern starts at the next bar. Tests. |
+| Play with a MIDI keyboard | 🟡 | You can't choose a keyboard for each track: every one plays the track you have chosen. iPhone and iPad browsers don't offer MIDI. |
+| Fixed velocity, and a display of the note you play | ⬜ |  |
+| Control the studio with MIDI knobs and faders | ✅ | Remembered in this browser. Not on iPhone or iPad. Tests. |
+| Play with the letter keys | 🟡 | Octaves and velocity work. There is no key for sustain and no older layout to choose. For computers. |
+| Turn a voice, an instrument or drums into notes ◆ | 🟡 | For one melody at a time. No chords or drums, and it always starts with a piano. |
+| Export the notes of one track as MIDI | 🟡 | One MIDI file for the whole song, not one for each track. |
 
-- [ ] Share a project with other people
-- [ ] Working on a song together
-- [ ] Community presets and plugins
+## Instruments and sounds
 
-## 7. Further out
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Virtual instruments: keys, synths, bass, guitars, strings, brass | 🟡 | 70 instruments and 9 drum kits, all our own. BandLab has more than 400. |
+| Drum kits | ✅ | Nine kits of 16 sounds. Tests. |
+| Shape the sound of an instrument ◆ | 🟡 | Four to eight knobs on every instrument. Not each one has attack and glide. |
+| Sampler with 16 pads | ✅ | Sounds can be longer than a minute. Tests. |
+| Save your own kits | ⬜ | A kit stays in its song. Duplicate the track to use it again there. |
+| Fill a pad from a recording, a file or a clip | 🟡 | Recording and files work. You can't drag a clip onto a pad. |
+| Settings for each pad | 🟡 | Volume, pan, tuning, start, end, copy and paste. No normalise or reverse, and attack, release and tone are shared by all pads. |
+| Play a pad to the end, while held, or in a loop | 🟡 | No loop. |
+| Let one pad cut off another | ✅ | Tests. |
+| Colours for pads | ⬜ |  |
+| Slice a sound across the pads ◆ | ✅ | At each hit, or in equal parts. Tests. |
+| Starter kits for the sampler | ⬜ |  |
+| Make a drum kit with AI | ➖ | We don't make music or sounds with AI. |
+| Play one sound across the keyboard | 🟡 | It takes your own files, which BandLab's doesn't. No loop, normalise or reverse. |
+| Library of free loops and single sounds | ⬜ | Planned, from public sources with clear licences. BandLab's own library stays with BandLab. |
+| Packs, favourites and collections | ⬜ | Comes with the library. |
+| Find sounds by genre, instrument, tempo and key | ⬜ | Comes with the library. |
+| Listen to sounds and drag them into the song | ⬜ | Comes with the library. The L key opens the instruments for now. |
+| Your own sounds online, with tags ◆ | ⬜ | For now, add files to each song. |
+| Finished beats to sing or rap over | ⬜ | You can import a beat you have. |
+| Weekly limits on sounds | ➖ | We have no paid plans, so there is nothing to limit. |
+| SongStarter | ➖ | It makes song ideas for you. Our tools work on what you made. |
+| Palette ◆ | ➖ | It makes loops for you, so the same reason. |
 
-- [ ] Stem separation ◆
-- [ ] Voice to MIDI ◆
-- [ ] Open sound library with clear licences
-- [ ] Phone and tablet layout
+## Effects
+
+Most of our effects do the same job as BandLab's and have the same main controls. They are our own, so they don't sound identical.
+
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Up to 20 effects on a track ◆ | ✅ | We set no limit. Tests. |
+| Visual EQ ◆ | 🟡 | Eight points, each with every filter type and its own switch. No live picture of the sound behind the curve. |
+| Eight effects with one knob ◆ | 🟡 | Only the room so far. |
+| Vocal reverb that steps aside while you sing ◆ | ✅ | Tests. |
+| Shimmer reverb ◆ | ⬜ |  |
+| Bit crusher with bit depth and sample rate | ✅ | Called Digital Wreck. Tests. |
+| Clean limiter ◆ | ✅ | Tests. |
+| Rhythmic gate ◆ | ✅ | Called Chopper. Tests. |
+| Transient shaper ◆ | ✅ | Tests. |
+| Multiband compressor ◆ | ✅ | Four bands you can hear alone. Tests. |
+| Studio reverb | ✅ | Tests. |
+| Reverb with a choice of spaces | ✅ | Called Hybrid Reverb and Places. Tests. |
+| Spring reverb | ✅ | Tests. |
+| Delays, also from side to side | ✅ | Four of them. Tests. |
+| Graphic EQ | ✅ | Tests. |
+| Filter | ✅ | Tests. |
+| Pitch shifter | ✅ | Tests. |
+| De-esser | ✅ | Tests. |
+| Compressor | ✅ | Tests. |
+| Soft, slow compressor in the old studio style | ✅ | Called Opto Leveler. Tests. |
+| Drive | ✅ | Called Overdrive. Tests. |
+| Tape sound | ✅ | Tests. |
+| Stereo widener | ✅ | Tests. |
+| Lo-fi bit crusher | ✅ | Tests. |
+| Chorus | ✅ | Three kinds. Tests. |
+| Noise gate | ✅ | Tests. |
+| Warm overdrive and vibrato pedals | ✅ | Tests. |
+| Wah, distortion, fuzz, phaser, flanger and tremolo | 🟡 | No flanger, and the wah follows your playing instead of a pedal. |
+| Guitar and bass amps with speaker cabinets | 🟡 | Two amps, and cabinets for guitar and bass. No single effect that holds several amps. |
+| Presets for voice, guitar and bass | 🟡 | 14 for voice, 8 for guitar and 5 for bass. BandLab has more than 110. |
+| Save your own presets and share them | 🟡 | Saving works. You share them as a file, not with a link. |
+| Describe a sound and get a preset ◆ | ⬜ |  |
+| Improve your effects with AI ◆ | ⬜ |  |
+| 24 named vocal tuning effects ◆ | 🟡 | Tuning works, and some vocal presets use it. None of the 24 characters. |
+| Tune a voice to a key and scale, also while you record | ✅ | The key can be found from a clip. Tests. |
+| Choose the notes to tune to ◆ | ✅ | Tests. |
+| Choose how the tuning works ◆ | ⬜ | There is one way of tuning, no choice. |
+| Harmonies mixed in with the tuned voice ◆ | 🟡 | With the Harmonizer effect on the same track, not in the tuning itself. |
+| Voice Cleaner: noise, room echo and tone ◆ | 🟡 | Removes noise. Nothing yet takes away room echo or sets the EQ for you. |
+| Voice Changer ◆ | ➖ | Not now, and probably never: an AI voice in place of your own. |
+| Harmonizer ◆ | 🟡 | Up to four voices with their own level, side and interval, made from your own voice. None of BandLab's eight AI singers. |
+| Move single sung notes ◆ | 🟡 | Move, slice, join, steady and reset notes. The voice always keeps its colour: no mode that changes it, and no solo button in the editor. |
+
+## Mixing and mastering
+
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Volume, pan, mute and solo | ✅ | Tests. |
+| Rename, duplicate and delete tracks | ✅ | Tests. |
+| Master volume and meter | ✅ | Tests. |
+| Freeze a track to save computing power | ⬜ |  |
+| Master a song with a preset | ✅ | Seven presets of our own. Tests. |
+| More mastering styles, and how strong they are ◆ | ✅ | Tests. |
+| Low, mid and high in the mastering ◆ | ✅ | Tests. |
+| Master a song to sound like another one ◆ | 🟡 | Only learns from the BandLab mix of a song you brought over. You can't choose another song. |
+| Input level before mastering, set by hand or by itself | 🟡 | Only by hand. |
+| Master finished files, several at once | 🟡 | Open one file as a song and master that. No list of files. |
+| AutoMix ◆ | ⬜ | Planned. |
+| Split a song into voice, drums, bass and the rest | ⬜ | Planned. |
+| Split into seven parts, strings and backing vocals ◆ | ⬜ |  |
+| 360 Reality Audio | ⬜ |  |
+
+## Exporting
+
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Mix as WAV | ✅ | 16, 24 or 32 bits, for the whole song or the loop. Tests. |
+| Mix as MP3 | ✅ | 128 to 320 kbps. Tests. |
+| Mix as M4A | 🟡 | Only in browsers that can make M4A. The others don't show it. |
+| Every track as its own file | 🟡 | WAV, together in a ZIP. No M4A. |
+| One track by itself | 🟡 | Solo it and export the mix, or take it out of the ZIP. No button for it. |
+| One clip as sound or MIDI | ⬜ |  |
+| Video or picture of the song | ⬜ |  |
+
+## Sharing and working together
+
+A first version of accounts, invitations, working together and publishing is written, but not switched on anywhere. It is moving from Supabase to Firebase, with the sounds on Backblaze, so nobody can use it in the public studio yet.
+
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Keep versions of a song and go back to them | ✅ | Tests. |
+| Saved by itself | ✅ | In your browser. Tests. |
+| Get a deleted song back for 30 days | ✅ | Tests. |
+| Lyrics and notes next to the song | ✅ | Others see them too once working together is switched on. Tests. |
+| Work without internet | ✅ | After the first visit, with everything in the studio. Tests. |
+| Invite people by name, email or link | 🟡 | Built, but not switched on in the public studio. |
+| Work on a song at the same time | 🟡 | Built, but not switched on in the public studio. |
+| Share songs with a band | 🟡 | Built, but not switched on in the public studio. |
+| Publish a song | 🟡 | Built, but not switched on in the public studio. |
+| Let others make their own copy of your song | 🟡 | Built, but not switched on in the public studio. |
+| Chat inside a song | 🟡 | Built, but not switched on in the public studio. |
+| Profiles | 🟡 | Built, but not switched on in the public studio. |
+
+## Phones
+
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Listen, record and make small edits on a phone | ✅ | Tests. |
+| The full editor on a phone | 🟡 | Missing: choosing several clips, automation points, the stretch tool, the grid size and moving tracks up or down. |
+| Automation on a phone | 🟡 | Arm a track and move its controls while the song plays. You can't edit the points. |
+| Looper | ⬜ |  |
+| Performance effects for the looper: filter and gate pads, stutter, tape stop | ⬜ |  |
+| A safe sound mode for Android phones with trouble | ⬜ |  |
+
+## Later
+
+| Feature | State | What is missing or good to know |
+|---|:-:|---|
+| Community presets and plugins | ⬜ | Planned after January 22, 2027. |
+| A practice tool that slows a song down to a standstill | 🟡 | Clips play from a quarter of the speed to four times it, in any key. No standstill, and no screen for practising. |
+| Voice training: your range, warm-ups and breathing | ⬜ |  |
+| Film yourself with your song | ⬜ |  |
+| Lyric videos | ⬜ |  |
+| Videos made by AI | ➖ | We don't make music, sounds or pictures with AI. |
+
+## What goes further than BandLab
+
+These work today, and automatic tests check them:
+
+- Everything marked ◆ and ✅ above is free for everyone.
+- Record as many tracks at once as your sound card has inputs.
+- Takes are saved with the song and stay there.
+- Save the whole song with every sound in one file, and open it on any computer.
+- Put tracks in a group with one fader, and markers in the song. BandLab's help pages mention neither.
+- Drum patterns in any time signature, not only 4/4.
+- Lock notes to a scale while you draw and move them.
+- A sampler that plays your own files across the keyboard.
+- Vocal tuning as an effect anywhere in the chain, and a vocoder.
+- A song that crashed while recording offers you the recording when you come back.

@@ -30,7 +30,19 @@ OpenLabanda is a place for those songs to go. It is also a promise that this can
 
 An import is only good if the song still sounds like your song. So until you change something, OpenLabanda plays BandLab's own finished mix, sample for sample. Nothing is re-created, so nothing can sound different.
 
-Change something, and OpenLabanda's own mixer takes over, with mastering it has learned from that same mix. Undo, and BandLab's mix is back. For that, every track arrives in two forms at once:
+Change something, and everything your change doesn't touch still keeps BandLab's sound. OpenLabanda works out what BandLab's mix has that its own mixer can't make again, and plays that along with the tracks. Mute the guitar, and only the guitar goes. Undo, and BandLab's own mix is back.
+
+Measured on three real songs with 7, 18 and 10 tracks, held against BandLab's finished mix:
+
+| | Difference left | Similarity |
+|---|---|---|
+| Untouched | none, sample for sample | 100 % |
+| What an edit leaves alone | -82.7, -89.6 and -86.9 dB | 100.0000 % |
+| Our mixer without that help | -17.2, -19.8 and -13.4 dB | 99.05, 99.47 and 97.70 % |
+
+Nobody hears a difference below -60 dB. The part you do change is OpenLabanda's own work, and it won't match BandLab's exactly. Every import comes with a report that shows these numbers for your song, with the second that differs most.
+
+Every track arrives in two forms at once:
 
 | | What it is | What it's for |
 |---|---|---|
@@ -45,13 +57,16 @@ flowchart LR
   C --> M[BandLab's finished mix,<br>until you change something]
   C --> D[Exact tracks]
   C --> E[Editable tracks]
-  D & E --> F[OpenLabanda's live mix]
+  M -->|what our mixer<br>can't make again| F
+  D & E --> F[Your changed song]
   M <-->|compared after every import| F
 ```
 
 The [exporter](exporter/README.md) works inside your own signed-in browser. OpenLabanda never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
 
 ## Recording and editing
+
+Record from several inputs at once, each on its own track. Record over a part as often as you like: every take is kept, and you choose the best bits of each by swiping over them. Sung notes can be moved, tuned, stretched and split one by one.
 
 On a phone, tap a track name for its volume, input and recording controls. Tap a clip to select it before dragging it. After recording, keep the take or record again. If a session ends unexpectedly, reopen the song to recover any recording the browser managed to save.
 
@@ -69,7 +84,7 @@ The goal is every feature of BandLab Studio, plus as many of the paid ones as ca
 - **Take it with you**: mixdown, stems, MIDI and complete project files
 - **Make it together**: accounts, shared songs, and presets and plugins from the community
 
-The optional [online database and client](docs/online.md) are available for development. The studio does not yet have online controls.
+Working on a song together isn't switched on yet. The first version is written: sharing, changes that show up for everyone, chat and listen-only guests. It is now moving to Firebase, with the sounds on Backblaze, and starts with a small group of invited people. Everything else works without an account.
 
 The [roadmap](ROADMAP.md) tracks all of it, feature by feature, and the [scope](docs/scope.md) says what we won't build.
 

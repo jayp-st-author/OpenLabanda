@@ -25,10 +25,36 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - Noise Removal, Vocal Tune, a four-voice Harmonizer and a Vocoder, plus 14 vocal presets.
 - Phone controls for playback, recording and editing. The production build can open offline after it finishes caching.
 - Interrupted microphone and pad recordings can be recovered when you reopen the song.
-- Shared editing and an optional Supabase client and database for developers. Online controls are still in development.
+- What an edit leaves alone keeps BandLab's sound. Until now the first change swapped the whole song to OpenLabanda's mixer. The import report shows similarity, difference left and the worst second, for the kept sound and for our mixer alone.
+- Recording on several tracks at once, from several inputs.
+- Take comping: record over a part as often as you like, see all takes below each other and swipe to choose the best bits.
+- Editing sung notes one by one: move, tune, stretch, split and join.
+- Hearing yourself through the track's effects while you record.
+- Metronome sound, volume and count-in length.
+- A first version of working on a song together: sharing, live changes, who is where, chat, listen-only guests, bands, profiles and versions. It isn't switched on yet and moves to Firebase and Backblaze first.
+- A panel for lyrics and notes, filled from BandLab's lyrics and description.
+- Changing the key can move the whole song along.
+- Knobs and faders of a MIDI controller can move any control in the studio, endless knobs too.
+- Deleted songs can be brought back for 30 days.
+- The sound of a video can be imported. Export to M4A. MP3 files are made on several cores at once.
+- Playing drum patterns live. An empty song shows three ways to begin.
+
+### Changed
+
+- Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
+- Clips from BandLab start on the exact sample BandLab starts them on, and the learned mastering also learns delays. On its own, our mixer now leaves -17.2, -19.8 and -13.4 dB of difference in three test songs, instead of -16.7, -17.5 and -12.3 dB.
 
 ### Fixed
 
+- "Reload to update" brings the newest version with one click, and the message stays until you use it.
+- Lyrics from BandLab were left behind by the import.
+- Clips that play backwards in BandLab played forwards at normal speed once their track was set to Editable.
+- The import report names anything in a BandLab song that OpenLabanda doesn't know, instead of passing over it.
+- A song edited and closed right after the import lost BandLab's sound for the parts nobody touched.
+- Recordings keep their last moment, and takes join without clicks.
+- A wrong clock or a second tab can no longer remove deleted songs early or lose edits.
+- Ctrl+S saves while you are typing in a field.
+- Moving the song to another key says which clips can't move along.
 - The first step of a drum pattern is clickable again.
 - Missing audio no longer blocks saving a song. The affected clips keep their positions.
 - A drag on the timeline keeps edits that arrived while the pointer was down.
