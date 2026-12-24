@@ -41,6 +41,8 @@ export interface ViewState {
   typingNotes: boolean;
   /** Changing the tempo also changes the speed of audio clips. */
   stretchWithTempo: boolean;
+  /** Milliseconds a nudge moves the chosen clips by. */
+  nudge: number;
 }
 
 export const sizeOf = (matches: (query: string) => boolean): Size => (
@@ -53,12 +55,21 @@ const matches = (query: string): boolean => typeof matchMedia === 'function' && 
 
 const screen = typeof innerWidth === 'number' ? { width: innerWidth, height: innerHeight } : { width: 1440, height: 900 };
 
+const NUDGE = 'openlab:nudge';
+/** Kept on this computer: it belongs to how someone works, not to the song. */
+function savedNudge(): number {
+  try {
+    const ms = Number(localStorage.getItem(NUDGE));
+    return ms >= 1 && ms <= 500 ? ms : 10;
+  } catch { return 10; }
+}
+
 export const useView = create<ViewState>(() => ({
   size: sizeOf(matches),
   pps: 40, scrollX: 0, scrollY: 0, width: 1000, height: 400, rowScale: 1, snap: 'auto', snapOn: true, tool: 'select',
   automation: false, armedAutomation: new Set(), automationLane: {}, follow: true, dockTab: sizeOf(matches) === 'phone' ? 'track' : 'clip', dockOpen: sizeOf(matches) !== 'phone' && screen.width >= 900,
   dockHeight: Math.round(Math.max(200, Math.min(300, screen.height * 0.36))), positionAs: 'bars',
-  velocityLane: true, typingNotes: false, stretchWithTempo: false,
+  velocityLane: true, typingNotes: false, stretchWithTempo: false, nudge: savedNudge(),
 }));
 /** The same store under the name the dock uses. */
 export const view = useView;
@@ -86,6 +97,12 @@ export function zoomTo(pps: number, pointerX?: number): void {
   const v = useView.getState();
   const next = clamp(pps, MIN_PPS, MAX_PPS);
   useView.setState({ pps: next, scrollX: scrollForZoom(v.scrollX, pointerX ?? v.width / 2, v.pps, next) });
+}
+
+export function setNudge(ms: number): void {
+  const nudge = clamp(ms, 1, 500);
+  useView.setState({ nudge });
+  localStorage.setItem(NUDGE, String(nudge));
 }
 
 export const showDock = (dockTab: DockTab): void => useView.setState({ dockTab, dockOpen: true });

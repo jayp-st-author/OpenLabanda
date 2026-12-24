@@ -11,7 +11,7 @@ import { regionNotes } from '../engine/regions.ts';
 import { defaultInstrumentParams, fallbackInstrument } from '../instruments/registry.ts';
 import {
   allRegions, addMarker, type Clipboard, copyRegions, dropEmptyGroups, groupTracks, loopAround, pasteRegions, replaceRegions, reverseRegion,
-  trackOf, usedContent,
+  trackOf, trimTogether, usedContent,
 } from './edits.ts';
 import { plural } from './format.ts';
 import { divisionSeconds } from './grid.ts';
@@ -44,7 +44,7 @@ export function currentTrack(): Track | undefined {
   return (trackId && findTrack(song(), trackId)) || (first ? trackOf(song(), first) : undefined);
 }
 
-const clips = (n: number, verb: string) => (n > 1 ? `${verb} ${plural(n, 'clip')}` : `${verb} clip`);
+export const clips = (n: number, verb: string) => (n > 1 ? `${verb} ${plural(n, 'clip')}` : `${verb} clip`);
 
 // --- Clips ----------------------------------------------------------------------------------
 
@@ -206,6 +206,28 @@ export function nudge(steps: number, tracks = 0): void {
   const seconds = steps * (gridSeconds(song()) || 0.01);
   const ids = selectedIds();
   if (ids.size) edit('Move clip', (p) => moveRegions(p, ids, seconds, tracks), `nudge ${[...ids].join()}`);
+}
+
+/** Move the chosen clips by milliseconds, whatever the grid. Holding the key down goes on with the same undo step. */
+export function nudgeMs(ms: number, held = false): void {
+  const ids = selectedIds();
+  if (!held) endGesture();
+  if (ids.size) edit(clips(ids.size, 'Nudge'), (p) => moveRegions(p, ids, ms / 1000), 'nudge');
+}
+
+/** Seconds of sound behind a clip, when known. Notes have no such end. */
+export function soundLength(r: Region): number | undefined {
+  if (r.type !== 'audio') return undefined;
+  const clip = audio.clip(r.assetId);
+  return clip ? clip.length / clip.sampleRate : song().assets[r.assetId]?.duration;
+}
+
+/** Trim the chosen clips so that this one begins or ends at the playhead, and the others change by as much. */
+export function trimToPlayhead(r: Region, edge: 'left' | 'right'): void {
+  const at = transport.position();
+  if (at <= r.start || at >= regionEnd(r)) { toast({ text: 'Move the playhead over the clip to trim it there.' }); return; }
+  const ids = new Set([...selectedIds(), r.id]);
+  edit(clips(ids.size, 'Trim'), (p) => trimTogether(p, ids, r.id, edge, at, soundLength));
 }
 
 /** Choose the next or previous clip on the track, for getting around without a mouse. */

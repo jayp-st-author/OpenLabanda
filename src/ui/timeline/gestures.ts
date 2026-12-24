@@ -1,15 +1,15 @@
 /** Everything a pointer can do on the clip area. A gesture starts on pointer down and hears every move until it ends. */
 import type { AutomationPoint, Id, Project, Region } from '../../model/types.ts';
 import {
-  clamp, loopTo, mapRegions, moveRegions, newId, regionEnd, setAutomation, snap, stretchTo, trimEnd, trimStart,
+  clamp, loopTo, mapRegions, moveRegions, newId, regionEnd, setAutomation, snap, stretchTo,
 } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
-import { edit, endGesture, gestureBase, selectedIds, song } from '../actions.ts';
-import { trimWithin } from '../edits.ts';
+import { clips, edit, endGesture, gestureBase, selectedIds, song, soundLength } from '../actions.ts';
+import { trimTogether } from '../edits.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { compOf, findComp, joinAt, moveJoin, setJoin } from '../takes.ts';
 import { fromPosition, toPosition } from '../range.ts';
-import { audio, gridSeconds, transport, useTransportState, useView } from '../session.ts';
+import { gridSeconds, transport, useTransportState, useView } from '../session.ts';
 import { type ClipHit, clipsInBox, type Row, rowAt, type TrackRow } from './layout.ts';
 import { laneY, lanePosition } from './paint.ts';
 import { choosePoints, movePoints, pointsOf, usePoints } from './points.ts';
@@ -62,11 +62,10 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
   } else studio.selectRegions(wasSelected ? selectedIds() : [id], row.track.id);
 
   const at = (to: Point, k: Keys) => snap(seconds(to.x), grid(k));
-  const length = (() => {
-    if (region.type !== 'audio') return undefined;
-    const clip = audio.clip(region.assetId);
-    return clip ? clip.length / clip.sampleRate : song().assets[region.assetId]?.duration;
-  })();
+  const trimming = (edge: 'left' | 'right') => {
+    const ids = selectedIds();
+    return editing(clips(ids.size, 'Trim'), (p, to, k) => trimTogether(p, ids, id, edge, at(to, k), soundLength), from);
+  };
   const stretching = useView.getState().tool === 'stretch';
   // Where it meets another take, the two change together, so that no hole and no bump appears between them.
   const comp = compOf(song(), row.track.id, id);
@@ -93,10 +92,10 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
           return { ...stretchTo(r, regionEnd(r) - start), start };
         })(p), from);
       }
-      return editing('Trim clip', (p, to, k) => one(id, (r) => (length === undefined ? trimStart(r, at(to, k)) : trimWithin(r, 'left', at(to, k), length)))(p), from);
+      return trimming('left');
     case 'right':
       if (stretching) return editing('Stretch clip', (p, to, k) => one(id, (r) => stretchTo(r, Math.max(0.05, at(to, k) - r.start)))(p), from);
-      return editing('Trim clip', (p, to, k) => one(id, (r) => (length === undefined ? trimEnd(r, at(to, k)) : trimWithin(r, 'right', at(to, k), length)))(p), from);
+      return trimming('right');
   }
 
   const tracks = rows.filter((r) => r.type === 'track');

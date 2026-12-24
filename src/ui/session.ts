@@ -9,7 +9,7 @@ import { toast } from './toast.ts';
 
 export { onFrame } from './frame.ts';
 export { toast, toastError } from './toast.ts';
-export { gridSeconds, showDock, useView, view } from './view.ts';
+export { gridSeconds, setNudge, showDock, useView, view } from './view.ts';
 
 /** Songs and their sounds, kept in this browser. */
 export const db = new ProjectDb();

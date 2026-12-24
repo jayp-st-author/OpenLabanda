@@ -1,7 +1,7 @@
 /** Edits the interface needs on top of `model/ops.ts`. Pure: a song in, a new song out. */
 import type { Asset, AudioRegion, Id, Marker, Project, Region, Track, TrackGroup } from '../model/types.ts';
 import {
-  addRegion, clamp, editTrack, MIN_LENGTH, moveTrack, newId, regionEnd, renderToClips, trimEnd, trimStart, updateTrack,
+  addRegion, clamp, editTrack, mapRegions, MIN_LENGTH, moveTrack, newId, regionEnd, renderToClips, trimEnd, trimStart, updateTrack,
 } from '../model/ops.ts';
 
 // --- Clips ----------------------------------------------------------------------------------
@@ -30,6 +30,15 @@ export function trimWithin(r: Region, edge: 'left' | 'right', to: number, conten
   }
   const latest = bounded ? r.start + Math.max(r.duration, (contentLength - r.offset) / r.playbackRate) : Infinity;
   return trimEnd(r, Math.min(to, latest));
+}
+
+/** Trim an edge of one clip to `to`, and the same edge of all chosen clips by as much. Each stops at its own limit. */
+export function trimTogether(p: Project, ids: ReadonlySet<Id>, id: Id, edge: 'left' | 'right', to: number, contentLength: (r: Region) => number | undefined): Project {
+  const led = allRegions(p).find((r) => r.id === id);
+  if (!led) return p;
+  const edgeOf = (r: Region) => (edge === 'left' ? r.start : regionEnd(r));
+  const by = to - edgeOf(led);
+  return mapRegions(p, ids, (r) => trimWithin(r, edge, r === led ? to : edgeOf(r) + by, contentLength(r)));
 }
 
 /** Copied clips, with the sounds they need in a song that doesn't have them: their own and their other takes. */

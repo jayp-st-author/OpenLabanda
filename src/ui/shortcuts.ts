@@ -1,7 +1,7 @@
 /** Every shortcut, once: the key handler and the list behind Ctrl+/ both read this. */
 import { clamp } from '../model/ops.ts';
 import {
-  copy, copyTrack, createTrack, cut, deleteSelection, deleteTrack, duplicateSelection, mergeSelection, nudge, paste, quantizeSelection, redo, run,
+  copy, copyTrack, createTrack, cut, deleteSelection, deleteTrack, duplicateSelection, mergeSelection, nudge, nudgeMs, paste, quantizeSelection, redo, run,
   selectAll, song, splitAt, stepClip, stepTrack, toggleAutomationArm, toggleLoop, toggleMute, toggleSolo, transposeSelection, undo,
 } from './actions.ts';
 import { leaveAlone, machine, playPattern, toggleLive } from './dock/pattern-play.ts';
@@ -18,8 +18,8 @@ export interface Shortcut {
   keys: string;
   label: string;
   group: 'Play and record' | 'Clips and notes' | 'Tracks' | 'View' | 'Song';
-  /** Absent for things done with the mouse, which are only listed. */
-  run?(): void;
+  /** Absent for things done with the mouse, which are only listed. `held` when the key repeats. */
+  run?(held?: boolean): void;
 }
 
 const toggle = (key: 'automation' | 'snapOn' | 'velocityLane') => () => useView.setState((v) => ({ [key]: !v[key] }));
@@ -78,6 +78,10 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: 'Alt+ArrowLeft', label: 'Previous clip', group: 'Clips and notes', run: () => stepClip(-1) },
   { keys: 'Alt+Shift+ArrowRight', label: 'Move clip later', group: 'Clips and notes', run: () => nudge(1) },
   { keys: 'Alt+Shift+ArrowLeft', label: 'Move clip earlier', group: 'Clips and notes', run: () => nudge(-1) },
+  { keys: 'Ctrl+ArrowRight', label: 'Nudge clips later (the milliseconds are in the clip menu)', group: 'Clips and notes', run: (held) => nudgeMs(useView.getState().nudge, held) },
+  { keys: 'Ctrl+ArrowLeft', label: 'Nudge clips earlier', group: 'Clips and notes', run: (held) => nudgeMs(-useView.getState().nudge, held) },
+  { keys: 'Ctrl+Shift+ArrowRight', label: 'Nudge clips later, ten times as far', group: 'Clips and notes', run: (held) => nudgeMs(10 * useView.getState().nudge, held) },
+  { keys: 'Ctrl+Shift+ArrowLeft', label: 'Nudge clips earlier, ten times as far', group: 'Clips and notes', run: (held) => nudgeMs(-10 * useView.getState().nudge, held) },
   { keys: 'Ctrl+Shift+ArrowUp', label: 'Move clip a track up', group: 'Clips and notes', run: () => nudge(0, -1) },
   { keys: 'Ctrl+Shift+ArrowDown', label: 'Move clip a track down', group: 'Clips and notes', run: () => nudge(0, 1) },
   { keys: 'V', label: 'Show or hide velocities', group: 'Clips and notes', run: toggle('velocityLane') },
@@ -137,5 +141,5 @@ export function handleKey(e: KeyboardEvent): void {
   if (!hit) return;
   e.preventDefault();
   if (e.repeat && !REPEATS.test(hit.keys)) return;
-  hit.run!();
+  hit.run!(e.repeat);
 }
