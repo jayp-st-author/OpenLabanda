@@ -1,0 +1,241 @@
+/**
+ * One person's side of a song that several people edit.
+ *
+ * The server puts everyone's batches in one numbered order. What you see is the server's song with your
+ * own changes that aren't in that order yet on top:
+ *
+ *   server  --sent-->  base  --not sent yet-->  shown
+ *
+ * Only one batch is on its way at a time. Whatever happens until its answer goes into the next one, as
+ * the difference between `base` and `shown`: a drag or a day offline becomes one small batch.
+ */
+import { reuse } from '../model/store.ts';
+import type { Id, Project } from '../model/types.ts';
+import { apply, diff, type Change } from './changes.ts';
+import type { Presence } from './presence.ts';
+
+export interface Batch {
+  /** One opened song in one tab. A new id each time, because `n` starts over. */
+  client: Id;
+  /** 1, 2, 3... for this client. */
+  n: number;
+  changes: Change[];
+}
+export interface Numbered extends Batch {
+  /** Place in the order of the whole song: 1, 2, 3... */
+  number: number;
+}
+export interface Snapshot {
+  project: Project;
+  /** The last batch that is in it; 0 for a song as it was first shared. */
+  number: number;
+}
+
+export type FromServer =
+  /** Sent to everyone, the sender too, when a batch gets its number, and as the answer to `ask`. */
+  | { type: 'batches'; batches: Numbered[]; answer?: boolean }
+  /** The other answer to `ask`. `done` is the `n` of this client's last batch that is in the song, or 0. */
+  | ({ type: 'snapshot'; done: number } & Snapshot)
+  | { type: 'refused'; n: number; reason: string }
+  /** Goes to `People`. Null: this person left. */
+  | { type: 'presence'; client: Id; who: Presence | null };
+
+/**
+ * The line to the server. Nothing here waits or fails: what gets lost is sent again.
+ * Answers go to `SharedSong.hear`, in any order and as often as they like.
+ */
+export interface Transport {
+  /**
+   * The server gives a batch the next number, or refuses it. For an `n` it has seen from this client it
+   * changes nothing and repeats its answer.
+   */
+  send(batch: Batch): void;
+  /**
+   * Everything after this number. When the server no longer has all of that, it answers with a snapshot,
+   * and that is also how a newcomer gets the song: `ask(0)`.
+   */
+  ask(since: number): void;
+  tell(me: Presence | null): void;
+  /**
+   * Whether the server has this sound. A change that uses a sound is only sent once it does, so uploading
+   * starts when the sound is made. Others may still hear of a sound before they have downloaded it: they
+   * then show the clip and play it when it is there.
+   */
+  uploaded(assetId: Id): boolean;
+}
+
+export interface Options {
+  client: Id;
+  start: Snapshot;
+  transport: Transport;
+  /** Give this to the store's `receive`. It turns the song you see into the new one, and undo steps into theirs. */
+  onChange(change: (p: Project) => Project): void;
+  /**
+   * The server took none of what wasn't confirmed yet, for instance because you may no longer edit. The song
+   * is already back to the server's, without undo steps; `mine` is what you had, to offer as a copy.
+   */
+  onRefused(reason: string, mine: Project): void;
+}
+
+/** Ten batches a second at most. */
+const PACE_MS = 100;
+const RETRY_MS = 3000;
+
+/** What others did, and what of my own at that moment came after it. */
+interface Step { theirs: Change[]; mine: Change[] }
+
+export class SharedSong {
+  private server: Project;
+  private base: Project;
+  private shown: Project;
+  private number: number;
+  private n = 0;
+  private sent: Batch | null = null;
+  private sentAt = -Infinity;
+  private online = false;
+  private asking = false;
+  private askedAt = -Infinity;
+  /** Batches that came before the ones they follow. */
+  private readonly early = new Map<number, Numbered>();
+
+  constructor(private readonly options: Options) {
+    this.server = this.base = this.shown = options.start.project;
+    this.number = options.start.number;
+  }
+
+  get project(): Project { return this.shown; }
+  /** The server has everything you did. */
+  get settled(): boolean { return !this.sent && !diff(this.base, this.shown).length; }
+
+  /** The song after an edit, undo or redo made here. */
+  edit(project: Project): void { this.shown = project; }
+
+  /** Call this when the line is up, the first time and each time after it was down. */
+  connect(now = Date.now()): void {
+    this.online = true;
+    this.ask(now);
+    if (this.sent) this.send(this.sent, now);
+  }
+  disconnect(): void { this.online = false; }
+
+  /** Call this about 20 times a second. */
+  tick(now = Date.now()): void {
+    if (!this.online) return;
+    if ((this.asking || this.early.size) && now - this.askedAt >= RETRY_MS) this.ask(now);
+    if (this.sent) {
+      if (now - this.sentAt >= RETRY_MS) this.send(this.sent, now);
+      return;
+    }
+    if (this.shown === this.base || now - this.sentAt < PACE_MS) return;
+    const all = diff(this.base, this.shown);
+    if (!all.length) { this.advance(this.server, [], []); return; }
+    const { transport, client } = this.options;
+    const missing = all.flatMap((c) => ('set' in c && c.at[0] === 'assets' ? Object.keys(c.set) : [])).filter((id) => !transport.uploaded(id));
+    const changes = missing.length ? all.filter((c) => !missing.some((id) => JSON.stringify(c).includes(id))) : all;
+    if (!changes.length) return;
+    this.base = missing.length ? apply(this.base, changes) : this.shown;
+    this.sent = { client, n: ++this.n, changes };
+    this.send(this.sent, now);
+  }
+
+  hear(message: FromServer): void {
+    if (message.type === 'batches') {
+      if (message.answer) this.asking = false;
+      for (const b of message.batches) if (b.number > this.number) this.early.set(b.number, b);
+      this.takeBatches();
+    } else if (message.type === 'snapshot') {
+      this.asking = false;
+      if (message.number > this.number) this.takeSnapshot(message);
+    } else if (message.type === 'refused' && this.sent?.n === message.n) {
+      const mine = this.shown;
+      this.sent = null;
+      this.base = this.server;
+      this.shown = reuse(mine, { ...this.server, loop: mine.loop });
+      const { shown } = this;
+      this.options.onChange(() => shown);
+      this.options.onRefused(message.reason, mine);
+    }
+  }
+
+  private send(batch: Batch, now: number): void {
+    this.sentAt = now;
+    this.options.transport.send(batch);
+  }
+  private ask(now: number): void {
+    this.asking = true;
+    this.askedAt = now;
+    this.options.transport.ask(this.number);
+  }
+
+  private takeBatches(): void {
+    if (!this.early.has(this.number + 1)) return;
+    const unsent = diff(this.base, this.shown);
+    const steps: Step[] = [];
+    let { server } = this;
+    for (let b = this.early.get(this.number + 1); b; b = this.early.get(this.number + 1)) {
+      this.early.delete(b.number);
+      this.number = b.number;
+      if (b.client === this.options.client) {
+        server = apply(server, b.changes);
+        if (b.n === this.sent?.n) this.sent = null;
+        continue;
+      }
+      const theirs: Change[] = [];
+      for (const c of b.changes) {
+        const next = apply(server, [c]);
+        // When two people delete the same thing, the first one keeps the undo step that brings it back.
+        if (next !== server || !('drop' in c)) theirs.push(c);
+        server = next;
+      }
+      steps.push({ theirs, mine: [...this.sent?.changes ?? [], ...unsent] });
+    }
+    this.advance(server, unsent, steps);
+  }
+
+  private takeSnapshot({ project, number, done }: Snapshot & { done: number }): void {
+    const unsent = diff(this.base, this.shown);
+    const arrived = !!this.sent && done >= this.sent.n;
+    const from = arrived ? this.base : this.server;
+    if (arrived) this.sent = null;
+    this.number = number;
+    for (const early of [...this.early.keys()]) if (early <= number) this.early.delete(early);
+    this.advance(reuse(from, project), unsent, [{ theirs: diff(from, project), mine: [...this.sent?.changes ?? [], ...unsent] }]);
+    this.takeBatches();
+  }
+
+  /** Put my own changes on top of a newer song from the server. */
+  private advance(server: Project, unsent: Change[], steps: Step[]): void {
+    const before = this.shown;
+    const base = this.sent ? apply(server, this.sent.changes) : server;
+    const next = reuse(before, { ...apply(base, unsent), loop: before.loop });
+    // Where two of these are equal, keeping one object for both keeps finding differences quick.
+    this.base = unsent.length ? base : next;
+    this.server = this.sent ? server : this.base;
+    this.shown = next;
+    if (next === before && !steps.length) return;
+    const older = forHistory(steps);
+    this.options.onChange((p) => (p === before ? next : older(p)));
+  }
+}
+
+/** Each field or place a change decides, by name. Of two changes with the same name only the later one counts. */
+function decisions(c: Change): [string, Change][] {
+  if ('set' in c) return Object.entries(c.set).map(([k, v]) => [`${c.at} ${k}`, { at: c.at, set: { [k]: v } }]);
+  if ('unset' in c) return c.unset.map((k) => [`${c.at} ${k}`, { at: c.at, unset: [k] }]);
+  return 'move' in c ? [[`${c.at.at(-1)} ${c.move}`, c]] : [];
+}
+
+/**
+ * Adds what others did to a song from the undo history. Where I decided the same thing after them, songs
+ * from after my decision keep it; otherwise undoing something else later would undo that too.
+ */
+function forHistory(steps: Step[]): (p: Project) => Project {
+  const parts = steps.map(({ theirs, mine }) => {
+    const own = new Map(mine.flatMap(decisions));
+    return { theirs, decided: theirs.flatMap(decisions).flatMap(([name]) => own.get(name) ?? []) };
+  });
+  return (p) => parts.reduce((song, { theirs, decided }) => {
+    const kept = decided.filter((c) => apply(song, [c]) === song);
+    return apply(apply(song, theirs), kept);
+  }, p);
+}

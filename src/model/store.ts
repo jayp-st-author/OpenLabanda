@@ -33,6 +33,11 @@ export interface StudioState {
   endGesture(): void;
   undo(): void;
   redo(): void;
+  /**
+   * Take in what others did to the song, now and in every undo step, so undo only takes back what was done
+   * here. Steps that no longer change anything go. `change` must give an equal result for equal songs.
+   */
+  receive(change: (p: Project) => Project): void;
   selectTrack(id: Id | null): void;
   selectRegions(ids: Iterable<Id>, trackId?: Id | null): void;
   markSaved(project: Project): void;
@@ -47,6 +52,28 @@ function prune(selection: Selection, p: Project): Selection {
     trackId: p.tracks.some((t) => t.id === selection.trackId) ? selection.trackId : null,
     regionIds: new Set([...selection.regionIds].filter((id) => regions.has(id))),
   };
+}
+
+/** `next`, with each part that equals the same part of `prev` replaced by it. Gives `prev` itself when all is equal. */
+export function reuse<T extends object>(prev: T, next: T): T {
+  if (prev === next) return prev;
+  const a = prev as Record<string, unknown>;
+  const b = next as Record<string, unknown>;
+  // Different things have different ids, so there is no need to look inside.
+  if (Array.isArray(prev) !== Array.isArray(next) || a.id !== b.id) return next;
+  const keys = Object.keys(b);
+  let equal = keys.length === Object.keys(a).length;
+  let out = b;
+  for (const k of keys) {
+    const [from, to] = [a[k], b[k]];
+    if (from === to && k in a) continue;
+    const part = from && to && typeof from === 'object' && typeof to === 'object' ? reuse(from, to) : to;
+    if (part !== from) equal = false;
+    if (part === to) continue;
+    if (out === b) out = (Array.isArray(b) ? [...b] : { ...b }) as Record<string, unknown>;
+    out[k] = part;
+  }
+  return equal ? prev : out as T;
 }
 
 export const useStudio = create<StudioState>((set) => ({
@@ -90,6 +117,32 @@ export const useStudio = create<StudioState>((set) => ({
     return {
       project: step.project, future: s.future.slice(0, -1), past: [...s.past, { project: s.project, label: step.label }],
       mergeKey: null, selection: prune(s.selection, step.project), dirty: true,
+    };
+  }),
+
+  receive: (change) => set((s) => {
+    const project = change(s.project);
+    // From now outwards, each song shares with its neighbour what is equal, so a step without effect shows.
+    const gone = new Set<Step>();
+    const outwards = (steps: Step[]): Step[] => {
+      let near = project;
+      return steps.toReversed().flatMap((step) => {
+        const song = reuse(near, change(step.project));
+        if (song === near) { gone.add(step); return []; }
+        near = song;
+        return [song === step.project ? step : { ...step, project: song }];
+      }).reverse();
+    };
+    const past = outwards(s.past);
+    const future = outwards(s.future);
+    const unchanged = (now: Step[], before: Step[]) => now.length === before.length && now.every((step, i) => step === before[i]);
+    if (project === s.project && unchanged(past, s.past) && unchanged(future, s.future)) return s;
+    return {
+      project, past, future,
+      // Without the step its gesture began with, the rest of the gesture needs a new one.
+      mergeKey: s.past.length && gone.has(s.past.at(-1)!) ? null : s.mergeKey,
+      selection: prune(s.selection, project),
+      dirty: s.dirty || project !== s.project,
     };
   }),
 

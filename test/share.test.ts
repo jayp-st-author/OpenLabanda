@@ -1,0 +1,758 @@
+/** Several people, one song: whatever they do and however bad the line is, they end up with the same one. */
+import { isDeepStrictEqual } from 'node:util';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { effectForBandlab, resolveParams } from '../src/effects/registry.ts';
+import { importBandlab } from '../src/import/bandlab/import.ts';
+import { matchImported } from '../src/instruments/registry.ts';
+import * as ops from '../src/model/ops.ts';
+import { reuse, useStudio, type StudioState } from '../src/model/store.ts';
+import { lane, type Asset, type Id, type MidiRegion, type Note, type Project, type Region, type SamplerPad, type Track } from '../src/model/types.ts';
+import { apply, diff, type Change } from '../src/share/changes.ts';
+import { People, type Presence } from '../src/share/presence.ts';
+import { SharedSong, type Batch, type FromServer, type Numbered, type Transport } from '../src/share/session.ts';
+import { validateProject } from '../src/storage/validate.ts';
+import { makeSong } from './fixtures/make-song.ts';
+import { deps } from './fixtures/stand-ins.ts';
+
+// --- Chance that repeats ---------------------------------------------------------------------
+
+function seeded(seed: number) {
+  let a = seed;
+  const next = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const upTo = (n: number) => Math.floor(next() * n);
+  return { next, upTo, pick: <T>(list: readonly T[]): T | undefined => list[upTo(list.length)], chance: (p: number) => next() < p };
+}
+type Chance = ReturnType<typeof seeded>;
+
+let ids = 0;
+beforeEach(() => {
+  ids = 0;
+  vi.spyOn(crypto, 'randomUUID').mockImplementation(() => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`);
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+// --- Songs -----------------------------------------------------------------------------------
+
+const note = (start: number, pitch = 60, velocity = 0.8): Note => ({ start, duration: 0.25, pitch, velocity });
+const asset = (id: Id): Asset => ({ id, name: `${id}.wav`, kind: 'audio', ext: 'wav', duration: 20 });
+const pad = (pitch: number, assetId: Id): SamplerPad => (
+  { pitch, name: 'Pad', assetId, gain: 1, pan: 0, tune: 0, offset: 0, length: 0, chokeGroup: 0, oneShot: true }
+);
+const effect = (id: Id) => ({ id, type: 'delay', bypass: false, params: { mix: 0.5, time: 0.3, mode: 'tape' } });
+const regions = (p: Project) => p.tracks.flatMap((t) => t.regions);
+const clip = (p: Project, id: Id) => regions(p).find((r) => r.id === id);
+const only = <T>(...items: T[]) => new Set(items);
+const sendTo = (busId: Id, level: number) => (t: Track): Track => ({ ...t, sends: [...t.sends.filter((s) => s.busId !== busId), { busId, level }] });
+const removeBus = (p: Project, id: Id): Project => ({
+  ...p, buses: p.buses.filter((b) => b.id !== id),
+  tracks: p.tracks.map((t) => {
+    const { [lane.send(id)]: _gone, ...automation } = t.automation;
+    return { ...t, sends: t.sends.filter((s) => s.busId !== id), automation };
+  }),
+});
+
+/** Two audio tracks (vox is Exact), keys, a sampler, a bus, a group and markers. */
+function smallSong(): Project {
+  const make = (id: Id, kind: Track['kind'], more: Partial<Track>): Track => ({ ...ops.newTrack(kind, id), id, ...more });
+  const audio = (id: Id, start: number): Region => ({ ...ops.newAudioRegion('a1', start, 3, id), id });
+  const midi = (id: Id, notes: Note[]): Region => ({ ...ops.newMidiRegion(0, 8, notes, id), id });
+  return {
+    ...ops.newProject('Song'), id: 'song', mastering: ops.newMastering('warm'),
+    assets: { a1: asset('a1'), a2: asset('a2'), render: asset('render') },
+    groups: [{ id: 'g1', name: 'Voices', color: '#ffb000', collapsed: false }],
+    buses: [{ id: 'b1', name: 'Reverb', returnLevel: 1, effects: [effect('be1')] }, { id: 'b2', name: 'Delay', returnLevel: 1, effects: [] }],
+    markers: [{ id: 'm1', time: 1, name: 'Verse' }, { id: 'm2', time: 5, name: 'Chorus' }],
+    tracks: [
+      make('vox', 'audio', {
+        groupId: 'g1', regions: [audio('r1', 0), audio('r2', 4)], effects: [effect('e1'), effect('e2')], sends: [{ busId: 'b1', level: 0.5 }, { busId: 'b2', level: 0.2 }],
+        automation: { [lane.volume]: [{ time: 0, value: 1 }, { time: 2, value: 0.5 }], [lane.send('b1')]: [{ time: 1, value: 1 }], [lane.effect('e1', 'mix')]: [{ time: 0, value: 0 }, { time: 3, value: 1 }] },
+        playback: 'exact', exact: { assetId: 'render' }, autoPitch: { bypass: false, tonic: 0, scale: [0, 2, 4], strength: 0.5, mix: 1 },
+      }),
+      make('double', 'audio', { groupId: 'g1', regions: [audio('r3', 2)] }),
+      make('keys', 'instrument', { regions: [midi('n1', [note(0), note(1), note(1, 64), note(2)])], instrument: { id: 'piano', params: { tone: 0.5, decay: 1 } } }),
+      make('beat', 'drums', { regions: [midi('n2', [note(0, 36), note(0.5, 38)])], instrument: { id: 'sampler', params: {}, pads: [pad(36, 'a1'), pad(38, 'a2')] } }),
+    ],
+  };
+}
+
+/** Everything a person could do, each with real functions of ops.ts. */
+const actions: ((p: Project, c: Chance) => Project)[] = (() => {
+  const someTrack = (p: Project, c: Chance) => c.pick(p.tracks)?.id ?? '';
+  const someClips = (p: Project, c: Chance) => new Set([c.pick(regions(p))?.id ?? '', ...(c.chance(0.3) ? [c.pick(regions(p))?.id ?? ''] : [])]);
+  const someNotes = (p: Project, c: Chance, change: (notes: Note[]) => Note[]) => {
+    const r = c.pick(regions(p).filter((x): x is MidiRegion => x.type === 'midi'));
+    return r ? ops.setNotes(p, r.id, change(r.notes)) : p;
+  };
+  const someEffect = (p: Project, c: Chance, change: (track: Id, effect: Id) => Project) => {
+    const t = c.pick(p.tracks.filter((x) => x.effects.length));
+    return t ? change(t.id, c.pick(t.effects)!.id) : p;
+  };
+  const time = (c: Chance) => c.upTo(40) / 4;
+  const points = (c: Chance) => Array.from({ length: c.upTo(4) }, () => ({ time: time(c), value: c.next() }));
+  const alter = (change: (r: Region, c: Chance) => Region) => (p: Project, c: Chance) => ops.mapRegions(p, someClips(p, c), (r) => change(r, c));
+  return [
+    (p, c) => ops.updateTrack(p, someTrack(p, c), { volume: c.next() * 2 }),
+    (p, c) => ops.updateTrack(p, someTrack(p, c), { pan: c.next() * 2 - 1, muted: c.chance(0.5) }),
+    (p, c) => ops.updateTrack(p, someTrack(p, c), { name: `Name ${c.upTo(99)}`, groupId: c.pick(p.groups)?.id ?? null }),
+    (p, c) => ops.addTrack(p, { ...ops.newTrack(c.pick(['audio', 'instrument', 'drums'] as const)!, 'New'), instrument: { id: 'synth', params: { cutoff: 1 } } }, c.upTo(p.tracks.length + 1)),
+    (p, c) => (p.tracks.length > 2 ? ops.removeTracks(p, only(someTrack(p, c))) : p),
+    (p, c) => ops.moveTrack(p, someTrack(p, c), c.upTo(p.tracks.length)),
+    (p, c) => (p.tracks.length < 9 ? ops.duplicateTrack(p, someTrack(p, c)) : p),
+    (p, c) => ops.renderToClips(p, someTrack(p, c)),
+    (p, c) => {
+      const t = c.pick(p.tracks);
+      if (!t) return p;
+      if (t.kind !== 'audio') return ops.addRegion(p, t.id, ops.newMidiRegion(time(c), 4, [note(c.upTo(4)), note(c.upTo(4), 62)]));
+      const id = ops.newId();
+      return ops.addRegion({ ...p, assets: { ...p.assets, [id]: asset(id) } }, t.id, ops.newAudioRegion(id, time(c), 3, 'Take'));
+    },
+    (p, c) => ops.removeRegions(p, someClips(p, c)),
+    (p, c) => { const some = someClips(p, c); const r = clip(p, [...some][0]!); return r ? ops.splitRegions(p, some, r.start + r.duration * c.next()) : p; },
+    (p, c) => ops.moveRegions(p, someClips(p, c), c.upTo(9) - 4),
+    (p, c) => ops.moveRegions(p, someClips(p, c), c.upTo(3) - 1, c.upTo(5) - 2),
+    (p, c) => ops.duplicateRegions(p, someClips(p, c)).project,
+    alter((r, c) => ops.trimStart(r, r.start + c.next())), alter((r, c) => ops.trimEnd(r, r.start + r.duration * (0.5 + c.next()))),
+    alter((r, c) => ops.loopTo(r, r.start + r.duration * (1 + c.next()))), alter((r, c) => ops.stretchTo(r, r.duration * (0.5 + c.next()))),
+    alter((r, c) => ({ ...r, gain: c.next(), fadeIn: c.next(), muted: c.chance(0.5) })),
+    (p, c) => someNotes(p, c, (n) => [...n, note(c.upTo(32) / 8, 60 + c.upTo(5))]), (p, c) => someNotes(p, c, (n) => [...n, note(c.upTo(32) / 8, 60, c.next())]),
+    (p, c) => someNotes(p, c, (n) => n.filter(() => c.chance(0.7))),
+    (p, c) => someNotes(p, c, (n) => ops.quantize(n, 0.5)), (p, c) => someNotes(p, c, (n) => ops.transpose(n, c.upTo(5) - 2)),
+    (p, c) => someNotes(p, c, (n) => ops.humanize(n, 0.02, 0.2, c.next)), (p, c) => someNotes(p, c, ops.legato),
+    (p, c) => ops.addEffect(p, someTrack(p, c), effect(ops.newId()), c.upTo(3)),
+    (p, c) => someEffect(p, c, (t, e) => ops.updateEffect(p, t, e, { params: { mix: c.next(), time: 0.3, ...(c.chance(0.5) && { mode: 'digital' }) } })),
+    (p, c) => someEffect(p, c, (t, e) => ops.updateEffect(p, t, e, { bypass: c.chance(0.5) })),
+    (p, c) => someEffect(p, c, (t, e) => ops.removeEffect(p, t, e)), (p, c) => someEffect(p, c, (t, e) => ops.moveEffect(p, t, e, c.upTo(3))),
+    (p, c) => someEffect(p, c, (t, e) => ops.setAutomation(p, t, lane.effect(e, 'mix'), points(c))),
+    (p, c) => ops.setAutomation(p, someTrack(p, c), c.pick([lane.volume, lane.pan, lane.fxMix])!, points(c)),
+    (p, c) => { const b = c.pick(p.buses); return b ? ops.setAutomation(p, someTrack(p, c), lane.send(b.id), points(c)) : p; },
+    (p, c) => { const b = c.pick(p.buses); return b ? ops.updateTrack(p, someTrack(p, c), sendTo(b.id, c.next())) : p; },
+    (p) => ({ ...p, buses: [...p.buses, { id: ops.newId(), name: 'Bus', returnLevel: 1, effects: [effect(ops.newId())] }] }),
+    (p, c) => { const b = c.pick(p.buses); return b ? removeBus(p, b.id) : p; },
+    (p, c) => (c.chance(0.3) ? ops.setTempo(p, 60 + c.upTo(120), c.chance(0.5)) : p),
+    (p, c) => ({ ...p, markers: [...p.markers, { id: ops.newId(), time: time(c), name: 'Marker' }].sort((a, b) => a.time - b.time) }),
+    (p, c) => ({ ...p, markers: p.markers.filter(() => c.chance(0.6)) }),
+    (p, c) => { const g = { id: ops.newId(), name: 'Group', color: '#ffffff', collapsed: false }; return ops.updateTrack({ ...p, groups: [...p.groups, g] }, someTrack(p, c), { groupId: g.id }); },
+    (p, c) => { const g = c.pick(p.groups); return g ? { ...p, groups: p.groups.filter((x) => x !== g), tracks: p.tracks.map((t) => (t.groupId === g.id ? { ...t, groupId: null } : t)) } : p; },
+    (p, c) => ({ ...p, mastering: c.chance(0.3) ? null : { ...(p.mastering ?? ops.newMastering('loud')), low: c.upTo(9) } }),
+    (p, c) => ({ ...p, name: `Song ${c.upTo(99)}`, loop: { start: c.next(), end: 9, enabled: true } }),
+    (p, c) => ops.editTrack(p, someTrack(p, c), (t) => (t.kind === 'audio' ? t : { ...t, instrument: { id: 'sampler', params: { mode: c.upTo(3) }, pads: [36, 38, 40].filter(() => c.chance(0.6)).map((x) => pad(x, c.pick(['a1', 'a2'])!)) } })),
+    (p, c) => ops.editTrack(p, someTrack(p, c), (t) => (t.instrument ? { ...t, instrument: { ...t.instrument, params: { ...t.instrument.params, tone: c.next() } } } : t)),
+  ];
+})();
+
+// --- People and a server ---------------------------------------------------------------------
+
+const wire = <T>(message: T): T => JSON.parse(JSON.stringify(message)) as T;
+
+/** What a real server has to do: number batches, know the last answer to each client, and keep the song. */
+class Server {
+  readonly batches: Numbered[] = [];
+  readonly answers = new Map<Id, { n: number; batch?: Numbered; refused?: string }>();
+  readonly everyone = new Map<Id, (m: FromServer) => void>();
+  /** Batches up to here are only kept as a song. */
+  forgotten = 0;
+  refuse: string | null = null;
+  bytes: number[] = [];
+  constructor(readonly start: Project) {}
+
+  song(upTo = this.batches.length): Project { return this.batches.slice(0, upTo).reduce((p, b) => apply(p, b.changes), this.start); }
+
+  take(batch: Batch): void {
+    const reply = this.everyone.get(batch.client)!;
+    let last = this.answers.get(batch.client);
+    const isNew = batch.n > (last?.n ?? 0);
+    if (isNew) {
+      if (this.refuse) last = { n: batch.n, refused: this.refuse };
+      else {
+        this.bytes.push(JSON.stringify(batch).length);
+        const numbered = { ...batch, number: this.batches.length + 1 };
+        this.batches.push(numbered);
+        last = { n: batch.n, batch: numbered };
+        for (const [client, send] of this.everyone) if (client !== batch.client) send({ type: 'batches', batches: [numbered] });
+      }
+      this.answers.set(batch.client, last);
+    }
+    if (batch.n !== last!.n) return;
+    reply(last!.batch ? { type: 'batches', batches: [last!.batch] } : { type: 'refused', n: batch.n, reason: last!.refused! });
+  }
+  answer(client: Id, since: number): void {
+    const done = this.batches.findLast((b) => b.client === client)?.n ?? 0;
+    this.everyone.get(client)!(since < this.forgotten
+      ? { type: 'snapshot', project: this.song(), number: this.batches.length, done }
+      : { type: 'batches', batches: this.batches.slice(since), answer: true });
+  }
+}
+
+/** Messages under way. In `bad` weather they get lost, doubled and overtaken. */
+class Net {
+  now = 0;
+  bad = false;
+  private queue: { at: number; run(): void }[] = [];
+  constructor(private readonly c: Chance) {}
+  post(run: () => void): void {
+    if (this.bad && this.c.chance(0.15)) return;
+    const once = () => this.queue.push({ at: this.now + (this.bad ? 10 + this.c.upTo(400) : 20), run });
+    once();
+    if (this.bad && this.c.chance(0.15)) once();
+  }
+  pass(ms: number, people: Person[]): void {
+    const until = this.now + ms;
+    for (; this.now < until; this.now += 50) {
+      const due = this.queue.filter((m) => m.at <= this.now).sort((a, b) => a.at - b.at);
+      this.queue = this.queue.filter((m) => m.at > this.now);
+      for (const m of due) m.run();
+      for (const p of people) p.act(() => p.song.tick(this.now));
+    }
+  }
+}
+
+/** One person with a store of their own: there is only one in the app, so theirs is swapped in while they act. */
+class Person {
+  state: StudioState;
+  readonly song: SharedSong;
+  online = false;
+  refusals: { reason: string; mine: Project }[] = [];
+  readonly uploading = new Set<Id>();
+
+  constructor(readonly name: Id, server: Server, readonly net: Net) {
+    const start = wire({ project: server.song(), number: server.batches.length });
+    const transport: Transport = {
+      send: (batch) => { const b = wire(batch); if (this.online) net.post(() => server.take(b)); },
+      ask: (since) => { if (this.online) net.post(() => server.answer(name, since)); },
+      tell: () => {},
+      uploaded: (id) => !this.uploading.has(id),
+    };
+    server.everyone.set(name, (m) => {
+      const message = wire(m);
+      if (this.online) net.post(() => { if (this.online) this.act(() => this.song.hear(message)); });
+    });
+    this.song = new SharedSong({
+      client: name, start, transport,
+      onChange: (change) => useStudio.getState().receive(change),
+      onRefused: (reason, mine) => this.refusals.push({ reason, mine }),
+    });
+    useStudio.getState().open(start.project);
+    this.state = useStudio.getState();
+    this.connect();
+  }
+  /** Same wiring as the app needs: every new project in the store goes to the song. */
+  act(run: () => void): void {
+    useStudio.setState(this.state, true);
+    const stop = useStudio.subscribe((s, old) => { if (s.project !== old.project) this.song.edit(s.project); });
+    run();
+    stop();
+    this.state = useStudio.getState();
+  }
+  edit(change: (p: Project) => Project, mergeKey?: string): void { this.act(() => useStudio.getState().edit('Edit', change, mergeKey)); }
+  undo(): void { this.act(() => useStudio.getState().undo()); }
+  redo(): void { this.act(() => useStudio.getState().redo()); }
+  connect(): void { this.online = true; this.act(() => this.song.connect(this.net.now)); }
+  disconnect(): void { this.online = false; this.song.disconnect(); }
+  get project(): Project { return this.state.project; }
+}
+
+function studio(count: number, start = smallSong(), seed = 1) {
+  const c = seeded(seed);
+  const net = new Net(c);
+  const server = new Server(wire(start));
+  const people = Array.from({ length: count }, (_, i) => new Person(`p${i}`, server, net));
+  const sync = (ms = 1000) => net.pass(ms, people);
+  sync();
+  return { c, net, server, people, sync, a: people[0]!, b: people[1]! };
+}
+
+const withoutLoop = ({ loop: _loop, ...song }: Project) => song;
+function expectAgreement(server: Server, people: Person[], seed?: number): void {
+  const song = withoutLoop(wire(server.song()));
+  for (const p of people) {
+    if (!isDeepStrictEqual(wire(withoutLoop(p.project)), song)) expect(withoutLoop(p.project), `seed ${seed}, ${p.name}`).toEqual(song);
+    expect(p.song.settled).toBe(true);
+    expect(p.song.project).toBe(p.project);
+  }
+}
+
+// --- The tests -------------------------------------------------------------------------------
+
+let big: Project;
+beforeAll(async () => {
+  big = (await importBandlab((await makeSong()).zip, { ...deps, effectForBandlab, resolveParams, matchImported })).project;
+}, 30_000);
+
+describe('changes', () => {
+  /** There and back, over the wire. Sound signatures count too: they decide whether the original mix plays. */
+  function check(before: Project, after: Project, name = ''): Change[] {
+    const there = wire(diff(before, after));
+    const loop = { loop: before.loop };
+    expect(apply(before, there), name).toEqual({ ...after, ...loop });
+    const back = apply(apply(before, there), wire(diff(after, before)));
+    expect(back, name).toEqual({ ...before, assets: { ...before.assets, ...after.assets } });
+    expect(ops.soundSignature(back), name).toBe(ops.soundSignature(before));
+    expect(apply(before, [])).toBe(before);
+    expect(diff(after, after)).toEqual([]);
+    expect(diff(after, structuredClone(after))).toEqual([]);
+    return there;
+  }
+
+  test('every operation arrives as it was made, on a small song and on a big import', () => {
+    for (const p of [smallSong(), big]) {
+      const audio = p.tracks.find((t) => t.kind === 'audio' && t.regions.length > 1 && t.effects.length > 1)!;
+      const at = p.tracks.indexOf(audio);
+      const notes = p.tracks.flatMap((t) => t.regions).find((r): r is MidiRegion => r.type === 'midi' && r.notes.length > 1)!;
+      const [r] = audio.regions;
+      const [e] = audio.effects;
+      const one = only(r!.id);
+      const alter = (change: (x: Region) => Region | Region[]) => ops.mapRegions(p, one, change);
+      const retune = (change: (n: Note[]) => Note[]) => ops.setNotes(p, notes.id, change(notes.notes));
+      const results: Record<string, Project> = {
+        updateTrack: ops.updateTrack(p, audio.id, { volume: 0.3, name: 'x' }), editTrack: ops.editTrack(p, audio.id, (t) => ({ ...t, autoPitch: null })),
+        addTrack: ops.addTrack(p, ops.newTrack('audio', 'New'), 1), addTrackLast: ops.addTrack(p, ops.newTrack('audio', 'New')), removeTracks: ops.removeTracks(p, only(audio.id, p.tracks[2]!.id)),
+        moveTrackDown: ops.moveTrack(p, audio.id, 3), moveTrackUp: ops.moveTrack(p, p.tracks.at(-1)!.id, 0), duplicateTrack: ops.duplicateTrack(p, audio.id), renderToClips: ops.renderToClips(p, audio.id),
+        mapRegions: alter((x) => ({ ...x, gain: 2 })), addRegion: ops.addRegion(p, audio.id, ops.newAudioRegion(Object.keys(p.assets)[0]!, 1, 2, 'x')),
+        removeRegions: ops.removeRegions(p, only(...audio.regions.map((x) => x.id))), sliceRegion: alter((x) => ops.sliceRegion(x, x.start + 0.1, x.start + 0.5)),
+        splitRegions: ops.splitRegions(p, one, r!.start + r!.duration / 3), moveRegions: ops.moveRegions(p, one, 1), duplicateRegions: ops.duplicateRegions(p, one).project,
+        moveRegionsDown: ops.moveRegions(p, one, 1, p.tracks.findIndex((t, i) => i > at && t.kind === 'audio') - at),
+        trimStart: alter((x) => ops.trimStart(x, x.start + 0.2)), trimEnd: alter((x) => ops.trimEnd(x, x.start + 0.2)), loopTo: alter((x) => ops.loopTo(x, x.start + 50)), stretchTo: alter((x) => ops.stretchTo(x, 9)),
+        setNotes: retune((n) => [...n.slice(1), note(0.1), note(0.1), note(0.1, 60, 0.1)]), quantize: retune((n) => ops.quantize(n, 0.5)), humanize: retune((n) => ops.humanize(n, 0.1, 0.1, seeded(3).next)),
+        legato: retune(ops.legato), transpose: retune((n) => ops.transpose(n, 2)), noNotes: retune(() => []),
+        addEffect: ops.addEffect(p, audio.id, effect('new'), 1), updateEffect: ops.updateEffect(p, audio.id, e!.id, { bypass: !e!.bypass, params: { other: 1 } }),
+        removeEffect: ops.removeEffect(p, audio.id, e!.id), moveEffect: ops.moveEffect(p, audio.id, e!.id, 1),
+        setAutomation: ops.setAutomation(p, audio.id, lane.pan, [{ time: 1, value: 0 }, { time: 1, value: 1 }]), clearAutomation: ops.setAutomation(p, audio.id, lane.volume, []),
+        setTempo: ops.setTempo(p, 101), setTempoAudio: ops.setTempo(p, 101, true), everythingElse: { ...p, name: 'x', notes: 'La', key: 'Am', mastering: null, timeSignature: [6, 8], exactMix: null },
+        noBuses: p.buses.reduce((x, b) => removeBus(x, b.id), p),
+      };
+      for (const [name, after] of Object.entries(results)) {
+        expect(after, name).not.toBe(p);
+        check(p, after, name);
+      }
+    }
+  });
+
+  test('random edits in a row become one difference that is right', () => {
+    for (let seed = 0; seed < 300; seed++) {
+      const c = seeded(seed);
+      let after = smallSong();
+      const before = after;
+      for (let n = 0; n < 12; n++) after = c.pick(actions)!(after, c);
+      check(before, after, `seed ${seed}`);
+    }
+  });
+
+  test('a moved clip is a move, and one track dragged is one change', () => {
+    const p = smallSong();
+    expect(diff(p, ops.moveRegions(p, only('r1'), 1, 1))).toEqual([
+      { at: ['tracks', 'vox'], set: { playback: 'editable' } },
+      { at: ['tracks', 'double', 'regions'], move: 'r1', after: 'r3' }, { at: ['regions', 'r1'], set: { start: 1 } },
+    ]);
+    expect(diff(p, ops.moveTrack(p, 'vox', 3))).toEqual([{ at: ['tracks'], move: 'vox', after: 'beat' }]);
+  });
+
+  test('changes whose target is gone do nothing, and keep the very same song', () => {
+    const p = smallSong();
+    const gone: Change[] = [
+      { at: ['tracks', 'x'], set: { volume: 0 } }, { at: ['regions', 'x'], set: { start: 0 } }, { at: ['regions', 'x', 'notes'], cut: [], add: [note(0)] },
+      { at: ['tracks', 'x', 'regions'], put: regions(p)[0]!, after: null }, { at: ['tracks', 'x', 'regions'], move: 'r1', after: null }, { at: ['tracks', 'double', 'regions'], move: 'x', after: null },
+      { at: ['tracks', 'keys', 'instrument', 'organ', 'params'], set: { tone: 0 } }, { at: ['tracks', 'double', 'autoPitch'], set: { mix: 0 } },
+      { at: ['tracks', 'vox', 'automation', 'fx:x:mix'], cut: [], add: [{ time: 0, value: 0 }] }, { at: ['tracks', 'vox', 'sends'], put: { busId: 'x', level: 1 }, after: null },
+      { at: ['tracks', 'vox', 'effects', 'x', 'params'], unset: ['mix'] }, { at: ['tracks'], drop: ['x'] }, { at: ['regions'], drop: ['x'] }, { at: ['tracks'], move: 'x', after: 'vox' },
+      { at: ['tracks', 'double'], set: { groupId: 'g1', volume: 1 } }, { at: ['regions', 'n1', 'notes'], cut: [note(7)], add: [note(0)] },
+    ];
+    for (const c of gone) expect(apply(p, [c]), JSON.stringify(c)).toBe(p);
+    const after = apply(p, [{ at: ['tracks', 'vox'], set: { volume: 0.5 } }]);
+    expect(after.tracks[1]).toBe(p.tracks[1]);
+    expect(after.tracks[0]!.regions).toBe(p.tracks[0]!.regions);
+  });
+
+  test('a new track whose neighbour is gone lands before the next one, or last', () => {
+    const p = smallSong();
+    const added = diff(p, ops.addTrack(p, { ...ops.newTrack('audio', 'New'), id: 'new' }, 2));
+    const order = (...gone: Id[]) => apply(ops.removeTracks(p, new Set(gone)), added).tracks.map((t) => t.id).join(' ');
+    expect(order('double')).toBe('vox new keys beat');
+    expect(order('double', 'keys')).toBe('vox beat new');
+  });
+});
+
+describe('two people', () => {
+  /** Both act before they hear of each other; `a` is first in the server's order. */
+  function collide(first: (p: Project) => Project, second: (p: Project) => Project) {
+    const s = studio(2);
+    s.a.edit(first);
+    s.b.edit(second);
+    s.sync();
+    expectAgreement(s.server, s.people);
+    validateProject(s.server.song());
+    return { ...s, song: s.server.song() };
+  }
+  const alter = (id: Id, change: Partial<Region>) => (p: Project) => ops.mapRegions(p, only(id), (r) => ({ ...r, ...change }) as Region);
+
+  test('different settings of one clip both count, and for the same one the later counts', () => {
+    const { song } = collide(alter('r1', { gain: 0.5, fadeIn: 1 }), alter('r1', { start: 7, fadeIn: 2 }));
+    expect(clip(song, 'r1')).toMatchObject({ gain: 0.5, start: 7, fadeIn: 2 });
+  });
+
+  test('notes both draw in one clip all stay, and quantizing twice doubles nothing', () => {
+    const draw = (n: Note) => (p: Project) => ops.setNotes(p, 'n1', [...(clip(p, 'n1') as MidiRegion).notes, n]);
+    const { song } = collide(draw(note(0.5)), draw(note(0.7, 72)));
+    expect((clip(song, 'n1') as MidiRegion).notes.map((n) => n.start)).toEqual([0, 0.5, 0.7, 1, 1, 2]);
+    const later = (p: Project) => ops.setNotes(p, 'n1', ops.quantize((clip(p, 'n1') as MidiRegion).notes, 0.7));
+    expect((clip(collide(later, later).song, 'n1') as MidiRegion).notes).toHaveLength(4);
+  });
+
+  test('both put the first points on a lane, and both keep them', () => {
+    const point = (time: number) => (p: Project) => ops.setAutomation(p, 'keys', lane.volume, [{ time, value: 1 }]);
+    expect(collide(point(1), point(2)).song.tracks[2]!.automation).toEqual({ volume: [{ time: 1, value: 1 }, { time: 2, value: 1 }] });
+  });
+
+  test.each([[false], [true]])('deleting a track beats editing it (deleted last: %s)', (last) => {
+    const remove = (p: Project) => ops.removeTracks(p, only('vox'));
+    const { song } = last ? collide(alter('r1', { gain: 2 }), remove) : collide(remove, alter('r1', { gain: 2 }));
+    expect(song.tracks.map((t) => t.id)).toEqual(['double', 'keys', 'beat']);
+  });
+
+  test.each([[false], [true]])('a clip moved to another track while it is trimmed is moved and trimmed (moved last: %s)', (last) => {
+    const move = (p: Project) => ops.moveRegions(p, only('r1'), 0, 1);
+    const trim = (p: Project) => ops.mapRegions(p, only('r1'), (r) => ops.trimEnd(r, 2));
+    const { song } = last ? collide(trim, move) : collide(move, trim);
+    expect(song.tracks.map((t) => t.regions.map((r) => r.id))).toEqual([['r2'], ['r3', 'r1'], ['n1'], ['n2']]);
+    expect(clip(song, 'r1')!.duration).toBe(2);
+  });
+
+  test('using a bus or effect that is being removed leaves nothing pointing at it', () => {
+    const { song } = collide((p) => ops.removeEffect(removeBus(p, 'b1'), 'vox', 'e1'), (p) => ops.setAutomation(ops.setAutomation(ops.updateTrack(p, 'keys', sendTo('b1', 1)), 'keys', lane.send('b1'), [{ time: 0, value: 1 }]), 'vox', lane.effect('e1', 'time'), [{ time: 0, value: 1 }]));
+    expect(song.tracks.flatMap((t) => [...t.sends.map((s) => s.busId), ...Object.keys(t.automation)])).toEqual(['b2', 'volume']);
+  });
+
+  test('taking back a recording leaves the copy someone made of its clip working', () => {
+    const { a, b, sync, server, people } = studio(2);
+    a.edit((p) => ops.addRegion({ ...p, assets: { ...p.assets, take: asset('take') } }, 'vox', { ...ops.newAudioRegion('take', 9, 1, 'Take'), id: 'take-clip' }));
+    sync();
+    b.edit((p) => ops.duplicateRegions(p, only('take-clip')).project);
+    a.undo();
+    sync();
+    expectAgreement(server, people);
+    expect(regions(validateProject(server.song())).filter((r) => r.type === 'audio' && r.assetId === 'take')).toHaveLength(1);
+  });
+});
+
+describe('undo with others around', () => {
+  test('takes back my last step and keeps what others did since', () => {
+    const { a, b, sync, server, people } = studio(2);
+    a.edit((p) => ops.updateTrack(p, 'vox', { volume: 0.5 }));
+    sync();
+    b.edit((p) => ops.updateTrack(p, 'vox', { pan: 1 }));
+    b.edit((p) => ops.setNotes(p, 'n1', [note(3)]));
+    sync();
+    a.undo();
+    sync();
+    expect(server.song().tracks[0]).toMatchObject({ volume: 1, pan: 1 });
+    expect((clip(server.song(), 'n1') as MidiRegion).notes).toEqual([note(3)]);
+    a.redo();
+    sync();
+    expect(server.song().tracks[0]).toMatchObject({ volume: 0.5, pan: 1 });
+    b.undo();
+    b.undo();
+    sync();
+    expect(server.song().tracks[0]).toMatchObject({ volume: 0.5, pan: 0 });
+    expectAgreement(server, people);
+  });
+
+  test('a track I deleted comes back with what someone changed in it at that moment', () => {
+    const { a, b, sync, server, people } = studio(2);
+    a.edit((p) => ops.removeTracks(p, only('vox')));
+    b.edit((p) => ops.updateTrack(p, 'vox', { pan: 1 }));
+    sync();
+    a.undo();
+    sync();
+    expect(server.song().tracks[0]).toMatchObject({ id: 'vox', pan: 1 });
+    expectAgreement(server, people);
+  });
+
+  test('when both delete a track, one of them can still bring it back', () => {
+    const { a, b, sync, server } = studio(2);
+    for (const p of [a, b]) p.edit((x) => ops.removeTracks(x, only('vox')));
+    sync();
+    expect([a, b].map((p) => p.state.past.length)).toEqual([1, 0]);
+    a.undo();
+    sync();
+    expect(server.song().tracks).toHaveLength(4);
+  });
+
+  test('undoing one thing doesn\'t bring back an older value of another that someone else set', () => {
+    // The first one's batch gets the first number.
+    const { a: b, b: a, sync, server } = studio(2);
+    b.edit((p) => ({ ...p, masterVolume: 0.8 }));
+    a.edit((p) => ({ ...p, masterVolume: 0.5 }));
+    a.edit((p) => ({ ...p, name: 'Mine' }));
+    sync();
+    expect(server.song()).toMatchObject({ masterVolume: 0.5, name: 'Mine' });
+    a.undo();
+    sync();
+    expect(server.song()).toMatchObject({ masterVolume: 0.5, name: 'Song' });
+    a.undo();
+    sync();
+    expect(server.song().masterVolume).toBe(0.8);
+  });
+
+  test('the original app\'s mix is back for everyone after an undo', () => {
+    const p = smallSong();
+    const { a, b, sync, net, people } = studio(2, { ...p, exactMix: { assetId: 'a1', delay: 0, signature: ops.soundSignature(p), masterVolume: 1 } });
+    for (const change of [(x: Project) => ops.removeEffect(x, 'vox', 'e1'), (x: Project) => removeBus(x, 'b1'), (x: Project) => ops.updateEffect(x, 'vox', 'e1', { params: { time: 1 } })]) {
+      a.edit(change);
+      net.pass(500, people);
+      expect(ops.usableMix(b.project)).toBeNull();
+      a.undo();
+      sync();
+      expect(people.map((x) => ops.usableMix(x.project) !== null)).toEqual([true, true]);
+    }
+  });
+});
+
+describe('the store takes in others\' changes', () => {
+  const s = () => useStudio.getState();
+  const volume = (v: number) => (p: Project) => ops.updateTrack(p, 'vox', { volume: v });
+  beforeEach(() => s().open(smallSong()));
+
+  test('in every undo step, without making one', () => {
+    s().edit('Volume', volume(0.5));
+    s().edit('Rename', (p) => ({ ...p, name: 'x' }));
+    s().undo();
+    s().receive((p) => ops.updateTrack(p, 'keys', { pan: 1 }));
+    expect([s().past.length, s().future.length, s().dirty]).toEqual([1, 1, true]);
+    expect([s().past[0]!.project, s().project, s().future[0]!.project].map((p) => p.tracks[2]!.pan)).toEqual([1, 1, 1]);
+    // Steps still share what is equal between them.
+    expect(s().past[0]!.project.tracks[2]).toBe(s().project.tracks[2]);
+    expect(s().past[0]!.label).toBe('Volume');
+  });
+
+  test('and drops steps and selected things that are gone', () => {
+    s().edit('Volume', volume(0.5));
+    s().edit('Rename', (p) => ({ ...p, name: 'x' }));
+    s().selectRegions(['r1', 'r3'], 'vox');
+    s().receive((p) => ops.removeTracks(p, only('vox')));
+    expect(s().past.map((x) => x.label)).toEqual(['Rename']);
+    expect(s().selection).toEqual({ trackId: null, regionIds: only('r3') });
+  });
+
+  test('in the middle of a drag, which stays one step', () => {
+    s().edit('Volume', volume(0.9), 'drag');
+    s().receive((p) => ({ ...p, name: 'Theirs' }));
+    s().edit('Volume', volume(0.8), 'drag');
+    expect(s().past).toHaveLength(1);
+    // Their change hides the first half of the drag, but the rest can still be undone.
+    s().receive(volume(0.3));
+    expect(s().past).toHaveLength(0);
+    s().edit('Volume', volume(0.7), 'drag');
+    s().edit('Volume', volume(0.6), 'drag');
+    expect(s().past).toHaveLength(1);
+    s().undo();
+    expect(s().project).toMatchObject({ name: 'Theirs', tracks: [{ volume: 0.3 }, {}, {}, {}] });
+  });
+
+  test('and does nothing at all for a change that does nothing', () => {
+    s().edit('Volume', volume(0.5));
+    const before = s();
+    s().receive((p) => p);
+    expect(s()).toBe(before);
+  });
+
+  test('reuse gives the old object back when all is equal', () => {
+    const p = smallSong();
+    expect(reuse(p, structuredClone(p))).toBe(p);
+    const changed = reuse(p, { ...structuredClone(p), name: 'x' });
+    expect([changed.name, changed.tracks === p.tracks]).toEqual(['x', true]);
+  });
+});
+
+describe('a bad line', () => {
+  test('one drag is a few batches, not one for each step of the mouse', () => {
+    const { a, sync, server, net, people } = studio(2);
+    for (let i = 0; i < 100; i++) {
+      a.edit((p) => ops.updateTrack(p, 'vox', { volume: i / 100 }), 'drag');
+      if (i % 5 === 4) net.pass(50, people);
+    }
+    sync();
+    expect(server.batches.length).toBeLessThanOrEqual(11);
+    expect(server.song().tracks[0]!.volume).toBe(0.99);
+  });
+
+  test.each([[false], [true]])('back after 500 offline edits (the server only has a newer song: %s)', (forgets) => {
+    const { a, b, sync, server, people, c } = studio(2);
+    a.edit((p) => ({ ...p, name: 'On its way when the line went' }));
+    a.act(() => a.song.tick(1e6));
+    a.disconnect();
+    for (let i = 0; i < 500; i++) a.edit((p) => c.pick(actions)!(p, c));
+    for (let i = 0; i < 40; i++) { b.edit((p) => c.pick(actions)!(p, c)); sync(200); }
+    b.edit((p) => ({ ...p, notes: 'Written meanwhile' }));
+    sync();
+    if (forgets) server.forgotten = server.batches.length;
+    const before = server.batches.length;
+    a.connect();
+    sync(8000);
+    expectAgreement(server, people);
+    validateProject(server.song());
+    expect(server.song().notes).toBe('Written meanwhile');
+    expect(server.batches.length - before).toBeLessThanOrEqual(2);
+  });
+
+  test('a batch whose answer was lost counts once, also when the news is in a snapshot', () => {
+    for (const forgets of [false, true]) {
+      const { a, sync, server, net, people } = studio(2);
+      a.edit((p) => ops.setNotes(p, 'n1', []));
+      a.act(() => a.song.tick(net.now));
+      net.pass(50, people);
+      a.disconnect();
+      sync();
+      expect(server.batches).toHaveLength(1);
+      if (forgets) server.forgotten = 1;
+      a.edit((p) => ops.setNotes(p, 'n1', [note(5)]));
+      a.connect();
+      sync(4000);
+      expectAgreement(server, people);
+      expect(server.batches).toHaveLength(2);
+      expect((clip(server.song(), 'n1') as MidiRegion).notes).toEqual([note(5)]);
+    }
+  });
+
+  test('a refused batch puts the song back and says so, with what you had', () => {
+    const { a, b, sync, server, people } = studio(2);
+    b.edit((p) => ({ ...p, notes: 'Theirs' }));
+    sync();
+    server.refuse = 'You can listen to this song but no longer change it.';
+    a.edit((p) => ops.removeTracks(p, only('vox')));
+    sync(100);
+    a.edit((p) => ({ ...p, name: 'Mine' }));
+    sync();
+    expectAgreement(server, people);
+    expect(a.refusals).toHaveLength(1);
+    expect(a.refusals[0]).toMatchObject({ reason: 'You can listen to this song but no longer change it.', mine: { name: 'Mine', notes: 'Theirs' } });
+    expect(a.project).toMatchObject({ name: 'Song', notes: 'Theirs' });
+    expect(a.state.past).toEqual([]);
+    server.refuse = null;
+    a.edit((p) => ({ ...p, name: 'Allowed again' }));
+    sync();
+    expect(b.project.name).toBe('Allowed again');
+  });
+
+  test('a clip waits until its sound is uploaded, while other edits go ahead', () => {
+    const { a, b, sync, server, people } = studio(2);
+    a.uploading.add('take');
+    a.edit((p) => ops.addRegion({ ...p, assets: { ...p.assets, take: asset('take') } }, 'vox', { ...ops.newAudioRegion('take', 9, 1, 'Take'), id: 'new' }));
+    a.edit((p) => ({ ...p, name: 'Quick' }));
+    sync();
+    expect([b.project.name, b.project.assets.take, clip(b.project, 'new')]).toEqual(['Quick', undefined, undefined]);
+    expect(clip(a.project, 'new')).toBeDefined();
+    a.uploading.clear();
+    sync();
+    expect(clip(b.project, 'new')).toBeDefined();
+    expectAgreement(server, people);
+  });
+
+  test('three to four people editing at random over a terrible line all end with the same song', () => {
+    const sizes: number[] = [];
+    for (let seed = 1; seed <= 300; seed++) {
+      ids = 0;
+      const { c, net, people, server, sync } = studio(3 + (seed % 2), smallSong(), seed);
+      net.bad = true;
+      for (let round = 0; round < 25; round++) {
+        for (const p of people) {
+          if (c.chance(0.06)) { if (p.online) p.disconnect(); else p.connect(); }
+          for (let n = c.upTo(3); n > 0; n--) {
+            if (c.chance(0.15)) p.undo();
+            else if (c.chance(0.08)) p.redo();
+            else p.edit((x) => c.pick(actions)!(x, c));
+          }
+        }
+        if (c.chance(0.05)) server.forgotten = server.batches.length;
+        net.pass(50 + c.upTo(300), people);
+      }
+      net.pass(500, people);
+      net.bad = false;
+      for (const p of people) p.connect();
+      sync(3500);
+      expectAgreement(server, people, seed);
+      const song = server.song();
+      validateProject(wire(song));
+      const clips = regions(song).map((r) => r.id);
+      expect(new Set(clips).size).toBe(clips.length);
+      for (const r of regions(song)) if (r.type === 'midi') expect(r.notes).toEqual(ops.sortNotes(r.notes));
+      for (const t of song.tracks) for (const x of t.sends) expect(song.buses.some((bus) => bus.id === x.busId)).toBe(true);
+      const fresh = new Person('fresh', server, net);
+      expectAgreement(server, [fresh], seed);
+      sizes.push(...server.bytes);
+    }
+    sizes.sort((x, y) => x - y);
+    console.log(`random batches: ${sizes.length}, median ${sizes[sizes.length >> 1]} bytes, 95% under ${sizes[Math.floor(sizes.length * 0.95)]}`);
+  }, 60_000);
+});
+
+test('speed on a song of 32 tracks, 600 clips and 20,000 notes', () => {
+  let p = ops.newProject('Large');
+  for (let t = 0; t < 32; t++) {
+    const track = { ...ops.newTrack(t < 16 ? 'instrument' : 'audio', `Track ${t}`), effects: [effect(`e${t}`)] };
+    track.regions = Array.from({ length: t < 24 ? 19 : 18 }, (_, i): Region => (t >= 16 ? ops.newAudioRegion('a', i * 4, 4, 'Clip')
+      : ops.newMidiRegion(i * 4, 4, Array.from({ length: 66 }, (_x, n) => note(n / 16, 40 + (n % 30))))));
+    p = ops.addTrack(p, track);
+  }
+  const first = p.tracks[0]!;
+  const middle = p.tracks[9]!;
+  const measure = (name: string, change: (i: number) => (q: Project) => Project, times = 500) => {
+    let q = p;
+    let [find, make, size] = [0, 0, 0];
+    for (let i = 0; i < times; i++) {
+      const after = change(i)(q);
+      const t0 = performance.now();
+      const changes = diff(q, after);
+      const t1 = performance.now();
+      const made = apply(q, changes);
+      make += performance.now() - t1;
+      find += t1 - t0;
+      size = JSON.stringify({ client: ops.newId(), n: i, changes }).length;
+      q = made;
+    }
+    console.log(`${name}: diff ${(find / times).toFixed(4)} ms, apply ${(make / times).toFixed(4)} ms, ${size} bytes`);
+    return (find + make) / times;
+  };
+  const notes = (r: Region) => (r as MidiRegion).notes;
+  const knob = measure('knob', (i) => (q) => ops.updateEffect(q, middle.id, 'e9', { params: { mix: i / 500, time: 0.3, mode: 'tape' } }));
+  measure('clip moved', () => (q) => ops.moveRegions(q, only(middle.regions[3]!.id), 0.01));
+  measure('clip to another track', (i) => (q) => ops.moveRegions(q, only(middle.regions[3]!.id), 0.01, i % 2 ? -1 : 1));
+  measure('note drawn', (i) => (q) => ops.setNotes(q, first.regions[0]!.id, [...notes(clip(q, first.regions[0]!.id)!), note(i / 100)]), 100);
+  measure('tempo', (i) => (q) => ops.setTempo(q, 100 + i), 5);
+  expect(knob).toBeLessThan(1);
+
+  // Others' changes also go into every undo step.
+  const s = () => useStudio.getState();
+  s().open(p);
+  for (let i = 0; i < 299; i++) s().edit('Edit', (q) => ops.moveRegions(q, only(p.tracks[i % 32]!.regions[i % 9]!.id), 0.5));
+  const theirs = diff(p, ops.updateEffect(p, middle.id, 'e9', { bypass: true }));
+  const t0 = performance.now();
+  s().receive((q) => apply(q, theirs));
+  console.log(`taken into 299 undo steps in ${(performance.now() - t0).toFixed(1)} ms`);
+  expect(s().past).toHaveLength(299);
+  s().open(ops.newProject());
+});
+
+test('who is here: at most twice a second, again when still, and gone after a while', () => {
+  const me = (playhead: number): Presence => ({ name: 'Ann', color: '#ffb000', trackId: null, playhead, recording: false });
+  const told: (Presence | null)[] = [];
+  let seen: ReadonlyMap<Id, Presence> = new Map();
+  const people = new People((who) => told.push(who), (others) => { seen = others; });
+  for (let t = 0; t < 2000; t += 50) { people.show(me(t)); people.tick(t); }
+  expect(told).toHaveLength(4);
+  for (let t = 2000; t < 23_000; t += 50) people.tick(t);
+  expect(told).toHaveLength(7);
+
+  people.hear('b', me(1), 23_000);
+  people.hear('c', me(2), 23_000);
+  expect([...seen.keys()]).toEqual(['b', 'c']);
+  people.hear('c', null);
+  expect([...seen.keys()]).toEqual(['b']);
+  people.tick(49_000);
+  expect(seen.size).toBe(0);
+  people.leave();
+  expect(told.at(-1)).toBeNull();
+});
