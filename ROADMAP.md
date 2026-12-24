@@ -15,9 +15,9 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Section | ✅ | 🟡 | ⬜ | ➖ | Total |
 |---|--:|--:|--:|--:|--:|
 | [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
-| [Recording](#recording) | 7 | 5 | 0 | 0 | 12 |
+| [Recording](#recording) | 8 | 4 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 18 | 10 | 0 | 0 | 28 |
-| [Notes and drums](#notes-and-drums) | 13 | 8 | 3 | 3 | 27 |
+| [Notes and drums](#notes-and-drums) | 16 | 7 | 1 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 4 | 6 | 9 | 4 | 23 |
 | [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 6 | 3 | 5 | 0 | 14 |
@@ -25,7 +25,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Sharing and working together](#sharing-and-working-together) | 5 | 7 | 0 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 90 | 58 | 30 | 9 | 187 |
+| **All** | 94 | 56 | 28 | 9 | 187 |
 
 ## Bringing your songs over
 
@@ -47,7 +47,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Tracks for voice and other sound | ✅ | Tests. |
-| Tracks for guitar and bass | 🟡 | No track type of their own. An audio track with an amp, a guitar or bass preset and the tuner does the job. |
+| Tracks for guitar and bass | ✅ | They start with an amp and a cabinet. Tests. |
 | Choose the input and channel for each track | ✅ | You can also give each track its own device, or a stereo pair. Tests. |
 | Record several tracks at once | ✅ | As many as your sound card has inputs. BandLab in the browser stops at two. Tests. |
 | Hear yourself while you record | 🟡 | Off, direct or through the effects, but one setting for all tracks. BandLab sets it for each track. |
@@ -113,9 +113,9 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Drum machine with patterns A to H, one to four bars long | ✅ | In any time signature. BandLab only has 4/4. Tests. |
 | Swing in the drum machine | ✅ | Set for each pattern, not for all at once. Tests. |
 | Three levels for each drum hit | ✅ | You can set exact values as well. Tests. |
-| Copy, paste and clear a drum pattern | 🟡 | Clearing goes row by row, not the whole pattern at once. |
-| Ready-made drum patterns | ⬜ |  |
-| Swap the sound of one drum in a kit | ⬜ | You can only change the whole kit, or build your own in the sampler. |
+| Copy, paste and clear a drum pattern | ✅ | One row or the whole pattern. Tests. |
+| Ready-made drum patterns | ✅ | 27 of our own, from rock to trap. Tests. |
+| Swap the sound of one drum in a kit | ✅ | For a sound of another kit or a file of yours. Tests. |
 | Play patterns live | ✅ | The next pattern starts at the next bar. Tests. |
 | Play with a MIDI keyboard | 🟡 | You can't choose a keyboard for each track: every one plays the track you have chosen. iPhone and iPad browsers don't offer MIDI. |
 | Fixed velocity, and a display of the note you play | ⬜ |  |

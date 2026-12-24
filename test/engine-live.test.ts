@@ -143,6 +143,14 @@ test('a key sounds on a track that plays its original render, and the notes of i
   expect([deps.played.map((n) => n.pitch), graph.keysHeld]).toEqual([[64], false]);
 });
 
+test('an instrument hears about a new setting, a changed one and one that is gone, not about the rest', async () => {
+  const deps = standIns();
+  const track = (params: Record<string, number>) => midiTrack('k', [], {}, { instrument: { id: 'dc', params } });
+  const graph = await createGraph(new OfflineAudioContext(2, SR, SR), song(track({ same: 1, other: 1, gone: 1 })), one(), { deps });
+  graph.update(song(track({ same: 1, other: 2, fresh: 3 })));
+  expect(deps.sets.map(([key, value]) => [key, value])).toEqual([['other', 2], ['gone', undefined], ['fresh', 3]]);
+});
+
 describe('finished mix and mastering', () => {
   const LATE = 700;
   const DELAY = 44;

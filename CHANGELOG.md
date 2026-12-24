@@ -40,6 +40,9 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - Deleted songs can be brought back for 30 days.
 - The sound of a video can be imported. Export to M4A. MP3 files are made on several cores at once.
 - Playing drum patterns live. An empty song shows three ways to begin.
+- 27 ready-made drum patterns, offered as soon as a drum track is empty. A whole pattern can be cleared at once.
+- Any drum can take the sound of another kit or of a file.
+- The Add track menu has Guitar, Bass, Drum machine, Sampler and Import a file. Guitar and Bass start with an amp and a cabinet.
 
 ### Changed
 

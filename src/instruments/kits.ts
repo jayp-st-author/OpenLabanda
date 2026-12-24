@@ -320,7 +320,7 @@ export const kits: InstrumentDef[] = list.map((kit) => ({
   /** `pads` are drums the user has given a sound from a file. */
   create(ctx, params, { pads, getAudio }) {
     const own = Object.fromEntries(Object.keys(kit.hits).map((pitch) => [pitch, clip(kit, Number(pitch), ctx.sampleRate)]));
-    const chosen = (value: ParamValue): Clip | null => {
+    const chosen = (value: ParamValue | undefined): Clip | null => {
       const sound = drumSound(value);
       return sound && clip(sound.kit, sound.pitch, ctx.sampleRate);
     };

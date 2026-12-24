@@ -217,22 +217,6 @@ describe('a sound for every drum', () => {
     const listen = (p: Project) => renderNotes(p.tracks[0]!, [note(0, 36)], 0.4, 120).then((b) => b.getChannelData(0).slice());
     expect(await listen(song({ 'sound.36': 'boom-kit/36' }))).not.toEqual(await listen(song({})));
   });
-  test('undoing the first one is also heard while the song is open', async () => {
-    open([newMidiRegion(0, 2, [note(0, 36)])]);
-    const seen: unknown[] = [];
-    const spy = vi.spyOn(session.player, 'setProject').mockImplementation(async (p) => { seen.push(p.tracks[0]!.instrument!.params); });
-    await session.syncPlayer();
-    fire(grid().get('Kick'), 'onClick');
-    choose('Boom Kit');
-    await session.syncPlayer();
-    studio().undo();
-    await session.syncPlayer();
-    expect(seen.slice(-2)).toEqual([{ 'sound.36': '' }, {}]);
-    await session.syncPlayer();
-    expect(seen.at(-1)).toEqual({});
-    expect(seen.filter((x) => (x as Record<string, unknown>)['sound.36'] === '')).toHaveLength(1);
-    spy.mockRestore();
-  });
   test('changes while playing', async () => {
     const ctx = new OfflineAudioContext(2, 44100, 44100);
     const { prepareWorklets } = await import('../src/engine/worklet.ts');

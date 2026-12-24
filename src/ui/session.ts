@@ -52,37 +52,14 @@ export function holdTracks(): () => void {
 }
 /** What is played instead of the song as it is: one take by itself, for example. */
 export const instead = { play: (p: Project): Project => p };
-/** The song the player had last. */
-let given: Project | null = null;
-/**
- * The engine passes on the instrument settings a track has, not that one is gone, as when Undo takes back a drum's new sound.
- * So it first gets the song with those left empty, which means the usual value.
- */
-function withEmptied(p: Project, old: Project | null): Project | null {
-  let found = false;
-  const tracks = p.tracks.map((t) => {
-    const was = old?.tracks.find((x) => x.id === t.id)?.instrument;
-    const { instrument } = t;
-    if (!was || !instrument || was.id !== instrument.id || was.params === instrument.params) return t;
-    const gone = Object.keys(was.params).filter((key) => !(key in instrument.params));
-    if (!gone.length) return t;
-    found = true;
-    return { ...t, instrument: { ...instrument, params: { ...instrument.params, ...Object.fromEntries(gone.map((key) => [key, ''])) } } };
-  });
-  return found ? { ...p, tracks } : null;
-}
 /** Hand the player the newest song now. Resolves when its sounds are ready. */
 export async function syncPlayer(): Promise<void> {
   clearTimeout(timer);
   timer = 0;
   const mine = ++request;
   useTransportState.setState({ loading: true });
-  const played = instead.play(useStudio.getState().project);
-  const project = holds ? tracksOnly(played) : played;
-  const emptied = withEmptied(project, given);
-  if (emptied) void player.setProject(emptied);
-  given = project;
-  await player.setProject(project);
+  const project = instead.play(useStudio.getState().project);
+  await player.setProject(holds ? tracksOnly(project) : project);
   if (mine === request) useTransportState.setState({ loading: false });
 }
 player.onHeardMix = (heardMix) => useTransportState.setState({ heardMix });

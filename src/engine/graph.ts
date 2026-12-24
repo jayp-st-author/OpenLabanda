@@ -449,8 +449,10 @@ class Strip {
     const settings = pitchOn(next);
     if (settings && settings !== old.autoPitch) this.autoPitch?.update(settings);
     if (this.instrument && next.instrument && next.instrument.params !== old.instrument?.params) {
-      for (const [key, value] of Object.entries(next.instrument.params)) {
-        if (value !== old.instrument?.params[key]) this.instrument.set(key, value);
+      const { params } = next.instrument, was = old.instrument?.params ?? {};
+      // One that is gone goes back to its usual value.
+      for (const key of new Set([...Object.keys(was), ...Object.keys(params)])) {
+        if (params[key] !== was[key]) this.instrument.set(key, params[key]);
       }
     }
   }

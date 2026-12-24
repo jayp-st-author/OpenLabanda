@@ -11,7 +11,8 @@ export interface InstrumentNode {
    * which is how live keys work. The function takes the context time to release at.
    */
   play(pitch: number, velocity: number, at: number, duration: number | null): (at: number) => void;
-  set(key: string, value: ParamValue): void;
+  /** No value is the usual one. */
+  set(key: string, value: ParamValue | undefined): void;
   /** Silence everything immediately. */
   stopAll(): void;
   dispose(): void;
