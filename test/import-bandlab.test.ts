@@ -396,7 +396,9 @@ test('translated effect settings retain the original values and automation uses 
   validateProject(p);
   const t = p.tracks[0]!;
   expect(t.autoPitch?.importedName).toBe('modernRap');
-  expect(t.effects).toMatchObject([
+  // The first two are what this kind of tuning adds.
+  const own = t.effects.slice(2);
+  expect(own).toMatchObject([
     { params: { dry: 4.2 / 10, oct1: 3.3 / 10, oct2: 0.1, tone: 1 }, importedParams: effects[0]!.params },
     { params: { threshold: 10 }, importedParams: { threshold: -10 } },
     { params: { type: 'neutral' }, importedParams: { type: 'none' } },
@@ -404,7 +406,28 @@ test('translated effect settings retain the original values and automation uses 
     { params: { q: 0 } },
     { params: { syncDelay: 'sixteenthNoteDotted', delayTime: 0 }, importedParams: { syncDelay: 'dottedSixteenthNote', extra: 3 } },
   ]);
-  expect(t.automation[`fx:${t.effects[0]!.id}:dry`]).toEqual([{ time: 2, value: 0.6 }]);
+  expect(t.automation[`fx:${own[0]!.id}:dry`]).toEqual([{ time: 2, value: 0.6 }]);
+});
+
+test('settings that were measured to mean something else are translated', () => {
+  const read = (slug: string, params: object) => parse({ tracks: [{ effects: [{ slug, params }] }] }, files(), { effectForBandlab, resolveParams }).tracks[0]!.effects[0]!.params;
+  expect(read('ddelay', { dry: 50, wet: 10, level: 5 })).toMatchObject({ dry: 100, wet: 1, level: 2 });
+  expect(read('ddelay', { dry: 80 })).toMatchObject({ dry: 100 });
+  expect(read('tapeSimulator', { level: -3 })).toMatchObject({ level: -6 });
+  expect(read('overdrive', { amount: 2, outputGain: 6 }).outputGain).toBeCloseTo(-4.5);
+});
+
+test('kinds of tuning bring what they add as effects at the start of the chain', () => {
+  const chain = (autoPitch: object) => {
+    const p = parse({ tracks: [{ name: 'Vox', autoPitch, effects: [{ slug: 'gain', params: { gain: 3 } }] }] }, files(), { effectForBandlab, resolveParams });
+    validateProject(p);
+    expect(texts(p).join()).not.toContain('only tunes');
+    return p.tracks[0]!.effects.map((e) => e.type);
+  };
+  expect(chain({ slug: 'classic', scale: 'scale_major' })).toEqual(['gain']);
+  expect(chain({ slug: 'natural', scale: 'scale_major' })).toEqual(['smooth-compressor', 'gain']);
+  expect(chain({ slug: 'modernRap', scale: 'scale_major' })).toEqual(['vocal-harmonizer', 'peak-compressor', 'gain']);
+  expect(chain({ slug: 'modernRap', scale: 'scale_major', bypass: true })).toEqual(['gain']);
 });
 
 test('what moves on a shared effect stays still, and that is said', () => {

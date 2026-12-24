@@ -33,6 +33,16 @@ const maybe = (v: unknown): number | undefined => {
 const num = (v: unknown, fallback: number, min = -Infinity, max = Infinity) =>
   clamp(maybe(v) ?? fallback, min, max);
 /** For keys that come from the file: finds only what was put there, not what every object inherits. */
+/**
+ * What some kinds of vocal tuning do besides tuning, as effects at the start of the chain. Measured. 'natural' evens out
+ * a little; 'modernRap' puts a copy one octave lower under the voice and evens out a lot.
+ */
+const TUNING_KINDS: Record<string, Json[]> = {
+  classic: [],
+  natural: [{ slug: 'backCompr', params: { threshold: 4, ratio: 4, attack: 0.005, release: 0.08, makeupGain: 2.3 } }],
+  modernRap: [{ slug: 'modernRap' }, { slug: 'compr1176', params: { gain: 14, makeup: -1, attack: 4, release: 7.5, ratio: '4' } }],
+};
+
 const own = <T>(map: Record<string, T>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
 /** Seconds. No song is longer, and numbers up to here stay finite in every sum we make. */
 const DAY = 86_400;
@@ -185,6 +195,14 @@ export function parseRevision(
           case 'bossGE7.level': return (v * 5) / 3;
           // Set to 0.018 s it sounds after 0.106 s, so there seems to be a shortest time.
           case 'ddelay.time': return Math.max(0.1057, v);
+          // Half way up, its dry sound is already at full level. The echoes are much quieter than the number says.
+          case 'ddelay.dry': return Math.min(100, 2 * v);
+          case 'ddelay.wet': return v ** 2 / 100;
+          case 'ddelay.level': return 0.4 * v;
+          // Three songs agree: twice the number in dB.
+          case 'tapeSimulator.level': return 2 * v;
+          // Two songs: 5 dB less than the number, and more drive never makes it louder.
+          case 'overdrive.outputGain': return v - 4.5 - 3 * num(given.amount, 0, 0, 10);
           // 1 lets the dry sound through about 3 dB quieter.
           case 'ddelayPlus.dry': case 'ddelayPlus2.dry': return v * Math.SQRT1_2;
           // What the threshold takes away comes back at the end, so the loudest peaks reach full scale.
@@ -456,7 +474,8 @@ export function parseRevision(
       addLane(lane.send(busId), points(s.automation, within(0, 2)));
       return [{ busId, level: num(s.sendLevel, 0, 0, 2) }];
     });
-    const chain = readEffects(t.effects, id, quoted, when);
+    const saved = Array.isArray(t.effects) ? t.effects : obj(t.effects).effects, tuning = obj(t.autoPitch);
+    const chain = readEffects([...(tuning.bypass === true ? [] : own(TUNING_KINDS, str(tuning.slug)) ?? []), ...list(saved)], id, quoted, when);
     const strange = new Set([
       ...unknownIn(t, known.track), ...unknownIn(obj(t.autoPitch), known.tuning), ...list(t.regions).flatMap((r) => unknownIn(r, known.clip)),
     ]);
@@ -491,7 +510,7 @@ export function parseRevision(
       ?? (chosen.length ? chosen.sort((x, y) => x - y) : undefined);
     // Other kinds add voices or colour to the tuning.
     const kind = str(a.slug);
-    if (kind && kind !== 'classic') {
+    if (kind && !own(TUNING_KINDS, kind)) {
       const named = kind.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z\d])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
       note(bypass ? 'info' : 'missing', trackId, `The vocal tuning on ${quoted} is of the kind '${named}'${bypass ? ', turned off' : ''}. OpenLabanda only tunes, without what else that kind adds${when}.`);
     }
