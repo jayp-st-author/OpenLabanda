@@ -7,8 +7,8 @@ It comes with the code and the fonts below, made by others. Thank you.
 
   1. LAME                           GNU Library General Public License 2 or later
   2. React, zustand and others      MIT License
-  3. @swc/helpers                   Apache License 2.0
-  4. tslib                          Zero-Clause BSD License
+  3. Firebase and @swc/helpers      Apache License 2.0
+  4. tslib and idb                  Zero-Clause BSD License, ISC License
   5. Fonts                          SIL Open Font License 1.1
 
 
@@ -558,18 +558,6 @@ musl, parts of which came along with Emscripten
 https://musl.libc.org
 Copyright (c) 2005-2014 Rich Felker, et al.
 
-Supabase: @supabase/supabase-js, auth-js, functions-js, postgrest-js, realtime-js, storage-js
-https://github.com/supabase/supabase-js
-Copyright (c) 2020 Supabase
-
-iceberg-js, part of Supabase
-https://github.com/supabase/iceberg-js
-Copyright (c) 2025 Supabase
-
-Phoenix: @supabase/phoenix, part of Supabase
-https://github.com/phoenixframework/phoenix
-Copyright (c) 2014 Chris McCord
-
 Vite, whose loading code is in the app
 https://github.com/vitejs/vite
 Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
@@ -602,9 +590,14 @@ SOFTWARE.
 
 
 ==============================================================================
-3. @swc/helpers, part of wasm-media-encoders
+3. Apache License 2.0
 ==============================================================================
 
+Firebase: firebase, @firebase/app, auth, component, database, logger and util
+https://github.com/firebase/firebase-js-sdk
+Copyright Google LLC
+
+@swc/helpers, part of wasm-media-encoders
 https://github.com/swc-project/swc
 
 Apache License
@@ -811,15 +804,31 @@ limitations under the License.
 
 
 ==============================================================================
-4. tslib, part of Supabase
+4. tslib and idb, parts of Firebase
 ==============================================================================
 
+tslib
 https://github.com/microsoft/tslib
-
 Copyright (c) Microsoft Corporation.
 
 Permission to use, copy, modify, and/or distribute this software for any
 purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+idb
+https://github.com/jakearchibald/idb
+Copyright (c) 2016, Jake Archibald <jaffathecake@gmail.com>
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
 
 THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
 REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY

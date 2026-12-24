@@ -6,13 +6,13 @@ on:
 permissions: {}
 jobs:
   health:
-    if: vars.SUPABASE_URL != '' && vars.SUPABASE_PUBLISHABLE_KEY != ''
+    # The address of the doorman, see docs/online.md. Without it there is no online studio to check.
+    if: vars.DOORMAN_URL != ''
     runs-on: ubuntu-latest
     steps:
-      - name: Check the online studio
+      - name: Check that the doorman answers and has all its settings
         env:
-          URL: ${{ vars.SUPABASE_URL }}
-          KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          URL: ${{ vars.DOORMAN_URL }}
         run: |
-          [[ "$URL" =~ ^https://[a-z0-9]+\.supabase\.co/?$ ]] || exit 1
-          curl --fail --silent --show-error --max-time 20 -H "apikey: $KEY" "${URL%/}/rest/v1/profiles?select=id&limit=0" -o /dev/null
+          [[ "$URL" =~ ^https://[a-zA-Z0-9./-]+$ ]] || exit 1
+          curl --fail --silent --show-error --max-time 20 "$URL" | tee /dev/stderr | grep -qF '"missing":[]'
