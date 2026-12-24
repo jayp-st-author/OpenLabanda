@@ -270,5 +270,14 @@ describe('a big song', () => {
     expect(names.length / 20).toBeLessThan(50);
     expect(names).toContain('c10.21');
     expect(each).toBeLessThan(16);
+
+    // Ninety thousand repeats in one clip are a smear anyway.
+    const t = newTrack('instrument', 'Loop');
+    t.regions = [{ ...newMidiRegion(0, 900, [{ start: 0, duration: 0.005, pitch: 60, velocity: 1 }]), loopLength: 0.01 }];
+    const loop = addTrack(newProject(), t);
+    let drawn = 0;
+    const counting = new Proxy({} as CanvasRenderingContext2D, { get: (_, key) => (key === 'measureText' ? () => ({ width: 10 }) : () => { drawn++; }), set: () => true });
+    ui.paint.paintTimeline({ ...scene, ctx: counting, project: loop, rows: ui.layout.layoutRows(loop, 1, false), scrollX: 0, scrollY: 0, pps: 1 });
+    expect(drawn).toBeLessThan(5000);
   });
 });

@@ -1,4 +1,5 @@
 /** Checks a project from outside before the rest of the app trusts it. */
+import { MIN_LOOP, TRACK_COLORS } from '../model/ops.ts';
 import { lane, type Id, type Project } from '../model/types.ts';
 
 type Check = (v: unknown, path: string) => void;
@@ -40,7 +41,7 @@ const effects = list(object({ id: str, type: str, bypass: bool, params }));
 const points = list(object({ time: num, value: num }));
 
 const regionBase = {
-  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: min(0), gain, fadeIn: min(0), fadeOut: min(0), muted: bool,
+  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: when((v) => v === 0 || (Number.isFinite(v) && (v as number) >= MIN_LOOP)), gain, fadeIn: min(0), fadeOut: min(0), muted: bool,
 };
 /** Notes of a clip with their own pitch. The engine joins them from left to right. */
 const pitchEdits: Check = (v, path) => {
@@ -49,7 +50,7 @@ const pitchEdits: Check = (v, path) => {
     if (e.end <= e.start || (i > 0 && e.start < all[i - 1]!.end)) fail(`${path}[${i}]`);
   });
 };
-const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), assetId: str, playbackRate: positive, pitchShift: num, preservePitch: bool, reversed: bool });
+const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), assetId: str, playbackRate: positive, pitchShift: between(-120, 120), preservePitch: bool, reversed: bool });
 const midiRegion = object({ ...regionBase, notes: list(object({ start: num, duration: min(0), pitch: num, velocity: between(0, 1) })) });
 const region: Check = (v, path) => {
   const type = isObject(v) ? v.type : undefined;
@@ -72,7 +73,7 @@ const lanes: Check = (v, path) => {
 };
 
 const track = object({
-  id: str, name: str, kind: oneOf('audio', 'instrument', 'drums'), color: str, volume, pan: num, muted: bool, solo: bool,
+  id: str, name: str, kind: oneOf('audio', 'instrument', 'drums'), volume, pan: num, muted: bool, solo: bool,
   groupId: orNull(str), regions: list(region), instrument: orNull(object({ id: str, params, pads: optional(list(pad)), importedName: optional(str) })),
   autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num })),
   effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
@@ -90,10 +91,10 @@ const project = object({
     assetId: str, delay: num, signature: str, masterVolume: volume,
     rest: optional(orNull(object({
       assetId: str, gain: between(0, 1e4), mastered: bool,
-      tracks: list(object({ id: str, volume, pan: num, volumes: points, pans: points, sounds: list(object({ from: num, to: num, what: str })) })),
+      tracks: list(object({ id: str, volume, pan: num, volumes: points, pans: points, ring: between(0, 60), sounds: list(object({ from: num, to: num, what: str })) })),
     }))),
   }))),
-  tracks: list(track), groups: list(object({ id: str, name: str, color: str, collapsed: bool })),
+  tracks: list(track), groups: list(object({ id: str, name: str, collapsed: bool })),
   buses: list(object({ id: str, name: str, returnLevel: volume, effects })), markers: list(object({ id: str, time: num, name: str })),
   loop: object({ start: num, end: num, enabled: bool }), notes: str,
   assets: record(object({ id: str, name: str, kind: oneOf('audio', 'midi'), ext: when((v) => typeof v === 'string' && /^[a-z0-9]{1,8}$/i.test(v)), duration: optional(num), takeAt: optional(num) })),
@@ -107,10 +108,38 @@ const project = object({
 export function usedAssets(p: Project): Set<Id> {
   return new Set([p.exactMix?.assetId, p.exactMix?.rest?.assetId, ...p.tracks.flatMap((t) => [
     t.exact?.assetId, ...t.regions.map((r) => (r.type === 'audio' ? r.assetId : undefined)), ...(t.instrument?.pads ?? []).map((x) => x.assetId),
-  ])].filter((id) => id !== undefined));
+  ]), ...(p.exactMix?.untouched ? usedAssets(p.exactMix.untouched) : [])].filter((id) => id !== undefined));
 }
 
-/** Returns the project, or throws a sentence saying what is wrong with it. */
+/** Colours end up in the page's styles, where other text could load things from elsewhere. So anything but a hex colour becomes one. */
+const HEX = /^#(?:[0-9a-f]{3}){1,2}$/i;
+const isHex = (x: unknown): boolean => typeof x === 'string' && HEX.test(x);
+export function safeColors(p: Project): Project {
+  const clean = <T extends { color: string }>(all: T[]): T[] => (
+    all.every((x) => isHex(x.color)) ? all : all.map((x) => (isHex(x.color) ? x : { ...x, color: TRACK_COLORS[0] }))
+  );
+  const [tracks, groups] = [clean(p.tracks), clean(p.groups)];
+  return tracks === p.tracks && groups === p.groups ? p : { ...p, tracks, groups };
+}
+
+/** Far more than any song has, but few enough to draw and play. Repeats count, because each is drawn and played. */
+export function tooMuch(p: Project): boolean {
+  let regions = 0;
+  let pieces = p.markers.length;
+  for (const t of p.tracks) {
+    regions += t.regions.length;
+    for (const r of t.regions) {
+      const rounds = r.loopLength ? Math.ceil(r.duration / r.loopLength) : 1;
+      if (rounds > 100_000) return true;
+      if (r.type === 'midi') pieces += rounds * r.notes.length;
+    }
+    for (const points of Object.values(t.automation)) pieces += points.length;
+  }
+  const chains = [...p.tracks, ...p.buses].map((x) => x.effects.length);
+  return p.tracks.length > 2000 || p.buses.length > 200 || regions > 100_000 || pieces > 2_000_000 || chains.some((n) => n > 200);
+}
+
+/** Returns the project, or throws a sentence saying what is wrong with it. Use what it returns: it may have mended colours. */
 export function validateProject(value: unknown): Project {
   if (!isObject(value) || value.format !== 'openlab-project') throw new Error('This is not an OpenLabanda project.');
   if (typeof value.version === 'number' && value.version > 1) {
@@ -119,11 +148,13 @@ export function validateProject(value: unknown): Project {
   oneOf(1)(value.version, 'version');
   project(value, '');
   const p = value as unknown as Project;
-  if (p.timeSignature.length !== 2 || !Number.isInteger(Math.log2(p.timeSignature[1]))) fail('timeSignature');
+  if (p.timeSignature.length !== 2 || !Number.isInteger(Math.log2(p.timeSignature[1])) || p.timeSignature[0] / p.timeSignature[1] > 64) fail('timeSignature');
+  if (tooMuch(p)) fail('tracks');
   for (const [id, asset] of Object.entries(p.assets)) if (asset.id !== id || !/^[\w.-]+$/.test(id) || /^\.+$/.test(id)) fail(`assets.${id}`);
   const known = (id: string, path: string) => { if (!Object.hasOwn(p.assets, id)) fail(path); };
   if (p.exactMix) known(p.exactMix.assetId, 'exactMix');
   if (p.exactMix?.rest) known(p.exactMix.rest.assetId, 'exactMix.rest');
+  if (p.exactMix?.untouched && validateProject(p.exactMix.untouched).exactMix) fail('exactMix.untouched');
   p.tracks.forEach((t, i) => {
     if (t.exact) known(t.exact.assetId, `tracks[${i}].exact`);
     if (t.playback === 'exact' && !t.exact) fail(`tracks[${i}].exact`);
@@ -131,5 +162,5 @@ export function validateProject(value: unknown): Project {
     t.instrument?.pads?.forEach((x, n) => known(x.assetId, `tracks[${i}].instrument.pads[${n}]`));
   });
   if (new Set(p.tracks.map((t) => t.id)).size !== p.tracks.length) fail('tracks');
-  return p;
+  return safeColors(p);
 }

@@ -115,7 +115,10 @@ export function drawRoll(ctx: CanvasRenderingContext2D, s: Scene): void {
   const origin = contentOrigin(clip);
   const repeats = clip.loopLength > 0 ? Math.ceil(clip.duration / clip.loopLength - 1e-6) : 1;
   const viewEnd = xToTime(s, width);
-  for (let k = 0; k < repeats; k++) {
+  // The first round is drawn whole; of the others only those on screen, and some when they are too narrow to tell apart.
+  const step = clip.loopLength > 0 ? Math.max(1, Math.ceil(2 / (clip.loopLength * s.pps))) : 1;
+  const from = clip.loopLength > 0 ? Math.max(1, Math.floor((xToTime(s, KEYS) - clip.start) / clip.loopLength)) : 1;
+  for (let k = 0; k < repeats; k = k ? k + step : from) {
     const shift = origin + k * clip.loopLength;
     if (shift + clip.offset > viewEnd) break;
     for (const n of clip.notes) {
@@ -159,8 +162,10 @@ function shadeOutside(ctx: CanvasRenderingContext2D, s: Scene): void {
   ctx.fillStyle = tokens.dim;
   ctx.fillRect(Math.round(a), RULER, 1, s.height);
   ctx.fillRect(Math.round(b) - 1, RULER, 1, s.height);
-  if (!clip.loopLength) return;
-  for (let t = clip.start + clip.loopLength; t < regionEnd(clip) - 1e-6; t += clip.loopLength) {
+  if (clip.loopLength * s.pps < 4) return;
+  const hidden = Math.max(0, Math.floor((xToTime(s, KEYS) - clip.start) / clip.loopLength));
+  const end = Math.min(regionEnd(clip) - 1e-6, xToTime(s, s.width));
+  for (let t = clip.start + Math.max(1, hidden) * clip.loopLength; t < end; t += clip.loopLength) {
     const x = Math.round(timeToX(s, t));
     for (let y = RULER; y < s.height; y += 8) ctx.fillRect(x, y, 1, 4);
   }

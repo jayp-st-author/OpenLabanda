@@ -93,6 +93,7 @@ export interface RestOptions {
   dry?: AudioBuffer;
   deps?: GraphDeps;
   onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
 }
 
 /** Below this our mix and the finished one are too different to tell whose the rest is. */
@@ -103,11 +104,11 @@ const SAME_SONG = 0.5;
  * two have too little in common.
  */
 export async function measureRest(project: Project, audio: AudioSource, mix: AudioBuffer, options: RestOptions = {}): Promise<{ rest: MixRest; file: Blob } | null> {
-  const { deps, onProgress = () => {} } = options;
+  const { deps, onProgress = () => {}, signal } = options;
   const { sampleRate } = mix;
   const { delay, masterVolume } = project.exactMix!;
   const learned = project.mastering?.preset === 'learned' && !project.mastering.bypass ? project.mastering : null;
-  const only = { includeMaster: false, tail: 0, sampleRate, deps };
+  const only = { includeMaster: false, tail: 0, sampleRate, deps, signal };
   const dry = options.dry ?? await renderProject(project, audio, only);
   onProgress(0.2);
   const before = sides(dry);
@@ -115,7 +116,8 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
   const finished = sides(mix);
   onProgress(0.4);
 
-  const rest = pacer();
+  const breathe = pacer();
+  const rest = async () => { await breathe(); signal?.throwIfAborted(); };
   const shift = Math.round(delay * sampleRate);
   const length = mix.length - shift;
   const file = new AudioBuffer({ length, numberOfChannels: 2, sampleRate });
@@ -183,6 +185,8 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
 
   const tracks = parts.length;
   const data = new Uint8Array(blocks * stride * tracks);
+  /** Whose each band was last. What rings on there after our own tracks are silent is theirs as well. */
+  const last = new Uint8Array(stride * tracks);
   for (let b = 0; b < blocks; b++) {
     await rest();
     for (let i = 0; i < stride; i++) {
@@ -191,13 +195,15 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
       const near = (x: Float32Array) => x[p]! + 0.25 * ((x[p - stride] ?? 0) + (x[p + stride] ?? 0));
       let sum = 0;
       for (const x of parts) sum += near(x);
-      if (sum > 0) parts.forEach((x, t) => { data[p * tracks + t] = Math.round((255 * near(x)) / sum); });
+      // Below about -115 dB there is nothing to go by.
+      if (sum > 1e-6) parts.forEach((x, t) => { last[i * tracks + t] = Math.round((255 * near(x)) / sum); });
     }
+    data.set(last, b * stride * tracks);
   }
   const shares: Shares = { tracks, block: BLOCK, data };
   const assetId: Id = `rest-${digest(`${project.id} ${project.exactMix!.assetId} ${project.exactMix!.signature}`)}`;
   return {
     file: addShares(encodeWav(file, 16), shares),
-    rest: { assetId, gain: peak, mastered: !!learned, tracks: heard.map((t) => describeTrack(t, project.bpm, sampleRate)) },
+    rest: { assetId, gain: peak, mastered: !!learned, tracks: heard.map((t) => describeTrack(t, project, sampleRate)) },
   };
 }

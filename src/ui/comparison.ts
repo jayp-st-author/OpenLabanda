@@ -1,8 +1,11 @@
 /** How close our mixer alone comes to BandLab's own mix of an imported song, and listening to one against the other. */
 import { create } from 'zustand';
-import type { Id } from '../model/types.ts';
+import type { Id, Project } from '../model/types.ts';
 import { compareMixes, type Comparison } from '../engine/compare.ts';
 import { renderProject } from '../engine/offline.ts';
+import type { AudioSource } from '../engine/regions.ts';
+import { restFits } from '../engine/rest.ts';
+import { usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { audio, holdTracks, player, syncPlayer, tracksOnly, transport } from './session.ts';
 import { messageOf } from './toast.ts';
@@ -11,16 +14,19 @@ interface State {
   /** The song this belongs to. */
   projectId: Id | null;
   working: { text: string; fraction: number } | null;
+  /** Our mixer alone. */
   result: Comparison | null;
+  /** What a change doesn't touch: our mixer with the rest of BandLab's mix. */
+  kept: Comparison | null;
   error: string;
   side: 'openlab' | 'bandlab';
   playing: boolean;
 }
-export const useComparison = create<State>(() => ({ projectId: null, working: null, result: null, error: '', side: 'openlab', playing: false }));
+export const useComparison = create<State>(() => ({ projectId: null, working: null, result: null, kept: null, error: '', side: 'openlab', playing: false }));
 
 type Heard = Pick<Comparison, 'loudnessDifferenceDb' | 'correlation' | 'residualDb' | 'worst'>;
 /** Nobody hears a difference that stays below these, in dB against the mix: over the song, and in its worst second. */
-const UNHEARD = { song: -60, second: -45 };
+const UNHEARD = { song: -60, second: -40 };
 /** Never calls two mixes the same because their loudness and shape agree: what is left between them counts. */
 export function verdict({ loudnessDifferenceDb: loudness, correlation, residualDb, worst }: Heard): string {
   if (residualDb <= UNHEARD.song && (worst[0]?.residualDb ?? -Infinity) <= UNHEARD.second) return 'the same as BandLab\'s mix';
@@ -41,8 +47,19 @@ let running: AbortController | null = null;
 export function stopComparing(): void {
   running?.abort();
   running = null;
+  useComparison.setState({ working: null });
 }
 useStudio.subscribe((s, old) => { if (s.project.id !== old.project.id) stopComparing(); });
+
+/** The untouched song, played as it is after a change. Null as long as nothing keeps BandLab's sound then. */
+const asChanged = (p: Project): Project | null => (
+  p.exactMix && usableMix(p) && restFits(p) ? { ...p, exactMix: { ...p.exactMix, signature: '' } } : null
+);
+/** Whether there is anything to measure that hasn't been yet. */
+export function uncompared(p: Project): boolean {
+  const { projectId, result, kept } = useComparison.getState();
+  return !!p.origin?.mixdownAssetId && (projectId !== p.id || !result || (!kept && !!asChanged(p)));
+}
 
 export async function compareWithMixdown(): Promise<void> {
   const { project } = useStudio.getState();
@@ -51,16 +68,27 @@ export async function compareWithMixdown(): Promise<void> {
   const control = running = new AbortController();
   const { signal } = control;
   const mine = () => running === control;
-  useComparison.setState({ projectId: project.id, result: null, error: '', working: { text: 'Loading sounds', fraction: 0 } });
+  const known = useComparison.getState().projectId === project.id;
+  useComparison.setState({ projectId: project.id, error: '', working: { text: 'Loading sounds', fraction: 0 }, ...(known ? {} : { result: null, kept: null }) });
   const release = holdTracks();
   try {
     await syncPlayer();
     const theirs = await loadMixdown(id);
     signal.throwIfAborted();
-    const text = 'Playing the tracks through our mixer to compare it with BandLab\'s';
-    const ours = await renderProject(tracksOnly(project), audio, { signal, onProgress: (fraction) => { if (mine()) useComparison.setState({ working: { text, fraction } }); } });
-    const result = await compareMixes(ours, theirs, signal);
-    if (mine()) useComparison.setState({ result });
+    const measure = async (p: Project, sounds: AudioSource, text: string) => compareMixes(await renderProject(p, sounds, {
+      signal, onProgress: (fraction) => { if (mine()) useComparison.setState({ working: { text, fraction } }); },
+    }), theirs, signal);
+    if (!useComparison.getState().result) {
+      const result = await measure(tracksOnly(project), audio, 'Playing the tracks through our mixer to compare it with BandLab\'s');
+      if (mine()) useComparison.setState({ result });
+    }
+    const changed = asChanged(useStudio.getState().project);
+    if (changed && !useComparison.getState().kept) {
+      // Loaded by itself, because while the report is open the player only has the tracks.
+      await audio.load(changed.exactMix!.rest!.assetId);
+      const kept = await measure(changed, audio.hold(), 'Measuring what a change leaves alone');
+      if (mine()) useComparison.setState({ kept });
+    }
   } catch (e) {
     if (mine()) {
       console.error(e);
@@ -69,8 +97,10 @@ export async function compareWithMixdown(): Promise<void> {
   } finally {
     release();
     // Another comparison may have begun since this one was stopped.
-    if (mine() || !running) useComparison.setState({ working: null });
-    if (mine()) running = null;
+    if (mine()) {
+      useComparison.setState({ working: null });
+      running = null;
+    }
   }
 }
 

@@ -1,7 +1,7 @@
 /** Edits to an audio clip that keep it playing the same stretch of its recording. */
 import { middlePitch, type Sung } from '../../analysis/index.ts';
 import type { AudioRegion, PitchEdit } from '../../model/types.ts';
-import { clamp, regionEnd, stretchTo } from '../../model/ops.ts';
+import { clamp, MIN_LOOP, regionEnd, stretchTo } from '../../model/ops.ts';
 import { reverseRegion, trimWithin } from '../edits.ts';
 import { inScale } from './music.ts';
 import type { ScaleLock } from './noteEdits.ts';
@@ -22,7 +22,7 @@ export function resetClip(r: AudioRegion, contentLength: number): AudioRegion {
 
 /** Loop on: the clip repeats what it holds and grows to twice its length, or up to the next clip. Loop off: one round is left. */
 export function setLoop(r: AudioRegion, on: boolean, limit = Infinity): AudioRegion {
-  if (!on) return { ...r, duration: Math.min(r.duration, r.loopLength || r.duration), loopLength: 0 };
+  if (!on || r.duration < MIN_LOOP) return { ...r, duration: Math.min(r.duration, r.loopLength || r.duration), loopLength: 0 };
   const end = Math.max(regionEnd(r), Math.min(regionEnd(r) + r.duration, limit));
   return { ...r, loopLength: r.duration, duration: end - r.start };
 }
@@ -39,7 +39,7 @@ export function setPart(r: AudioRegion, edge: 'start' | 'end', to: number, conte
   if (r.loopLength > 0) {
     const from = edge === 'start' ? Math.max(0, to) : r.offset;
     const end = edge === 'end' ? Math.min(contentLength, to) : r.offset + r.loopLength * r.playbackRate;
-    return end - from < 0.02 ? r : { ...r, offset: from, loopLength: (end - from) / r.playbackRate };
+    return end - from < Math.max(0.02, MIN_LOOP * r.playbackRate) ? r : { ...r, offset: from, loopLength: (end - from) / r.playbackRate };
   }
   return trimWithin(r, edge === 'start' ? 'left' : 'right', r.start + (to - r.offset) / r.playbackRate, contentLength) as AudioRegion;
 }

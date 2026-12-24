@@ -6,10 +6,12 @@ import { AudioStore } from '../src/engine/audio-store.ts';
 import { compareMixes } from '../src/engine/compare.ts';
 import { createGraph } from '../src/engine/graph.ts';
 import { renderProject } from '../src/engine/offline.ts';
-import { readShares } from '../src/engine/rest.ts';
+import { describeTrack, keptParts, readShares } from '../src/engine/rest.ts';
 import { encodeWav } from '../src/export/wav.ts';
 import { newMastering, splitRegions, updateTrack, usableMix } from '../src/model/ops.ts';
 import type { Mastering, MixRest, Project } from '../src/model/types.ts';
+import type { Shares } from '../src/engine/mastering.ts';
+import { validateProject } from '../src/storage/validate.ts';
 import { audio, audioTrack, noise, song, SR } from './engine-kit.ts';
 
 const SECONDS = 6;
@@ -127,6 +129,25 @@ describe.each([['with mastering', newMastering('punchy', 0.6)], ['without master
   });
 });
 
+test('what rings on in the finished mix after our tracks are silent goes with the last track that played', async () => {
+  const [a, c] = [bursts(1, 5, 0, 2), bursts(3, 7, 0, 1)];
+  const mix = audio(...[0, 1].map((n) => {
+    const [x, y] = [a.getChannelData(n), c.getChannelData(n)];
+    return x.map((v, i) => v + y[i]! + (i > 2 * SR && i < 4 * SR ? 0.02 * Math.sin(i / 20) : 0));
+  }));
+  const store = new AudioStore();
+  store.put('a', a);
+  store.put('c', c);
+  const base = song(audioTrack('a', [{ assetId: 'a', duration: 2 }]), audioTrack('c', [{ assetId: 'c', duration: 1 }]));
+  const p: Project = { ...base, mastering: null, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1 } };
+  const { rest, file } = (await measureRest(p, store, mix))!;
+  const parts = readShares(await file.arrayBuffer())!;
+  const at = (seconds: number) => 96 / 3 * parts.tracks * Math.floor((seconds * SR) / parts.block);
+  expect(rest.tracks.map((t) => t.id)).toEqual(['a', 'c']);
+  expect([...parts.data.subarray(at(3), at(3) + 2)]).toEqual([255, 0]);
+  await expect(measureRest(p, store, mix, { signal: AbortSignal.abort() })).rejects.toThrow();
+});
+
 test('nothing is measured against a mix of another song', async () => {
   const { p, store } = await imported(null);
   expect(await measureRest(p, store, bursts(80, 3))).toBeNull();
@@ -141,4 +162,70 @@ test('the file is an ordinary WAV that says whose it is', async () => {
   expect(readShares(await encodeWav(mix, 16).arrayBuffer())).toBeNull();
   expect((rest satisfies MixRest).tracks.map((t) => t.id)).toEqual(['a', 'b', 'c']);
   expect((await compareMixes(mix, mix)).residualDb).toBe(-200);
+});
+
+describe('what of the rest stays after an edit', () => {
+  const BLOCK = 2048;
+  const reverb = { id: 'e', type: 'reverb', bypass: false, params: {} } as unknown as Project['buses'][number]['effects'][number];
+  const buses = [{ id: 'room', name: 'Room', returnLevel: 1, effects: [reverb] }, { id: 'other', name: 'Other', returnLevel: 1, effects: [] }];
+  const clip = [{ assetId: 'a', duration: 60 }];
+  const p: Project = {
+    ...song(audioTrack('dry', clip), audioTrack('wet', clip, { sends: [{ busId: 'room', level: 0.5 }] }), audioTrack('quiet', clip, { volume: 0.01 })),
+    buses, mastering: null,
+  };
+  const blocks = Math.ceil((66 * SR) / BLOCK);
+  const shares: Shares = { tracks: 3, block: BLOCK, data: new Uint8Array(blocks * 16 * 2 * 3) };
+  const rest: MixRest = { assetId: 'rest', gain: 1, mastered: false, tracks: p.tracks.map((t) => describeTrack(t, p, SR)) };
+  /** Factor for the left side of one track at a moment. */
+  const kept = (x: Project, track: number, seconds: number) => {
+    const k = keptParts(x, rest, shares, SR)![track]!;
+    return k.length === 2 ? k[0]! : k[2 * Math.floor((seconds * SR) / BLOCK)]!;
+  };
+
+  test('a track whose send or bus changes loses its part, and others keep theirs', () => {
+    for (const x of [
+      updateTrack(p, 'wet', { sends: [] }), updateTrack(p, 'wet', { sends: [{ busId: 'room', level: 0.4 }] }),
+      { ...p, buses: [{ ...buses[0]!, returnLevel: 0.5 }, buses[1]!] }, { ...p, buses: [buses[1]!] },
+    ]) expect([kept(x, 0, 30), kept(x, 1, 30)]).toEqual([1, 0]);
+    // A bus that nothing goes to, or a send that is closed, can't be heard.
+    expect(kept({ ...p, buses: [buses[0]!, { ...buses[1]!, returnLevel: 0 }] }, 1, 30)).toBe(1);
+    expect(kept(updateTrack(p, 'wet', { sends: [{ busId: 'room', level: 0.5 }, { busId: 'other', level: 0 }] }), 1, 30)).toBe(1);
+  });
+
+  test('a cut alone changes nothing; what is cut off goes, with what its effects leave ringing', () => {
+    const id = p.tracks[1]!.regions[0]!.id;
+    const cut = splitRegions(p, new Set([id]), 30);
+    expect(cut.tracks[1]!.regions).toHaveLength(2);
+    for (const t of [29.99, 30, 30.01, 31, 59]) expect(kept(cut, 1, t)).toBe(1);
+    const first = updateTrack(cut, 'wet', { regions: cut.tracks[1]!.regions.slice(0, 1) });
+    expect([29.8, 30.1, 59, 62.9, 63.2].map((t) => kept(first, 1, t))).toEqual([1, 0, 0, 0, 1]);
+    // Two of the same clip at once are not the same as one.
+    const twice = updateTrack(p, 'dry', { regions: [...p.tracks[0]!.regions, { ...p.tracks[0]!.regions[0]!, id: 'again' }] });
+    expect(kept(twice, 0, 30)).toBe(0);
+  });
+
+  test('turning up a very quiet track brings up its sound, not the traces of the others', () => {
+    expect(kept(updateTrack(p, 'quiet', { volume: 1 }), 2, 30)).toBe(4);
+    expect(kept(updateTrack(p, 'quiet', { volume: 0.02 }), 2, 30)).toBeCloseTo(2);
+  });
+
+  test('an edit in a long song with hundreds of clips takes next to no time', () => {
+    const regions = Array.from({ length: 400 }, (_, i) => ({ ...p.tracks[0]!.regions[0]!, id: `r${i}`, start: i, duration: 0.9 }));
+    const long = updateTrack(p, 'dry', { regions });
+    const was = { ...rest, tracks: long.tracks.map((t) => describeTrack(t, long, SR)) };
+    const moved = updateTrack(long, 'dry', { regions: regions.map((r, i) => (i === 200 ? { ...r, start: 200.05 } : r)) });
+    const from = performance.now();
+    const k = keptParts(moved, was, { ...shares, data: new Uint8Array(Math.ceil((400 * SR) / BLOCK) * 96) }, SR)![0]!;
+    expect(performance.now() - from).toBeLessThan(40);
+    expect([199.5, 200.5, 201.5].map((t) => k[2 * Math.floor((t * SR) / BLOCK)])).toEqual([1, 0, 1]);
+  });
+
+  test('a song that was changed too early keeps the untouched one until it is measured', () => {
+    const { format, version } = p;
+    const untouched: Project = { ...p, assets: { a: { id: 'a', name: 'a', kind: 'audio', ext: 'wav' } } };
+    const mix = { assetId: 'a', delay: 0, signature: 's', masterVolume: 1 };
+    expect(validateProject(JSON.parse(JSON.stringify({ ...untouched, exactMix: { ...mix, untouched } }))).exactMix!.untouched).toBeTruthy();
+    expect(() => validateProject({ ...untouched, exactMix: { ...mix, untouched: { format, version } } })).toThrow();
+    expect(() => validateProject({ ...untouched, exactMix: { ...mix, untouched: { ...untouched, exactMix: mix } } })).toThrow();
+  });
 });

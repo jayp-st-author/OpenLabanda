@@ -12,6 +12,10 @@ export const newId = (): Id => crypto.randomUUID();
 /** Shortest region or note an edit may leave behind. */
 export const MIN_LENGTH = 0.005;
 
+/** Shortest repeat of a looping clip. With shorter ones, drawing and playing would never be done. */
+export const MIN_LOOP = 0.01;
+const loopOf = (seconds: number): number => (seconds >= MIN_LOOP ? seconds : 0);
+
 export const TRACK_COLORS = [
   '#ffb000', '#3fb8a9', '#e8734a', '#9db55c', '#d98cb3', '#6fa8dc', '#c9a27a', '#a65fd0',
 ] as const;
@@ -227,7 +231,7 @@ export function trimEnd(r: Region, to: number): Region {
 
 /** Drag the loop handle: repeat what the region holds now until `to`. */
 export function loopTo(r: Region, to: number): Region {
-  const loopLength = r.loopLength || r.duration;
+  const loopLength = loopOf(r.loopLength || r.duration);
   const duration = Math.max(MIN_LENGTH, to - r.start);
   return { ...r, duration, loopLength: duration > loopLength + 1e-9 ? loopLength : 0 };
 }
@@ -236,7 +240,7 @@ export function loopTo(r: Region, to: number): Region {
 export function stretchTo(r: Region, duration: number): Region {
   const length = Math.max(MIN_LENGTH, duration);
   const k = length / r.duration;
-  const common = { duration: length, loopLength: r.loopLength * k, fadeIn: r.fadeIn * k, fadeOut: r.fadeOut * k };
+  const common = { duration: length, loopLength: loopOf(r.loopLength * k), fadeIn: r.fadeIn * k, fadeOut: r.fadeOut * k };
   return r.type === 'audio'
     ? { ...r, ...common, playbackRate: r.playbackRate / k }
     : { ...r, ...common, offset: r.offset * k, notes: scaleNotes(r.notes, k) };

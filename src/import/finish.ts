@@ -54,7 +54,7 @@ export async function finishImport({ project, assets }: ImportResult, onProgress
   }
   onProgress(1, 'Done');
   // Last, because everything that can be heard counts.
-  return { ...next, exactMix: { assetId: id, delay, signature: soundSignature(next), masterVolume: next.masterVolume } };
+  return { ...next, exactMix: { assetId: id, delay, signature: soundSignature(next), masterVolume: next.masterVolume, untouched: next } };
 }
 
 const note = (p: Project, n: ImportNote): Project => ({ ...p, origin: { ...p.origin!, notes: [...p.origin!.notes, n] } });

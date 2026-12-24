@@ -53,6 +53,20 @@ test('notes are found where they are drawn, also on repeats of a loop', () => {
   expect(boxes[0]![1]).toBeGreaterThan(RULER);
 });
 
+test('a clip with very many repeats is drawn in no time', () => {
+  let drawn = 0;
+  const count = () => { drawn++; };
+  const clip = { ...newMidiRegion(0, 900, [{ start: 0, duration: 0.005, pitch: 70, velocity: 0.8 }]), loopLength: 0.01 };
+  const ctx = new Proxy({}, { get: (_, k) => (k === 'roundRect' || k === 'fillRect' ? count : () => {}), set: () => true }) as unknown as CanvasRenderingContext2D;
+  // All of it on the screen, and then the far end from close by.
+  for (const s of [{ pps: 1, scrollX: 0 }, { pps: 1000, scrollX: 890_000 }]) {
+    drawn = 0;
+    drawRoll(ctx, { ...scene(clip), ...s });
+    expect(drawn).toBeGreaterThan(20);
+    expect(drawn).toBeLessThan(10_000);
+  }
+});
+
 test('fold keeps only used rows', () => {
   expect(rollRows([{ start: 0, duration: 1, pitch: 60, velocity: 1 }], true, [36])).toEqual([60, 36]);
   expect(rollRows([], true)).toEqual([60]);

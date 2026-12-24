@@ -11,7 +11,7 @@
  * these shares. They travel inside the WAV file of the rest, as a chunk `olsh`: the number of tracks and the
  * frames per block (32 bits each), then a byte for every block, band, side (left, right) and track.
  */
-import type { AutomationPoint, Mastering, MixRest, Project, Region, RestTrack, Track } from '../model/types.ts';
+import type { AutomationPoint, Bus, Mastering, MixRest, Project, Region, RestTrack, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
 import { automationAt, digest, newMastering, regionEnd } from '../model/ops.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
@@ -21,6 +21,8 @@ const CHUNK = 'olsh';
 const RING = 3;
 /** Later than any song ends. */
 const FOREVER = 1e9;
+/** A part of the rest never gets louder than this many times, because a trace of the other tracks comes with it. */
+const LOUDER = 4;
 
 /** Pan is a balance; see `balance` in graph.ts, which also rounds like the nodes do. */
 const side = (pan: number, c: 0 | 1): number => Math.SQRT2 * (c ? Math.sin : Math.cos)(((pan + 1) * Math.PI) / 4);
@@ -35,7 +37,17 @@ function processing(t: Track, bpm: number): string {
   return digest(JSON.stringify([bpm, pitch, effects, effects.length ? t.fxMix : 1, moved, t.kind === 'audio' ? null : t.instrument]));
 }
 
-/** What a clip plays and where, so that cutting it in two changes nothing. */
+/** Where a track goes besides its fader. What comes back from there is in the rest as well. */
+function sending(t: Track, buses: Bus[]): string {
+  const open = t.sends.flatMap((s) => {
+    const moved = t.automation[lane.send(s.busId)];
+    const bus = buses.find((b) => b.id === s.busId);
+    return bus && (s.level > 0 || moved?.length) ? [[s.level, moved, bus.returnLevel, bus.effects.filter((e) => !e.bypass)]] : [];
+  });
+  return open.length ? digest(JSON.stringify(open)) : '';
+}
+
+/** What a clip plays and where. */
 function soundsOf(r: Region, after: string, rate: number): RestTrack['sounds'] {
   const end = regionEnd(r);
   const { id: _id, name: _name, start, duration, fadeIn, fadeOut, muted: _muted, ...rest } = r;
@@ -51,16 +63,17 @@ function soundsOf(r: Region, after: string, rate: number): RestTrack['sounds'] {
     { from: start + fadeIn, to: end - fadeOut, what },
     { from: end - fadeOut, to: end, what: `${what}\\${end}-${fadeOut}` },
   ];
-  return parts.filter((p) => p.to > p.from).map((p) => ({ from: p.from, to: after ? p.to + RING : p.to, what: p.what + after }));
+  return parts.filter((p) => p.to > p.from).map((p) => ({ ...p, what: p.what + after }));
 }
 
-/** What a track sounds like up to its sends, short enough to keep with the song. */
-export function describeTrack(t: Track, bpm: number, rate: number): RestTrack {
-  const after = processing(t, bpm);
+/** What a track sounds like, short enough to keep with the song. */
+export function describeTrack(t: Track, { bpm, buses }: Pick<Project, 'bpm' | 'buses'>, rate: number): RestTrack {
+  const after = processing(t, bpm) + sending(t, buses);
   return {
     id: t.id, volume: t.volume, pan: t.pan, volumes: t.automation[lane.volume] ?? [], pans: t.automation[lane.pan] ?? [],
+    ring: after ? RING : 0,
     sounds: t.playback === 'exact' && t.exact
-      ? [{ from: 0, to: FOREVER, what: `${t.exact.assetId}@0*1` }]
+      ? [{ from: 0, to: FOREVER, what: `${t.exact.assetId}@0*1${after}` }]
       : t.regions.filter((r) => !r.muted).flatMap((r) => soundsOf(r, after, rate)),
   };
 }
@@ -68,36 +81,57 @@ export function describeTrack(t: Track, bpm: number, rate: number): RestTrack {
 const at = (points: AutomationPoint[], time: number, still: number): number => automationAt(points, time) ?? still;
 const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
 
+/** The stretches of time in which two tracks don't play the same. Where cuts are makes no difference. */
+function changes(was: RestTrack, now: RestTrack): { from: number; to: number }[] {
+  const edges = [[was, 1], [now, -1]].flatMap(([t, n]) => (t as RestTrack).sounds.flatMap((s) => [
+    { at: s.from, what: s.what, n: n as number }, { at: s.to, what: s.what, n: -(n as number) },
+  ])).sort((a, b) => a.at - b.at);
+  /** What only one of the two plays at the moment. */
+  const odd = new Map<string, number>();
+  const out: { from: number; to: number }[] = [];
+  edges.forEach(({ at: to, what, n }, i) => {
+    const from = edges[i - 1]?.at ?? to;
+    // Times are rounded a little differently before and after a cut.
+    if (odd.size && to - from > 1e-4) out.push({ from, to });
+    const count = (odd.get(what) ?? 0) + n;
+    if (count) odd.set(what, count);
+    else odd.delete(what);
+  });
+  return out;
+}
+
 /** How loud a track still is against what it was, where it still plays the same. Left and right. */
 function keptOf(was: RestTrack, now: RestTrack, blocks: number, seconds: number): Kept[number] {
   const ratio = (time: number, c: 0 | 1): number => {
     const before = at(was.volumes, time, was.volume) * side(at(was.pans, time, was.pan), c);
     const after = at(now.volumes, time, now.volume) * side(at(now.pans, time, now.pan), c);
     // Of a side that was silent there is nothing to turn up.
-    return Math.abs(after - before) < 1e-9 ? 1 : before > 1e-6 ? after / before : 0;
+    return Math.abs(after - before) < 1e-9 ? 1 : before > 1e-6 ? Math.min(LOUDER, after / before) : 0;
   };
   const steady = same(was.volumes, now.volumes) && same(was.pans, now.pans)
     && ((was.volume === now.volume && was.pan === now.pan) || (!was.volumes.length && !was.pans.length));
-  const unchanged = same(was.sounds, now.sounds);
-  if (unchanged && steady) return [ratio(0, 0), ratio(0, 1)];
-  const playing = (t: RestTrack, from: number, to: number) => t.sounds
-    .filter((s) => s.from < to && s.to > from).map((s) => `${s.what} ${Math.max(from, s.from).toFixed(4)} ${Math.min(to, s.to).toFixed(4)}`).sort().join();
+  const changed = changes(was, now);
+  const still = [ratio(0, 0), ratio(0, 1)] as const;
+  if (!changed.length && steady) return [...still];
   const out = new Float32Array(blocks * 2);
-  for (let b = 0; b < blocks; b++) {
+  for (let b = 0; b < blocks; b++) for (const c of [0, 1] as const) out[b * 2 + c] = steady ? still[c] : ratio((b + 0.5) * seconds, c);
+  const ring = Math.max(was.ring, now.ring);
+  for (const { from, to } of changed) {
     // The sound around a block matters as well, because blocks fade into each other.
-    if (!unchanged && playing(was, (b - 0.5) * seconds, (b + 1.5) * seconds) !== playing(now, (b - 0.5) * seconds, (b + 1.5) * seconds)) continue;
-    for (const c of [0, 1] as const) out[b * 2 + c] = ratio((b + 0.5) * seconds, c);
+    out.fill(0, 2 * Math.max(0, Math.floor(from / seconds - 0.5)), 2 * Math.max(0, Math.ceil((to + ring) / seconds + 0.5)));
   }
   return out;
 }
 
-const described = new WeakMap<Track, { bpm: number; as: RestTrack }>();
+const described = new WeakMap<Track, { bpm: number; buses: Bus[]; as: RestTrack }>();
 const results = new WeakMap<RestTrack, { was: RestTrack; kept: Kept[number] }>();
 
 /** Whether the mix goes through what the rest was measured behind: the learned mastering, or none at all. */
 const sameMastering = (m: Mastering | null, rest: MixRest): boolean => (
   rest.mastered ? !!m && !m.bypass && m.preset === 'learned' && !!m.learned : !m || m.bypass
 );
+/** Whether anything of the finished mix still sounds along with the tracks. */
+export const restFits = (p: Project): boolean => !!p.exactMix?.rest && sameMastering(p.mastering, p.exactMix.rest);
 /** A song without mastering still needs its step to join tracks and rest. */
 export const UNMASTERED: Mastering = { ...newMastering('balanced'), bypass: true };
 
@@ -110,7 +144,7 @@ export function keptParts(p: Project, rest: MixRest, shares: Shares, rate: numbe
     const t = p.tracks.find((x) => x.id === was.id);
     if (!t || t.muted || (solo && !t.solo)) return [0, 0];
     let known = described.get(t);
-    if (known?.bpm !== p.bpm) described.set(t, known = { bpm: p.bpm, as: describeTrack(t, p.bpm, rate) });
+    if (known?.bpm !== p.bpm || known.buses !== p.buses) described.set(t, known = { bpm: p.bpm, buses: p.buses, as: describeTrack(t, p, rate) });
     let result = results.get(known.as);
     if (result?.was !== was) results.set(known.as, result = { was, kept: keptOf(was, known.as, blocks, shares.block / rate) });
     return result.kept;

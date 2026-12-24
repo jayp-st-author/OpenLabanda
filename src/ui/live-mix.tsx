@@ -3,6 +3,7 @@
  * with what that mix has besides them (see src/engine/rest.ts). This says which one you hear.
  */
 import type { Id, Project } from '../model/types.ts';
+import { restFits } from '../engine/rest.ts';
 import { usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { Pop } from './dock/shared.tsx';
@@ -22,12 +23,12 @@ export function heardMix(p: Project): HeardMix {
 /** `playedOver`: the player has switched to the live mix by itself, though the song hasn't changed. */
 export function about(mix: HeardMix, playedOver: boolean): string {
   if (mix === 'bandlab' && playedOver) return 'BandLab\'s mix can\'t contain the notes you play yourself, so you hear OpenLabanda\'s live mix for now. BandLab\'s mix comes back when you stop.';
-  const kept = !!useStudio.getState().project.exactMix?.rest;
+  const kept = restFits(useStudio.getState().project);
   if (mix === 'bandlab') {
-    return `You hear BandLab's own finished mix. ${kept ? 'You can change anything: what you leave alone keeps this sound.' : 'When you change how the song sounds, OpenLabanda\'s live mix takes over.'}`;
+    return `You hear BandLab's own finished mix. ${kept ? 'You can change anything: what a change doesn\'t touch keeps this sound.' : 'When you change how the song sounds, OpenLabanda\'s live mix takes over.'}`;
   }
   const changed = kept
-    ? 'The song has changed. OpenLabanda plays what you changed, and everything else keeps BandLab\'s sound.'
+    ? 'The song has changed. OpenLabanda plays what your changes touch, and everything else keeps BandLab\'s sound.'
     : 'The song has changed, so you hear OpenLabanda\'s live mix.';
   // A song that was closed in between has nothing left to undo.
   return useStudio.getState().past.some((step) => heardMix(step.project) === 'bandlab')
@@ -37,7 +38,7 @@ export function about(mix: HeardMix, playedOver: boolean): string {
 
 export function MixIndicator() {
   const mix = useStudio((s) => heardMix(s.project));
-  const kept = useStudio((s) => !!s.project.exactMix?.rest);
+  const kept = useStudio((s) => restFits(s.project));
   // While the finished mix is still being read, the player doesn't have it yet.
   const playedOver = useTransportState((s) => !s.loading && !s.heardMix && !s.holding);
   return mix && (
@@ -54,7 +55,7 @@ export function watchMix(): () => void {
     const { id } = s.project;
     // Without a past, the song was opened, not edited.
     if (s.project === old.project || id !== old.project.id || !s.past.length || told.has(id)) return;
-    if (heardMix(old.project) !== 'bandlab' || heardMix(s.project) !== 'live' || s.project.exactMix?.rest) return;
+    if (heardMix(old.project) !== 'bandlab' || heardMix(s.project) !== 'live' || restFits(s.project)) return;
     told.add(id);
     toast({ text: 'You now hear OpenLabanda\'s live mix instead of BandLab\'s finished one. Undo brings BandLab\'s back.' });
   });

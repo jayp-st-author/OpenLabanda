@@ -21,6 +21,7 @@ The importer treats every field as optional and ignores what it doesn't know. If
 | `key` | Song key, such as `A major` or `C# minor` | Measured |
 | `mastering {preset, intensity, bypass}` | Mastering, `intensity` 0..100. Heard only in the mixdown. BandLab shows the preset `cdMaster` as "Universal" | Measured |
 | `mastering {inputGain, lowFreqGain, midFreqGain, highFreqGain, eqBypass}` | Level going in, in dB, and tone | Measured; tone in dB assumed |
+| `description`, `lyrics {content}` | Text and lyrics of the song | Measured |
 | `mixdown {id, status, file}` | The finished mix | Seen |
 | `samples[]`, `tracks[]`, `trackGroups[]`, `auxChannels[]`, `samplerKits[]` | See below | Seen |
 
@@ -77,7 +78,7 @@ A region on an instrument track points at a `.mid` file. Notes sit on beats, so 
 
 `auxChannels[]` holds one shared effect, preset `sharedReverb`, with a `returnLevel`. *Seen.* Its sound is not described, so ours stands in. Our shared effects can't move, so automation on one, or on its level, becomes a note.
 
-`autoPitch` has `tonic` (`tonic_CSharp`), `scale` (`scale_major`), `mix`, `responseTime`, `bypass` and more. `targetNotes` can be left over from an earlier key, so it is ignored. *Seen.* The unit of `responseTime` is unknown: 0 to 1 is read as slowness, larger numbers as milliseconds. *Assumed.*
+`autoPitch` has `tonic` (`tonic_CSharp`), `scale` (`scale_major`), `mix`, `responseTime`, `bypass` and more. `slug` is the kind: `classic` only tunes, others such as `bigHarmony` add voices. `targetNotes` (0 is C) can be left over from an earlier key, so it only counts when the scale has no name we know. *Seen.* The unit of `responseTime` is unknown: 0 to 1 is read as slowness, larger numbers as milliseconds. *Assumed.*
 
 ## Where the exporter gets it
 

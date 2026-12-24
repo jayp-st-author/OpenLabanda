@@ -140,7 +140,8 @@ function paintClip(s: Scene, row: TrackRow, r: Region): void {
   if (r.type === 'audio') paintWave(s, exact ? asRendered(r, row.track.exact!.assetId) : r, bodyTop, bodyHeight);
   else paintNotes(s, r, bodyTop, bodyHeight);
 
-  if (r.loopLength > 0) {
+  // Marks closer together than this are only a smear, and there could be millions.
+  if (r.loopLength * pps >= 4) {
     ctx.fillStyle = INK.bg;
     for (let t = r.start + r.loopLength; t < regionEnd(r) - 1e-6; t += r.loopLength) {
       const x = Math.round(t * pps - scrollX);
@@ -249,7 +250,9 @@ function paintNotes({ ctx, pps, scrollX, width }: Scene, r: MidiRegion, top: num
   const line = height / (hi - lo + pad * 2 + 1);
   const repeat = r.loopLength || r.duration;
   const first = Math.max(0, Math.floor((scrollX / pps - r.start) / repeat));
-  for (let k = first; k * repeat < r.duration; k++) {
+  // Repeats narrower than a pixel or two: some of them look the same as all.
+  const step = Math.max(1, Math.ceil(2 / (repeat * pps)));
+  for (let k = first; k * repeat < r.duration; k += step) {
     const partStart = r.start + k * repeat;
     if (partStart * pps - scrollX > width) break;
     const partEnd = Math.min(regionEnd(r), partStart + repeat);

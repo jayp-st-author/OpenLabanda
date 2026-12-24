@@ -68,6 +68,10 @@ describe('a song from BandLab', () => {
     const result = { offsetSeconds: 0, gainDb: 0, correlation: 0.991, residualDb: -17.5, loudnessDifferenceDb: 0, worst: [{ time: 152, residualDb: -7.1 }, { time: 28, residualDb: -7.2 }] };
     const text = ui.report.reportText(studio().project, result);
     for (const part of ['Similarity 99.10 %', 'difference left -17.5 dB', 'worst second 2:32 at -7.1 dB', '0:28: -7.2 dB']) expect(text).toContain(part);
+    const kept = { ...result, correlation: 1, residualDb: -82.7, worst: [{ time: 72, residualDb: -42.7 }] };
+    const both = ui.report.reportText(studio().project, result, kept);
+    expect(both).toContain('What a change doesn\'t touch stays the same as BandLab\'s mix. Similarity 100.00 %, difference left -82.7 dB, worst second 1:12 at -42.7 dB');
+    expect(both).toContain('difference left -17.5 dB');
   });
   it('stops comparing at once when another song opens', async () => {
     const { zip } = await makeSong({ seconds: 4 });

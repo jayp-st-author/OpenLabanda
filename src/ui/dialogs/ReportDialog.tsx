@@ -3,12 +3,13 @@ import { useEffect, useRef } from 'react';
 import type { Comparison } from '../../engine/compare.ts';
 import type { Id, ImportNote, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
-import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, stopComparing, useComparison, verdict } from '../comparison.ts';
+import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, stopComparing, uncompared, useComparison, verdict } from '../comparison.ts';
 import { run } from '../actions.ts';
 import { Button, Dialog, Progress } from '../controls.tsx';
 import { formatTime, signed } from '../format.ts';
 import { Icon } from '../icons.tsx';
 import { heardMix } from '../live-mix.tsx';
+import { useRestFailed } from '../rest-watch.ts';
 import { holdTracks, onFrame, toast } from '../session.ts';
 import { closeDialog } from './ask.tsx';
 
@@ -38,33 +39,41 @@ const numbersOf = (p: Project, c: Comparison): string => [
   `timing ${signed((c.offsetSeconds + (p.exactMix?.delay ?? 0)) * 1000)} ms`,
 ].join(', ');
 
+const heading = (p: Project): string => (heardMix(p) === 'bandlab' ? 'You hear BandLab\'s own mix' : 'You hear the changed song');
+const keptText = (p: Project, kept: Comparison): string => `What a change doesn't touch stays ${verdict(kept)}. ${numbersOf(p, kept)}.`;
 /** What you hear, untouched and after an edit. */
 const hearing = (p: Project): string => {
   if (!p.exactMix) return '';
   const { rest } = p.exactMix;
-  if (rest) return 'Until you change something, you hear BandLab\'s own mix. After that, everything you leave alone keeps BandLab\'s sound, and OpenLabanda plays only what you changed.';
+  if (rest) return 'Until you change something, you hear BandLab\'s own mix. After that, OpenLabanda plays what your changes touch, and everything else keeps BandLab\'s sound.';
   if (rest === null) return 'Until you change something, you hear BandLab\'s own mix. The tracks have too little in common with it to keep its sound after a change, so then you hear OpenLabanda\'s mixer.';
-  return heardMix(p) === 'bandlab'
+  if (useRestFailed.getState()[p.id]) {
+    return 'OpenLabanda couldn\'t work out how to keep BandLab\'s sound after a change, so a change brings in our mixer for the whole song. Reload the page to try again.';
+  }
+  return p.exactMix.untouched || heardMix(p) === 'bandlab'
     ? 'Until you change something, you hear BandLab\'s own mix. OpenLabanda is still working out how to keep its sound after a change. Until then, a change brings in our mixer for the whole song.'
     : 'The song was changed before OpenLabanda could work out how to keep BandLab\'s sound, so you hear our mixer. Import the song again to get it.';
 };
 
 /** The report as text, for the Copy button. */
-export function reportText(p: Project, result: Comparison | null): string {
+export function reportText(p: Project, result: Comparison | null, kept: Comparison | null = null): string {
   const { groups, later } = groupNotes(p);
   return [
-    `${p.name}: import report`, hearing(p), result ? `On its own, our mixer is ${verdict(result)}. ${numbersOf(p, result)}. ${MEANING}` : '',
+    `${p.name}: import report`, hearing(p), kept ? keptText(p, kept) : '', result ? `On its own, our mixer is ${verdict(result)}. ${numbersOf(p, result)}. ${MEANING}` : '',
     ...(result ? worstOf(result).map((w) => `${formatTime(w.time, 0)}: ${w.residualDb.toFixed(1)} dB`) : []),
     ...groups.flatMap((g) => ['', g.name, ...g.notes.map((n) => `- ${LEVELS[n.level]}: ${n.text}`)]),
     ...(later.length ? ['', laterTitle(later), LATER, ...later.map((n) => `- ${n.text}`)] : []),
-  ].filter((line, i) => line || i > 1).join('\n');
+  ].filter((line, i) => line || i > 3).join('\n');
 }
 
 export function ReportDialog() {
   const project = useStudio((s) => s.project);
   const state = useComparison();
+  // Changes what `hearing` says.
+  useRestFailed();
   const known = state.projectId === project.id;
   const result = known ? state.result : null;
+  const kept = known ? state.kept : null;
   const working = known ? state.working : null;
   const hasMix = !!project.origin?.mixdownAssetId;
   const clock = useRef<HTMLSpanElement>(null);
@@ -73,21 +82,29 @@ export function ReportDialog() {
     const release = holdTracks();
     // Start with what the song itself plays.
     useComparison.setState({ side: heardMix(useStudio.getState().project) === 'bandlab' ? 'bandlab' : 'openlab' });
-    if (hasMix && !(useComparison.getState().projectId === project.id && (useComparison.getState().result || useComparison.getState().working))) void compareWithMixdown();
     const off = onFrame(() => { if (clock.current) clock.current.textContent = formatTime(abPosition()); });
     return () => { off(); stopComparing(); if (useComparison.getState().playing) abStop(); useComparison.setState({ side: 'openlab' }); release(); };
   }, [project.id, hasMix]);
+  // Once more when the rest of BandLab's mix has been worked out while this is open.
+  const pending = !working && !(known && state.error) && uncompared(project);
+  useEffect(() => { if (pending) void compareWithMixdown(); }, [pending]);
 
   const { groups, later } = groupNotes(project);
   const worst = result ? worstOf(result) : [];
   const copy = () => {
-    navigator.clipboard.writeText(reportText(project, result)).then(() => toast({ text: 'Copied.' }), () => toast({ text: 'The browser didn\'t allow copying.', tone: 'error' }));
+    navigator.clipboard.writeText(reportText(project, result, kept)).then(() => toast({ text: 'Copied.' }), () => toast({ text: 'The browser didn\'t allow copying.', tone: 'error' }));
   };
 
   return (
     <Dialog title="Import report" wide onClose={closeDialog}>
       {!hasMix && <p>There was no finished mix in this import, so the song could not be compared with BandLab's.</p>}
-      {hasMix && <p className="report-heard">{hearing(project)}</p>}
+      {hasMix && (
+        <section className="report-result">
+          {project.exactMix && <h3>{heading(project)}</h3>}
+          <p>{hearing(project)}</p>
+          {kept && <p className="num">{keptText(project, kept)}</p>}
+        </section>
+      )}
       {working && <div className="form"><p>{working.text}</p><Progress value={working.fraction} label={working.text} /></div>}
       {known && state.error && (
         <div className="form"><p className="form-error" role="alert">The song could not be compared. {state.error}</p><Button onClick={() => void compareWithMixdown()}>Compare again</Button></div>

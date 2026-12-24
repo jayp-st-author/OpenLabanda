@@ -1,6 +1,6 @@
 # Architecture
 
-OpenLabanda is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs will add a server for those who sign in; see [scope.md](scope.md).
+OpenLabanda is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs need a server, for those who sign in; see [online.md](online.md).
 
 ## Parts
 
@@ -16,7 +16,7 @@ OpenLabanda is a static web app: audio is processed, stored and exported on the 
 | `src/share` | Ordered changes, undo and live presence | `model`, `storage` |
 | `src/online` | Optional sign-in, shared songs, file transfer and chat | `model`, `storage`, `share` |
 | `src/import` | Turning other formats into projects | `model`, `midi`, `storage`, `effects`, `engine` |
-| `src/export` | WAV, MP3, stems, MIDI | `model`, `midi`, `engine` |
+| `src/export` | WAV, MP3, M4A, stems, MIDI | `model`, `midi`, `engine` |
 | `src/ui` | Everything on screen | everything |
 | `exporter` | Runs on bandlab.com in the user's session | nothing |
 
@@ -46,6 +46,26 @@ Sends are taken before the fader, as BandLab does. Pan is a balance: each side k
 
 An imported song plays the original app's finished mix (`exactMix`) until something audible changes, and again when that is undone. The tracks run along silently, so changing over takes 10 ms. A key played by hand also changes over to the tracks, until playback stops or starts anew. Exports follow the same rule; stems always come from the tracks and leave out mastering.
 
+### What an edit leaves alone keeps the original sound
+
+No mixer repeats another one exactly, so changing over to the tracks would change the whole song a little. That is what the rest is for (`exactMix.rest`, `src/engine/rest.ts`):
+
+```
+rest       =  finished mix  -  our own mix of the untouched tracks, mastered, before the limiter
+after an edit:  tracks -> mastering --(+)-> limiter -> master
+                                       ^
+                                      rest, without the parts of the tracks that changed
+```
+
+- With nothing changed, tracks and rest add up to the finished mix again, below -80 dB.
+- Whose part is whose can't be known, but estimated. For every block of 2,048 frames, 16 bands and both sides, a track owns as much of the rest as its loudness and its unlikeness to the finished mix suggest. `src/import/rest.ts` measures this in the background after an import, about 15 to 30 seconds for a song. The shares travel inside the WAV file of the rest, as a chunk other programs skip.
+- `keptParts` compares every track with how it was: clips, effects, sends, buses, fader and pan. A quieter track takes its part along; a changed clip loses its part only for as long as it sounds.
+- The mastering step joins tracks and rest, because both have to meet before the limiter. Its spectra are taken at fixed places in the song, so it sounds the same wherever playback starts.
+- Another mastering, or none, doesn't fit the rest any more. Then our mixer plays alone, and the app says so.
+- `exactMix.untouched` holds the song as it was imported until the rest is measured, in case it is edited and closed before that.
+
+The mastering itself is learned from the finished mix: gains and delays for 16 bands, by level (`learnMastering`).
+
 ## BandLab import
 
 Two ways in, one result:
@@ -67,4 +87,4 @@ renders/<id>.wav     BandLab's render of each track
 mixdown.<ext>        BandLab's finished mix
 ```
 
-After import, the song is rendered and compared with BandLab's mixdown. The result is shown in the import report.
+After import, the song is rendered and compared with BandLab's mixdown, once with our mixer alone and once with the rest. The import report always shows similarity, difference left and the worst second of both.

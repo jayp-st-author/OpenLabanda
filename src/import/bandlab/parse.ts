@@ -1,4 +1,4 @@
-import { barLength, clamp, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, TRACK_COLORS } from '../../model/ops.ts';
+import { barLength, clamp, MIN_LOOP, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, TRACK_COLORS } from '../../model/ops.ts';
 import { lane } from '../../model/types.ts';
 import type {
   Asset, AutomationPoint, AutoPitch, Bus, Effect, Id, ImportNote, InstrumentRef, Mastering, ParamValue, Project,
@@ -59,6 +59,24 @@ const scales: Record<string, number[]> = {
   minorpentatonic: [0, 3, 5, 7, 10], pentatonicminor: [0, 3, 5, 7, 10], blues: [0, 3, 5, 6, 7, 10],
   chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 };
+
+/**
+ * Fields that are read, or say nothing about the sound. BandLab can add others at any time, so a song that uses
+ * one says so in the report instead of losing it silently.
+ */
+const known = {
+  song: words(`audioVisualizer auxChannels canEdit canEditSettings canMaster canPublish clientId counters createdOn creator description duration
+    genres id isFork isLiked isPublic key latestRevisionId lyrics mastering metronome mixdown modifiedOn name parentId place post postId samplerKits
+    samples saveType song stamp trackGroups tracks volume`),
+  track: words(`autoPitch automation auxSends canEdit color colorName effects effectsData fxMix id isFrozen isMuted isSolo loopPack name order pan
+    patterns preset protected regions regionsMix revisionId sampleId samplerKit soundbank trackGroupId type volume`),
+  clip: words(`endPosition fadeIn fadeOut gain id key loopLength name pitchShift pitchTimeCorrection playbackRate sampleId sampleOffset
+    startPosition trackId`),
+  tuning: words('algorithm bypass mix responseTime scale slug targetNotes tonic version'),
+};
+function words(text: string): Set<string> { return new Set(text.split(/\s+/)); }
+const isEmpty = (v: unknown): boolean => v === null || v === undefined || v === false || v === '' || (typeof v === 'object' && !Object.keys(v).length);
+const unknownIn = (o: Json, fields: Set<string>): string[] => Object.keys(o).filter((k) => !fields.has(k) && !isEmpty(o[k]));
 
 function readNoteName(text: string): { tonic: number; rest: string } | undefined {
   const m = /^(?:tonic_)?([A-G])[\s_-]*(sharp|flat|#|♯|♭|b(?!l))?/i.exec(text);
@@ -293,8 +311,9 @@ export function parseRevision(
       // out one sample off, enough to dull the treble against its own mix.
       const origin = Math.round(start * RATE) - Math.round(offset * RATE);
       if (!midi && rate === 1 && origin !== Math.round((start - offset) * RATE)) offset = start - origin / RATE;
+      const loopLength = num(r.loopLength, 0, 0, DAY);
       const placing = {
-        offset, loopLength: num(r.loopLength, 0, 0, DAY), gain: num(r.gain, 1, 0, 100),
+        offset, loopLength: loopLength >= MIN_LOOP ? loopLength : 0, gain: num(r.gain, 1, 0, 100),
         fadeIn: num(r.fadeIn, 0, 0, duration), fadeOut: num(r.fadeOut, 0, 0, duration),
       };
       if (!midi) {
@@ -358,6 +377,10 @@ export function parseRevision(
       return [{ busId, level: num(s.sendLevel, 0, 0, 2) }];
     });
     const chain = readEffects(t.effects, id, quoted, when);
+    const strange = new Set([
+      ...unknownIn(t, known.track), ...unknownIn(obj(t.autoPitch), known.tuning), ...list(t.regions).flatMap((r) => unknownIn(r, known.clip)),
+    ]);
+    if (strange.size) note('info', id, `BandLab saved something with ${quoted} that OpenLabanda doesn't know: ${and([...strange])}.${renderPath ? ' You hear it as long as the track is set to Exact.' : ''}`);
 
     const autoPitch = readAutoPitch(obj(t.autoPitch), id, quoted, when);
     // With nothing but plain clips, playing them equals BandLab's render, which clips where they are boosted.
@@ -381,8 +404,17 @@ export function parseRevision(
   function readAutoPitch(a: Json, trackId: Id, quoted: string, when: string): AutoPitch | null {
     if (!str(a.scale) && !str(a.tonic) && !str(a.slug) && !str(a.algorithm)) return null;
     const bypass = a.bypass === true;
-    // `targetNotes` is ignored on purpose: it can be left over from an earlier key.
-    const scale = own(scales, str(a.scale).replace(/^scale_/i, '').replace(/[^a-z]/gi, '').toLowerCase());
+    // `targetNotes` can be left over from an earlier key, so it only counts for scales without a name we know.
+    const tonic = readNoteName(str(a.tonic))?.tonic ?? 0;
+    const chosen = [...new Set((Array.isArray(a.targetNotes) ? a.targetNotes : []).filter((n) => Number.isInteger(n)).map((n: number) => (((n - tonic) % 12) + 12) % 12))];
+    const scale = own(scales, str(a.scale).replace(/^scale_/i, '').replace(/[^a-z]/gi, '').toLowerCase())
+      ?? (chosen.length ? chosen.sort((x, y) => x - y) : undefined);
+    // Other kinds add voices or colour to the tuning.
+    const kind = str(a.slug);
+    if (kind && kind !== 'classic') {
+      const named = kind.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z\d])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+      note(bypass ? 'info' : 'missing', trackId, `The vocal tuning on ${quoted} is of the kind '${named}'${bypass ? ', turned off' : ''}. OpenLabanda only tunes, without what else that kind adds${when}.`);
+    }
     if (!bypass) {
       note('approximate', trackId, scale
         ? `The vocal tuning on ${quoted} is our own and may sound a little different${when}.`
@@ -391,7 +423,7 @@ export function parseRevision(
     // The unit of responseTime is not known. 0..1 is read as is, larger values as milliseconds up to 400.
     const response = num(a.responseTime, 0.5, 0);
     return {
-      bypass, tonic: readNoteName(str(a.tonic))?.tonic ?? 0, scale: [...(scale ?? scales.chromatic!)],
+      bypass, tonic, scale: [...(scale ?? scales.chromatic!)],
       strength: 1 - Math.min(1, response > 1 ? response / 400 : response), mix: num(a.mix, 1, 0, 1),
     };
   }
@@ -417,12 +449,15 @@ export function parseRevision(
   }
 
   const songName = str(obj(rev.song).name) || str(rev.name) || 'Imported song';
-  const words = [str(rev.description), str(rev.lyrics) || str(obj(rev.lyrics).text)].filter(Boolean).join('\n\n');
-  if (words) note('info', null, 'Lyrics and description are under Lyrics and notes.');
+  const lyrics = obj(rev.lyrics);
+  const text = [str(rev.description), str(rev.lyrics) || str(lyrics.content) || str(lyrics.text)].filter(Boolean).join('\n\n');
+  const strange = unknownIn(rev, known.song);
+  if (strange.length) note('info', null, `BandLab saved something with this song that OpenLabanda doesn't know: ${and(strange)}.`);
+  if (text) note('info', null, 'Lyrics and description are under Lyrics and notes.');
   const project: Project = {
     ...newProject(songName), bpm, timeSignature: [beatsPerBar, beatUnit], key: readKey(str(rev.key)),
     masterVolume: num(rev.volume, 1, 0, 2), mastering, tracks, groups, buses, assets,
-    notes: words,
+    notes: text,
     origin: {
       app: 'bandlab', revisionId: str(rev.id), importedAt: new Date().toISOString(),
       mixdownAssetId: files.mixdown ? assetFor(files.mixdown, `${songName} (BandLab mix)`) : null, notes,

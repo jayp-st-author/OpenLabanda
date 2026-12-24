@@ -136,7 +136,21 @@ test('auto pitch reads tonic and scale, not the stale notes', () => {
   expect(tuned({ slug: 'classic', scale: 'scale_major', tonic: 'tonic_CSharp', targetNotes: [0, 5], responseTime: 0.25, mix: 0.9, bypass: false }))
     .toEqual({ bypass: false, tonic: 1, scale: [0, 2, 4, 5, 7, 9, 11], strength: 0.75, mix: 0.9 });
   expect(tuned({ slug: 'classic', scale: 'scale_martian', tonic: null })!.scale).toHaveLength(12);
+  // A scale we have no name for still tunes to the notes that were chosen, here D, F# and A counted from D.
+  expect(tuned({ slug: 'classic', scale: 'scale_custom', tonic: 'tonic_D', targetNotes: [9, 2, 6, 'x', 2] })).toMatchObject({ tonic: 2, scale: [0, 4, 7] });
   expect(tuned(null)).toBeNull();
+});
+
+test('nothing is lost silently: lyrics, kinds of tuning and fields BandLab adds later', () => {
+  expect(parse({ description: 'About', lyrics: { content: 'La la\nla' } }).notes).toBe('About\n\nLa la\nla');
+  const said = (track: object, song: object = {}, f = files()) => texts(parse({ ...song, tracks: [{ id: 't', name: 'Vox', ...track }] }, f)).join('\n');
+  expect(said({ autoPitch: { slug: 'bigHarmony', scale: 'scale_minor', bypass: false } })).toMatch(/kind 'Big Harmony'\. OpenLabanda only tunes/);
+  expect(said({ autoPitch: { slug: 'bigHarmony', scale: 'scale_minor', bypass: true } })).toContain('\'Big Harmony\', turned off');
+  expect(said({ autoPitch: { slug: 'classic', scale: 'scale_minor', bypass: true } })).not.toContain('kind');
+  const odd = said({ wobble: 3, quiet: null, off: false, none: [], regions: [{ warp: { on: true } }] }, { sparkle: 'yes', stamp: null });
+  expect(odd).toContain('something with \'Vox\' that OpenLabanda doesn\'t know: wobble and warp.');
+  expect(odd).toContain('something with this song that OpenLabanda doesn\'t know: sparkle.');
+  for (const empty of ['quiet', 'off', 'none']) expect(odd).not.toContain(empty);
 });
 
 test('notes follow the beat, and a speed that says the same is applied once', () => {

@@ -50,6 +50,8 @@ export interface ExactMix {
   masterVolume: number;
   /** What of it our mixer can't make again. Absent when the tracks have too little in common with the mix. */
   rest?: MixRest | null;
+  /** The song as it was imported, without this field's owner. Only until the rest is measured, which may be after an edit. */
+  untouched?: Project;
 }
 
 /**
@@ -73,6 +75,8 @@ export interface RestTrack {
   pan: number;
   volumes: AutomationPoint[];
   pans: AutomationPoint[];
+  /** Seconds its effects may go on after a sound. */
+  ring: number;
   /** What sounds from when to when. */
   sounds: { from: number; to: number; what: string }[];
 }
