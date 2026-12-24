@@ -37,7 +37,8 @@ function echo(g: Graph) {
     input,
     output: high,
     time(seconds: number, at: number, offset = 0) {
-      const t = (s: number) => Math.min(LONGEST, Math.max(0.001, s));
+      // At zero, Web Audio still enforces a processing block of delay inside the feedback loop.
+      const t = (s: number) => Math.min(LONGEST, Math.max(0, s));
       glide(lines[0]!.delayTime, t(seconds), at, 0.05);
       glide(lines[1]!.delayTime, t(seconds + offset), at, 0.05);
     },
@@ -59,7 +60,7 @@ const simpleEcho = effect({
   bandlabDefaults: { beatSyncDelay2: { delayUnitSelection: 'syncDelay' } },
   about: 'Repeats that get darker each time, free or locked to the beat.',
   params: [
-    num('delayTime', 'Time', 0.001, 5, 0.35, 's', 'log'), notePick('syncDelay', 'Note'),
+    num('delayTime', 'Time', 0, 5, 0.35, 's', 'log'), notePick('syncDelay', 'Note'),
     pick('delayUnitSelection', 'Timing', { delayTime: 'Seconds', syncDelay: 'Notes' }), num('feedback', 'Feedback', 0, 1, 0.4),
     num('cutoff', 'High Cut', 200, 20000, 5000, 'Hz', 'log'), num('dryWetMix', 'Mix', 0, 1, 0.3),
   ],

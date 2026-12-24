@@ -78,7 +78,7 @@ describe('numbers on screen', () => {
 
 describe('knob values', () => {
   it('goes both ways on every curve', () => {
-    for (const r of [{ min: 0, max: 2, curve: 'gain' as const }, { min: 20, max: 20000, curve: 'log' as const }, { min: -1, max: 1 }]) {
+    for (const r of [{ min: 0, max: 2, curve: 'gain' as const }, { min: 20, max: 20000, curve: 'log' as const }, { min: 0, max: 5, curve: 'log' as const }, { min: -1, max: 1 }]) {
       for (const x of [0, 0.25, 0.5, 1]) expect(toPosition(fromPosition(x, r), r)).toBeCloseTo(x);
     }
   });

@@ -18,6 +18,8 @@ const CABS: Record<string, Cab> = {
   '8x10Ampeg': { label: '8x10 Bass', thump: [65, 4], bite: [1400, 3], top: 3600, seed: 3 },
   tweedCabShort: { label: '1x12 Tweed', thump: [130, 4], bite: [2000, 4], top: 4800, seed: 4 },
   twinCab: { label: '2x12 Clean', thump: [105, 3], bite: [3200, 5], top: 5600, seed: 5 },
+  '1x12TweedDeluxe': { label: '1x12 Tweed, Close', thump: [95, 4.5], bite: [3000, 4], top: 4600, seed: 6 },
+  '4x12EnglXXL': { label: '4x12 Oversized', thump: [80, 6], bite: [3000, 5], top: 5100, seed: 7 },
 };
 
 const cabOptions = (first: string) =>
@@ -106,6 +108,14 @@ const mikedCabinet = effect({
   },
 });
 
+// shortcut: each vintage model was measured at one drive setting. Estimate 2 dB per step until we have more.
+const vintage = (g: Graph) => {
+  switch (g.s('staticModel')) {
+    case 'orangeGraphic120': return 10.4 + (g.n('drive') - 9.3) * 2;
+    case 'jtm45': return 28 + (g.n('drive') - 4.7) * 2;
+  }
+};
+
 /** Preamp, tone stack and power stage. `gain` is the preamp range in dB. */
 function head(g: Graph, gain: [number, number]) {
   const tight = g.biquad('highpass', 70, -3);
@@ -116,15 +126,28 @@ function head(g: Graph, gain: [number, number]) {
   const presence = g.biquad('peaking', 4000, 0.8, 0);
   const power = drive(g, 1.2);
   series(tight, pre.node, g.biquad('highpass', 30, -3), bass, mid, treble, presence, power.node);
-  const tone = (f: BiquadFilterNode, key: string, centre = 0) => (at: number) => glide(f.gain, (g.n(key) - 5) * 2.4 + centre, at);
+  const tone = (f: BiquadFilterNode, key: string, normal = 0, old = 0) => (at: number) =>
+    glide(f.gain, (g.n(key) - 5) * 2.4 + (vintage(g) === undefined ? normal : old), at);
+  const tones = {
+    bass: tone(bass, 'bass', 0, -1.5), mid: tone(mid, 'mid', -3, -6.2), treble: tone(treble, 'treble', 0, 3.6), presence: tone(presence, 'presence'),
+  };
   return {
     input: tight,
     output: power.node,
     latency: (2 * DRIVE_FRAMES) / g.ctx.sampleRate,
     /** Applies the drive knob, `trim` dB up or down. */
     gain: (trim: number, at: number) => glide(pre.gain, db(lerp(...gain, g.n('drive') / 10) + trim), at),
-    tone: {
-      bass: tone(bass, 'bass'), mid: tone(mid, 'mid', -3), treble: tone(treble, 'treble'), presence: tone(presence, 'presence'),
+    tone: tones,
+    // The vintage models drive the power stage after the tone controls, with a clean preamp.
+    model: (old: boolean, at: number) => {
+      for (const [param, usual, other] of [
+        [tight.frequency, 70, 20], [bass.frequency, 150, 100], [mid.frequency, 600, 447], [mid.Q, 0.7, 0.62], [treble.frequency, 2200, 1800],
+      ] as const) glide(param, old ? other : usual, at);
+      for (const set of Object.values(tones)) set(at);
+    },
+    power: (push: number | undefined, at: number) => {
+      if (push !== undefined) glide(pre.gain, 0.1, at);
+      glide(power.gain, push === undefined ? 1.2 : db(push) / 0.0905, at);
     },
   };
 }
@@ -137,17 +160,33 @@ const ampKnobs = [
 const ampHead = effect({
   id: 'amp-head', name: 'High-Gain Amp Head', category: 'amp', bandlab: ['genericAmp'],
   about: 'Tight, saturated amp without a speaker. Put a cabinet after it.',
-  params: [...ampKnobs, num('volume', 'Volume', 0, 10, 5), pick('staticModel', 'Model', { mesaDualRectCH3: 'Modern High Gain', crunch: 'Crunch' })],
+  params: [...ampKnobs, num('volume', 'Volume', 0, 10, 5), pick('staticModel', 'Model', {
+    mesaDualRectCH3: 'Modern High Gain', crunch: 'Crunch', orangeGraphic120: 'Round Vintage', jtm45: 'Vintage Crunch',
+  })],
   build(g) {
     const amp = head(g, [16, 58]);
     const out = g.gain();
-    amp.output.connect(out);
+    const top = g.slot();
+    amp.output.connect(top.input);
+    top.output.connect(out);
+    const drive = (at: number) => {
+      const push = vintage(g);
+      amp.power(push, at);
+      if (push === undefined) amp.gain(g.s('staticModel') === 'crunch' ? -18 : 0, at);
+    };
+    const volume = (at: number) => glide(out.gain, knob(g.n('volume')) * (vintage(g) === undefined ? 0.45 : 0.225), at);
     return {
       input: amp.input, output: out, latency: amp.latency,
       on: {
         ...amp.tone,
-        'drive staticModel': (at) => amp.gain(g.s('staticModel') === 'crunch' ? -18 : 0, at),
-        volume: (at) => glide(out.gain, knob(g.n('volume')) * 0.45, at),
+        drive, volume,
+        staticModel: (at) => {
+          const old = vintage(g) !== undefined;
+          top.load(old ? g.biquad('lowpass', 8500, -3) : g.gain(), at);
+          amp.model(old, at);
+          drive(at);
+          volume(at);
+        },
       },
     };
   },

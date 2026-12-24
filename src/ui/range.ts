@@ -9,6 +9,8 @@ export interface Range { min: number; max: number; curve?: Curve }
 export function toPosition(v: number, { min, max, curve = 'linear' }: Range): number {
   if (max === min) return 0;
   const x = clamp(v, min, max);
+  // A time knob that reaches zero still needs fine control of the first few milliseconds.
+  if (curve === 'log' && min === 0) return Math.log1p(x * 1000) / Math.log1p(max * 1000);
   if (curve === 'log' && min > 0) return Math.log(x / min) / Math.log(max / min);
   if (curve === 'gain') return Math.cbrt(x / max);
   return (x - min) / (max - min);
@@ -16,6 +18,7 @@ export function toPosition(v: number, { min, max, curve = 'linear' }: Range): nu
 
 export function fromPosition(position: number, { min, max, curve = 'linear' }: Range): number {
   const x = clamp(position, 0, 1);
+  if (curve === 'log' && min === 0) return Math.min(max, Math.expm1(x * Math.log1p(max * 1000)) / 1000);
   if (curve === 'log' && min > 0) return clamp(min * (max / min) ** x, min, max);
   if (curve === 'gain') return max * x ** 3;
   return min + (max - min) * x;

@@ -169,6 +169,7 @@ const SPACES: Record<string, { label: string; room: Room }> = {
   chamberShort: { label: 'Short Chamber', room: { decay: 0.8, bright: 7000, gap: 0.006, early: 0.2, seed: 12 } },
   longPlateShort: { label: 'Plate', room: { decay: 1.2, bright: 14000, seed: 13 } },
   basic: { label: 'Neutral', room: { decay: 0.6, bright: 11000, early: 0.2, seed: 14 } },
+  mediumAmbienceShort: { label: 'Medium Ambience', room: { decay: 0.55, bright: 8500, gap: 0.004, early: 0.4, seed: 15 } },
 };
 
 const hybridReverb = effect({

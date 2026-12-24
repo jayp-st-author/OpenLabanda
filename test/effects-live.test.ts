@@ -7,6 +7,19 @@ import type { ParamValue } from '../src/model/types.ts';
 import { SR, bin, db, fx, impulse, near, rand, render, samples, sine, type Params } from './effects-helpers.ts';
 
 describe('time', () => {
+  test('the two imported vintage amp models respond differently and can switch back to the original model', async () => {
+    const input = sine(400, -35, 0.1);
+    const outputs = await render([input], fx('amp-head'), fx('amp-head', { staticModel: 'orangeGraphic120' }),
+      fx('amp-head', { staticModel: 'jtm45' }), (ctx) => {
+        const amp = fx('amp-head', { staticModel: 'jtm45' })(ctx);
+        amp.set('staticModel', 'mesaDualRectCH3', 0);
+        return amp;
+      });
+    const [normal, round, crunch, reset] = outputs.map((pair) => pair[0]!) as [Float32Array, Float32Array, Float32Array, Float32Array];
+    expect(round.every(Number.isFinite) && crunch.every(Number.isFinite)).toBe(true);
+    expect(round.some((v, i) => Math.abs(v - crunch[i]!) > 0.01)).toBe(true);
+    expect(normal.every((v, i) => v === reset[i])).toBe(true);
+  });
   test('delays land where they should', async () => {
     const peakAt = (x: Float32Array, from: number, to: number) => {
       let best = from;

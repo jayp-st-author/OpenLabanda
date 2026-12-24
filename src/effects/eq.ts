@@ -94,11 +94,12 @@ const filter = effect({
   about: 'One filter of any kind, good for sweeps.',
   params: [
     pick('filterType', 'Type', FILTER_TYPES), num('frequency', 'Frequency', 10, 22000, 1000, 'Hz', 'log'),
-    num('q', 'Resonance', 0.0001, 30, 1), num('gain', 'Gain', -40, 40, 0, 'dB'),
+    num('q', 'Resonance', 0, 30, 1), num('gain', 'Gain', -40, 40, 0, 'dB'),
   ],
   build(g) {
     const f = morphFilter(g);
-    const now = () => [g.n('frequency'), g.n('q'), g.n('gain')] as const;
+    // High and low passes take resonance in dB. Other filters need a positive Q.
+    const now = () => [g.n('frequency'), Math.max(['highpass', 'lowpass'].includes(g.s('filterType')) ? 0 : 0.0001, g.n('q')), g.n('gain')] as const;
     return {
       input: f.input, output: f.output,
       on: { filterType: (at) => f.load(g.s('filterType') as BiquadFilterType, ...now(), at), 'frequency q gain': (at) => f.set(...now(), at) },
