@@ -96,8 +96,8 @@ export interface RestOptions {
   signal?: AbortSignal;
 }
 
-/** Below this our mix and the finished one are too different to tell whose the rest is. */
-const SAME_SONG = 0.5;
+/** Songs that have nothing to do with each other stay below this. The original app can play a loud track quite differently in its mix than in its own file, which leaves less than 0.4. */
+const SAME_SONG = 0.1;
 
 /**
  * `project` is the song as it was imported, with all its sounds loaded; `mix` the finished mix. Null when the

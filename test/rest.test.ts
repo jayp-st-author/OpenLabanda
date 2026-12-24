@@ -1,5 +1,5 @@
 /** What the finished mix of an imported song has besides our tracks: played with them, and split between them. */
-import { beforeAll, describe, expect, test } from 'vitest';
+import { beforeAll, describe, expect, test, vi } from 'vitest';
 import { finishImport } from '../src/import/finish.ts';
 import { measureRest } from '../src/import/rest.ts';
 import { AudioStore } from '../src/engine/audio-store.ts';
@@ -76,6 +76,21 @@ describe.each([['with mastering', newMastering('punchy', 0.6)], ['without master
     expect(left(late, same, 0.1, SECONDS - 1.5)).toBeLessThan(-75);
   });
 
+  test('rendering tracks in groups joins the rest once, in the final mix', async () => {
+    const changed = { ...s.p, tracks: s.p.tracks.map((t, i) => i === 2 ? t : {
+      ...t, effects: [{ id: t.id, type: 'overdrive', params: {}, bypass: false }],
+    }) };
+    const shares = vi.spyOn(s.store, 'shares');
+    const grouped = await s.play(changed, { groups: 2, end: SECONDS });
+    const reads = shares.mock.calls.length;
+    shares.mockClear();
+    const single = await s.play(changed, { groups: 1, end: SECONDS });
+    expect(reads).toBeGreaterThan(0);
+    expect(shares).toHaveBeenCalledTimes(reads);
+    shares.mockRestore();
+    expect(left(grouped, single)).toBeLessThan(-100);
+  });
+
   test('muting a track takes its part of the rest along and leaves everything else alone', async () => {
     const muted = await s.play(updateTrack(s.p, 'b', { muted: true }));
     // It is silent in the second half, so nothing at all changes there.
@@ -148,9 +163,67 @@ test('what rings on in the finished mix after our tracks are silent goes with th
   await expect(measureRest(p, store, mix, { signal: AbortSignal.abort() })).rejects.toThrow();
 });
 
+test('after an edit the song still lasts until the finished mix has rung out', async () => {
+  const a = bursts(1, 5, 0, 2);
+  const mix = audio(...[0, 1].map((n) => a.getChannelData(n).map((v, i) => v + (i > 2 * SR && i < 4 * SR ? 0.02 * Math.sin(i / 20) : 0))));
+  const files = new Map([['a', encodeWav(a, 32)], ['mix', encodeWav(mix, 32)]]);
+  const store = new AudioStore(async (id) => files.get(id));
+  const base: Project = {
+    ...song(audioTrack('a', [{ assetId: 'a', duration: 2 }])), mastering: null, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1 },
+  };
+  await store.loadProject(base);
+  const { rest, file } = (await measureRest(base, store, mix))!;
+  files.set(rest.assetId, file);
+  const p: Project = { ...base, exactMix: { ...base.exactMix!, rest } };
+  await store.loadProject(p);
+  const out = await renderProject(p, store);
+  expect(out.duration).toBeCloseTo(SECONDS, 3);
+  expect(left(out, mix)).toBeLessThan(-75);
+  expect(left(out, mix, 2.1, 3.9)).toBeLessThan(-40);
+  const endOf = async (x: Project) => {
+    const graph = await createGraph(new OfflineAudioContext(2, SR, SR), x, store);
+    graph.dispose();
+    return graph.end;
+  };
+  expect(await endOf(p)).toBeCloseTo(SECONDS, 3);
+  // Cut short, it ends with its clips instead of after silence.
+  const short: Project = { ...p, tracks: p.tracks.map((t) => ({ ...t, regions: t.regions.map((r) => ({ ...r, duration: 1 })) })) };
+  expect((await renderProject(short, store)).duration).toBeLessThan(1.2);
+  expect(await endOf(short)).toBeLessThan(1.2);
+  // Another mastering leaves the rest out, so there is nothing to wait for.
+  const other: Project = { ...p, mastering: newMastering('warm') };
+  expect((await renderProject(other, store)).duration).toBeCloseTo(2, 3);
+  expect(await endOf(other)).toBeCloseTo(2, 3);
+});
+
 test('nothing is measured against a mix of another song', async () => {
   const { p, store } = await imported(null);
   expect(await measureRest(p, store, bursts(80, 3))).toBeNull();
+});
+
+test('a loud track that is quite different in the finished mix does not cost the song its sound', async () => {
+  const [drums, other, voice] = [bursts(1, 5), bursts(40, 5), bursts(3, 7)];
+  const mix = audio(...[0, 1].map((n) => {
+    const [x, y, z] = [drums, other, voice].map((b) => b.getChannelData(n)) as [Float32Array, Float32Array, Float32Array];
+    return x.map((v, i) => 0.3 * v + 0.9 * y[i]! + 0.2 * z[i]!);
+  }));
+  const files = new Map([['drums', encodeWav(drums, 32)], ['voice', encodeWav(voice, 32)], ['mix', encodeWav(mix, 32)]]);
+  const store = new AudioStore(async (id) => files.get(id));
+  const whole = (id: string) => [{ assetId: id, duration: SECONDS }];
+  const base: Project = {
+    ...song(audioTrack('drums', whole('drums')), audioTrack('voice', whole('voice'), { volume: 0.2 })), mastering: null, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1 },
+  };
+  await store.loadProject(base);
+  expect((await compareMixes(await renderProject({ ...base, exactMix: null }, store), mix)).correlation).toBeLessThan(0.45);
+  const { rest, file } = (await measureRest(base, store, mix))!;
+  files.set(rest.assetId, file);
+  const p: Project = { ...base, exactMix: { ...base.exactMix!, rest } };
+  await store.loadProject(p);
+  expect(left(await renderProject(p, store, { tail: 0 }), mix)).toBeLessThan(-75);
+  // Without the drums hardly anything of theirs is left either.
+  const quiet = await renderProject(updateTrack(p, 'drums', { muted: true }), store, { tail: 0 });
+  const alone = await renderProject(updateTrack({ ...base, exactMix: null }, 'drums', { muted: true }), store, { tail: 0 });
+  expect(left(quiet, alone)).toBeLessThan(0);
 });
 
 test('the file is an ordinary WAV that says whose it is', async () => {
@@ -198,7 +271,12 @@ describe('what of the rest stays after an edit', () => {
     expect(cut.tracks[1]!.regions).toHaveLength(2);
     for (const t of [29.99, 30, 30.01, 31, 59]) expect(kept(cut, 1, t)).toBe(1);
     const first = updateTrack(cut, 'wet', { regions: cut.tracks[1]!.regions.slice(0, 1) });
-    expect([29.8, 30.1, 59, 62.9, 63.2].map((t) => kept(first, 1, t))).toEqual([1, 0, 0, 0, 1]);
+    expect([29.8, 30.1, 59, 62.9, 65].map((t) => kept(first, 1, t))).toEqual([1, 0, 0, 0, 0]);
+    // Of the next clip it takes no more than that.
+    const two = updateTrack(p, 'wet', { regions: [0, 40].map((start) => ({ ...p.tracks[1]!.regions[0]!, id: `r${start}`, start, duration: 20 })) });
+    const was = { ...rest, tracks: two.tracks.map((t) => describeTrack(t, two, SR)) };
+    const second = keptParts(updateTrack(two, 'wet', { regions: two.tracks[1]!.regions.slice(1) }), was, shares, SR)![1]!;
+    expect([10, 30, 39.9, 40.1, 59].map((t) => second[2 * Math.floor((t * SR) / BLOCK)])).toEqual([0, 0, 0, 1, 1]);
     // Two of the same clip at once are not the same as one.
     const twice = updateTrack(p, 'dry', { regions: [...p.tracks[0]!.regions, { ...p.tracks[0]!.regions[0]!, id: 'again' }] });
     expect(kept(twice, 0, 30)).toBe(0);
