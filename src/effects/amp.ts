@@ -9,6 +9,8 @@ interface Cab {
   bite: [number, number];
   /** Where the speaker stops, Hz. */
   top: number;
+  /** Falls to a shelf above that instead of going silent, dB. */
+  shelf?: number;
   seed: number;
 }
 
@@ -18,7 +20,7 @@ const CABS: Record<string, Cab> = {
   '8x10Ampeg': { label: '8x10 Bass', thump: [65, 4], bite: [1400, 3], top: 3600, seed: 3 },
   tweedCabShort: { label: '1x12 Tweed', thump: [130, 4], bite: [2000, 4], top: 4800, seed: 4 },
   twinCab: { label: '2x12 Clean', thump: [105, 3], bite: [3200, 5], top: 5600, seed: 5 },
-  '1x12TweedDeluxe': { label: '1x12 Tweed, Close', thump: [95, 4.5], bite: [3000, 4], top: 4600, seed: 6 },
+  '1x12TweedDeluxe': { label: '1x12 Tweed, Close', thump: [95, 4.5], bite: [3000, 7], top: 7000, shelf: -11, seed: 6 },
   '4x12EnglXXL': { label: '4x12 Oversized', thump: [80, 6], bite: [3000, 5], top: 5100, seed: 7 },
 };
 
@@ -59,8 +61,13 @@ function cabResponse(ctx: BaseAudioContext, cab: Cab): AudioBuffer {
   pass(data, sr, 'bell', cab.thump[0], 1.4, cab.thump[1]);
   pass(data, sr, 'bell', 420, 0.9, -3);
   pass(data, sr, 'bell', cab.bite[0], 1.1, cab.bite[1]);
-  pass(data, sr, 'low', cab.top, 0.9);
-  pass(data, sr, 'low', cab.top * 1.15, 0.7);
+  if (cab.shelf) {
+    pass(data, sr, 'bell', cab.top, 0.8, cab.shelf);
+    pass(data, sr, 'low', cab.top * 2, 0.7);
+  } else {
+    pass(data, sr, 'low', cab.top, 0.9);
+    pass(data, sr, 'low', cab.top * 1.15, 0.7);
+  }
   return buffer;
 }
 
@@ -174,7 +181,7 @@ const ampHead = effect({
       amp.power(push, at);
       if (push === undefined) amp.gain(g.s('staticModel') === 'crunch' ? -18 : 0, at);
     };
-    const volume = (at: number) => glide(out.gain, knob(g.n('volume')) * (vintage(g) === undefined ? 0.45 : 0.225), at);
+    const volume = (at: number) => glide(out.gain, knob(g.n('volume')) * (({ orangeGraphic120: 0.225, jtm45: 0.15 } as Record<string, number>)[g.s('staticModel')] ?? 0.45), at);
     return {
       input: amp.input, output: out, latency: amp.latency,
       on: {

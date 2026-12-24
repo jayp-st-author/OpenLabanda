@@ -21,7 +21,8 @@ const ok = (x) => (x - x === 0 ? x : 0);
  *   thr/slope/knee  above thr, remove slope dB per dB
  *   expThr/expSlope below expThr, remove expSlope dB per dB; below shut, remove 80 dB
  *   range           most reduction of the compressor part
- * Options: ahead (look-ahead frames), gate (attack is the opening), ceiling (hard limit, linear).
+ * Options: ahead (look-ahead frames), gate (attack is the opening; the number is how many dB it takes away when shut,
+ * instead of 80), ceiling (hard limit, linear).
  */
 defineWorklet('ol-dynamics', `${base}
 registerProcessor('ol-dynamics', class extends Base {
@@ -31,14 +32,14 @@ registerProcessor('ol-dynamics', class extends Base {
   constructor({ processorOptions: o }) {
     super();
     this.ahead = o.ahead || 0;
-    this.gate = !!o.gate;
+    this.gate = !!o.gate; this.deep = o.gate || 80;
     this.ceiling = o.ceiling || Infinity;
     this.ring = [new Float32Array(this.ahead + 1), new Float32Array(this.ahead + 1)];
     this.at = 0;
     // The loudest peak of the last one to two buckets; long enough to bridge half a wave at 80 Hz.
     this.bucket = Math.max(this.ahead, Math.round(sampleRate * 0.0065));
     this.count = 0; this.now = 0; this.before = 0;
-    this.gr = this.gate ? 80 : 0;
+    this.gr = this.gate ? this.deep : 0;
     this.gain = -1;
     this.idle = 0;
   }
@@ -60,7 +61,7 @@ registerProcessor('ol-dynamics', class extends Base {
       let r = over * 2 >= knee ? slope * over : over * 2 > -knee ? slope * (over + knee / 2) ** 2 / (2 * knee) : 0;
       if (r > range) r = range;
       if (-200 < expThr) r += expSlope * (expThr + 200);
-      if (-200 < shut || r > 80) r = 80;
+      if (-200 < shut || r > this.deep) r = this.deep;
       for (let i = 0; i < frames; i += 4) {
         this.count += 4;
         if (this.count >= this.bucket) { this.count = 0; this.before = this.now; this.now = 0; }
@@ -84,7 +85,7 @@ registerProcessor('ol-dynamics', class extends Base {
       let r = over * 2 >= knee ? slope * over : over * 2 > -knee ? slope * (over + knee / 2) ** 2 / (2 * knee) : 0;
       if (r > range) r = range;
       if (level < expThr) r += expSlope * (expThr - level);
-      if (level < shut || r > 80) r = 80;
+      if (level < shut || r > this.deep) r = this.deep;
       const rising = r > this.gr;
       this.gr = quiet(this.gr + (r - this.gr) * (rising !== this.gate ? up : down));
       const target = Math.pow(10, (makeup - this.gr) / 20);

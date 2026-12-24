@@ -168,7 +168,8 @@ const gate = effect({
   about: 'Closes between phrases so noise and spill disappear.',
   params: [num('threshold', 'Threshold', -90, 0, -45, 'dB'), attack(0.5, 0.002), release(2, 0.2)],
   build(g) {
-    const c = gainComputer(g, { expSlope: 0.6 }, { gate: true });
+    // Measured in the pauses of a song: shut it still lets through a little, and takes half a second to get there.
+    const c = gainComputer(g, { expSlope: 0.6 }, { gate: 36 });
     return {
       input: c.node, output: c.node,
       on: {

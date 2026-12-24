@@ -53,33 +53,31 @@ function roomResponse(ctx: BaseAudioContext, { decay, bright, gap = 0, early = 0
   return normalize(buffer);
 }
 
-/** Bouncing down a coil: high notes arrive later than low ones, over and over. */
+/** Bouncing down a coil: high notes arrive later than low ones, over and over. The same on both sides, like the original in two tracks. */
 function springResponse(ctx: BaseAudioContext, decay: number): AudioBuffer {
   const sr = ctx.sampleRate;
-  const buffer = ctx.createBuffer(2, Math.ceil(sr * decay * 1.1), sr);
-  for (let c = 0; c < 2; c++) {
-    const data = buffer.getChannelData(c);
-    for (const [coil, level] of [[0.037 + c * 0.0021, 1], [0.0473 - c * 0.0017, 0.8]] as const) {
-      for (let n = 1; n * coil < decay; n++) data[Math.round((n - 0.7) * coil * sr)]! += level * (n % 2 ? 1 : -1) * 10 ** ((-3 * n * coil) / decay);
-    }
-    // All-passes smear each bounce into a chirp.
-    for (let stage = 0; stage < 60; stage++) {
-      let x1 = 0;
-      let y1 = 0;
-      for (let i = 0; i < data.length; i++) {
-        const x = data[i]!;
-        y1 = -0.62 * x + x1 + 0.62 * y1;
-        x1 = x;
-        data[i] = y1;
-      }
-    }
-    let low = 0;
-    let rumble = 0;
+  const buffer = ctx.createBuffer(1, Math.ceil(sr * decay * 1.1), sr);
+  const data = buffer.getChannelData(0);
+  for (const [coil, level] of [[0.037, 1], [0.0473, 0.8]] as const) {
+    for (let n = 1; n * coil < decay; n++) data[Math.round((n - 0.7) * coil * sr)]! += level * (n % 2 ? 1 : -1) * 10 ** ((-3 * n * coil) / decay);
+  }
+  // All-passes smear each bounce into a chirp.
+  for (let stage = 0; stage < 60; stage++) {
+    let x1 = 0;
+    let y1 = 0;
     for (let i = 0; i < data.length; i++) {
-      low += (data[i]! - low) * 0.42;
-      rumble += (low - rumble) * 0.02;
-      data[i] = low - rumble;
+      const x = data[i]!;
+      y1 = -0.62 * x + x1 + 0.62 * y1;
+      x1 = x;
+      data[i] = y1;
     }
+  }
+  let low = 0;
+  let rumble = 0;
+  for (let i = 0; i < data.length; i++) {
+    low += (data[i]! - low) * 0.42;
+    rumble += (low - rumble) * 0.02;
+    data[i] = low - rumble;
   }
   return normalize(buffer);
 }

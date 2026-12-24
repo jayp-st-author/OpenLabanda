@@ -29,7 +29,7 @@ const chorus = effect({
   params: [num('rate', 'Rate', 0.01, 8, 0.4, 'Hz', 'log'), num('depth', 'Depth', 0, 1, 0.5)],
   build(g) {
     const input = g.gain();
-    const output = g.gain(0.75);
+    const output = g.gain();
     const voice = swing(g, 0.014, Math.PI / 2);
     input.connect(output);
     series(input, voice.input);
@@ -47,7 +47,7 @@ const ensemble = effect({
   ],
   build(g) {
     const input = g.gain();
-    const output = g.gain(0.8);
+    const output = g.gain();
     const voice = swing(g, 0.011, Math.PI / 2);
     const low = g.biquad('lowshelf', 250, undefined, 0);
     const high = g.biquad('highshelf', 3000, undefined, 0);

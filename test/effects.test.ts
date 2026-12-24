@@ -4,7 +4,7 @@ import { def, sweep } from './effects-helpers.ts';
 
 const SLUGS = `antiSqueal autoFilter autoPan autoWah backCompr beatSyncDelay2 bigMuffPi bitBandit bossBD2 bossCE5 bossGE7 bossMT2 bossVB2 cabinet chorus
 compander compr1176 compressor ddelay ddelayPlus ddelayPlus2 deEsser delay dimensionD ehSmallStone enhancer threeBandEq exciter expGate filter fuzzFace gain gain2
-gater2 genericAmp guitarAmp guitarCab la2aCompr lofi masteringLimiter cleanLimiter multibandComp2 multiShifter mxrDistortion mxrPhase90 octaver overdrive phaser
+gater2 genericAmp guitarAmp guitarCab la2aCompr lofi masteringLimiter cleanLimiter modernRap multibandComp2 multiShifter mxrDistortion mxrPhase90 octaver overdrive phaser
 pingpongDelay pitchShifter proCoRat pumper pumper2 reverbHybrid reverser rossCompr shaper simpleStudioReverb springReverb2 stereoSpreader tapeSimulator threeBandEq2
 tremolo tubeScreamer tubeScreamer2 univerb oneKnobRoom vocalDoubler vocalVerb2 visualEq`.split(/\s+/);
 

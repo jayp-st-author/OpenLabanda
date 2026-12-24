@@ -34,8 +34,8 @@ describe('measured effects', () => {
   });
 
   test('noise gate', async () => {
-    // Threshold -40: shut below -43, 0.6 dB less reduction per dB, open from -28.
-    near(await gains('gate', { threshold: -40, release: 0.05 }, [-50, -41, -36, -25]), [-80, -7.8, -4.8, 0], 1);
+    // Threshold -40: shut below -43, but not to silence, 0.6 dB less reduction per dB, open from -28.
+    near(await gains('gate', { threshold: -40, release: 0.05 }, [-50, -41, -36, -25]), [-36, -7.8, -4.8, 0], 1);
   });
 
   test('de-esser turns everything down, by what is above its frequency', async () => {
@@ -138,5 +138,33 @@ describe('measured effects', () => {
     const [dark, bright] = await render([impulse(1)], make({ color: 0 }), make({ color: 10 }));
     const band = (o: Float32Array, lo: number) => { let e = 0; for (let f = lo; f < lo * 1.3; f += 7) e += bin(o, f, 4410) ** 2; return 10 * Math.log10(e); };
     near([150, 6000].map((hz) => band(bright![0]!, hz) - band(dark![0]!, hz)), [-16, 6], 4);
+  });
+
+  test('tape: more drive is not louder, and slow tape keeps its highs', async () => {
+    const quiet = (await Promise.all([0, 5, 10].map((drive) => gains('tape', { drive, level: 0, wow: 0 }, [-50])))).flat();
+    near(quiet, [quiet[0]!, quiet[0]!, quiet[0]!], 0.5);
+    const highs = await response('tape', { speed: 4.5, bias: 25, drive: 0, wow: 0 }, [1000, 5000, 10000]);
+    near(highs, [highs[0]!, highs[0]!, highs[0]!], 2.5);
+  });
+
+  test('both choruses let the dry sound pass at full level', async () => {
+    for (const [id, p] of [['chorus', { depth: 0, rate: 0.1 }], ['ensemble-chorus', { wet: 0 }]] as const) {
+      const [[out]] = await render([impulse(0.2)], fx(id, p)) as [[Float32Array]];
+      const peak = out.reduce((a, v) => Math.max(a, Math.abs(v)), 0);
+      expect(peak, id).toBeGreaterThan(0.95);
+      expect(peak, id).toBeLessThan(1.05);
+    }
+  });
+
+  test('spring reverb is the same on both sides', async () => {
+    const [[l, r]] = await render([impulse(0.5)], fx('spring-reverb', { intensity: 100 })) as [[Float32Array, Float32Array]];
+    expect(l.reduce((s, v) => s + v * v, 0)).toBeGreaterThan(0.1);
+    expect(l.reduce((worst, v, i) => Math.max(worst, Math.abs(v - r[i]!)), 0)).toBeLessThan(1e-6);
+  });
+
+  test('the close tweed cabinet falls to a shelf, others go silent up high', async () => {
+    const fall = async (cabModel: string) => { const [mid, high] = await response('miked-cabinet', { cabModel }, [1000, 10000]); return high! - mid!; };
+    expect(await fall('1x12TweedDeluxe')).toBeGreaterThan(-15);
+    expect(await fall('4x12MesaBoogie')).toBeLessThan(-20);
   });
 });
