@@ -1,0 +1,8 @@
+{
+  "name": "openlabanda-doorman",
+  "private": true,
+  "type": "module",
+  "description": "Decides who may do what in OpenLabanda's online studio. Has no dependencies on purpose.",
+  "license": "AGPL-3.0-or-later",
+  "engines": { "node": "22.x" }
+}

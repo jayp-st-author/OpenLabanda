@@ -5,5 +5,5 @@
     "strict": true, "noUncheckedIndexedAccess": true, "noUnusedLocals": true, "noUnusedParameters": true,
     "allowImportingTsExtensions": true, "noEmit": true, "skipLibCheck": true, "allowJs": true, "checkJs": false
   },
-  "include": ["src", "test", "exporter", "vite.config.ts"]
+  "include": ["src", "test", "exporter", "doorman", "vite.config.ts", "vitest.online.config.ts"]
 }
