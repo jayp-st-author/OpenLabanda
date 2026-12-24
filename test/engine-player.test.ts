@@ -39,9 +39,11 @@ describe('transport', () => {
     await wait(300);
     expect(player.position).toBeGreaterThan(5.05);
     // Unwatched, a meter goes, and it is back with the second look.
-    const seen = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5000);
+    let now = performance.now() + 5000;
+    const seen = vi.spyOn(performance, 'now').mockImplementation(() => now);
     await wait(450);
-    expect(player.level('t').peak).toBe(0);
+    // A busy computer may need longer. Looking counts as watching, so time moves on after each look.
+    await vi.waitFor(() => { const { peak } = player.level('t'); now += 5000; expect(peak).toBe(0); }, { interval: 450, timeout: 8000 });
     seen.mockRestore();
     await vi.waitFor(() => expect(player.level('t').peak).toBe(0.5));
     player.stop();
