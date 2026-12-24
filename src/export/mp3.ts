@@ -77,6 +77,7 @@ export async function encodeMp3(buffer: AudioBuffer, kbps: Mp3Bitrate = 320, onP
   const cores = typeof Worker === 'undefined' ? 1 : Math.min(8, navigator.hardwareConcurrency || 2);
   // One part that fails ends the others as well.
   const failed = new AbortController();
+  let told = 0;
   const stop = signal ? AbortSignal.any([signal, failed.signal]) : failed.signal;
   const make = async (count: number) => {
     const cuts = split(length, count);
@@ -84,8 +85,14 @@ export async function encodeMp3(buffer: AudioBuffer, kbps: Mp3Bitrate = 320, onP
     const parts = await Promise.all(cuts.map(async ({ start, end }, i) => {
       const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c).slice(start, end));
       const job: Mp3Job = { channels, sampleRate, kbps, gain };
-      const tell = (fraction: number) => { done[i] = fraction; onProgress(done.reduce((a, b) => a + b) / done.length); };
-      return typeof Worker === 'undefined' ? (await import('./mp3-core.ts')).encode(job, tell) : inWorker(job, tell, stop);
+      const tell = (fraction: number) => {
+        done[i] = fraction;
+        // Made a second time, in one piece, it starts over. Whoever is watching shouldn't see that.
+        onProgress(told = Math.max(told, done.reduce((a, b) => a + b) / done.length));
+      };
+      // For the tests, which have no workers. The build leaves it out, because it would be a second copy of the encoder.
+      if (import.meta.env.DEV && typeof Worker === 'undefined') return (await import('./mp3-core.ts')).encode(job, tell);
+      return inWorker(job, tell, stop);
     })).catch((e) => { failed.abort(); throw e; });
     return join(parts, cuts, sampleRate, kbps);
   };

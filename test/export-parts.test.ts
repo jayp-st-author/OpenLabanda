@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { encodeM4a, m4aBitrates } from '../src/export/m4a.ts';
 import { encodeMp3, join, split } from '../src/export/mp3.ts';
-import { encode } from '../src/export/mp3-core.ts';
+import { encode, type Mp3Job } from '../src/export/mp3-core.ts';
 import { audio, noise, SR } from './engine-kit.ts';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -14,6 +14,12 @@ const music = (seconds: number, rate: number, seed: number) => {
     return t % 3 > 2.6 ? 0 : 0.4 * Math.exp(-(t % 0.5) * 40) * hiss[i]! + 0.15 * (Math.sin(880 * t) + Math.sin(2217 * t) + Math.sin((6000 + seed * 10) * t));
   });
 };
+
+/** Every frame then has its sound to itself, or needs room in the frame before it. */
+function borrow(bytes: Uint8Array, room: 0 | 1, kbps: number, rate: number) {
+  const size = Math.floor(144000 * kbps / rate);
+  for (let at = 0; at < bytes.length; at += size + (bytes[at + 2]! >> 1 & 1)) { bytes[at + 4] = room; bytes[at + 5]! &= 127; }
+}
 
 it.each([[192, SR, 2], [320, SR, 2], [128, 48000, 2], [192, SR, 1]])('an mp3 made in parts at %i kbps, %i Hz and %i channels has no gaps', async (kbps, rate, count) => {
   const channels = Array.from({ length: count }, (_, c) => music(16, rate, c + 1));
@@ -37,10 +43,34 @@ it.each([[192, SR, 2], [320, SR, 2], [128, 48000, 2], [192, SR, 1]])('an mp3 mad
   }
   // Where nothing fits, it says so instead of making a broken file.
   const [a, b] = many.parts as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>];
-  const size = Math.floor(144000 * kbps / rate);
-  for (let at = 0; at < a.length; at += size + (a[at + 2]! >> 1 & 1)) { a[at + 4] = 0; a[at + 5]! &= 127; }
-  for (let at = 0; at < b.length; at += size + (b[at + 2]! >> 1 & 1)) b[at + 4]! |= 1;
+  borrow(a, 0, kbps, rate);
+  borrow(b, 1, kbps, rate);
   expect(join([a, b], many.cuts, rate, kbps)).toBeNull();
+});
+
+it('an mp3 whose parts don\'t fit together is made in one piece, and its progress never runs backwards', async () => {
+  const kbps = 320;
+  let made = 0;
+  vi.stubGlobal('navigator', { hardwareConcurrency: 8 });
+  vi.stubGlobal('Worker', class {
+    onmessage?: (e: { data: number | Uint8Array }) => void;
+    nr = made++;
+    async postMessage(job: Mp3Job) {
+      const bytes = await encode(job, (data) => this.onmessage!({ data }));
+      if (this.nr < 2) borrow(bytes, this.nr as 0 | 1, kbps, SR);
+      this.onmessage!({ data: bytes });
+    }
+    terminate() {}
+  });
+  const sound = music(12, SR, 1);
+  const told: number[] = [];
+  const file = await encodeMp3(audio(sound, sound), kbps, (f) => told.push(f));
+  const parts = split(sound.length, 8).length;
+  expect([parts > 1, made]).toEqual([true, parts + 1]);
+  const whole = await encode({ channels: [sound.slice(), sound.slice()], sampleRate: SR, kbps, gain: 1 }, () => {});
+  expect(Buffer.from(await file.arrayBuffer()).equals(whole)).toBe(true);
+  expect(told).toEqual([...told].sort((a, b) => a - b));
+  expect(told.at(-1)).toBe(1);
 });
 
 it('cancelling an mp3, or one part failing, ends every worker', async () => {
