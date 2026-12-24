@@ -18,6 +18,19 @@ describe('a song from BandLab', () => {
     const { result, error } = ui.comparison.useComparison.getState();
     expect(error).toBe('');
     expect(renderToString(createElement(ui.report.ReportDialog)).replaceAll('&#x27;', '\'')).toContain(ui.comparison.verdict(result!));
+
+    // Measured on a song that was changed, the numbers say so, and are measured again once the changes are undone.
+    const p = () => studio().project;
+    const title = () => /(With your changes|On its own), our mixer/.exec(renderToString(createElement(ui.report.ReportDialog)))?.[1];
+    expect([title(), ui.comparison.uncompared(p())]).toEqual(['On its own', false]);
+    ui.comparison.useComparison.setState({ result: null });
+    ui.actions.setVolume(p().tracks.find((t) => !t.muted)!.id, 0.1);
+    await ui.comparison.compareWithMixdown();
+    expect([title(), ui.comparison.uncompared(p())]).toEqual(['With your changes', false]);
+    studio().undo();
+    expect(ui.comparison.uncompared(p())).toBe(true);
+    await ui.comparison.compareWithMixdown();
+    expect([title(), ui.comparison.uncompared(p())]).toEqual(['On its own', false]);
   });
   it('says which mix you hear, and tells you once when it changes', async () => {
     const { zip } = await makeSong({ seconds: 4 });

@@ -55,11 +55,14 @@ const hearing = (p: Project): string => {
     : 'The song was changed before OpenLabanda could work out how to keep BandLab\'s sound, so you hear our mixer. Import the song again to get it.';
 };
 
+const aloneTitle = (result: Comparison, edited: boolean): string => `${edited ? 'With your changes, our mixer alone' : 'On its own, our mixer'} is ${verdict(result)}`;
+const EDITED = 'These numbers count what you changed yourself too. Undo your changes to see how close the import is.';
+
 /** The report as text, for the Copy button. */
-export function reportText(p: Project, result: Comparison | null, kept: Comparison | null = null): string {
+export function reportText(p: Project, result: Comparison | null, kept: Comparison | null = null, edited = false): string {
   const { groups, later } = groupNotes(p);
   return [
-    `${p.name}: import report`, hearing(p), kept ? keptText(p, kept) : '', result ? `On its own, our mixer is ${verdict(result)}. ${numbersOf(p, result)}. ${MEANING}` : '',
+    `${p.name}: import report`, hearing(p), kept ? keptText(p, kept) : '', result ? `${aloneTitle(result, edited)}. ${numbersOf(p, result)}. ${edited ? `${EDITED} ` : ''}${MEANING}` : '',
     ...(result ? worstOf(result).map((w) => `${formatTime(w.time, 0)}: ${w.residualDb.toFixed(1)} dB`) : []),
     ...groups.flatMap((g) => ['', g.name, ...g.notes.map((n) => `- ${LEVELS[n.level]}: ${n.text}`)]),
     ...(later.length ? ['', laterTitle(later), LATER, ...later.map((n) => `- ${n.text}`)] : []),
@@ -92,7 +95,7 @@ export function ReportDialog() {
   const { groups, later } = groupNotes(project);
   const worst = result ? worstOf(result) : [];
   const copy = () => {
-    navigator.clipboard.writeText(reportText(project, result, kept)).then(() => toast({ text: 'Copied.' }), () => toast({ text: 'The browser didn\'t allow copying.', tone: 'error' }));
+    navigator.clipboard.writeText(reportText(project, result, kept, state.edited)).then(() => toast({ text: 'Copied.' }), () => toast({ text: 'The browser didn\'t allow copying.', tone: 'error' }));
   };
 
   return (
@@ -111,8 +114,9 @@ export function ReportDialog() {
       )}
       {result && (
         <section className="report-result">
-          <h3>On its own, our mixer is {verdict(result)}</h3>
+          <h3>{aloneTitle(result, state.edited)}</h3>
           <p className="num">{numbersOf(project, result)}</p>
+          {state.edited && <p>{EDITED}</p>}
           <p className="dim">{MEANING}</p>
           {worst.length > 0 && (
             <>

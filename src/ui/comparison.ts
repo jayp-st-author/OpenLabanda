@@ -16,13 +16,15 @@ interface State {
   working: { text: string; fraction: number } | null;
   /** Our mixer alone. */
   result: Comparison | null;
+  /** The song had already been changed when `result` was measured, so that counts the changes as well. */
+  edited: boolean;
   /** What a change doesn't touch: our mixer with the rest of BandLab's mix. */
   kept: Comparison | null;
   error: string;
   side: 'openlab' | 'bandlab';
   playing: boolean;
 }
-export const useComparison = create<State>(() => ({ projectId: null, working: null, result: null, kept: null, error: '', side: 'openlab', playing: false }));
+export const useComparison = create<State>(() => ({ projectId: null, working: null, result: null, edited: false, kept: null, error: '', side: 'openlab', playing: false }));
 
 type Heard = Pick<Comparison, 'loudnessDifferenceDb' | 'correlation' | 'residualDb' | 'worst'>;
 /** Nobody hears a difference that stays below these, in dB against the mix: over the song, and in its worst second. */
@@ -55,11 +57,15 @@ useStudio.subscribe((s, old) => { if (s.project.id !== old.project.id) stopCompa
 const asChanged = (p: Project): Project | null => (
   p.exactMix && usableMix(p) && restFits(p) ? { ...p, exactMix: { ...p.exactMix, signature: '' } } : null
 );
-/** Whether there is anything to measure that hasn't been yet. */
-export function uncompared(p: Project): boolean {
-  const { projectId, result, kept } = useComparison.getState();
-  return !!p.origin?.mixdownAssetId && (projectId !== p.id || !result || (!kept && !!asChanged(p)));
+/** Whether the numbers there are still say something about this song: not if they count changes that are undone. */
+export function isCompared(p: Project): boolean {
+  const { projectId, result, edited } = useComparison.getState();
+  return projectId === p.id && !!result && !(edited && usableMix(p));
 }
+/** Whether there is anything to measure that hasn't been yet. */
+export const uncompared = (p: Project): boolean => (
+  !!p.origin?.mixdownAssetId && (!isCompared(p) || (!useComparison.getState().kept && !!asChanged(p)))
+);
 
 export async function compareWithMixdown(): Promise<void> {
   const { project } = useStudio.getState();
@@ -68,7 +74,7 @@ export async function compareWithMixdown(): Promise<void> {
   const control = running = new AbortController();
   const { signal } = control;
   const mine = () => running === control;
-  const known = useComparison.getState().projectId === project.id;
+  const known = isCompared(project);
   useComparison.setState({ projectId: project.id, error: '', working: { text: 'Loading sounds', fraction: 0 }, ...(known ? {} : { result: null, kept: null }) });
   const release = holdTracks();
   try {
@@ -80,7 +86,7 @@ export async function compareWithMixdown(): Promise<void> {
     }), theirs, signal);
     if (!useComparison.getState().result) {
       const result = await measure(tracksOnly(project), audio, 'Playing the tracks through our mixer to compare it with BandLab\'s');
-      if (mine()) useComparison.setState({ result });
+      if (mine()) useComparison.setState({ result, edited: !usableMix(project) });
     }
     const changed = asChanged(useStudio.getState().project);
     if (changed && !useComparison.getState().kept) {

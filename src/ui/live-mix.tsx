@@ -43,7 +43,7 @@ export function MixIndicator() {
   const playedOver = useTransportState((s) => !s.loading && !s.heardMix && !s.holding);
   return mix && (
     <div className="bar-mix">
-      <Pop label={mix === 'bandlab' && !playedOver ? 'BandLab\'s mix' : kept ? 'BandLab\'s mix, changed' : 'Live mix'} title="Which mix you hear">{() => <p className="bar-mix-about">{about(mix, playedOver)}</p>}</Pop>
+      <Pop label={mix === 'bandlab' && !playedOver ? 'BandLab\'s mix' : kept ? 'Changed mix' : 'Live mix'} title="Which mix you hear">{() => <p className="bar-mix-about">{about(mix, playedOver)}</p>}</Pop>
     </div>
   );
 }
