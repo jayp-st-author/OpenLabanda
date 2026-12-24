@@ -2,9 +2,10 @@
 import { useStudio } from '../../model/store.ts';
 import { deleteSelection, duplicateSelection, selectedRegions, song, splitAt } from '../actions.ts';
 import { openMenu } from '../controls.tsx';
-import { takesOf } from '../edits.ts';
+import { takesOf, trackOf } from '../edits.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { showDock, transport } from '../session.ts';
+import { toggleTakes } from '../takes-view.ts';
 import { clipMenu, takeMenu } from '../timeline/menus.ts';
 
 export function ClipBar() {
@@ -20,7 +21,7 @@ export function ClipBar() {
   return (
     <div className="clipbar" role="toolbar" aria-label={chosen.size > 1 ? `${chosen.size} clips` : clip.name}>
       {button('split', 'Split', () => splitAt(transport.position()))}
-      {takes.length > 0 && button('mic', 'Takes', (at) => openMenu(at, takeMenu(clip), 'Takes'))}
+      {takes.length > 0 && button('mic', 'Takes', (at) => { if (!toggleTakes(trackOf(song(), clip.id)!.id, clip.id)) openMenu(at, takeMenu(clip), 'Takes'); })}
       {button('copy', 'Duplicate', duplicateSelection)}
       {button('trash', 'Delete', deleteSelection)}
       {button('pencil', 'Edit', () => showDock('clip'))}

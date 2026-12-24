@@ -21,9 +21,8 @@ interface Transport {
   recording: boolean;
   /** Stop or retry the pad take, even after its panel has closed. */
   padTake: (() => Promise<void>) | null;
+  /** On or off. How it sounds is in metronome.ts. */
   metronome: boolean;
-  /** One bar of clicks before recording. */
-  countIn: boolean;
   /** Sounds of the song are still being read. */
   loading: boolean;
   /** The player plays an imported song's finished mix right now, and not the tracks. */
@@ -31,7 +30,7 @@ interface Transport {
   /** The import report holds the tracks ready to compare them with the finished mix. */
   holding: boolean;
 }
-export const useTransportState = create<Transport>(() => ({ playing: false, recording: false, padTake: null, metronome: false, countIn: true, loading: false, heardMix: false, holding: false }));
+export const useTransportState = create<Transport>(() => ({ playing: false, recording: false, padTake: null, metronome: false, loading: false, heardMix: false, holding: false }));
 
 let timer = 0;
 let request = 0;
@@ -48,13 +47,15 @@ export function holdTracks(): () => void {
     held = false;
   };
 }
+/** What is played instead of the song as it is: one take by itself, for example. */
+export const instead = { play: (p: Project): Project => p };
 /** Hand the player the newest song now. Resolves when its sounds are ready. */
 export async function syncPlayer(): Promise<void> {
   clearTimeout(timer);
   timer = 0;
   const mine = ++request;
   useTransportState.setState({ loading: true });
-  const { project } = useStudio.getState();
+  const project = instead.play(useStudio.getState().project);
   await player.setProject(holds ? tracksOnly(project) : project);
   if (mine === request) useTransportState.setState({ loading: false });
 }
@@ -85,10 +86,7 @@ export const transport = {
   },
   /** Does nothing while recording: a recording goes on in one line. */
   seek(time: number): void { if (!useTransportState.getState().recording) player.seek(Math.max(0, time)); },
-  setMetronome(on: boolean): void {
-    player.metronome = on;
-    useTransportState.setState({ metronome: on });
-  },
+  setMetronome(on: boolean): void { useTransportState.setState({ metronome: on }); },
 };
 player.onEnded = () => useTransportState.setState({ playing: false });
 

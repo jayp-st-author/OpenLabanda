@@ -23,7 +23,9 @@ vi.mock('../src/ui/sounds.ts', async (load) => ({ ...await load<object>(), store
 vi.mock('../src/ui/recording.ts', () => {
   const { mic } = now;
   return {
-    useInput: { getState: () => ({ armedId: mic.armedId }) },
+    useInput: { getState: () => ({ armed: mic.armedId ? [mic.armedId] : [] }) },
+    audioArmed: () => !!mic.armedId,
+    keepPadAsTrack() {},
     openInput: () => new Promise<void>((done) => { mic.allow = () => { mic.isOpen = true; done(); }; }),
     recorder: {
       get isOpen() { return mic.isOpen; }, get recording() { return mic.recording; },

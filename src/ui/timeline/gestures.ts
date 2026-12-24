@@ -7,6 +7,7 @@ import { useStudio } from '../../model/store.ts';
 import { edit, endGesture, gestureBase, selectedIds, song } from '../actions.ts';
 import { trimWithin } from '../edits.ts';
 import type { LaneInfo } from '../lanes.ts';
+import { compOf, findComp, joinAt, moveJoin, setJoin } from '../takes.ts';
 import { fromPosition, toPosition } from '../range.ts';
 import { audio, gridSeconds, transport, useTransportState, useView } from '../session.ts';
 import { type ClipHit, clipsInBox, type Row, rowAt, type TrackRow } from './layout.ts';
@@ -29,7 +30,7 @@ const grid = (keys: Keys) => (keys.ctrlKey || keys.metaKey ? 0 : gridSeconds(son
 let count = 0;
 
 /** A drag that edits: every move starts again from the song as it was, and all of it undoes as one step. */
-function editing(label: string, apply: (base: Project, to: Point, keys: Keys) => Project, from: Point, onClick?: () => void): Gesture {
+export function editing(label: string, apply: (base: Project, to: Point, keys: Keys) => Project, from: Point, onClick?: () => void): Gesture {
   const key = `drag ${++count}`;
   let moved = false;
   return {
@@ -65,6 +66,17 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
     return clip ? clip.length / clip.sampleRate : song().assets[region.assetId]?.duration;
   })();
   const stretching = useView.getState().tool === 'stretch';
+  // Where it meets another take, the two change together, so that no hole and no bump appears between them.
+  const comp = compOf(song(), row.track.id, id);
+  const join = stretching ? null : joinAt(comp, id, part === 'left' || part === 'fadeIn' ? 'left' : 'right');
+  if (comp && join && part !== 'body' && part !== 'loop') {
+    const fade = part === 'fadeIn' || part === 'fadeOut';
+    return editing(fade ? 'Change crossfade' : 'Move join', (p, to) => {
+      const base = findComp(p, comp);
+      if (!base) return p;
+      return fade ? setJoin(p, base, join.index, 2 * Math.max(0, (seconds(to.x) - join.at) * (part === 'fadeIn' ? 1 : -1))) : moveJoin(p, base, join.index, seconds(to.x));
+    }, from);
+  }
   switch (part) {
     case 'fadeIn':
       return editing('Change fade', (p, to) => one(id, (r) => ({ ...r, fadeIn: clamp(seconds(to.x) - r.start, 0, r.duration - r.fadeOut) }))(p), from);

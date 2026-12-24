@@ -143,3 +143,28 @@ test('explains what went wrong', async () => {
   vi.stubGlobal('navigator', {});
   await expect(recorder.open()).rejects.toThrow('https');
 });
+
+test('keeps the channels of an interface apart, and hands out only the ones asked for', async () => {
+  ctx.createMediaStreamSource = () => {
+    const buffer = ctx.createBuffer(2, 5 * SR, SR);
+    buffer.copyToChannel(new Float32Array(5 * SR).fill(0.25), 0);
+    buffer.copyToChannel(new Float32Array(5 * SR).map((_, i) => i / 2 ** 20 + 0.5), 1);
+    const s = new AudioBufferSourceNode(ctx, { buffer });
+    s.start(0);
+    return s as unknown as MediaStreamAudioSourceNode;
+  };
+  const settings = vi.spyOn(track, 'getSettings').mockReturnValue({ latency: 0.01, channelCount: 2 } as never);
+  await expect(recorder.open({ channels: [3] })).rejects.toThrow('only 2 channels');
+  await recorder.open({ channels: [0, 1] });
+  expect((asked!.audio as MediaTrackConstraints).channelCount).toEqual({ ideal: 2 });
+  await new Promise((r) => setTimeout(r, 150));
+  expect(recorder.level([0]).peak).toBeCloseTo(0.25, 3);
+  expect(recorder.level([1]).peak).toBeGreaterThan(0.5);
+  const pieces: Block[][] = [];
+  recorder.start((blocks) => pieces.push(blocks), [1]);
+  await new Promise((r) => setTimeout(r, 200));
+  const { audio } = await recorder.stop();
+  expect([audio.numberOfChannels, pieces.flat()[0]!.data.length]).toEqual([1, 1]);
+  expect(audio.getChannelData(0).every((v) => v >= 0.5)).toBe(true);
+  settings.mockRestore();
+});

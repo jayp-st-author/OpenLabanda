@@ -1,8 +1,9 @@
 /** On phones the track heads have no room, so each track's name stands above its own clips. */
 import type { CSSProperties } from 'react';
 import { useStudio } from '../../model/store.ts';
-import { Menu } from '../controls.tsx';
+import { Menu, Meter } from '../controls.tsx';
 import { Icon } from '../icons.tsx';
+import { inputLevel } from '../inputs.ts';
 import { useInput } from '../recording.ts';
 import { showDock, useView } from '../session.ts';
 import { NAME_HEIGHT, rowsHeight, type TrackRow } from '../timeline/layout.ts';
@@ -17,16 +18,19 @@ const addItems = () => addTrackMenu().map((item) => (
 function LaneName({ row }: { row: TrackRow }) {
   const t = row.track;
   const selected = useStudio((s) => s.selection.trackId === t.id);
-  const armed = useInput((s) => s.armedId === t.id);
+  const armed = useInput((s) => s.armed.includes(t.id));
   const state = [t.muted && 'muted', t.solo && 'solo', armed && 'armed for recording'].filter(Boolean).join(', ');
   return (
-    <button
-      type="button" className={`lane-name${selected ? ' selected' : ''}${t.muted ? ' muted' : ''}`} aria-label={`${t.name}${state ? `, ${state}` : ''}. Open the track`}
-      style={{ top: row.y - NAME_HEIGHT, '--track': t.color } as CSSProperties} onClick={() => { chooseTrack(t.id); showDock('track'); }}
-    >
-      <span>{t.name}</span>
-      {t.muted && <b>M</b>}{t.solo && <b className="on">S</b>}{armed && <Icon name="record" size={14} className="lane-armed" />}
-    </button>
+    <>
+      <button
+        type="button" className={`lane-name${selected ? ' selected' : ''}${t.muted ? ' muted' : ''}`} aria-label={`${t.name}${state ? `, ${state}` : ''}. Open the track`}
+        style={{ top: row.y - NAME_HEIGHT, '--track': t.color } as CSSProperties} onClick={() => { chooseTrack(t.id); showDock('track'); }}
+      >
+        <span>{t.name}</span>
+        {t.muted && <b>M</b>}{t.solo && <b className="on">S</b>}{armed && <Icon name="record" size={14} className="lane-armed" />}
+      </button>
+      {armed && t.kind === 'audio' && <div className="lane-level" style={{ top: row.y - 6 }}><Meter read={() => inputLevel(t.id)} label={`Input level of ${t.name}`} /></div>}
+    </>
   );
 }
 

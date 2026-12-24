@@ -109,8 +109,11 @@ html[data-size='phone'] {
   .lane-name b { padding: 0 4px; border: 1px solid var(--dim); border-radius: 3px; color: var(--dim); font-size: 11px; line-height: 14px; }
   .lane-name b.on { background: var(--lamp); border-color: var(--lamp); color: var(--ink); }
   .lane-armed { flex: none; color: var(--rec); }
+  .lane-level { position: absolute; left: 8px; width: 96px; }
+  .lane-level .ctl-meter { height: 4px; }
   .lane-group { position: absolute; left: 0; right: 0; pointer-events: auto; }
   .lane-group .ctl-fader { display: none; }
+  .tl-takes-foot { height: 50px; }
   .lane-add { position: absolute; left: 8px; pointer-events: auto; }
 
   .clipbar {

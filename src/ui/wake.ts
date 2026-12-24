@@ -1,7 +1,5 @@
 /** Phones silence web pages in ways computers don't: until a tap, after a call, and with the ringer switch off. */
-import { findTrack } from '../model/ops.ts';
-import { song } from './actions.ts';
-import { useInput } from './recording.ts';
+import { audioArmed, useInput } from './recording.ts';
 import { player, useTransportState } from './session.ts';
 
 /** Safari's, where the ringer switch mutes a page's sound unless it says what the sound is for. */
@@ -18,8 +16,7 @@ export function holdMicrophone(on: boolean): void {
 function tellSession(): void {
   const session = (globalThis.navigator as Navigator & { audioSession?: AudioSession } | undefined)?.audioSession;
   if (!session) return;
-  const armed = findTrack(song(), useInput.getState().armedId ?? '')?.kind === 'audio';
-  const type = asking || armed ? 'play-and-record' : useTransportState.getState().playing ? 'playback' : 'auto';
+  const type = asking || audioArmed() ? 'play-and-record' : useTransportState.getState().playing ? 'playback' : 'auto';
   if (session.type !== type) session.type = type;
 }
 

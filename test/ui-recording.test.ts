@@ -76,6 +76,30 @@ it('follows a loop that is moved while recording, and keeps the way there', asyn
   expect(heard(regions[0]!)).toEqual([0.5]);
   expect(takesOf(studio().project, regions[1]!).map((t) => clicksIn(t.assetId).map((c) => +c.toFixed(3)))).toEqual([[], [0.5], []]);
 });
+describe('over an earlier recording', () => {
+  it('becomes a new take of it, heard where it was recorded', async () => {
+    const [first] = await record([0.5], 3);
+    const steps = studio().past.length;
+    // A second one, shorter than the first.
+    const regions = [...await record([1], 2)].sort((a, b) => a.start - b.start);
+    expect(studio().past.length).toBe(steps + 1);
+    const takes = takesOf(studio().project, regions[0]!);
+    expect(takes.map((t) => t.number)).toEqual([1, 2]);
+    expect(takes[0]!.assetId).toBe(first!.assetId);
+    expect(regions.map((r) => r.assetId)).toEqual([takes[1]!.assetId, first!.assetId]);
+    expect(regions[1]!.start + regions[1]!.fadeIn / 2).toBeCloseTo(2);
+    expect(heard(regions[0]!)).toEqual([1]);
+    studio().undo();
+    expect((studio().project.tracks[1]!.regions as AudioRegion[]).map(heard)).toEqual([[0.5]]);
+  });
+  it('makes a take of every round of the loop', async () => {
+    await record([0.5], 4);
+    const regions = await record([0.5, 2 + 1.5], 4, { loop: { start: 0, end: 2 }, jumps: [[2, 0]] });
+    const over = regions.find((r) => r.start === 0)!;
+    expect(takesOf(studio().project, over).map((t) => t.number)).toEqual([1, 2, 3]);
+    expect(heard(over)).toEqual([1.5]);
+  });
+});
 describe('after a crash', () => {
   const RATE = 44100;
   const id = crypto.randomUUID();

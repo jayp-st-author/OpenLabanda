@@ -7,29 +7,40 @@ export const GROUP_HEIGHT = 32;
 export const LANE_HEIGHT = 56;
 /** On phones each track's name stands above its clips, and the clips are a little lower. */
 export const NAME_HEIGHT = 30;
-const PHONE = { track: 60, group: 44 };
+const PHONE = { track: 60, group: 44, take: 48, foot: 52 };
+/** Takes unfold under their track, with a line of buttons below the last one. */
+export const TAKE_HEIGHT = 40;
+export const TAKES_FOOT = 34;
 /** The strip at the top of a clip that holds its name. */
 export const CLIP_HEADER = 15;
 
 export type Row =
   | { type: 'group'; group: TrackGroup; tracks: Track[]; y: number; height: number }
-  | { type: 'track'; track: Track; index: number; y: number; height: number; clipHeight: number; inGroup: boolean };
+  | {
+    type: 'track'; track: Track; index: number; y: number; height: number; clipHeight: number; inGroup: boolean;
+    /** How many takes are unfolded, how far below `y` they begin, and how high each is. */
+    takes: number; takesTop: number; takeHeight: number;
+  };
 export type TrackRow = Extract<Row, { type: 'track' }>;
 
 /**
  * Tracks in song order. A group's header goes above its first track and its other tracks follow it,
- * so a group always reads as one block even if its tracks are apart in the song.
+ * so a group always reads as one block even if its tracks are apart in the song. `open` is how many takes
+ * each track shows.
  */
-export function layoutRows(p: Project, rowScale: number, automation: boolean, phone = false): Row[] {
+export function layoutRows(p: Project, rowScale: number, automation: boolean, phone = false, open: Readonly<Record<Id, number>> = {}): Row[] {
   const rows: Row[] = [];
   const done = new Set<Id>();
   const clipHeight = Math.round((phone ? PHONE.track : TRACK_HEIGHT) * rowScale);
-  const height = clipHeight + (automation ? LANE_HEIGHT : 0);
+  const takesTop = clipHeight + (automation ? LANE_HEIGHT : 0);
+  const takeHeight = phone ? PHONE.take : TAKE_HEIGHT;
   let y = 0;
   const groupHeight = phone ? PHONE.group : GROUP_HEIGHT;
   const push = (track: Track, inGroup: boolean) => {
     if (phone) y += NAME_HEIGHT;
-    rows.push({ type: 'track', track, index: p.tracks.indexOf(track), y, height, clipHeight, inGroup });
+    const takes = open[track.id] ?? 0;
+    const height = takesTop + (takes ? takes * takeHeight + (phone ? PHONE.foot : TAKES_FOOT) : 0);
+    rows.push({ type: 'track', track, index: p.tracks.indexOf(track), y, height, clipHeight, inGroup, takes, takesTop, takeHeight });
     y += height;
   };
   for (const track of p.tracks) {

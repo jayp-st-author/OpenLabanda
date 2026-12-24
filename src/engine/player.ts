@@ -3,6 +3,7 @@ import type { Id, Project } from '../model/types.ts';
 import { barLength } from '../model/ops.ts';
 import { Graph, SILENT_END, realDeps, type GraphDeps, type Level, type Run } from './graph.ts';
 import type { AudioStore } from './audio-store.ts';
+import { type ClickSound, makeClicks } from './clicks.ts';
 import { prepareWorklets } from './worklet.ts';
 
 /** Seconds kept scheduled. More than the one second that browsers let a background tab sleep. */
@@ -20,6 +21,9 @@ export interface PlayerOptions {
   context?: AudioContext;
   deps?: GraphDeps;
 }
+
+/** What the metronome sounds like. `accent` makes the first beat of a bar stand out. */
+export interface ClickStyle { sound: ClickSound; /** 1 is as loud as a clip at half scale. */ volume: number; accent: boolean }
 
 export class Player {
   readonly ctx: AudioContext;
@@ -57,7 +61,10 @@ export class Player {
   private clickRun: Run | undefined;
   /** Context time clicks began at, count-in included. */
   private clicksSince = 0;
-  private clickSounds: { accent: AudioBuffer; beat: AudioBuffer } | null = null;
+  private clickStyle: ClickStyle = { sound: 'click', volume: 1, accent: true };
+  private clickSounds: ReturnType<typeof makeClicks> | null = null;
+  /** Straight to the speakers: clicks are never part of the song, so no export can contain them. */
+  private clickOut: GainNode | null = null;
   private previewing: AudioBufferSourceNode | null = null;
   private releasedAt = -Infinity;
   private returning: ReturnType<typeof setTimeout> | undefined;
@@ -181,6 +188,7 @@ export class Player {
   private begin(from?: number, wait = 0): void {
     const graph = this.graph!;
     const { loop } = this.project!;
+    if (this.clickOn || wait) this.makeClicks();
     const at = this.ctx.currentTime + LEAD;
     // The timeline second that belongs at `at`; before the first sound during a count-in.
     const zero = from === undefined ? this.timeAt(at + graph.latency) : from - wait;
@@ -249,8 +257,19 @@ export class Player {
     if (this.runs.length) this.clickAgain();
   }
 
+  get clicksLike(): ClickStyle { return this.clickStyle; }
+  set clicksLike(next: ClickStyle) {
+    const old = this.clickStyle;
+    this.clickStyle = next;
+    this.clickOut?.gain.setTargetAtTime(next.volume, this.ctx.currentTime, 0.01);
+    if (next.sound === old.sound && next.accent === old.accent) return;
+    if (next.sound !== old.sound) this.clickSounds = null;
+    if (this.runs.length) this.clickAgain();
+  }
+
   /** Place all clicks still to come anew. */
   private clickAgain(): void {
+    this.makeClicks();
     const now = this.ctx.currentTime;
     this.silenceClicks(now);
     // They sound `latency` later than the beat is scheduled.
@@ -283,12 +302,20 @@ export class Player {
     }
   }
 
+  /** Before anything is placed in time, so that the first click isn't late. */
+  private makeClicks(): void {
+    this.clickSounds ??= makeClicks(this.ctx, this.clickStyle.sound);
+    if (this.clickOut) return;
+    this.clickOut = new GainNode(this.ctx, { gain: this.clickStyle.volume });
+    this.clickOut.connect(this.ctx.destination);
+  }
+
   private playClick(at: number, beat: number): void {
     const { ctx } = this;
-    this.clickSounds ??= { accent: tick(ctx, 1760), beat: tick(ctx, 1175) };
-    const accent = beat % this.project!.timeSignature[0] === 0;
-    const source = new AudioBufferSourceNode(ctx, { buffer: accent ? this.clickSounds.accent : this.clickSounds.beat });
-    source.connect(ctx.destination);
+    this.makeClicks();
+    const accent = this.clickStyle.accent && beat % this.project!.timeSignature[0] === 0;
+    const source = new AudioBufferSourceNode(ctx, { buffer: accent ? this.clickSounds!.accent : this.clickSounds!.beat });
+    source.connect(this.clickOut!);
     source.start(Math.max(at, ctx.currentTime));
     const click = { source, at };
     this.clicks.push(click);
@@ -365,15 +392,4 @@ function openEnded(buffer: AudioBuffer): AudioBuffer {
   const out = new AudioBuffer({ length: buffer.length + SILENT_END, numberOfChannels: buffer.numberOfChannels, sampleRate: buffer.sampleRate });
   for (let c = 0; c < out.numberOfChannels; c++) out.copyToChannel(buffer.getChannelData(c), c);
   return out;
-}
-
-/** A short woody tick, with a silent end like every other sound. */
-function tick(ctx: BaseAudioContext, hz: number): AudioBuffer {
-  const frames = Math.round(ctx.sampleRate * 0.04);
-  const buffer = ctx.createBuffer(1, frames + SILENT_END, ctx.sampleRate);
-  buffer.copyToChannel(new Float32Array(frames).map((_, i) => {
-    const t = i / ctx.sampleRate;
-    return 0.5 * Math.min(1, t * 2000) * Math.exp(-t * 130) * Math.sin(2 * Math.PI * hz * t);
-  }), 0);
-  return buffer;
 }

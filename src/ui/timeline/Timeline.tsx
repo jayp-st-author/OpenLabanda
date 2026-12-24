@@ -19,11 +19,13 @@ import { peaksOf } from './peak-store.ts';
 import { usePoints } from './points.ts';
 import { useRedraw } from './redraw.ts';
 import { Ruler } from './Ruler.tsx';
+import { laneCounts, openComp, toggleTakes, useTakes } from '../takes-view.ts';
+import { TakeLanes } from './TakeLanes.tsx';
 import { usePinch } from './pinch.ts';
 import { type ViewState, zoomTo } from '../view.ts';
 import './timeline.css';
 
-export const viewRows = (p: Project, v: Pick<ViewState, 'rowScale' | 'automation' | 'size'>): Row[] => layoutRows(p, v.rowScale, v.automation, v.size === 'phone');
+export const viewRows = (p: Project, v: Pick<ViewState, 'rowScale' | 'automation' | 'size'>): Row[] => layoutRows(p, v.rowScale, v.automation, v.size === 'phone', laneCounts(p));
 
 /** The rows of the open song, shared by the timeline and the track heads. */
 export function useRows(): Row[] {
@@ -31,7 +33,8 @@ export function useRows(): Row[] {
   const rowScale = useView((s) => s.rowScale);
   const automation = useView((s) => s.automation);
   const size = useView((s) => s.size);
-  return useMemo(() => viewRows(project, { rowScale, automation, size }), [project, rowScale, automation, size]);
+  const open = useTakes((s) => s.open);
+  return useMemo(() => viewRows(project, { rowScale, automation, size }), [project, rowScale, automation, size, open]);
 }
 
 /** Room to work after the last clip. */
@@ -89,9 +92,10 @@ export function Timeline({ children }: { children?: ReactNode }) {
       rows: viewRows(project, v), touch: v.size === 'phone', snapSeconds: gridSeconds(project), peaks: peaksOf, lane,
       takeLabel: (r: Region) => labels.get(r.id) ?? null,
       pointSelected: (trackId, key, time) => chosen?.trackId === trackId && chosen.key === key && chosen.times.has(time),
-      box: box.current, live: liveTakes(),
+      box: box.current, live: liveTakes(), comp: (trackId) => openComp(project, trackId),
     });
   });
+  useEffect(() => useTakes.subscribe(draw), [draw]);
   const showBox = (next: Box) => { box.current = next; draw(); };
 
   // The view store holds the scroll position; the browser's scrollbars and the store follow each other.
@@ -177,7 +181,9 @@ export function Timeline({ children }: { children?: ReactNode }) {
     hitClip(rows, point.x, point.y, useView.getState().pps, { selected: useStudio.getState().selection.regionIds, takes: new Set(takeLabels(song()).keys()), touch })
   );
   /** The row whose automation lane is at `y`, if one is. */
-  const laneRow = (row: Row | undefined, y: number): TrackRow | null => (row?.type === 'track' && y - row.y >= row.clipHeight ? row : null);
+  const laneRow = (row: Row | undefined, y: number): TrackRow | null => (
+    row?.type === 'track' && y - row.y >= row.clipHeight && y - row.y < row.takesTop ? row : null
+  );
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
@@ -191,7 +197,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
     const hit = find(point, touch);
     if (hit?.part === 'takes') {
       useStudio.getState().selectRegions([hit.region.id], hit.row.track.id);
-      openMenu({ x: e.clientX, y: e.clientY }, takeMenu(hit.region), 'Takes');
+      if (!toggleTakes(hit.row.track.id, hit.region.id)) openMenu({ x: e.clientX, y: e.clientY }, takeMenu(hit.region), 'Takes');
       return;
     }
     // A finger scrolls; it moves only a clip that was tapped before.
@@ -261,7 +267,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       <Ruler />
       <div
         ref={scroller} className="tl-scroll" tabIndex={0} role="group"
-        aria-label="Timeline. Left and Right choose a clip, Shift with Left and Right moves it."
+        aria-label="Timeline. Left and Right move the playhead. Alt with Left and Right chooses a clip, Alt and Shift with Left and Right moves it."
         onContextMenu={(e) => {
           // The menu key: the pointer isn't over any clip, so it is about the chosen one.
           if (e.target !== e.currentTarget) return;
@@ -282,6 +288,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
               ref={canvas} className="tl-canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
               onPointerCancel={finish} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
             />
+            <TakeLanes rows={rows} redraw={draw} />
             {children}
           </div>
         </div>

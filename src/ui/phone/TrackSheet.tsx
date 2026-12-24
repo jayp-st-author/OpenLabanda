@@ -1,23 +1,25 @@
 /** The chosen track on a phone: what its head shows on a computer, and what recording needs. */
 import { useStudio } from '../../model/store.ts';
 import { lane } from '../../model/types.ts';
-import { currentTrack, endGesture, run, setPan, setVolume, toggleMute, toggleSolo } from '../actions.ts';
-import { Button, Fader, Menu, Meter, Switch } from '../controls.tsx';
+import { currentTrack, endGesture, setPan, setVolume, toggleMute, toggleSolo } from '../actions.ts';
+import { Button, Fader, Menu, Meter } from '../controls.tsx';
 import { showDialog } from '../dialogs/ask.tsx';
-import { InputDialog } from '../dialogs/InputDialog.tsx';
+import { HearYourself, InputDialog, openInputMenu } from '../dialogs/InputDialog.tsx';
 import { formatDb, formatPan } from '../format.ts';
 import { Icon } from '../icons.tsx';
-import { arm, setInput, useInput } from '../recording.ts';
-import { player, useView } from '../session.ts';
-import { ClickSwitches } from '../TopBar.tsx';
-import { addTrackMenu, KIND_ICON, PlaybackSwitch, trackMenu } from '../TrackHeads.tsx';
+import { useLongPress } from '../long-press.ts';
+import { arm, useInput } from '../recording.ts';
+import { useView } from '../session.ts';
+import { ClickSettings } from '../TopBar.tsx';
+import { addTrackMenu, KIND_ICON, levelOf, PlaybackSwitch, trackMenu } from '../TrackHeads.tsx';
 
 export function TrackSheet() {
   useStudio((s) => s.project);
   useStudio((s) => s.selection);
-  const { armedId, monitoring } = useInput();
+  const armedIds = useInput((s) => s.armed);
   const armedLanes = useView((s) => s.armedAutomation);
   const t = currentTrack();
+  const press = useLongPress(() => { if (t) void arm(t, true); }, (e) => { if (t?.kind === 'audio') void openInputMenu({ x: e.clientX, y: e.clientY }, t); });
   if (!t) {
     return (
       <div className="track-sheet">
@@ -26,7 +28,7 @@ export function TrackSheet() {
       </div>
     );
   }
-  const armed = armedId === t.id;
+  const armed = armedIds.includes(t.id);
   // With a lane in charge, the fader would move without being heard.
   const led = (key: string) => !!t.automation[key]?.length && !armedLanes.has(t.id);
   return (
@@ -38,31 +40,31 @@ export function TrackSheet() {
         <Menu label={`More for ${t.name}`} items={() => trackMenu(t)}><Icon name="more" /></Menu>
       </div>
       <div className="track-sheet-row toggles">
-        <Button aria-pressed={t.muted} onClick={() => toggleMute(t.id)}>Mute</Button>
-        <Button aria-pressed={t.solo} onClick={() => toggleSolo(t.id)}>Solo</Button>
-        <Button aria-pressed={armed} className="rec" icon="record" onClick={() => void arm(t)}>{armed ? 'Armed' : 'Arm'}</Button>
+        <Button data-midi={`track/${t.id}/mute`} aria-pressed={t.muted} onClick={() => toggleMute(t.id)}>Mute</Button>
+        <Button data-midi={`track/${t.id}/solo`} aria-pressed={t.solo} onClick={() => toggleSolo(t.id)}>Solo</Button>
+        <Button data-midi={`track/${t.id}/arm`} aria-pressed={armed} className="rec" icon="record" onClick={(e) => void arm(t, e.ctrlKey || e.metaKey || undefined)} {...press}>{armed ? 'Armed' : 'Arm'}</Button>
       </div>
       <div className="track-sheet-row">
         <span className="track-sheet-label" aria-hidden="true">Volume</span>
         <Fader
-          label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} showValue
+          midi={`track/${t.id}/volume`} label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} showValue
           disabled={led(lane.volume)} onChange={(v) => setVolume(t.id, v)} onCommit={endGesture}
         />
       </div>
-      <Meter read={() => player.level(t.id)} label={`Level of ${t.name}`} />
+      <Meter read={() => levelOf(t.id, armed && t.kind === 'audio')} label={`Level of ${t.name}`} />
       <div className="track-sheet-row">
         <span className="track-sheet-label" aria-hidden="true">Pan</span>
-        <Fader label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} showValue disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
+        <Fader midi={`track/${t.id}/pan`} label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} showValue disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
       </div>
       <section aria-label="Recording">
         <h3>Recording</h3>
         {t.kind === 'audio' && (
           <>
-            <Button icon="mic" onClick={() => showDialog(<InputDialog />)}>Choose the input</Button>
-            <Switch label="Hear yourself (use headphones, or it howls)" checked={monitoring} onChange={(on) => run(setInput({ monitoring: on }))} />
+            <Button icon="mic" onClick={() => showDialog(<InputDialog trackId={t.id} />)}>Choose the input</Button>
+            <HearYourself trackId={t.id} />
           </>
         )}
-        <ClickSwitches />
+        <ClickSettings />
       </section>
     </div>
   );

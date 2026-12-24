@@ -39,6 +39,15 @@ registerProcessor('capture', class extends AudioWorkletProcessor {
 /** Sound as it came in: one array per channel, from this frame of the context's clock on. */
 export interface Block { frame: number; data: Float32Array<ArrayBuffer>[] }
 
+/** Some of the channels of a recording, counted from 0. One that isn't there is the first one instead: silence helps nobody. */
+export const pickBlock = ({ frame, data }: Block, channels: readonly number[]): Block => ({ frame, data: channels.map((c) => data[c] ?? data[0]!) });
+export function pickAudio(audio: AudioBuffer, channels: readonly number[]): AudioBuffer {
+  if (channels.length === audio.numberOfChannels && channels.every((c, i) => c === i)) return audio;
+  const out = new AudioBuffer({ length: audio.length, numberOfChannels: channels.length, sampleRate: audio.sampleRate });
+  channels.forEach((c, i) => out.copyToChannel(audio.getChannelData(c < audio.numberOfChannels ? c : 0), i));
+  return out;
+}
+
 /** Seconds of sound handed out at a time for safe keeping, which is about what a crash can cost. */
 const PIECE = 2;
 
@@ -66,12 +75,12 @@ export interface Take {
   latency: number;
 }
 
-export interface InputDevice { id: string; name: string }
+export interface InputDevice { id: string; name: string; /** How many inputs it has, when the browser says so. */ channels?: number }
 
 export interface RecorderOptions {
   deviceId?: string;
-  /** 1 for a microphone or guitar, 2 for a stereo source. */
-  channels?: 1 | 2;
+  /** What to record, counted from 0: one channel for a microphone or guitar, two for a stereo source. */
+  channels?: readonly number[];
 }
 
 function explain(error: unknown): Error {
@@ -100,6 +109,8 @@ function mediaDevices(): MediaDevices {
 export class Recorder {
   /** Seconds to add to the measured latency, for equipment that doesn't report its own. */
   calibration = 0;
+  /** What a recording holds when `start` isn't told, counted from 0. */
+  channels: readonly number[] = [0];
   /** Called when the input disappears, for example because it was unplugged. */
   onLost: (() => void) | null = null;
 
@@ -107,12 +118,14 @@ export class Recorder {
   private stream: MediaStream | null = null;
   private source: AudioNode | null = null;
   private capture: AudioWorkletNode | null = null;
-  private meter: AnalyserNode | null = null;
-  private monitor: GainNode | null = null;
-  private listening = false;
+  /** Everything that came in, one output for each channel. */
+  private split: ChannelSplitterNode | null = null;
+  private meters: AnalyserNode[] = [];
+  private readonly levels = new Float32Array(2048);
   private blocks: Block[] | null = null;
   /** What `stop` has not turned into a take yet. */
   private ended: { blocks: Block[]; latency: number } | null = null;
+  private receive = (_: Block) => {};
   /** Hands out what has come in since the last time. */
   private keepRest = () => {};
   /** Counts `open` and `close`, so an input that is allowed too late can tell it is no longer wanted. */
@@ -126,11 +139,15 @@ export class Recorder {
   /** Inputs to choose from. Browsers only tell their names once the microphone has been allowed. */
   async devices(): Promise<InputDevice[]> {
     const inputs = (await mediaDevices().enumerateDevices()).filter((d) => d.kind === 'audioinput');
-    return inputs.map((d, i) => ({ id: d.deviceId, name: d.label || `Input ${i + 1}` }));
+    return inputs.map((d, i) => ({
+      id: d.deviceId, name: d.label || `Input ${i + 1}`, channels: (d as Partial<InputDeviceInfo>).getCapabilities?.().channelCount?.max,
+    }));
   }
 
   get isOpen(): boolean { return this.stream !== null; }
   get input(): AudioNode | null { return this.source; }
+  /** How many channels can be told apart right now. */
+  get width(): number { return this.meters.length; }
   get recording(): boolean { return this.blocks !== null; }
   /** A recording has ended and waits to be finished with `stop` or given up with `discard`. */
   get unfinished(): boolean { return this.ended !== null; }
@@ -139,17 +156,19 @@ export class Recorder {
    * Ask for the input and start measuring its level. When it is closed or another one is asked for in the
    * meantime, this lets go of the input again and leaves `isOpen` to the later call.
    */
-  async open({ deviceId, channels = 1 }: RecorderOptions = {}): Promise<void> {
+  async open({ deviceId, channels = [0] }: RecorderOptions = {}): Promise<void> {
     if (this.recording) throw new Error('Stop recording before changing the input.');
     this.close();
     const { request } = this;
     const devices = mediaDevices();
+    // Asked for one channel, a browser mixes both sides of an interface together. With two, they can be told apart.
+    const needed = Math.max(2, ...channels.map((c) => c + 1));
     let stream: MediaStream;
     try {
       stream = await devices.getUserMedia({
         audio: {
           echoCancellation: false, noiseSuppression: false, autoGainControl: false,
-          channelCount: { ideal: channels },
+          channelCount: { ideal: needed },
           ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
         },
       });
@@ -166,31 +185,61 @@ export class Recorder {
       throw e;
     }
     if (request !== this.request) return release();
+    const given = stream.getAudioTracks()[0]?.getSettings?.().channelCount;
+    if (given !== undefined && given > 1 && given < Math.max(...channels) + 1) {
+      release();
+      throw new Error(`This input has only ${given} channels. Choose another channel for the track.`);
+    }
     this.stream = stream;
+    this.channels = channels;
     this.source = ctx.createMediaStreamSource(stream);
-    this.meter = new AnalyserNode(ctx, { fftSize: 2048 });
-    this.monitor = new GainNode(ctx, { gain: this.listening ? 1 : 0 });
+    // A microphone with one channel counts as both sides; several channels stay what they are.
+    const all = new GainNode(ctx, {
+      channelCount: Math.max(needed, given ?? 0), channelCountMode: 'explicit', channelInterpretation: given && given > 1 ? 'discrete' : 'speakers',
+    });
+    const apart = { channelCount: all.channelCount, channelCountMode: 'explicit', channelInterpretation: 'discrete' } as const;
     // Connected to the output only to keep it running; it plays nothing.
-    this.capture = new AudioWorkletNode(ctx, 'capture', { channelCount: channels, channelCountMode: 'explicit' });
-    this.source.connect(this.meter);
-    this.source.connect(this.capture).connect(ctx.destination);
-    this.source.connect(this.monitor).connect(ctx.destination);
+    this.capture = new AudioWorkletNode(ctx, 'capture', apart);
+    this.split = new ChannelSplitterNode(ctx, { numberOfOutputs: all.channelCount });
+    this.source.connect(all).connect(this.capture).connect(ctx.destination);
+    all.connect(this.split);
+    this.meters = Array.from({ length: all.channelCount }, (_, c) => {
+      const meter = new AnalyserNode(ctx, { fftSize: this.levels.length });
+      this.split!.connect(meter, c);
+      return meter;
+    });
     for (const track of stream.getAudioTracks()) track.onended = () => this.onLost?.();
   }
 
-  /** Hear the input through the speakers. Use headphones, or it feeds back. */
-  get monitoring(): boolean { return this.listening; }
-  set monitoring(on: boolean) {
-    this.listening = on;
-    this.monitor?.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.01);
+  /** The sound of some channels as it comes in, to listen to: one is heard in the middle. Null while closed. */
+  tap(channels: readonly number[] = this.channels): AudioNode | null {
+    const { split, ctx } = this;
+    if (!split) return null;
+    const from = (c: number) => (c < split.numberOfOutputs ? c : 0);
+    if (channels.length === 1) {
+      const one = new GainNode(ctx, { channelCount: 1, channelCountMode: 'explicit' });
+      split.connect(one, from(channels[0]!));
+      return one;
+    }
+    const join = new ChannelMergerNode(ctx, { numberOfInputs: channels.length });
+    channels.forEach((c, i) => split.connect(join, from(c), i));
+    return join;
   }
 
-  level(): Level {
-    if (!this.meter) return { peak: 0, rms: 0 };
-    const data = new Float32Array(this.meter.fftSize);
-    this.meter.getFloatTimeDomainData(data);
-    const peak = data.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-    return { peak, rms: Math.sqrt(data.reduce((s, v) => s + v * v, 0) / data.length) };
+  /** The loudest of some channels. */
+  level(channels: readonly number[] = this.channels): Level {
+    const { levels: data, meters } = this;
+    const out = { peak: 0, rms: 0 };
+    for (const c of meters.length ? channels : []) {
+      (meters[c] ?? meters[0]!).getFloatTimeDomainData(data);
+      let sum = 0;
+      for (const v of data) {
+        out.peak = Math.max(out.peak, Math.abs(v));
+        sum += v * v;
+      }
+      out.rms = Math.max(out.rms, Math.sqrt(sum / data.length));
+    }
+    return out;
   }
 
   /** Seconds from the mixer to the ears, and from the input back to here. */
@@ -201,9 +250,9 @@ export class Recorder {
 
   /**
    * `keep` gets the sound every two seconds and what is left at the end, for a copy that outlives a crash.
-   * It is not waited for.
+   * It is not waited for. The recording holds these channels, in this order.
    */
-  start(keep?: (blocks: Block[]) => void): void {
+  start(keep?: (blocks: Block[]) => void, channels: readonly number[] = this.channels): void {
     if (this.unfinished) throw new Error('The last recording is still waiting. Finish it or discard it, then record again.');
     if (!this.capture) throw new Error('Choose an input before recording.');
     if (this.recording) return;
@@ -213,8 +262,9 @@ export class Recorder {
       if (blocks.length > kept) keep?.(blocks.slice(kept));
       kept = blocks.length;
     };
+    this.receive = (block) => { blocks.push(pickBlock(block, channels)); };
     this.capture.port.onmessage = ({ data }) => {
-      blocks.push(data);
+      this.receive(data);
       if (data.frame - blocks[kept]!.frame >= PIECE * this.ctx.sampleRate) this.keepRest();
     };
     this.capture.port.postMessage('start');
@@ -229,7 +279,7 @@ export class Recorder {
     if (capture && recorded) {
       this.ended = { blocks: recorded, latency: this.latency };
       await new Promise<void>((resolve) => {
-        capture.port.onmessage = ({ data }) => { if (data === 'done') resolve(); else recorded.push(data); };
+        capture.port.onmessage = ({ data }) => { if (data === 'done') resolve(); else this.receive(data); };
         capture.port.postMessage('stop');
         // An input that has vanished may never answer; what arrived is still worth keeping.
         setTimeout(resolve, 1000);
@@ -258,8 +308,9 @@ export class Recorder {
   close(): void {
     this.request++;
     for (const track of this.stream?.getTracks() ?? []) track.stop();
-    for (const node of [this.source, this.meter, this.monitor, this.capture]) node?.disconnect();
-    this.stream = this.source = this.meter = this.monitor = this.capture = null;
+    for (const node of [this.source, this.split, this.capture]) node?.disconnect();
+    this.stream = this.source = this.split = this.capture = null;
+    this.meters = [];
     this.blocks = null;
   }
 }

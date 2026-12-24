@@ -7,20 +7,34 @@ import {
 } from '../actions.ts';
 import { askText } from '../dialogs/ask.tsx';
 import type { MenuItem } from '../controls.tsx';
-import { loopAround, takesOf } from '../edits.ts';
+import { withoutEdits } from '../dock/audioEdits.ts';
+import { loopAround, takesOf, trackOf } from '../edits.ts';
 import { showKeys } from '../keys.ts';
 import type { LaneInfo } from '../lanes.ts';
+import { chooseTake, compOf } from '../takes.ts';
+import { flatten, openComp, toggleTakes } from '../takes-view.ts';
 import { gridSeconds, showDock, transport } from '../session.ts';
 import { choosePoints, deletePoints } from './points.ts';
 import type { TrackRow } from './layout.ts';
 
 export function takeMenu(region: Region): MenuItem[] {
+  const trackId = trackOf(song(), region.id)?.id ?? '';
+  const comp = compOf(song(), trackId, region.id);
+  const open = !!openComp(song(), trackId)?.clips.some((r) => r.id === region.id);
   return [
     { heading: 'Takes' },
     ...takesOf(song(), region).map(({ assetId, number }): MenuItem => ({
       label: `Take ${number}`, checked: region.type === 'audio' && region.assetId === assetId,
-      run: () => edit(`Choose take ${number}`, (p) => mapRegions(p, new Set([region.id]), (r) => (r.type === 'audio' ? { ...r, assetId } : r))),
+      // Only for this clip, so that splitting and choosing puts takes together without a mouse.
+      run: () => edit(`Choose take ${number}`, (p) => {
+        const now = compOf(p, trackId, region.id);
+        return now ? chooseTake(p, now, assetId, region.start, regionEnd(region)) : mapRegions(p, new Set([region.id]), (r) => (r.type === 'audio' && r.assetId !== assetId ? { ...withoutEdits(r), assetId } : r));
+      }),
     })),
+    ...(comp ? [
+      { label: open ? 'Close takes' : 'Show takes', run: () => { toggleTakes(trackId, region.id); } },
+      { label: 'Flatten takes', run: () => run(flatten(comp)) },
+    ] : []),
   ];
 }
 

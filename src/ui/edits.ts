@@ -72,20 +72,33 @@ export function replaceRegions(p: Project, trackId: Id, ids: ReadonlySet<Id>, re
 }
 
 // --- Takes ----------------------------------------------------------------------------------
-// The project format has no field for takes. Each pass over the loop is its own sound, and the ids of
-// sounds recorded together share a stem, so the takes of a clip can always be found again.
+// Each take is its own sound, and the ids of takes that belong together share a stem, so the takes of a clip can
+// always be found again. Rounds of a loop are `take-<recording>-<number>`. A recording made over an earlier one is
+// `take-<earlier recording>-<number>-<recording>`, and the earlier one itself is the first take.
+// What can be done with takes is in takes.ts.
 
-const TAKE = /^(take-[0-9a-f-]{36})-(\d+)$/;
-export const takeAssetId = (session: Id, number: number): Id => `take-${session}-${number}`;
+const TAKE = /^take-([0-9a-f-]{36})-(\d+)(?:-[0-9a-f-]{36})?$/;
+export const takeAssetId = (family: Id, number: number, recording?: Id): Id => `take-${family}-${number}${recording ? `-${recording}` : ''}`;
 
+/** The recording that a sound is a take of, and which one it is. Null for sounds that can't have takes. */
+export function takeNumber(p: Project, assetId: Id): { family: Id; number: number } | null {
+  const m = TAKE.exec(assetId);
+  if (m) return { family: m[1]!, number: Number(m[2]) };
+  return p.assets[assetId]?.takeAt === undefined ? null : { family: assetId, number: 1 };
+}
+
+/** All takes recorded so far, in order, when there are at least two. */
 export function takesOf(p: Project, r: Region): { assetId: Id; number: number }[] {
-  const stem = r.type === 'audio' ? TAKE.exec(r.assetId)?.[1] : undefined;
-  if (!stem) return [];
-  const found = Object.keys(p.assets).flatMap((assetId) => {
-    const m = TAKE.exec(assetId);
-    return m?.[1] === stem ? [{ assetId, number: Number(m[2]) }] : [];
-  });
-  return found.length > 1 ? found.sort((a, b) => a.number - b.number) : [];
+  const family = r.type === 'audio' && takeNumber(p, r.assetId)?.family;
+  if (!family) return [];
+  const found = familyOf(p, family);
+  return found.length > 1 ? found : [];
+}
+export function familyOf(p: Project, family: Id): { assetId: Id; number: number }[] {
+  return Object.keys(p.assets).flatMap((assetId) => {
+    const take = takeNumber(p, assetId);
+    return take?.family === family ? [{ assetId, number: take.number }] : [];
+  }).sort((a, b) => a.number - b.number);
 }
 
 // --- Tracks and groups ----------------------------------------------------------------------

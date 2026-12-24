@@ -9,18 +9,22 @@ import {
   changeTrack, copyTrack, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
 } from './actions.ts';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
-import { InputDialog } from './dialogs/InputDialog.tsx';
+import { InputDialog, openInputMenu } from './dialogs/InputDialog.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
 import { showBus } from './dock/fxBus.ts';
 import { dropTrack, groupVolume, setGroup, setGroupVolume, ungroup, updateGroup } from './edits.ts';
 import { formatDb, formatPan } from './format.ts';
 import type { IconName } from './icons.tsx';
 import { Icon } from './icons.tsx';
+import { inputLevel } from './inputs.ts';
 import { lanesOf, shownLane } from './lanes.ts';
+import { useLongPress } from './long-press.ts';
+import { Others } from './online/Others.tsx';
 import { arm, useInput } from './recording.ts';
 import { player, useView } from './session.ts';
 import type { Row, TrackRow } from './timeline/layout.ts';
 import { rowsHeight } from './timeline/layout.ts';
+import { TakeHeads } from './timeline/TakeLanes.tsx';
 import { useRows } from './timeline/Timeline.tsx';
 import './heads.css';
 
@@ -28,6 +32,14 @@ export const KIND_ICON: Record<TrackKind, IconName> = { audio: 'wave', instrumen
 /** Also from the bus whose effects the dock shows, when the track was chosen all along. */
 export function chooseTrack(id: Id): void {
   if (useStudio.getState().selection.trackId === id) showBus(null); else useStudio.getState().selectTrack(id);
+}
+
+/** What a track plays, and what comes in while it is armed. */
+export function levelOf(id: Id, listening: boolean): { peak: number; rms: number } {
+  const out = player.level(id);
+  if (!listening) return out;
+  const into = inputLevel(id);
+  return { peak: Math.max(out.peak, into.peak), rms: Math.max(out.rms, into.rms) };
 }
 
 const COLOR_NAMES = ['Amber', 'Teal', 'Orange', 'Green', 'Pink', 'Blue', 'Tan', 'Purple'];
@@ -53,10 +65,10 @@ function Name({ value, label, onChange }: { value: string; label: string; onChan
 }
 
 /** M and S: letters every musician knows, with names for everyone else. */
-export function LetterButton({ letter, label, on, onClick }: { letter: string; label: string; on: boolean; onClick(): void }) {
+export function LetterButton({ letter, label, on, onClick, midi }: { letter: string; label: string; on: boolean; onClick(): void; midi?: string }) {
   return (
     <Tooltip text={label}>
-      <button type="button" className={`head-letter${on ? ' on' : ''}`} aria-label={label} aria-pressed={on} onClick={onClick}>{letter}</button>
+      <button type="button" className={`head-letter${on ? ' on' : ''}`} data-midi={midi} aria-label={label} aria-pressed={on} onClick={onClick}>{letter}</button>
     </Tooltip>
   );
 }
@@ -72,7 +84,7 @@ export function trackMenu(t: Track): MenuItem[] {
     { label: 'Duplicate', icon: 'copy', shortcut: 'Shift+D', run: () => copyTrack(t.id) },
     { label: 'Delete', icon: 'trash', shortcut: 'Shift+Delete', run: () => deleteTrack(t.id) },
     { label: 'Arm automation', icon: 'automation', shortcut: 'Shift+A', run: () => toggleAutomationArm(t.id) },
-    ...(t.kind === 'audio' ? [{ label: 'Recording input', icon: 'mic' as const, run: () => showDialog(<InputDialog />) }] : []),
+    ...(t.kind === 'audio' ? [{ label: 'Recording input', icon: 'mic' as const, run: () => showDialog(<InputDialog trackId={t.id} />) }] : []),
     'line', { heading: 'Group' },
     ...groups.map((g): MenuItem => ({ label: g.name, checked: t.groupId === g.id, run: () => edit('Group track', (p) => setGroup(p, t.id, t.groupId === g.id ? null : g.id)) })),
     { label: 'New group', icon: 'group', run: () => createGroup(t.id) },
@@ -127,13 +139,19 @@ function Grip({ id, dragging }: { id: Id; dragging: Dragging }) {
 
 /** Dragging a clip changes the song many times a second; only heads whose own track changed draw again. */
 const same = (a: { row: TrackRow }, b: { row: TrackRow }) => (
-  a.row.track === b.row.track && a.row.height === b.row.height && a.row.clipHeight === b.row.clipHeight && a.row.inGroup === b.row.inGroup
+  a.row.track === b.row.track && a.row.height === b.row.height && a.row.clipHeight === b.row.clipHeight && a.row.inGroup === b.row.inGroup && a.row.takes === b.row.takes
 );
 
 const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }) => {
   const t = row.track;
   const selected = useStudio((s) => s.selection.trackId === t.id);
-  const armed = useInput((s) => s.armedId === t.id);
+  const armed = useInput((s) => s.armed.includes(t.id));
+  const press = useLongPress(() => void arm(t, true), (e) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    // The menu key has no place of its own.
+    const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left, y: box.bottom + 4 };
+    if (t.kind === 'audio') void openInputMenu(at, t); else openMenu(at, trackMenu(t), t.name);
+  });
   const automation = useView((s) => s.automation);
   const writes = useView((s) => s.armedAutomation.has(t.id));
   // With a lane in charge, the fader would move without being heard.
@@ -154,18 +172,19 @@ const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }
           <Menu label={`More for ${t.name}`} items={() => trackMenu(t)} className="ctl-icon small"><Icon name="more" /></Menu>
         </div>
         <div className="head-row head-controls">
-          <LetterButton letter="M" label="Mute" on={t.muted} onClick={() => toggleMute(t.id)} />
-          <LetterButton letter="S" label="Solo" on={t.solo} onClick={() => toggleSolo(t.id)} />
-          <IconButton small icon="record" rec label={armed ? 'Disarm recording' : 'Arm for recording'} on={armed} onClick={() => void arm(t)} />
+          <LetterButton letter="M" label="Mute" midi={`track/${t.id}/mute`} on={t.muted} onClick={() => toggleMute(t.id)} />
+          <LetterButton letter="S" label="Solo" midi={`track/${t.id}/solo`} on={t.solo} onClick={() => toggleSolo(t.id)} />
+          <IconButton small icon="record" rec data-midi={`track/${t.id}/arm`} label={armed ? 'Disarm recording' : 'Arm for recording'} on={armed} onClick={(e) => void arm(t, e.ctrlKey || e.metaKey || undefined)} {...press} />
           <Fader
-            label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} showValue
+            midi={`track/${t.id}/volume`} label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} showValue
             disabled={led(lane.volume)} onChange={(v) => setVolume(t.id, v)} onCommit={endGesture}
           />
-          <Knob bare size={24} label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
+          <Knob bare size={24} midi={`track/${t.id}/pan`} label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
         </div>
-        <Meter read={() => player.level(t.id)} label={`Level of ${t.name}`} />
+        <Meter read={() => levelOf(t.id, armed && t.kind === 'audio')} label={`Level of ${t.name}`} />
       </div>
       {automation && <LaneChooser track={t} />}
+      {row.takes > 0 && <TakeHeads row={row} />}
     </div>
   );
 }, same);
@@ -251,6 +270,7 @@ export function TrackHeads() {
     <div className="heads" ref={list} role="region" aria-label="Tracks">
       <div className="heads-list" style={{ transform: `translateY(${-scrollY}px)` }}>
         {rows.map((row) => (row.type === 'group' ? <GroupHead key={row.group.id} row={row} /> : <TrackHead key={row.track.id} row={row} dragging={dragging} />))}
+        <Others heads />
         {drop && <div className="heads-drop" style={{ top: drop.y - 1 }} />}
       </div>
     </div>

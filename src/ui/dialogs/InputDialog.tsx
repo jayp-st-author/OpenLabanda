@@ -1,38 +1,132 @@
-/** Choose and check the recording input. */
+/** Choose and check where a track records from, and how you hear yourself. */
 import { useEffect, useState } from 'react';
 import type { InputDevice } from '../../engine/recorder.ts';
-import { Button, Dialog, Meter, NumberField, Select, Switch } from '../controls.tsx';
-import { closeUnlessArmed, openInput, recorder, setInput, useInput } from '../recording.ts';
+import type { Track } from '../../model/types.ts';
+import { findTrack } from '../../model/ops.ts';
+import { run, song } from '../actions.ts';
+import { Button, Dialog, type MenuItem, Meter, NumberField, openMenu, Select, Switch } from '../controls.tsx';
+import { Choice } from '../dock/shared.tsx';
+import {
+  correctionOf, inputLevel, inputOf, lookAt, monitorDelay, type Monitoring, recorder, setInput, setTrackInput, type TrackInput, useInput,
+} from '../inputs.ts';
 import { messageOf } from '../toast.ts';
 import { holdMicrophone } from '../wake.ts';
-import { closeDialog } from './ask.tsx';
+import { closeDialog, showDialog } from './ask.tsx';
 
-export function InputDialog() {
-  const input = useInput();
+const MONITORING: readonly { value: Monitoring; label: string }[] = [
+  { value: 'off', label: 'Off' }, { value: 'direct', label: 'Direct' }, { value: 'effects', label: 'With effects' },
+];
+const key = (channels: readonly number[]) => channels.join();
+
+/** Every channel by itself, and neighbours as stereo. */
+export function channelChoices(count: number): { channels: number[]; label: string }[] {
+  const each = Array.from({ length: count }, (_, i) => i);
+  return [
+    ...each.map((i) => ({ channels: [i], label: `Channel ${i + 1}` })),
+    ...each.filter((i) => i % 2 === 0 && i + 1 < count).map((i) => ({ channels: [i, i + 1], label: `Channels ${i + 1} and ${i + 2}, stereo` })),
+  ];
+}
+/** The channels to choose from. Most browsers say how many there are, but not all, and not before the microphone is allowed. */
+function choicesFor(input: TrackInput, devices: readonly InputDevice[]) {
+  const device = devices.find((d) => d.id === (input.deviceId || 'default'));
+  return channelChoices(Math.max(device?.channels ?? 2, ...input.channels.map((c) => c + 1)));
+}
+const deviceChoices = (devices: readonly InputDevice[]) => [
+  { value: '', label: 'The default input' }, ...devices.filter((d) => d.id && d.id !== 'default').map((d) => ({ value: d.id, label: d.name })),
+];
+
+/** The menu of the arm button. */
+export async function openInputMenu(at: { x: number; y: number } | Element, track: Track): Promise<void> {
+  const devices = await recorder.devices().catch(() => []);
+  const input = inputOf(track.id);
+  const { several, monitoring } = useInput.getState();
+  const items: MenuItem[] = [
+    { heading: 'Record from' },
+    ...deviceChoices(devices).map(({ value, label }) => ({
+      label, checked: value === input.deviceId, run: () => run(setTrackInput(track.id, { deviceId: value, channels: value === input.deviceId ? input.channels : [0] })),
+    })),
+    'line',
+    ...choicesFor(input, devices).map(({ channels, label }) => ({
+      label, checked: key(channels) === key(input.channels), run: () => run(setTrackInput(track.id, { deviceId: input.deviceId, channels })),
+    })),
+    'line', { heading: 'Hear yourself' },
+    ...MONITORING.map(({ value, label }) => ({ label, checked: value === monitoring, run: () => run(setInput({ monitoring: value })) })),
+    'line',
+    { label: 'Record several tracks at once', ...(several && { checked: true }), run: () => run(setInput({ several: !several })) },
+    { label: 'Recording input', icon: 'mic', run: () => showDialog(<InputDialog trackId={track.id} />) },
+  ];
+  openMenu(at, items, `Input of ${track.name}`);
+}
+
+const LATE = 0.03;
+const SLOW = 0.01;
+const ms = (seconds: number) => `${Math.round(seconds * 1000)} ms`;
+
+/** Whether and how you hear yourself, and how late that is. */
+export function HearYourself({ trackId }: { trackId: string }) {
+  const monitoring = useInput((s) => s.monitoring);
+  const [delay, setDelay] = useState<ReturnType<typeof monitorDelay>>(null);
+  useEffect(() => {
+    const look = () => setDelay(monitorDelay(trackId));
+    look();
+    if (monitoring === 'off') return undefined;
+    const timer = setInterval(look, 500);
+    return () => clearInterval(timer);
+  }, [monitoring, trackId]);
+  const slow = delay?.causes.filter((c) => c.seconds > SLOW) ?? [];
+  const equipment = delay ? delay.total - delay.effects : 0;
+  return (
+    <div className="hear">
+      <span>Hear yourself (use headphones, or it howls)</span>
+      <Choice label="Hear yourself" value={monitoring} options={MONITORING} onChange={(value) => run(setInput({ monitoring: value }))} />
+      {monitoring !== 'off' && !delay && <p className="dim">You hear yourself once the track is armed.</p>}
+      {monitoring !== 'off' && delay && (
+        <p className="dim num">
+          {ms(delay.total)} late{delay.effects > 0.0005 && `: ${ms(equipment)} from your equipment and ${ms(delay.effects)} from the effects`}
+        </p>
+      )}
+      {slow.length > 0 && <p>{slow.map((c) => `${c.name} adds ${ms(c.seconds)}.`).join(' ')}</p>}
+      {delay && delay.total > LATE && (
+        <p className="hear-late" role="status">
+          That is late enough to put you off.{slow.length > 0 && ' Turn that effect off while you record, or choose Direct.'}
+          {equipment > LATE / 2 && ' Wired headphones and an audio interface help. Bluetooth makes it much later.'}
+        </p>
+      )}
+      {monitoring === 'effects' && <p className="dim">The effects are only heard. The recording stays without them, so you can change them later.</p>}
+    </div>
+  );
+}
+
+export function InputDialog({ trackId }: { trackId: string }) {
+  const all = useInput();
+  const input = inputOf(trackId, all);
   const [devices, setDevices] = useState<InputDevice[]>([]);
   const [error, setError] = useState('');
+  const check = (job: Promise<void>) => { setError(''); job.catch((e) => setError(messageOf(e))); };
   useEffect(() => {
-    const wasOpen = recorder.isOpen;
     holdMicrophone(true);
-    (async () => {
-      if (!wasOpen) await openInput();
+    check((async () => {
+      await lookAt(trackId);
       // Names are only known once the browser has allowed the microphone.
       setDevices(await recorder.devices());
-    })().catch((e) => setError(messageOf(e)));
-    return () => { closeUnlessArmed(); holdMicrophone(false); };
-  }, []);
-  const set = (change: Parameters<typeof setInput>[0]) => { setError(''); setInput(change).catch((e) => setError(messageOf(e))); };
+    })());
+    return () => { void lookAt(null).catch(() => {}); holdMicrophone(false); };
+  }, [trackId]);
+  const set = (change: Partial<TrackInput>) => check(setTrackInput(trackId, { deviceId: input.deviceId, channels: input.channels, ...change }));
+  const correct = (value: number) => check(setInput({ calibration: { ...all.calibration, [input.deviceId]: value / 1000 } }));
   return (
-    <Dialog title="Recording input" onClose={closeDialog}>
+    <Dialog title={`Input of ${findTrack(song(), trackId)?.name ?? 'the track'}`} onClose={closeDialog}>
       <div className="form">
+        <Select label="Input" value={input.deviceId} onChange={(deviceId) => set({ deviceId, channels: [0] })} options={deviceChoices(devices)} />
         <Select
-          label="Input" value={input.deviceId} onChange={(deviceId) => set({ deviceId })}
-          options={[{ value: '', label: 'The default input' }, ...devices.filter((d) => d.id && d.id !== 'default').map((d) => ({ value: d.id, label: d.name }))]}
+          label="Channel" value={key(input.channels)} onChange={(value) => set({ channels: value.split(',').map(Number) })}
+          options={choicesFor(input, devices).map((c) => ({ value: key(c.channels), label: c.label }))}
         />
-        <Meter read={() => recorder.level()} label="Input level" />
-        <Switch label="Stereo" checked={input.stereo} onChange={(stereo) => set({ stereo })} />
-        <Switch label="Hear yourself (use headphones, or it howls)" checked={input.monitoring} onChange={(monitoring) => set({ monitoring })} />
-        <NumberField label="Timing correction" value={input.calibration * 1000} min={-200} max={500} digits={0} unit="ms" onChange={(ms) => set({ calibration: ms / 1000 })} />
+        <Meter read={() => inputLevel(trackId)} label="Input level" />
+        <HearYourself trackId={trackId} />
+        <Switch label="Record several tracks at once" checked={all.several} onChange={(several) => check(setInput({ several }))} />
+        <p className="dim">{all.several ? 'Arming a track leaves the others armed.' : 'Arming a track lets go of the others, unless you hold Ctrl or Cmd, or hold your finger on the button.'}</p>
+        <NumberField label="Timing correction" value={correctionOf(input.deviceId, all) * 1000} min={-200} max={500} digits={0} unit="ms" onChange={correct} />
         <p className="dim">Recordings are lined up by the delay your equipment reports. If they still land late, raise this; if early, lower it.</p>
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>

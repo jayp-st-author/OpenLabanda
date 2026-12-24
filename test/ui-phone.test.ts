@@ -148,9 +148,9 @@ it('tells Safari what the sound is for before the microphone or the song starts,
     expect(woken).toBe(2);
     useTransportState.setState({ playing: true });
     expect(session.type).toBe('playback');
-    ui.recording.useInput.setState({ armedId: studio().project.tracks[0]!.id });
+    ui.recording.useInput.setState({ armed: [studio().project.tracks[0]!.id] });
     expect(session.type).toBe('play-and-record');
-    ui.recording.useInput.setState({ armedId: studio().project.tracks[2]!.id });
+    ui.recording.useInput.setState({ armed: [studio().project.tracks[2]!.id] });
     expect(session.type).toBe('playback');
     useTransportState.setState({ playing: false });
     expect(session.type).toBe('auto');
@@ -161,7 +161,7 @@ it('tells Safari what the sound is for before the microphone or the song starts,
   } finally {
     stop();
     player.unlock = unlock;
-    ui.recording.useInput.setState({ armedId: null });
+    ui.recording.useInput.setState({ armed: [] });
     Reflect.deleteProperty(globalThis, 'document');
   }
 });

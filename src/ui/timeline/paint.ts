@@ -5,6 +5,7 @@ import { gridLines } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { toPosition } from '../range.ts';
 import { CLIP_HEADER, LANE_HEIGHT, type Row, TAKES_WIDTH, type TrackRow } from './layout.ts';
+import type { Comp } from '../takes.ts';
 import { levelFor, type Peaks, peakBetween } from './peaks.ts';
 
 export const INK = { bg: '#171412', text: '#f3eadb', dim: '#b0a493', lamp: '#b9a5f0', rec: '#ff5a45', line: '#3a342f' };
@@ -45,6 +46,8 @@ export interface Scene {
   /** Marquee, in timeline pixels. */
   box: { x0: number; y0: number; x1: number; y1: number } | null;
   live: readonly LiveTake[];
+  /** The takes unfolded under a track. */
+  comp?(trackId: Id): Comp | null;
   /** Handles for fingers on the chosen clips. */
   touch?: boolean;
 }
@@ -77,6 +80,8 @@ export function paintTimeline(s: Scene): void {
     for (const take of s.live) if (take.trackId === row.track.id) paintLive(s, row, take);
     const info = s.lane(row);
     if (info) paintLane(s, row, info);
+    const comp = row.takes ? s.comp?.(row.track.id) : null;
+    if (comp) paintTakes(s, row, comp);
   }
   if (s.box) {
     const { x0, y0, x1, y1 } = s.box;
@@ -299,6 +304,37 @@ function paintLive({ ctx, pps, scrollX, scrollY, width }: Scene, row: TrackRow, 
     ctx.rect(x, top + h / 2 - v * h / 2, 1, Math.max(1, v * h));
   }
   ctx.fill();
+}
+
+/** All of every take in the dark, and the parts that are heard lit. */
+function paintTakes(s: Scene, row: TrackRow, comp: Comp): void {
+  const { ctx, pps, scrollX, scrollY, width } = s;
+  const { playbackRate, reversed } = comp.clips[0]!;
+  const h = row.takeHeight;
+  comp.takes.forEach((take, i) => {
+    const y = row.y + row.takesTop + i * h - scrollY;
+    ctx.fillStyle = i % 2 ? '#1b1715' : '#1e1a17';
+    ctx.fillRect(0, y, width, h - 1);
+    const wave: Wave = { start: take.from, duration: take.to - take.from, offset: 0, loopLength: 0, gain: 1, fadeIn: 0, fadeOut: 0, playbackRate, reversed, assetId: take.assetId };
+    ctx.fillStyle = mix('#7a7067', INK.bg, 0.4);
+    paintWave(s, wave, y + 4, h - 9);
+    for (const r of comp.clips) {
+      if (r.assetId !== take.assetId) continue;
+      const left = Math.max(0, r.start * pps - scrollX);
+      const right = Math.min(width, regionEnd(r) * pps - scrollX);
+      if (right <= left) continue;
+      const color = r.muted ? '#7a7067' : row.track.color;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, y + 1, Math.max(1, right - left), h - 3);
+      ctx.clip();
+      ctx.fillStyle = mix(color, INK.bg, 0.62);
+      ctx.fillRect(left, y + 1, Math.max(1, right - left), h - 3);
+      ctx.fillStyle = mix(color, INK.text, 0.18);
+      paintWave(s, wave, y + 4, h - 9);
+      ctx.restore();
+    }
+  });
 }
 
 const LANE_PAD = 8;

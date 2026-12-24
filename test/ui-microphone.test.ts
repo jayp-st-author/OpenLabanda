@@ -29,7 +29,7 @@ function pretend(): void {
   });
 }
 beforeEach(() => {
-  ui.recording.useInput.setState({ armedId: null, monitoring: false });
+  ui.recording.useInput.setState({ armed: [], several: false, monitoring: 'off' });
   ui.song.useApp.setState({ screen: 'studio' });
 });
 
@@ -43,7 +43,7 @@ it('lets go of a microphone that is allowed after the track was disarmed', async
   await ui.recording.arm(track(1));
   allow();
   await arming;
-  expect([stopped, ui.recording.recorder.isOpen, ui.recording.useInput.getState().armedId]).toEqual([1, false, null]);
+  expect([stopped, ui.recording.recorder.isOpen, ui.recording.useInput.getState().armed]).toEqual([1, false, []]);
 });
 
 it('keeps the microphone after the input dialog only for an armed audio track', async () => {
@@ -61,12 +61,12 @@ it('lets go of the microphone when the song or the armed track goes', async () =
   pretend();
   const listen = async () => {
     await ui.recording.arm(track(1));
-    await ui.recording.setInput({ monitoring: true });
-    expect([mic.open, ui.recording.recorder.monitoring]).toEqual([true, true]);
+    await ui.recording.setInput({ monitoring: 'direct' });
+    expect([mic.open, ui.recording.useInput.getState().monitoring]).toEqual([true, 'direct']);
   };
   const quiet = () => {
-    const { armedId, monitoring } = ui.recording.useInput.getState();
-    expect([mic.open, ui.recording.recorder.monitoring, armedId, monitoring]).toEqual([false, false, null, false]);
+    const { armed, monitoring } = ui.recording.useInput.getState();
+    expect([mic.open, armed, monitoring]).toEqual([false, [], 'off']);
   };
   const { project } = studio();
   await listen();

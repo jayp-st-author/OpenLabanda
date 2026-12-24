@@ -1,0 +1,98 @@
+/** Swiping over the takes that are unfolded under a track. */
+import { beforeEach, expect, test } from 'vitest';
+import { closeAll, fire, settle, show } from './dock-kit.ts';
+import type { AudioRegion } from '../src/model/types.ts';
+import { addRegion, addTrack, newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
+import { useStudio } from '../src/model/store.ts';
+
+const { TakeHeads, TakeLanes } = await import('../src/ui/timeline/TakeLanes.tsx');
+const { useRows } = await import('../src/ui/timeline/Timeline.tsx');
+const { takeMenu } = await import('../src/ui/timeline/menus.ts');
+const { audio, instead, useView } = await import('../src/ui/session.ts');
+const { toggleTakes, useTakes } = await import('../src/ui/takes-view.ts');
+
+const REC = '00000000-0000-4000-8000-000000000001';
+const [ONE, TWO] = [`take-${REC}-1`, `take-${REC}-2`];
+const studio = () => useStudio.getState();
+const clips = () => studio().project.tracks[0]!.regions as AudioRegion[];
+const parts = () => clips().map((r) => [r.assetId === ONE ? 1 : 2, +(r.start + r.fadeIn / 2).toFixed(2)]);
+
+beforeEach(() => {
+  closeAll();
+  for (const id of [ONE, TWO]) audio.put(id, new AudioBuffer({ length: 4 * 44100, numberOfChannels: 1, sampleRate: 44100 }));
+  let p = addTrack(newProject(), { ...newTrack('audio', 'Vox'), id: 'vox' });
+  p = { ...p, assets: Object.fromEntries([ONE, TWO].map((id) => [id, { id, name: id, kind: 'audio' as const, ext: 'wav', duration: 4 }])) };
+  studio().open(addRegion(p, 'vox', newAudioRegion(TWO, 0, 4, 'Vox')));
+  useView.setState({ pps: 100, scrollX: 0, scrollY: 0, size: 'wide' });
+});
+const lanes = () => {
+  expect(toggleTakes('vox', clips()[0]!.id)).toBe(true);
+  return show(() => TakeLanes({ rows: useRows(), redraw() {} }), {}).all('div').find((el) => el.fiber.props.onPointerDown)!;
+};
+const swipe = (el: ReturnType<typeof lanes>, y: number, from: number, to: number, more = {}) => {
+  const at = (x: number) => ({ clientX: x, clientY: y, isPrimary: true, pointerType: 'touch', ...more });
+  fire(el, 'onPointerDown', at(from));
+  fire(el, 'onPointerMove', at((from + to) / 2));
+  fire(el, 'onPointerMove', at(to));
+  fire(el, 'onPointerUp', at(to));
+};
+
+test('a swipe uses that part of a take, a click all of it, each as one step', () => {
+  const el = lanes();
+  const steps = studio().past.length;
+  swipe(el, 10, 100, 250);
+  expect(parts()).toEqual([[2, 0], [1, 1], [2, 2.5]]);
+  expect(studio().past.length).toBe(steps + 1);
+  // The join moves with the finger that starts on it.
+  swipe(el, 10, 251, 300);
+  expect(parts()).toEqual([[2, 0], [1, 1], [2, 3]]);
+  fire(el, 'onPointerDown', { clientX: 50, clientY: 10, isPrimary: true });
+  fire(el, 'onPointerUp');
+  expect(parts()).toEqual([[1, 0]]);
+  studio().undo();
+  studio().undo();
+  studio().undo();
+  expect(parts()).toEqual([[2, 0]]);
+});
+
+test('a finger that turns out to scroll changes nothing', () => {
+  const el = lanes();
+  const before = studio().project;
+  fire(el, 'onPointerDown', { clientX: 100, clientY: 10, isPrimary: true, pointerType: 'touch' });
+  fire(el, 'onPointerMove', { clientX: 105, clientY: 30, isPrimary: true, pointerType: 'touch' });
+  fire(el, 'onPointerCancel');
+  expect(studio().project).toBe(before);
+});
+
+test('the buttons beside a take choose it, let it be heard alone, and delete it until undo', async () => {
+  lanes();
+  const heads = show(() => TakeHeads({ row: useRows().find((r) => r.type === 'track')! as never }), {});
+  fire(heads.get('Hear only take 1'), 'onClick');
+  // Only what is played changes, not the song.
+  expect((instead.play(studio().project).tracks[0]!.regions as AudioRegion[]).map((r) => r.assetId)).toEqual([ONE]);
+  expect(parts()).toEqual([[2, 0]]);
+  fire(heads.get('Take 1'), 'onClick');
+  expect(parts()).toEqual([[1, 0]]);
+  fire(heads.get('Delete take 1'), 'onClick');
+  await settle();
+  expect([parts(), Object.keys(studio().project.assets)]).toEqual([[[2, 0]], [TWO]]);
+  expect(instead.play(studio().project)).toBe(studio().project);
+  studio().undo();
+  expect(Object.keys(studio().project.assets).sort()).toEqual([ONE, TWO]);
+  studio().open(newProject());
+  expect(useTakes.getState()).toEqual({ open: {}, only: null });
+});
+
+test.each([0, 1])('the take menu leaves moved notes behind; loop length %s', (loopLength) => {
+  const { project } = studio();
+  const pitchEdits = [{ start: 1.2, end: 1.6, shift: 2 }];
+  const region = { ...newAudioRegion(ONE, 1, 2, 'Vox'), loopLength, pitchEdits };
+  studio().open({ ...project, tracks: [{ ...project.tracks[0]!, regions: [region] }] });
+  const pick = (label: string) => {
+    for (const item of takeMenu(clips()[0]!)) if (typeof item === 'object' && 'label' in item && item.label === label) item.run?.();
+  };
+  pick('Take 1');
+  expect(clips()).toMatchObject([{ assetId: ONE, pitchEdits }]);
+  pick('Take 2');
+  expect(clips().map((r) => [r.assetId, r.pitchEdits])).toEqual([[TWO, undefined]]);
+});
