@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import { expect, it } from 'vitest';
 import config from '../vite.config.ts';
+import { dependencies } from '../package.json';
 
 it('leaves the online library out when no server is configured', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'openlab-build-'));
@@ -24,4 +25,9 @@ it('leaves the online library out when no server is configured', async () => {
     expect(build({})).toEqual(['assets/app.js', 'assets/mp3.js', 'index.html']);
     expect(build({ VITE_SUPABASE_URL: 'https://x', VITE_SUPABASE_KEY: 'k' })).toContain('assets/online.js');
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+it('names everything the app is built with in the licences that come with it', () => {
+  const text = readFileSync(new URL('../public/licenses.txt', import.meta.url), 'utf8');
+  for (const name of [...Object.keys(dependencies), 'LAME 3.100']) expect(text).toContain(name);
 });

@@ -119,4 +119,6 @@ What we know about BandLab's project format builds on work shared by [Bandlab2FL
 
 [GNU AGPL v3.0 or later](LICENSE). You can use, change and share OpenLabanda freely. If you publish a changed version, including as a website, you share your changes too. Music you make with it is entirely yours.
 
+The code by others that comes with it, such as the LAME MP3 encoder, is named with its licences in [licenses.txt](public/licenses.txt).
+
 <sub>OpenLabanda is an independent project. It is not affiliated with, endorsed by or connected to BandLab Technologies. "BandLab" is a trademark of its owner and is used here only to describe compatibility. OpenLabanda contains no BandLab code, sounds or artwork.</sub>
