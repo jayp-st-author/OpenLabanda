@@ -167,4 +167,10 @@ describe('measured effects', () => {
     expect(await fall('1x12TweedDeluxe')).toBeGreaterThan(-15);
     expect(await fall('4x12MesaBoogie')).toBeLessThan(-20);
   });
+
+  test('the short room returns less sound than the plate', async () => {
+    const wet = await render([impulse(1)], ...['roomShort', 'longPlateShort'].map((irType) => fx('hybrid-reverb', { irType, roomSize: 1, spread: 0, dryWetMix: 1 })));
+    const [room, plate] = wet.map(([o]) => 10 * Math.log10(o!.reduce((sum, v) => sum + v * v, 0)));
+    near([room! - plate!], [-7], 1.5);
+  });
 });

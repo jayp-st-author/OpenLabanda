@@ -14,21 +14,23 @@ interface Room {
   swell?: number;
   /** The same reflections on both sides. */
   mono?: boolean;
+  /** Louder or quieter than the dry sound, dB. */
+  level?: number;
   seed: number;
 }
 
 /** Scales each channel to unit energy, so every room is about as loud as the dry sound. */
-function normalize(buffer: AudioBuffer): AudioBuffer {
+function normalize(buffer: AudioBuffer, level = 0): AudioBuffer {
   for (let c = 0; c < buffer.numberOfChannels; c++) {
     const data = buffer.getChannelData(c);
-    const scale = 1 / Math.sqrt(data.reduce((sum, v) => sum + v * v, 1e-12));
+    const scale = db(level) / Math.sqrt(data.reduce((sum, v) => sum + v * v, 1e-12));
     data.forEach((v, i) => { data[i] = v * scale; });
   }
   return buffer;
 }
 
 /** A made-up room: single reflections, then noise that dies away and gets darker. */
-function roomResponse(ctx: BaseAudioContext, { decay, bright, gap = 0, early = 0, swell = 0.004, mono, seed }: Room): AudioBuffer {
+function roomResponse(ctx: BaseAudioContext, { decay, bright, gap = 0, early = 0, swell = 0.004, mono, level, seed }: Room): AudioBuffer {
   const sr = ctx.sampleRate;
   const buffer = ctx.createBuffer(2, Math.ceil(sr * (gap + decay * 1.1)), sr);
   for (let c = 0; c < 2; c++) {
@@ -50,7 +52,7 @@ function roomResponse(ctx: BaseAudioContext, { decay, bright, gap = 0, early = 0
       if (at < data.length) data[at]! += early * Math.sign(noise()) * (1 - t * 6);
     }
   }
-  return normalize(buffer);
+  return normalize(buffer, level);
 }
 
 /** Bouncing down a coil: high notes arrive later than low ones, over and over. The same on both sides, like the original in two tracks. */
@@ -162,7 +164,8 @@ const studioReverb = effect({
 });
 
 const SPACES: Record<string, { label: string; room: Room }> = {
-  roomShort: { label: 'Short Room', room: { decay: 0.12, bright: 14000, gap: 0.008, swell: 0.015, early: 0.2, mono: true, seed: 11 } },
+  // Measured on its tails after two clips: they start 7 dB lower.
+  roomShort: { label: 'Short Room', room: { decay: 0.12, bright: 14000, gap: 0.008, swell: 0.015, early: 0.2, mono: true, level: -7, seed: 11 } },
   chamberShort: { label: 'Short Chamber', room: { decay: 0.2, bright: 12000, gap: 0.015, swell: 0.03, early: 0.1, mono: true, seed: 12 } },
   longPlateShort: { label: 'Plate', room: { decay: 0.2, bright: 18000, swell: 0.008, mono: true, seed: 13 } },
   // Measured: hardly anything for 25 ms, loudest after 65.

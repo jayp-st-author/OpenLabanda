@@ -80,11 +80,28 @@ A region on an instrument track points at a `.mid` file. Notes sit on beats, so 
 
 When a control has different units or choices here, the import keeps the original value in `importedParams` alongside the working controls. A dotted sixteenth, for example, lasts 3/8 of a beat in both studios. The octaver knobs are read on a 0–10 scale, and the leveler uses the magnitude of the threshold. These conversions also apply to automation. The preset name for vocal tuning is kept in `autoPitch.importedName`. Switching to Editable uses OpenLabanda's processors, so the sound may change even with matching controls.
 
+What some settings turned out to do, from comparing BandLab's own track files with the recordings they were made from. *Measured*, on two or more tracks unless it says one.
+
+| Setting | What it does |
+| --- | --- |
+| `bossGE7.level` | 9 makes it 15 dB louder |
+| `ddelay.dry`, `.wet`, `.level`, `.time` | Dry is at full level from 50 up, echoes follow the square of `wet`, `level` counts 0.4 dB per step (one track), and 0.018 s sounds after 0.106 s |
+| `tapeSimulator.level`, `.drive`, `.speed` | Twice the number in dB. More drive isn't louder. Highs stay up to 12 kHz even at speed 4.5 (one track) |
+| `overdrive.outputGain` | About 4.5 dB less than the number, and drive isn't louder |
+| `cleanLimiter.threshold` | What it takes away comes back as gain (one track) |
+| `reverbHybrid.roomSize` | Tails last 0.5 s at 2, 0.92 s at 6.2 and 2 s at 8.8. `roomShort` returns 7 dB less than other spaces (one track) |
+| `simpleStudioReverb` | `color` mainly moves a low cut, from 260 Hz to 1.1 kHz. All sizes start equally loud |
+| `expGate` | Shuts to about -36 dB, not to silence |
+| `dimensionD` | Leaves the middle alone and only adds sides |
+| `springReverb2` | The same on both sides |
+
+A track file is clipped at full scale after its effects. In one drum track a quarter of all samples are. Ours is not clipped there.
+
 `effects` is a list, or `{effects: []}`. Each has `slug`, `bypass`, `params` and `automation`. *Seen.* `src/effects` lists which slugs have a counterpart; others are kept as `bandlab:<slug>` and pass sound through.
 
 `auxChannels[]` holds one shared effect, preset `sharedReverb`, with a `returnLevel`. *Seen.* Its sound is not described, and BandLab's own mix of two songs that use it has no trace of it: in their quiet places the tracks alone are as loud as the mix, to 0.1 dB. *Measured.* So ours stands in, turned all the way down. Our shared effects can't move, so automation on one, or on its level, becomes a note.
 
-`autoPitch` has `tonic` (`tonic_CSharp`), `scale` (`scale_major`), `mix`, `responseTime`, `bypass` and more. `slug` is the kind: `classic` only tunes, others such as `bigHarmony` add voices. `targetNotes` (0 is C) can be left over from an earlier key, so it only counts when the scale has no name we know. *Seen.* The unit of `responseTime` is unknown: 0 to 1 is read as slowness, larger numbers as milliseconds. *Assumed.*
+`autoPitch` has `tonic` (`tonic_CSharp`), `scale` (`scale_major`), `mix`, `responseTime`, `bypass` and more. `slug` is the kind: `classic` only tunes. `natural` also evens out by about 2:1 from -17 dB, 3 dB up (*measured* on one track). `modernRap` adds the voice one octave lower with its vowels kept, and lifts quiet notes by up to 15 dB (*measured* on four tracks). The import adds effects for these two. Others, such as `bigHarmony`, add voices we don't. `targetNotes` (0 is C) can be left over from an earlier key, so it only counts when the scale has no name we know. *Seen.* The unit of `responseTime` is unknown: 0 to 1 is read as slowness, larger numbers as milliseconds. *Assumed.*
 
 ## Where the exporter gets it
 
