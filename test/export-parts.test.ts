@@ -1,22 +1,46 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { encodeM4a, m4aBitrates } from '../src/export/m4a.ts';
-import { encodeMp3, split } from '../src/export/mp3.ts';
+import { encodeMp3, join, split } from '../src/export/mp3.ts';
 import { encode } from '../src/export/mp3-core.ts';
 import { audio, noise, SR } from './engine-kit.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('an mp3 made in parts is the mp3 made in one go, byte for byte', () => {
-  const channels = [noise(12 * SR, 1), noise(12 * SR, 2)].map((d, c) => d.map((v, i) => 9000 * (v * ((i / SR) % 0.5 < 0.05 ? 1 : 0.05) + Math.sin(i / (20 + c)))));
-  const make = (parts: number) => {
-    const cuts = split(channels[0]!.length, parts);
-    return { count: cuts.length, bytes: Buffer.concat(cuts.flatMap(({ start, end, drop, keep }) => (
-      encode({ channels: channels.map((c) => c.slice(start, end)) as Float32Array<ArrayBuffer>[], sampleRate: SR, kbps: 192, drop, keep }, () => {})
-    ))) };
+/** Drums over a chord, with a pause now and then. */
+const music = (seconds: number, rate: number, seed: number) => {
+  const hiss = noise(seconds * rate, seed);
+  return new Float32Array(seconds * rate).map((_, i) => {
+    const t = i / rate;
+    return t % 3 > 2.6 ? 0 : 0.4 * Math.exp(-(t % 0.5) * 40) * hiss[i]! + 0.15 * (Math.sin(880 * t) + Math.sin(2217 * t) + Math.sin((6000 + seed * 10) * t));
+  });
+};
+
+it.each([[192, SR, 2], [320, SR, 2], [128, 48000, 2], [192, SR, 1]])('an mp3 made in parts at %i kbps, %i Hz and %i channels has no gaps', async (kbps, rate, count) => {
+  const channels = Array.from({ length: count }, (_, c) => music(16, rate, c + 1));
+  const make = async (workers: number) => {
+    const cuts = split(channels[0]!.length, workers);
+    const parts = await Promise.all(cuts.map(({ start, end }) => encode({ channels: channels.map((c) => c.slice(start, end)), sampleRate: rate, kbps, gain: 1 }, () => {})));
+    const bytes = new Uint8Array(await new Blob(join(parts, cuts, rate, kbps)!).arrayBuffer());
+    const played = await new OfflineAudioContext(count, 1, rate).decodeAudioData(bytes.slice().buffer);
+    const sound = channels.map((_, c) => { const d = new Float32Array(played.length); played.copyFromChannel(d, c); return d; });
+    return { cuts, parts, size: bytes.length, sound };
   };
-  const [one, parts] = [make(1), make(8)];
-  expect([one.count, parts.count]).toEqual([1, 3]);
-  expect(parts.bytes.equals(one.bytes)).toBe(true);
+  const [one, many] = [await make(1), await make(8)];
+  expect([one.cuts.length, many.cuts.length]).toEqual([1, 3]);
+  expect([many.size, many.sound[0]!.length]).toEqual([one.size, one.sound[0]!.length]);
+  // Anywhere, and so also where parts meet, it is as close to the original as the one made in one go.
+  const LATE = 1105;
+  const BLOCK = 1152;
+  for (const [c, data] of channels.entries()) {
+    const off = (sound: Float32Array, at: number) => Math.sqrt(data.subarray(at, at + BLOCK).reduce((sum, v, i) => sum + (sound[at + i + LATE]! - v) ** 2, 0) / BLOCK);
+    for (let at = 0; at + BLOCK + LATE < data.length; at += BLOCK) expect(off(many.sound[c]!, at)).toBeLessThan(1.3 * off(one.sound[c]!, at) + 0.003);
+  }
+  // Where nothing fits, it says so instead of making a broken file.
+  const [a, b] = many.parts as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>];
+  const size = Math.floor(144000 * kbps / rate);
+  for (let at = 0; at < a.length; at += size + (a[at + 2]! >> 1 & 1)) { a[at + 4] = 0; a[at + 5]! &= 127; }
+  for (let at = 0; at < b.length; at += size + (b[at + 2]! >> 1 & 1)) b[at + 4]! |= 1;
+  expect(join([a, b], many.cuts, rate, kbps)).toBeNull();
 });
 
 it('cancelling an mp3, or one part failing, ends every worker', async () => {

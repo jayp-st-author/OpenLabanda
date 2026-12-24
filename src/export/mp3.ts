@@ -13,52 +13,91 @@ const FRAME = 1152;
  * remembers. At 44.1 kHz it also makes some frames a byte longer, in a pattern of 49, so parts begin where that does.
  */
 const WARM = 49;
-/** Frames whose sound reaches into the next part. */
+/** Frames that two parts share after that, to find one where the second can take over. */
+const SHARED = 98;
+/** Frames whose sound reaches into the ones after them. */
 const AFTER = 4;
 
-/** Where to cut a song so that every part can be encoded by itself. In samples, with what to keep of the result. */
-export function split(length: number, parts: number): { start: number; end: number; drop: number; keep: number }[] {
+/** Where to cut a song, in samples, so that every part can be encoded by itself and `join` can put them together. */
+export function split(length: number, parts: number): { start: number; end: number }[] {
   const frames = Math.ceil(length / FRAME);
   const each = Math.max(4, Math.ceil(frames / parts / WARM)) * WARM;
   const out = [];
-  for (let from = 0; from === 0 || from < frames; from += each) {
-    const drop = from ? WARM : 0;
-    const last = from + each >= frames;
-    out.push({ start: (from - drop) * FRAME, end: last ? length : Math.min(length, (from + each + AFTER) * FRAME), drop, keep: last ? Infinity : each });
+  for (let from = 0, last = false; !last; from += each) {
+    last = from + each + SHARED >= frames;
+    out.push({ start: Math.max(0, from - WARM) * FRAME, end: last ? length : Math.min(length, (from + each + SHARED + AFTER) * FRAME) });
   }
   return out;
+}
+
+/** Where each frame begins, and at the end where the last one is over. */
+function framesOf(bytes: Uint8Array, sampleRate: number, kbps: number): number[] {
+  const size = Math.floor(FRAME / 8 * kbps * 1000 / sampleRate);
+  const out = [0];
+  for (let at = 0; at < bytes.length; out.push(at)) at += size + (bytes[at + 2]! >> 1 & 1);
+  return out;
+}
+/** How many bytes of a frame's sound are in the frames before it, where they had room to spare. */
+const borrowed = (bytes: Uint8Array, at: number): number => bytes[at + 4]! << 1 | bytes[at + 5]! >> 7;
+
+/**
+ * One stream from encoded parts, without a gap. A part takes over at a frame that needs no more room in the frames
+ * before it than the part before left there. Null when there is no such frame, which hardly ever happens.
+ */
+export function join(parts: Uint8Array<ArrayBuffer>[], cuts: { start: number }[], sampleRate: number, kbps: number): Uint8Array<ArrayBuffer>[] | null {
+  // Before the sound, a frame has 4 bytes of header and a table that is shorter for one channel.
+  const head = 4 + (parts[0]![3]! >> 6 === 3 ? 17 : 32);
+  const starts = parts.map((bytes) => framesOf(bytes, sampleRate, kbps));
+  const out: Uint8Array<ArrayBuffer>[] = [];
+  let from = 0;
+  for (let i = 1; i < parts.length; i++) {
+    const [a, b] = [parts[i - 1]!, parts[i]!];
+    const [atB, shift] = [starts[i]!, (cuts[i]!.start - cuts[i - 1]!.start) / FRAME];
+    const atA = starts[i - 1]!.slice(shift);
+    let k = WARM;
+    while (k < WARM + SHARED && borrowed(b, atB[k]!) > borrowed(a, atA[k]!)) k++;
+    if (k === WARM + SHARED) return null;
+    // What it has in those frames comes along.
+    for (let left = borrowed(b, atB[k]!), j = k; left > 0; j--) {
+      const n = Math.min(left, atB[j]! - atB[j - 1]! - head);
+      a.set(b.subarray(atB[j]! - n, atB[j]), atA[j]! - n);
+      left -= n;
+    }
+    out.push(a.subarray(from, atA[k]));
+    from = atB[k]!;
+  }
+  return [...out, parts.at(-1)!.subarray(from)];
 }
 
 /** An MP3 file, made in the background so the app stays usable, on several cores at once. `signal` ends that work. */
 export async function encodeMp3(buffer: AudioBuffer, kbps: Mp3Bitrate = 320, onProgress: (fraction: number) => void = () => {}, signal?: AbortSignal): Promise<Blob> {
   const { sampleRate, length } = buffer;
   if (![32000, 44100, 48000].includes(sampleRate)) throw new Error('MP3 files need a sample rate of 44.1 or 48 kHz. Choose one of those and export again.');
-  const gain = 32767 / (TURNED_DOWN[kbps] ?? 1);
-  const workers = typeof Worker === 'undefined' ? 1 : Math.min(8, navigator.hardwareConcurrency || 2);
-  const cuts = split(length, workers);
-  const done = cuts.map(() => 0);
+  const gain = 1 / (TURNED_DOWN[kbps] ?? 1);
+  const cores = typeof Worker === 'undefined' ? 1 : Math.min(8, navigator.hardwareConcurrency || 2);
   // One part that fails ends the others as well.
   const failed = new AbortController();
   const stop = signal ? AbortSignal.any([signal, failed.signal]) : failed.signal;
-  const parts = await Promise.all(cuts.map(async ({ start, end, drop, keep }, i) => {
-    const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => {
-      const data = buffer.getChannelData(c).slice(start, end);
-      for (let s = 0; s < data.length; s++) data[s] = Math.max(-1, Math.min(1, data[s]!)) * gain;
-      return data;
-    });
-    const job: Mp3Job = { channels, sampleRate, kbps, drop, keep };
-    const tell = (fraction: number) => { done[i] = fraction; onProgress(done.reduce((a, b) => a + b) / done.length); };
-    return workers === 1 ? (await import('./mp3-core.ts')).encode(job, tell) : inWorker(job, tell, stop);
-  })).catch((e) => { failed.abort(); throw e; });
-  return new Blob(parts.flat(), { type: 'audio/mpeg' });
+  const make = async (count: number) => {
+    const cuts = split(length, count);
+    const done = cuts.map(() => 0);
+    const parts = await Promise.all(cuts.map(async ({ start, end }, i) => {
+      const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c).slice(start, end));
+      const job: Mp3Job = { channels, sampleRate, kbps, gain };
+      const tell = (fraction: number) => { done[i] = fraction; onProgress(done.reduce((a, b) => a + b) / done.length); };
+      return typeof Worker === 'undefined' ? (await import('./mp3-core.ts')).encode(job, tell) : inWorker(job, tell, stop);
+    })).catch((e) => { failed.abort(); throw e; });
+    return join(parts, cuts, sampleRate, kbps);
+  };
+  return new Blob((await make(cores) ?? await make(1))!, { type: 'audio/mpeg' });
 }
 
-function inWorker(job: Mp3Job, onProgress: (fraction: number) => void, stop: AbortSignal): Promise<Uint8Array<ArrayBuffer>[]> {
+function inWorker(job: Mp3Job, onProgress: (fraction: number) => void, stop: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
   stop.throwIfAborted();
   const worker = new Worker(new URL('./mp3-worker.ts', import.meta.url), { type: 'module' });
-  return new Promise<Uint8Array<ArrayBuffer>[]>((resolve, reject) => {
+  return new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
     stop.addEventListener('abort', () => reject(stop.reason), { once: true });
-    worker.onmessage = ({ data }: MessageEvent<number | Uint8Array<ArrayBuffer>[]>) => (typeof data === 'number' ? onProgress(data) : resolve(data));
+    worker.onmessage = ({ data }: MessageEvent<number | Uint8Array<ArrayBuffer>>) => (typeof data === 'number' ? onProgress(data) : resolve(data));
     worker.onerror = () => reject(new Error('Making the MP3 failed. Export as WAV instead, or reload the page and try again.'));
     worker.postMessage(job, job.channels.map((c) => c.buffer));
   }).finally(() => worker.terminate());
