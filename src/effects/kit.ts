@@ -408,6 +408,8 @@ export interface Built {
    * once at the start; `at` goes straight to `glide` or `Slot.load`.
    */
   on: Record<string, (at: number) => void>;
+  /** Clear analysis history when a new run enters the effect. */
+  reset?: AudioParam;
   /** Seconds. */
   latency?: number;
 }
@@ -495,6 +497,7 @@ export function effect(
         for (const key of keys.split(' ')) handlers.set(key, run);
         run(INIT);
       }
+      let run = 0;
       const output = g.gain();
       built.output.connect(output);
       series(built.output, g.gain(1 / 4096), g.shaper(EXCESS), output);
@@ -513,7 +516,12 @@ export function effect(
           }, at);
         },
         // Whatever moves sits behind the effect's own delay.
-        sync: (at, songTime) => g.sync(at, songTime, built.latency),
+        sync(at, songTime) {
+          if (!built.reset) return g.sync(at, songTime, built.latency);
+          if (Number.isFinite(at) && Number.isFinite(songTime)) {
+            g.plan((from) => built.reset!.setValueAtTime(++run, Math.max(0, from)), at);
+          }
+        },
         cancel: (at) => g.cancel(at),
         dispose: () => g.dispose(),
       };

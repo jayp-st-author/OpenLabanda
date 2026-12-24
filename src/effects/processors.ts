@@ -5,7 +5,7 @@ import { defineWorklet } from '../engine/worklet.ts';
 export const DRIVE_FRAMES = 32;
 
 /** Parameters are read once per block. Any message ends the processor. */
-const base = `
+export const base = `
 const k = (o) => Object.entries(o).map(([name, defaultValue]) => ({ name, defaultValue, automationRate: 'k-rate' }));
 class Base extends AudioWorkletProcessor {
   constructor() { super(); this.dead = false; this.port.onmessage = () => { this.dead = true; }; }
@@ -369,10 +369,9 @@ registerProcessor('ol-shift', class extends Base {
 /** Frames of delay through `ol-autopitch`. */
 export const tuneFrames = (sampleRate: number) => Math.round(sampleRate * 0.022);
 
-defineWorklet('ol-autopitch', `${base}${splicer}
+export const pitchTracker = `${base}${splicer}
 const WINDOW = 256, FULL = 1024;
-registerProcessor('ol-autopitch', class extends Base {
-  static get parameterDescriptors() { return k({ tonic: 0, scale: 4095, strength: 0.5, mix: 1 }); }
+class PitchTracker extends Base {
   constructor() {
     super();
     this.center = Math.round(sampleRate * 0.022);
@@ -396,43 +395,67 @@ registerProcessor('ol-autopitch', class extends Base {
       for (let i = 0; i < WINDOW; i++) { const v = x[(end - i) & 1023] - x[(end - i - t) & 1023]; d += v * v; }
       sum += d;
       diff[t] = sum > 0 ? d * t / sum : 1;
-      if (t > shortest + 1 && !tau && diff[t - 1] < limit && diff[t] >= diff[t - 1]) { tau = t - 1; break; }
+      // A strong high harmonic can make a shallow dip just before the true period.
+      if (t > shortest + 1 && diff[t - 1] < (tau ? diff[tau] * 0.5 : limit) && diff[t] >= diff[t - 1]) {
+        tau = t - 1;
+        if (diff[tau] < 0.01) break;
+      }
+      if (tau && t > tau * 1.25) break;
     }
     if (!tau) return 0;
-    const s = this.s.sum, w = this.s.w + SIZE;
-    const cost = (t) => { let d = 0; for (let i = 0; i < FULL; i++) { const v = s[(w - i) & MASK] - s[(w - i - t) & MASK]; d += v * v; } return d; };
     let best = 0, low = Infinity;
-    for (let t = tau * 4 - 5; t <= tau * 4 + 5; t++) { const d = cost(t); if (d < low) { low = d; best = t; } }
-    const a = cost(best - 1), b = cost(best + 1), bend = a - 2 * low + b;
+    for (let t = tau * 4 - 5; t <= tau * 4 + 5; t++) { const d = this.cost(t); if (d < low) { low = d; best = t; } }
+    const a = this.cost(best - 1), b = this.cost(best + 1), bend = a - 2 * low + b;
     return best + (bend > 0 ? (a - b) / (2 * bend) : 0);
+  }
+  cost(t) {
+    const s = this.s.sum, w = this.s.w + SIZE;
+    let d = 0;
+    for (let i = 0; i < FULL; i++) { const v = s[(w - i) & MASK] - s[(w - i - t) & MASK]; d += v * v; }
+    return d;
   }
   /** Semitones from the sung pitch to the nearest note of the scale, staying put near a boundary. */
   correction(period, tonic, scale) {
     const midi = 69 + 12 * Math.log2(sampleRate / period / 440);
-    const allowed = (n) => (scale >> ((((n - tonic) % 12) + 12) % 12)) & 1;
     let best = -1, near = Infinity;
     for (let n = Math.floor(midi) - 11; n <= midi + 12; n++) {
       const far = Math.abs(n - midi) - (n === this.note ? 0.15 : 0);
-      if (allowed(n) && far < near) { near = far; best = n; }
+      if (far < near && (scale & (1 << ((n - tonic + 120) % 12)))) { near = far; best = n; }
     }
     this.note = best;
     return best < 0 ? 0 : best - midi;
   }
+  track(a, b, listen) {
+    this.s.push(a, b);
+    this.acc += a + b;
+    this.n++;
+    if ((this.n & 3) === 0) { this.sw = (this.sw + 1) & 1023; this.small[this.sw] = this.acc / 8; this.acc = 0; }
+    if ((this.n & 255) !== 0) return false;
+    this.period = listen ? this.detect() : 0;
+    this.voiced = this.period > 0;
+    return true;
+  }
+  resetPitch() {
+    // Keep the delay line intact until pre-seek samples have played out.
+    this.small.fill(0);
+    this.n = this.acc = this.period = this.want = this.shift = 0;
+    this.voiced = false; this.note = -1;
+  }
+}`;
+
+defineWorklet('ol-autopitch', `${pitchTracker}
+registerProcessor('ol-autopitch', class extends PitchTracker {
+  static get parameterDescriptors() { return k({ tonic: 0, scale: 4095, strength: 0.5, mix: 1, reset: 0 }); }
   process([main], [out], p) {
     if (this.dead) return false;
+    if (p.reset[0] !== this.reset) { this.resetPitch(); this.reset = p.reset[0]; }
     const s = this.s, goal = p.mix[0], frames = out[0].length;
     if (this.mix < 0) this.mix = goal;
     const strength = Math.min(1, Math.max(0, p.strength[0]));
     const glide = 1 - Math.exp(-256 / (sampleRate * (0.0005 + 0.25 * (1 - strength) ** 2)));
     for (let i = 0; i < frames; i++) {
       const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
-      s.push(a, b);
-      this.acc += a + b;
-      this.n++;
-      if ((this.n & 3) === 0) { this.sw = (this.sw + 1) & 1023; this.small[this.sw] = this.acc / 8; this.acc = 0; }
-      if ((this.n & 255) === 0) {
-        this.period = goal > 0 ? this.detect() : 0;
-        this.voiced = this.period > 0;
+      if (this.track(a, b, goal > 0)) {
         if (this.voiced) this.want += (this.correction(this.period, Math.round(p.tonic[0]), Math.round(p.scale[0])) - this.want) * glide;
         else { this.want = 0; this.shift = 0; this.note = -1; }
       }

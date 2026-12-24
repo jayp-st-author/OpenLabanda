@@ -11,12 +11,13 @@ import { modulation } from './modulation.ts';
 import { pitch } from './pitch.ts';
 import { reverb } from './reverb.ts';
 import { utility } from './utility.ts';
+import { noiseRemoval, vocalHarmonizer, vocalTune, vocoder } from './vocal.ts';
 
 export { defaultParams, resolveParams } from './kit.ts';
 
 /** Every effect, in the order a picker shows them. */
 export const effects: EffectDef[] = [
-  ...dynamics, ...eq, ...reverb, ...delay, ...modulation, ...drives, ...amps, ...pitch, ...creative, ...utility,
+  ...dynamics, noiseRemoval, ...eq, ...reverb, ...delay, ...modulation, ...drives, ...amps, ...pitch, vocalTune, vocalHarmonizer, vocoder, ...creative, ...utility,
 ];
 
 const byId = new Map(effects.map((def) => [def.id, def]));

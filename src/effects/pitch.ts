@@ -81,7 +81,7 @@ const octaver = effect({
 });
 
 const harmonizer = effect({
-  id: 'harmonizer', name: 'Harmonizer', category: 'pitch', bandlab: ['multiShifter'],
+  id: 'harmonizer', name: 'Fixed Harmonies', category: 'pitch', bandlab: ['multiShifter'],
   about: 'Adds fourths, fifths and octaves above and below.',
   params: [
     num('dry', 'Dry', 0, 1, 1), num('octaveUp', 'Octave Up', 0, 1, 0), num('fifthUp', 'Fifth Up', 0, 1, 0.4), num('fourthUp', 'Fourth Up', 0, 1, 0),
