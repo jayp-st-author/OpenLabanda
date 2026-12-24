@@ -92,7 +92,7 @@ const project = object({
   exactMix: optional(orNull(object({
     assetId: str, delay: num, signature: str, masterVolume: volume,
     rest: optional(orNull(object({
-      assetId: str, gain: between(0, 1e4), mastered: bool,
+      assetId: str, mixer: optional(num), gain: between(0, 1e4), mastered: bool,
       tracks: list(object({ id: str, volume, pan: num, volumes: points, pans: points, ring: between(0, 60), sounds: list(object({ from: num, to: num, what: str })) })),
     }))),
   }))),

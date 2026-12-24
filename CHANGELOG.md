@@ -47,10 +47,15 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - A latency test plays eight clicks, hears how late they come back and sets the timing correction.
 - A line under the top bar says while BandLab's sound is still being learned after an import, and how far it is.
 - The code and fonts of others are named in the app with their licences.
+- Trim several clips together by the edge of one, and nudge clips by milliseconds with Ctrl+Left and Ctrl+Right.
+- Remove noise from one clip in three strengths, and go back to the original.
+- Export one clip as WAV or MIDI, several as a ZIP, and the notes of one track as a MIDI file.
+- Turn a recording of drums into a drum track with kick, snare, hats, toms and crashes.
+- The ruler numbers beats when zoomed in and always shows the bar at the left edge.
 
 ### Changed
 
-- After an import, OpenLabanda learns in seconds how to keep BandLab's sound for your changes. A 4:16 song took 43 seconds and now takes 9, and the studio stays smooth meanwhile.
+- After an import, OpenLabanda learns in seconds how to keep BandLab's sound for your changes. A 4:16 song took 43 seconds and now takes 9, and the studio stays smooth meanwhile. Lining up the song and learning its mastering takes about half as long.
 - MP3 files are made about three times as fast and sound closer to the song, with the real LAME encoder.
 - The default WAV for a song using the original BandLab mix is 32-bit float. With normalization off, a whole-song export keeps the original decoded samples.
 - Additional amp, cabinet and room choices for imported tracks, a large hall among them. Their editable sound is an approximation.
@@ -60,6 +65,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 ### Fixed
 
 - Volume that moves from one point to the next follows the fader evenly, like in BandLab. Halfway through a fade to silence, imported songs were 6 dB too loud after an edit.
+- Songs imported earlier keep BandLab's sound when a new version of OpenLabanda sounds different: they learn it again when you open them.
 - An imported song no longer gets our shared reverb after an edit. BandLab's own mix has none of it, so it starts turned down.
 - A track that is turned down takes its echo on a shared effect along.
 - The import report no longer shows the numbers of an earlier version of the song.

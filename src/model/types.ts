@@ -50,7 +50,7 @@ export interface ExactMix {
   masterVolume: number;
   /** What of it our mixer can't make again. Absent when the tracks have too little in common with the mix. */
   rest?: MixRest | null;
-  /** The song as it was imported, without this field's owner. Only until the rest is measured, which may be after an edit. */
+  /** The song as it was imported, without this field's owner. The rest is measured from it, also after an edit and again when our mixer changes. */
   untouched?: Project;
 }
 
@@ -61,6 +61,8 @@ export interface ExactMix {
  */
 export interface MixRest {
   assetId: Id;
+  /** Which version of our mixer it completes to the finished mix; see `MIXER` in src/engine/rest.ts. */
+  mixer?: number;
   /** How much louder it plays than its file, which is stored at full level. */
   gain: number;
   /** Whether it was measured behind a learned mastering, or without any. */

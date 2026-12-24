@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { makeSong } from './fixtures/make-song.ts';
-import { restFits } from '../src/engine/rest.ts';
+import { MIXER, restFits } from '../src/engine/rest.ts';
 import { soundSignature } from '../src/model/ops.ts';
 import { isLearning, useRestFailed, useRestProgress, watchRest } from '../src/ui/rest-watch.ts';
 import { studio, ui } from './ui-kit.ts';
@@ -110,6 +110,29 @@ describe('a song from BandLab', () => {
     expect(told.length).toBeGreaterThan(3);
     expect(useRestFailed.getState()).toEqual({});
   });
+  it('learns again, also for a changed song, when our mixer sounds different than when it learned', async () => {
+    const { zip } = await makeSong({ seconds: 4 });
+    await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+    const stop = watchRest();
+    await expect.poll(() => isLearning(studio().project), { timeout: 15_000 }).toBe(false);
+    ui.actions.setVolume(studio().project.tracks.find((t) => !t.muted)!.id, 0.1);
+    const now = studio().project;
+    const { rest, untouched } = now.exactMix!;
+    expect([rest!.mixer, untouched!.tracks.length, isLearning(now)]).toEqual([MIXER, now.tracks.length, false]);
+    // As a song from before there were versions: the same but for the number, and with a file of its own.
+    const { mixer: _, ...before } = { ...rest!, assetId: 'old' };
+    const { [rest!.assetId]: file, ...assets } = now.assets;
+    const { keepFile, soundFile } = await import('../src/ui/sounds.ts');
+    keepFile('old', (await soundFile(rest!.assetId))!);
+    studio().open({ ...now, id: 'older', exactMix: { ...now.exactMix!, rest: before }, assets: { ...assets, old: { ...file!, id: 'old' } } });
+    expect(isLearning(studio().project)).toBe(true);
+    await expect.poll(() => isLearning(studio().project), { timeout: 15_000 }).toBe(false);
+    stop();
+    const after = studio().project;
+    expect(after.exactMix!.rest).toMatchObject({ mixer: MIXER, gain: expect.closeTo(rest!.gain, 5) });
+    expect([restFits(after), 'old' in after.assets, after.exactMix!.rest!.assetId in after.assets, after.tracks]).toEqual([true, false, true, now.tracks]);
+    expect(useRestFailed.getState()).toEqual({});
+  }, 60_000);
   it('says which mix you hear, and tells you once when it changes', async () => {
     const { zip } = await makeSong({ seconds: 4 });
     await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});

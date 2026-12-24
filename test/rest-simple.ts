@@ -7,7 +7,7 @@ import { BANDS, binBands, createMastering, type Shares } from '../src/engine/mas
 import { renderProject } from '../src/engine/offline.ts';
 import { pacer } from '../src/engine/pacer.ts';
 import type { AudioSource } from '../src/engine/regions.ts';
-import { addShares, describeTrack } from '../src/engine/rest.ts';
+import { addShares, describeTrack, MIXER } from '../src/engine/rest.ts';
 import { prepareWorklets } from '../src/engine/worklet.ts';
 import { encodeWav } from '../src/export/wav.ts';
 
@@ -201,9 +201,9 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
     data.set(last, b * stride * tracks);
   }
   const shares: Shares = { tracks, block: BLOCK, data };
-  const assetId: Id = `rest-${digest(`${project.id} ${project.exactMix!.assetId} ${project.exactMix!.signature}`)}`;
+  const assetId: Id = `rest-${digest(`${project.id} ${project.exactMix!.assetId} ${project.exactMix!.signature} ${MIXER}`)}`;
   return {
     file: addShares(encodeWav(file, 16), shares),
-    rest: { assetId, gain: peak, mastered: !!learned, tracks: heard.map((t) => describeTrack(t, project, sampleRate)) },
+    rest: { assetId, mixer: MIXER, gain: peak, mastered: !!learned, tracks: heard.map((t) => describeTrack(t, project, sampleRate)) },
   };
 }

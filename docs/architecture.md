@@ -62,7 +62,8 @@ after an edit:  tracks -> mastering --(+)-> limiter -> master
 - `keptParts` compares every track with how it was: clips, effects, sends, buses, fader and pan. A quieter track takes its part along; a changed clip loses its part only for as long as it sounds.
 - The mastering step joins tracks and rest, because both have to meet before the limiter. Its spectra are taken at fixed places in the song, so it sounds the same wherever playback starts.
 - Another mastering, or none, doesn't fit the rest any more. Then our mixer plays alone, and the app says so.
-- `exactMix.untouched` holds the song as it was imported until the rest is measured, in case it is edited and closed before that.
+- `exactMix.untouched` holds the song as it was imported, so the rest can also be measured after an edit.
+- A rest only completes the mixer it was measured with. So it carries a version, `MIXER`. Whoever makes anything sound different raises that number, and songs imported before measure their rest again when they are opened.
 
 The mastering itself is learned from the finished mix: gains and delays for 16 bands, by level (`learnMastering`). Its sums, and those that line the two mixes up, are done in the same workers, one part of the song each. They are always added up in the same order, so the result doesn't depend on how many workers there are.
 

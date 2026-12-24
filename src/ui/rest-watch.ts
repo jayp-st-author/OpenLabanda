@@ -1,16 +1,17 @@
 /**
- * Right after an import, measures what BandLab's mix has besides our tracks (see src/engine/rest.ts), so the
+ * Right after an import, and again when our mixer has changed since, measures what BandLab's mix has besides our tracks (see src/engine/rest.ts), so the
  * first edit changes nothing but what was edited. It goes on in the background: until something is edited,
  * BandLab's own mix plays anyway.
  */
 import { create } from 'zustand';
-import type { Id, MixRest, Project } from '../model/types.ts';
+import type { ExactMix, Id, MixRest, Project } from '../model/types.ts';
 import { AudioStore } from '../engine/audio-store.ts';
+import { isCurrent } from '../engine/rest.ts';
 import { usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
-import { audio, db, useTransportState } from './session.ts';
+import { audio, useTransportState } from './session.ts';
 import { isLoading, useApp } from './song.ts';
-import { keepFile } from './sounds.ts';
+import { keepFile, soundFile } from './sounds.ts';
 
 let working: { song: Id; done: Promise<void>; control: AbortController } | null = null;
 /** Songs that couldn't be measured. Another try waits until the page is opened again. */
@@ -20,19 +21,20 @@ export const useRestFailed = create<Record<Id, true>>(() => ({}));
 export const useRestProgress = create<{ percent: number }>(() => ({ percent: 0 }));
 /** Whether the song will have BandLab's sound for its changes soon, but hasn't yet. */
 export const isLearning = (p: Project): boolean => (
-  !!p.exactMix && p.exactMix.rest === undefined && !useRestFailed.getState()[p.id] && !!(p.exactMix.untouched || usableMix(p))
+  !!p.exactMix && isDue(p.exactMix) && !useRestFailed.getState()[p.id] && !!(p.exactMix.untouched || usableMix(p))
 );
+const isDue = ({ rest }: ExactMix): boolean => rest === undefined || (!!rest && !isCurrent(rest));
 
 /** Resolves when the song has all of BandLab's sound that it can get. */
 export const restMeasured = (): Promise<void> => working?.done ?? Promise.resolve();
 
-function attach(signature: string, rest: MixRest | null): void {
+function attach(signature: string, untouched: Project, rest: MixRest | null): void {
   const add = (p: Project): Project => {
-    if (p.exactMix?.signature !== signature || p.exactMix.rest !== undefined) return p;
-    const { untouched: _, ...exactMix } = p.exactMix;
+    if (p.exactMix?.signature !== signature || !isDue(p.exactMix)) return p;
+    const { [p.exactMix.rest?.assetId ?? '']: _old, ...assets } = p.assets;
     return {
-      ...p, exactMix: { ...exactMix, rest },
-      assets: rest ? { ...p.assets, [rest.assetId]: { id: rest.assetId, name: 'What BandLab\'s mix adds', kind: 'audio', ext: 'wav' } } : p.assets,
+      ...p, exactMix: { ...p.exactMix, untouched, rest },
+      assets: rest ? { ...assets, [rest.assetId]: { id: rest.assetId, name: 'What BandLab\'s mix adds', kind: 'audio', ext: 'wav' } } : assets,
     };
   };
   // Into every undo step as well, and not as something to undo.
@@ -40,7 +42,9 @@ function attach(signature: string, rest: MixRest | null): void {
 }
 
 async function measure(project: Project, signal: AbortSignal): Promise<void> {
-  const { assetId, signature, untouched } = project.exactMix!;
+  const { assetId, signature } = project.exactMix!;
+  const { exactMix: _, ...plain } = project;
+  const untouched = project.exactMix!.untouched ?? plain;
   useRestProgress.setState({ percent: 0 });
   const onProgress = (fraction: number) => {
     const percent = Math.floor(fraction * 100);
@@ -52,8 +56,8 @@ async function measure(project: Project, signal: AbortSignal): Promise<void> {
     let sounds = audio.hold();
     if (!usableMix(project)) {
       // Edited and closed before this was done: go back to the song as it was, which needs its own sounds.
-      song = { ...untouched!, exactMix: project.exactMix };
-      const own = new AudioStore((id) => db.asset(id));
+      song = { ...untouched, exactMix: project.exactMix };
+      const own = new AudioStore(soundFile);
       await own.loadProject(song);
       sounds = own;
     }
@@ -62,7 +66,7 @@ async function measure(project: Project, signal: AbortSignal): Promise<void> {
     const result = await measureRest(song, sounds, mix, { signal, onProgress });
     signal.throwIfAborted();
     if (result) keepFile(result.rest.assetId, result.file);
-    attach(signature, result?.rest ?? null);
+    attach(signature, untouched, result?.rest ?? null);
   } catch (e) {
     if (signal.aborted) return;
     console.error(e);

@@ -6,7 +6,7 @@ import type { Shares } from '../engine/mastering.ts';
 import { renderProject } from '../engine/offline.ts';
 import { pacer } from '../engine/pacer.ts';
 import type { AudioSource } from '../engine/regions.ts';
-import { addShares, describeTrack } from '../engine/rest.ts';
+import { addShares, describeTrack, MIXER } from '../engine/rest.ts';
 import { dryMixes } from './finish.ts';
 import { type Lane, openLanes } from './lanes.ts';
 import { BLOCK, CHECK, type Fader, PART, type Sound, STRIDE } from './rest-parts.ts';
@@ -163,10 +163,10 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
       data.set(last, b * STRIDE * tracks);
     }
     const shares: Shares = { tracks, block: BLOCK, data };
-    const assetId: Id = `rest-${digest(`${project.id} ${project.exactMix!.assetId} ${project.exactMix!.signature}`)}`;
+    const assetId: Id = `rest-${digest(`${project.id} ${project.exactMix!.assetId} ${project.exactMix!.signature} ${MIXER}`)}`;
     return {
       file: addShares(joined(files), shares),
-      rest: { assetId, gain: peak, mastered: !!learned, tracks: heard.map((t) => describeTrack(t, project, sampleRate)) },
+      rest: { assetId, mixer: MIXER, gain: peak, mastered: !!learned, tracks: heard.map((t) => describeTrack(t, project, sampleRate)) },
     };
   } finally {
     options.signal?.removeEventListener('abort', stop);

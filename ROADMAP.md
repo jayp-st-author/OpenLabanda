@@ -16,8 +16,8 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 |---|--:|--:|--:|--:|--:|
 | [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
 | [Recording](#recording) | 10 | 2 | 0 | 0 | 12 |
-| [Arranging](#arranging) | 18 | 10 | 0 | 0 | 28 |
-| [Notes and drums](#notes-and-drums) | 16 | 7 | 1 | 3 | 27 |
+| [Arranging](#arranging) | 20 | 8 | 0 | 0 | 28 |
+| [Notes and drums](#notes-and-drums) | 17 | 6 | 1 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 4 | 6 | 9 | 4 | 23 |
 | [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 6 | 3 | 5 | 0 | 14 |
@@ -25,7 +25,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Sharing and working together](#sharing-and-working-together) | 5 | 7 | 0 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 96 | 54 | 28 | 9 | 187 |
+| **All** | 99 | 51 | 28 | 9 | 187 |
 
 ## Bringing your songs over
 
@@ -71,15 +71,15 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Shorten or lengthen clips by their edges | 🟡 | One clip at a time. BandLab can do several together. |
 | Delete clips | ✅ | Tests. |
 | Rename clips | 🟡 | Works in the app, but no automatic test checks it yet. |
-| Choose several clips at once | 🟡 | Not on a phone, where you choose one clip at a time. |
+| Choose several clips at once | 🟡 | Move, trim and export them together. On a phone you choose one clip at a time. |
 | Loop a clip | 🟡 | Drag its corner on a computer. A phone can loop sound in the Clip tab, but not clips with notes. |
 | Fade in and fade out | ✅ | Tests. |
 | Normalise a clip | ✅ | Tests. |
 | Reverse a clip | ✅ | Tests. |
-| Remove noise from one clip | 🟡 | Only as an effect on the whole track. |
+| Remove noise from one clip | ✅ | In three strengths, and back to the original. Tests. |
 | Change the pitch, speed and level of a clip, and go back | ✅ | Tests. |
 | Stretch a clip without changing its pitch | ✅ | A phone has no stretch tool. Use Speed in the Clip tab there. Tests. |
-| Nudge a clip by a few milliseconds | 🟡 | Turn snap off and drag it. There is no setting in milliseconds. |
+| Nudge a clip by a few milliseconds | ✅ | With the keyboard, in steps from 1 to 500 ms. Tests. |
 | Loop part of the song | ✅ | Drag on the ruler, or fit it to the chosen clips. Tests. |
 | Snap to the grid | ✅ | A phone can turn it on and off, but not change the grid. Tests. |
 | Set the tempo and time signature | ✅ | Tests. |
@@ -121,8 +121,8 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Fixed velocity, and a display of the note you play | ⬜ |  |
 | Control the studio with MIDI knobs and faders | ✅ | Remembered in this browser. Not on iPhone or iPad. Tests. |
 | Play with the letter keys | 🟡 | Octaves and velocity work. There is no key for sustain and no older layout to choose. For computers. |
-| Turn a voice, an instrument or drums into notes ◆ | 🟡 | For one melody at a time. No chords or drums, and it always starts with a piano. |
-| Export the notes of one track as MIDI | 🟡 | One MIDI file for the whole song, not one for each track. |
+| Turn a voice, an instrument or drums into notes ◆ | 🟡 | One melody at a time, or drums. No chords. |
+| Export the notes of one track as MIDI | ✅ | One track, or the whole song. Tests. |
 
 ## Instruments and sounds
 

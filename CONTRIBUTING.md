@@ -18,7 +18,7 @@ npm run check    # types
 ```
 
 - Keep changes small and focused on one thing.
-- If you touch sound, include a test that measures the sound.
+- If you touch sound, include a test that measures the sound. If the mixer, an effect or an instrument sounds different after your change, raise `MIXER` in `src/engine/rest.ts`, so that imported songs keep their sound.
 - Add a line to `CHANGELOG.md` under **Unreleased**.
 - Write commit messages like `feat(import): read drum patterns` or `fix(engine): click at loop point`.
 
