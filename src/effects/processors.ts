@@ -123,6 +123,10 @@ registerProcessor('ol-squeeze', class extends Base {
     const from = Math.pow(10, (thr - knee / 2) / 20);
     const left = main[0], right = main[1], ear = side && side[0] ? side : main;
     if (this.out < 0) this.out = makeup;
+    let loud = false;
+    for (const x of [main, ear]) for (let c = 0; c < x.length && !loud; c++) for (let i = 0; i < frames; i++) if (x[c][i] !== 0) { loud = true; break; }
+    // Nothing is held back here, so silence in is silence out and the gain only returns to where it rests.
+    if (!loud) { this.g = 1 - (1 - this.g) * Math.pow(1 - rise, frames); this.out = makeup; return true; }
     const step = (makeup - this.out) / frames;
     let g = this.g;
     for (let i = 0; i < frames; i++) {
