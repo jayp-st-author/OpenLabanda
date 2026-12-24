@@ -4,6 +4,8 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { connect, createServer, type Server, type Socket } from 'node:net';
+// The tab's own fetch and WebSocket below go through these.
+const { fetch: realFetch, WebSocket: RealSocket } = globalThis;
 import { vi } from 'vitest';
 
 type Table = Map<IDBValidKey, unknown>;
@@ -58,11 +60,13 @@ export function indexedDb() {
   return { open };
 }
 
-/** A line to the server that can be cut and joined again. */
+/** A line to the database that can be cut and joined again. Cut, nothing else gets through either. */
 class Line {
   private readonly sockets = new Set<Socket>();
   private readonly server: Server;
-  private up = true;
+  up = true;
+  /** Bytes that came down, frames and all. */
+  down = 0;
   port = 0;
   constructor(to: URL) {
     this.server = createServer((near) => {
@@ -71,6 +75,7 @@ class Line {
       for (const [a, b] of [[near, far], [far, near]] as const) {
         this.sockets.add(a);
         a.setNoDelay(true);
+        if (a === far) a.on('data', (x) => { this.down += x.length; });
         a.pipe(b);
         a.on('error', () => {});
         a.on('close', () => { this.sockets.delete(a); b.destroy(); });
@@ -88,8 +93,8 @@ class Line {
 
 const load = async () => ({
   auth: await import('../src/online/auth.ts'), config: await import('../src/online/config.ts'), invites: await import('../src/online/invites.ts'),
-  songs: await import('../src/online/songs.ts'), api: await import('../src/online/client.ts'), profiles: await import('../src/online/profiles.ts'),
-  bands: await import('../src/online/bands.ts'), files: await import('../src/online/sounds.ts'),
+  songs: await import('../src/online/songs.ts'), api: await import('../src/online/client.ts'), people: await import('../src/online/people.ts'),
+  chat: await import('../src/online/chat.ts'), files: await import('../src/online/sounds.ts'),
   session: await import('../src/ui/online/session.ts'), room: await import('../src/ui/online/room.ts'), online: await import('../src/ui/online/state.ts'),
   keep: await import('../src/ui/online/keep.ts'), song: await import('../src/ui/song.ts'), studio: await import('../src/ui/session.ts'),
   store: await import('../src/model/store.ts'), sounds: await import('../src/ui/sounds.ts'), toast: await import('../src/ui/toast.ts'),
@@ -112,7 +117,7 @@ export class Tab {
   };
   readonly line: Line;
   readonly page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
-  constructor(readonly computer: Computer, server: string) { this.line = new Line(new URL(server)); }
+  constructor(readonly computer: Computer) { this.line = new Line(new URL(computer.studio.database)); }
   /** Do something in this tab. */
   run<T>(work: (app: App) => T): T { return tabs.run(this, () => work(this.app)); }
   /** Gone from one moment to the next, as when the browser is ended. */
@@ -127,22 +132,61 @@ const tabs = new AsyncLocalStorage<Tab>();
 const { locks } = navigator;
 const here = (): Tab => { const tab = tabs.getStore(); if (!tab) throw new Error('This runs outside every tab.'); return tab; };
 
+/** Where everything is. */
+export interface Studio { database: string; project: string; auth: string; doorman: string }
 export class Computer {
   readonly kept = new Map<string, string>();
   readonly name = crypto.randomUUID();
   readonly files = indexedDb();
-  constructor(private readonly server: string, private readonly key: string) {}
+  constructor(readonly studio: Studio) {}
   async tab(): Promise<Tab> {
-    const tab = new Tab(this, this.server);
+    const tab = new Tab(this);
     await tab.line.open();
     vi.resetModules();
-    vi.stubEnv('VITE_SUPABASE_URL', `http://127.0.0.1:${tab.line.port}`);
-    vi.stubEnv('VITE_SUPABASE_KEY', this.key);
+    const { database, project, auth, doorman } = this.studio;
+    for (const [name, value] of Object.entries({ API_KEY: 'only-a-test', AUTH_DOMAIN: 'localhost', DATABASE_URL: database, PROJECT_ID: project, AUTH_EMULATOR: auth })) vi.stubEnv(`VITE_FIREBASE_${name}`, value);
+    vi.stubEnv('VITE_DOORMAN_URL', doorman);
     await tabs.run(tab, async () => {
       tab.app = await load();
+      // Fetched now, or every tab would get the copy of the one that was opened last.
+      await tab.app.api.client();
       tab.off = tab.app.session.watchOnline();
     });
     return tab;
+  }
+}
+
+/** The database tells the library its own address, so the way through the tab's line is put in here. */
+class TabSocket extends RealSocket {
+  constructor(to: string | URL, protocols?: string | string[]) {
+    const url = new URL(to);
+    url.host = `127.0.0.1:${here().line.port}`;
+    super(url, protocols);
+  }
+}
+const tabFetch: typeof fetch = async (to, init) => {
+  const tab = tabs.getStore();
+  if (tab && !tab.line.up) throw new TypeError('Failed to fetch');
+  // Browsers say which page is asking.
+  const got = await realFetch(to, tab ? { ...init, headers: { ...init?.headers as Record<string, string>, origin: location.origin } } : init);
+  if (tab && !tab.line.up) throw new TypeError('Failed to fetch');
+  return got;
+};
+/** As much of it as sending a sound takes. */
+class TabRequest {
+  readonly upload: { onprogress?(e: { loaded: number }): void } = {};
+  status = 0;
+  onload?(): void;
+  onerror?(): void;
+  onabort?(): void;
+  onloadend?(): void;
+  private readonly over = new AbortController();
+  private to = '';
+  open(_method: string, to: string): void { this.to = to; }
+  abort(): void { this.over.abort(); }
+  send(body: Blob): void {
+    this.upload.onprogress?.({ loaded: body.size / 2 });
+    tabFetch(this.to, { method: 'PUT', body, signal: this.over.signal }).then((got) => { this.status = got.status; this.onload?.(); }, () => { if (this.over.signal.aborted) this.onabort?.(); else this.onerror?.(); }).finally(() => this.onloadend?.());
   }
 }
 
@@ -152,7 +196,7 @@ const never = { open: () => ({}) };
 export function browser(): void {
   const page = (name: 'addEventListener' | 'removeEventListener') => (...args: unknown[]) => (tabs.getStore()?.page as unknown as Record<string, (...a: unknown[]) => void> | undefined)?.[name]!(...args);
   Object.assign(globalThis, {
-    window: globalThis, AudioContext: SilentContext, innerWidth: 1440, innerHeight: 900, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    window: globalThis, AudioContext: SilentContext, fetch: tabFetch, WebSocket: TabSocket, XMLHttpRequest: TabRequest, innerWidth: 1440, innerHeight: 900, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     addEventListener: page('addEventListener'), removeEventListener: page('removeEventListener'),
     document: { get visibilityState() { return tabs.getStore()?.page.visibilityState; }, addEventListener: page('addEventListener'), removeEventListener: page('removeEventListener') },
     location: new URL('http://localhost:5181/'), history: { replaceState() {} },

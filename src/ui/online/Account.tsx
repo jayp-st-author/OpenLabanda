@@ -4,14 +4,12 @@ import { Button, Menu, type MenuItem, Tooltip } from '../controls.tsx';
 import { showDialog } from '../dialogs/ask.tsx';
 import { toastError } from '../toast.ts';
 import { useView } from '../session.ts';
-import { BandsDialog } from './Bands.tsx';
 import { Face, Glyph } from './bits.tsx';
 import { openChat } from './Chat.tsx';
-import { EditProfileDialog, PageDialog } from './Profile.tsx';
 import { watchRefusals } from './refused.tsx';
 import { leaveAccount, screens } from './session.ts';
 import { openShare } from './ShareDialog.tsx';
-import { NewPasswordDialog, NotInvitedDialog, SignInDialog } from './SignIn.tsx';
+import { NameDialog, NotInvitedDialog, SignInDialog } from './SignIn.tsx';
 import { SongsDialog } from './Songs.tsx';
 import { colorsOf, lineText, unread, useOnline } from './state.ts';
 import './online.css';
@@ -19,9 +17,8 @@ import './online.css';
 Object.assign(screens, {
   signIn: (about) => showDialog(<SignInDialog about={about} />),
   notInvited: () => showDialog(<NotInvitedDialog />),
-  profile: () => showDialog(<EditProfileDialog first />),
-  newPassword: () => showDialog(<NewPasswordDialog />),
-  page: (handle) => showDialog(<PageDialog handle={handle} />),
+  name: () => showDialog(<NameDialog first />),
+  linkMail: (address) => showDialog(<SignInDialog link={address} />),
 } satisfies typeof screens);
 watchRefusals();
 
@@ -31,11 +28,9 @@ export function accountItems(): MenuItem[] {
   if (!me) return [{ label: 'Sign in', run: () => screens.signIn('') }];
   const out: MenuItem = { label: 'Sign out', icon: 'power', run: () => { leaveAccount().catch(toastError); } };
   if (!me.invited) return [{ label: 'Why nothing is online yet', icon: 'info', run: screens.notInvited }, 'line', out];
-  const { profile } = me;
-  if (!profile) return [{ label: 'Set up your profile', icon: 'pencil', run: screens.profile }, 'line', out];
+  if (!me.name) return [{ label: 'Tell us your name', icon: 'pencil', run: screens.name }, 'line', out];
   return [
-    { label: 'Profile', run: () => screens.page(profile.handle) },
-    { label: 'Bands', icon: 'group', run: () => showDialog(<BandsDialog />) },
+    { label: 'Change your name', icon: 'pencil', run: () => showDialog(<NameDialog />) },
     { label: `Online songs${invites.length ? ` (${invites.length} new)` : ''}`, icon: 'folder', run: () => showDialog(<SongsDialog />) },
     'line', out,
   ];
@@ -47,10 +42,10 @@ export function AccountButton({ words }: { words?: boolean }) {
   const invites = useOnline((s) => s.invites.length);
   if (!onlineAvailable) return null;
   if (!me) return words ? <Button onClick={() => screens.signIn('')}>Sign in</Button> : <Tooltip text="Sign in"><button type="button" className="ctl-icon bar-account" aria-label="Sign in" onClick={() => screens.signIn('')}><Glyph name="person" /></button></Tooltip>;
-  const name = me.profile?.name ?? me.email;
+  const name = me.name ?? me.email;
   return (
     <Menu label={`Account, ${name}${invites ? `, ${invites === 1 ? '1 invitation' : `${invites} invitations`}` : ''}`} items={accountItems} className={`bar-account face-button${invites ? ' news' : ''}`}>
-      <Face person={{ id: me.id, name, picture: me.profile?.picture }} color="var(--lamp)" />
+      <Face person={{ id: me.id, name }} color="var(--lamp)" />
     </Menu>
   );
 }

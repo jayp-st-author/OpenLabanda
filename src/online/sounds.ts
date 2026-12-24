@@ -1,19 +1,20 @@
-import { checked, client, rpc } from './client.ts';
+import { ask, read } from './client.ts';
 
-const PART = 8 * 1024 * 1024;
 const LIMIT = 1_000_000_000;
 export type Progress = (done: number, total: number) => void;
-interface FileInfo { bytes: number; parts: number; type: string; packed: boolean }
 
-/** In bytes. `most`: what I may use of it, null when only the total counts. */
-export const room = () => rpc<{ used: number; mine: number; total: number; most: number | null } | null>('room');
+/** In bytes, of everybody together. */
+export const room = () => ask<{ used: number; total: number }>('room');
 /** `ready`: all of it is there. */
-export interface OnlineSound { asset: string; file: string; bytes: number; ready: boolean }
-export const sounds = (s: string) => rpc<OnlineSound[]>('song_sounds', { s });
+export interface OnlineSound { asset: string; bytes: number; ready: boolean }
+/** Names in the database can't have points, so there they are commas. */
+export const sounds = async (song: string): Promise<OnlineSound[]> => (
+  Object.entries(await read<Record<string, { bytes: number; ready: boolean }>>(`sounds/${song}`) ?? {}).map(([key, { bytes, ready }]) => ({ asset: key.replaceAll(',', '.'), bytes, ready }))
+);
 
 /** Preserve the original WAV header, sample representation and metadata byte for byte. */
 export async function pack(file: Blob): Promise<Blob> {
-  if (file.size > LIMIT) throw new Error('This sound is too large for the available online storage.');
+  if (file.size > LIMIT) throw new Error('This sound is too large for the online studio.');
   if (!globalThis.CompressionStream || await file.slice(8, 12).text() !== 'WAVE') return file;
   const packed = await new Response(file.stream().pipeThrough(new CompressionStream('gzip'))).blob();
   return packed.size < file.size ? packed : file;
@@ -32,57 +33,54 @@ export async function unpack(file: Blob, type: string): Promise<Blob> {
   }
 }
 
-/** Call it again with the same file to go on where it stopped. */
-export async function upload(s: string, a: string, file: Blob, progress?: Progress, signal?: AbortSignal): Promise<string> {
-  const bucket = (await client()).storage.from('sounds');
+const fingerprint = async (file: Blob): Promise<string> => (
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map((x) => x.toString(16).padStart(2, '0')).join('')
+);
+
+/** An old kind of request, but the only one that says how much of a file is on its way. */
+const put = (link: string, piece: Blob, progress: (done: number) => void, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const request = new XMLHttpRequest();
+  const stop = () => request.abort();
+  request.open('PUT', link);
+  request.upload.onprogress = (e) => progress(e.loaded);
+  request.onload = () => { if (request.status < 300) resolve(); else reject(new Error(`The sound wasn't taken (${request.status}). It is sent again later.`)); };
+  request.onerror = () => reject(new Error('Failed to fetch'));
+  request.onabort = () => reject(signal?.reason ?? new Error('Failed to fetch'));
+  request.onloadend = () => signal?.removeEventListener('abort', stop);
+  signal?.addEventListener('abort', stop);
+  request.send(piece);
+});
+
+interface Reserved { ready: boolean; left: number; from: number; size: number; link: string }
+/** Call it again with the same file to go on where it stopped. The doorman says which part is next and gives a link for just that. */
+export async function upload(song: string, asset: string, file: Blob, progress?: Progress, signal?: AbortSignal): Promise<void> {
   const data = await pack(file);
-  const f = await rpc<string>('reserve_sound', { s, a, size: data.size, mime: file.type, compressed: data !== file });
-  const there = checked(await bucket.list(f, { limit: Math.ceil(LIMIT / PART) }));
-  for (let offset = 0; offset < data.size; offset += PART) {
+  const about = { song, asset, bytes: data.size, sha: await fingerprint(data), type: file.type, packed: data !== file };
+  for (;;) {
     signal?.throwIfAborted();
-    const i = String(offset / PART);
-    const piece = data.slice(offset, offset + PART);
-    const path = f + '/' + i;
-    if (there?.some((item) => item.name === i)) {
-      // Never splice a different file into a half-finished upload.
-      const old = checked(await bucket.download(path));
-      if (!old || !await equal(old, piece)) throw new Error('This upload was started with a different file.');
-    } else checked(await bucket.upload(path, piece, { contentType: 'application/octet-stream' }));
-    progress?.(offset + piece.size, data.size);
+    const { ready, left, from, size, link } = await ask<Reserved>('reserve', about);
+    if (ready) return;
+    // Without a type of its own, so that nothing is sent that the link doesn't know of.
+    if (left) await put(link, data.slice(from, from + size, ''), (done) => progress?.(from + Math.min(done, size), data.size), signal);
+    if (left <= 1) break;
   }
   signal?.throwIfAborted();
-  await rpc('finish_sound', { f });
-  return f;
+  await ask('finish', { song, asset });
 }
 
-async function equal(a: Blob, b: Blob) {
-  if (a.size !== b.size) return false;
-  const x = new Uint8Array(await a.arrayBuffer());
-  const y = new Uint8Array(await b.arrayBuffer());
-  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
-  return true;
-}
-
-export async function download(f: string, progress?: Progress): Promise<Blob> {
-  const info = await rpc<FileInfo | null>('read_sound', { f });
-  if (!info) throw new Error('This sound is unavailable or still uploading.');
-  const bucket = (await client()).storage.from('sounds');
+export async function download(song: string, asset: string, progress?: Progress): Promise<Blob> {
+  const { bytes, type, packed, sha, links } = await ask<{ bytes: number; type: string; packed: boolean; sha: string; links: string[] }>('link', { song, asset });
   const parts: Blob[] = [];
-  for (let i = 0; i < info.parts; i++) {
-    const part = checked(await bucket.download(f + '/' + i));
-    if (!part || part.size !== Math.min(PART, info.bytes - i * PART)) throw new Error('The sound did not download completely.');
+  let done = 0;
+  for (const link of links) {
+    const got = await fetch(link);
+    if (!got.ok) throw new Error('The sound did not download completely.');
+    const part = await got.blob();
     parts.push(part);
-    progress?.(i * PART + part.size, info.bytes);
+    done += part.size;
+    progress?.(done, bytes);
   }
-  const data = new Blob(parts, { type: info.type });
-  return info.packed ? unpack(data, info.type) : data;
-}
-
-export async function cleanup() {
-  const bucket = (await client()).storage.from('sounds');
-  const unused = () => rpc<{ id: string; parts: number }[]>('unused_sounds');
-  for (const { id, parts } of await unused()) {
-    checked(await bucket.remove(Array.from({ length: parts }, (_, i) => id + '/' + i)));
-  }
-  await unused();
+  const data = new Blob(parts, { type });
+  if (data.size !== bytes || await fingerprint(data) !== sha) throw new Error('The sound did not download completely.');
+  return packed ? unpack(data, type) : data;
 }

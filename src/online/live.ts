@@ -1,17 +1,24 @@
+import type { DataSnapshot, Query } from 'firebase/database';
 import { type Heard, People, type Presence } from '../share/presence.ts';
-import { SharedSong, type Options, type Transport } from '../share/session.ts';
-import { client, rpc } from './client.ts';
-import { catchUp, saveVersion } from './songs.ts';
+import { type Batch, SharedSong, type Numbered, type Options, type Transport } from '../share/session.ts';
+import { type Message, messagesOf, type Row } from './chat.ts';
+import { type Client, client, DENIED, person, read, Refused } from './client.ts';
+import { batchOf, type BatchRow, peopleOf, saveVersion, savedNumber, setTitle, type SongPerson } from './songs.ts';
 
 /** After this many edits the owner's app saves the song as it is, so that new people needn't go through all of them. */
 const SAVE_EVERY = 200;
+/** The newest messages someone gets who opens a song. */
+const MESSAGES = 500;
 
 interface Hooks extends Omit<Options, 'transport' | 'client'> {
   uploaded: Transport['uploaded'];
   onPeople(others: ReadonlyMap<string, Heard>): void;
-  onMessage(): void;
-  /** Someone joined, left or got another role. */
-  onMembers(): void;
+  /** The time of the last message that is known here. */
+  lastMessage(): number;
+  /** Everything said since then, oldest first; some of it may be known. */
+  onMessages(messages: Message[]): void;
+  /** Everyone in the song, each time someone joined, left or got another role. */
+  onMembers(people: SongPerson[]): void;
   /** The line is up, or down. It comes back by itself. */
   onLine(up: boolean): void;
   /** This account may no longer open the song, or it isn't online any more. */
@@ -20,152 +27,235 @@ interface Hooks extends Omit<Options, 'transport' | 'client'> {
 }
 
 const isPerson = (who: Presence): boolean => (
-  typeof who.person === 'string' && typeof who.name === 'string' && who.name.length <= 80 && /^#[0-9a-f]{6}$/i.test(who.color)
+  typeof who === 'object' && who !== null && /^#[0-9a-f]{6}$/i.test(who.color)
   && (who.trackId === null || typeof who.trackId === 'string') && Array.isArray(who.regionIds) && who.regionIds.length <= 200
   && who.regionIds.every((id) => typeof id === 'string') && Number.isFinite(who.playhead) && typeof who.playing === 'boolean' && typeof who.recording === 'boolean'
 );
+const isDenied = (e: unknown): boolean => /permission.denied/i.test(`${(e as { code?: string }).code} ${(e as Error).message}`);
 
 /**
- * Broadcast is a wake-up call. Only the database can confirm edits or speak for a chat author.
+ * The database rules give every edit its number: a batch is only taken when it is exactly the next one. So two people
+ * can want the same number, and whoever was slower is refused, finds out why, and asks for the next.
  * Returns at once, also without a connection: the song can be edited and the line comes up when it can.
  */
 export function goLive(s: string, hooks: Hooks) {
   /** What others know this tab by. Never the client id: whoever knows that one can use it up before me. */
   const tab = crypto.randomUUID();
-  let line: { drop(): void } | null = null;
+  let on: (Client & { me: string }) | null = null;
   let closed = false;
   let connected = false;
-  /** Which connection is being read on. An answer that never comes must not hold up the next one. */
-  let reading = 0;
-  let connection = 0;
-  let again = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  /** What ends with this connection, and what ends with the song. */
+  let listeners: (() => void)[] = [];
+  let watching = () => {};
 
-  const failed = (error: unknown) => {
-    if ((error as Error | null)?.message === 'This song is private.') hooks.onGone(); else hooks.onError(error);
+  // --- Edits -----------------------------------------------------------------------------------
+
+  /** The batches since this connection began, as the library shows them: with my own already in, before anyone took it. */
+  let list: DataSnapshot | null = null;
+  /** The highest number that is taken, as far as is known here. */
+  let top = 0;
+  let sending: Batch | null = null;
+
+  const take = () => {
+    if (closed || !list) return;
+    const batches: Numbered[] = [];
+    list.forEach((x) => {
+      const number = Number(x.key);
+      if (number <= song.confirmed.number) return;
+      const row = x.val() as BatchRow;
+      if (row.client === sending?.client && row.n === sending.n) return;
+      top = Math.max(top, number);
+      batches.push(batchOf(number, row));
+    });
+    song.hear({ type: 'batches', batches, answer: true });
+    void keepUp();
   };
-  const refresh = async () => {
-    if (closed || !connected) return;
-    if (reading === connection) { again = true; return; }
-    const mine = reading = connection;
-    try {
-      do {
-        again = false;
-        const response = await catchUp(s, song.kept.client, song.confirmed.number);
-        if (closed || mine !== connection) continue;
-        song.hear(response);
-        void keepUp(response.saved);
-      } while (again && connected && !closed && mine === connection);
-    } catch (error) { if (!closed && mine === connection) failed(error); }
-    finally { if (reading === mine) reading = 0; }
-  };
-  let saveAfter = 0;
-  const keepUp = async (saved: number | null) => {
-    const state = song.confirmed;
-    if (saved === null || state.number - saved < SAVE_EVERY || Date.now() < saveAfter) return;
-    saveAfter = Date.now() + 60_000;
-    try { await saveVersion(s, state); saveAfter = 0; } catch (e) { hooks.onError(e); }
-  };
-  const transport: Transport = {
-    uploaded: hooks.uploaded,
-    ask: () => void refresh(),
-    send(batch) {
-      void rpc<number>('send_batch', { s, c: batch.client, seq: batch.n, edits: batch.changes }).then((number) => {
-        if (!closed) song.hear({ type: 'batches', batches: [{ ...batch, number }] });
-      }, (e) => {
+
+  const send = async (batch: Batch): Promise<void> => {
+    // The library itself sends it again when the line was down.
+    if (!on || sending) return;
+    const { fb, db, me } = on;
+    for (let tries = 1; !closed; tries++) {
+      const number = Math.max(top, song.confirmed.number) + 1;
+      sending = batch;
+      try {
+        await fb.update(fb.ref(db, `edits/${s}`), {
+          last: number, at: fb.serverTimestamp(), [`list/${number}`]: { client: batch.client, n: batch.n, by: me, changes: JSON.stringify(batch.changes) }, [`clients/${batch.client}`]: { uid: me, n: batch.n },
+        });
+        sending = null;
+        top = Math.max(top, number);
         if (closed) return;
-        if (e.message === 'Choose another client id.') { song.hear({ type: 'taken', client: batch.client }); return; }
-        // Keep pending edits on connection failures. The same sequence number is retried.
-        if ([400, 403, 409].includes(e.status)) song.hear({ type: 'refused', n: batch.n, reason: e.message });
-        else hooks.onError(e);
-      });
-    },
-    tell(who) { if (connected) void rpc('tell', { s, tab, who }).catch(hooks.onError); },
+        song.hear({ type: 'batches', batches: [{ ...batch, number }] });
+        const name = batch.changes.findLast((c) => 'set' in c && !c.at.length && 'name' in c.set);
+        if (name && 'set' in name) setTitle(s, String(name.set.name)).catch(hooks.onError);
+        void keepUp();
+        return;
+      } catch (e) {
+        sending = null;
+        if (closed) return;
+        if (!isDenied(e)) { hooks.onError(e); return; }
+      }
+      try {
+        const [role, last, known] = await Promise.all([read<string>(`members/${s}/${me}/role`), read<number>(`edits/${s}/last`), read<{ uid: string; n: number }>(`edits/${s}/clients/${batch.client}`)]);
+        if (closed) return;
+        if (role === 'listener') { song.hear({ type: 'refused', n: batch.n, reason: 'You can only listen to this song.' }); return; }
+        if (known && known.uid !== me) { song.hear({ type: 'taken', client: batch.client }); return; }
+        // It got there the first time, and only the answer was lost.
+        if (known && known.n >= batch.n) { take(); return; }
+        if (last === null || last < number) { song.hear({ type: 'refused', n: batch.n, reason: 'This edit wasn\'t accepted.' }); return; }
+        top = Math.max(top, last);
+      } catch (e) {
+        if (closed) return;
+        if (e instanceof Refused && e.message === DENIED) void shutOut(); else hooks.onError(e);
+        return;
+      }
+      // Someone was faster. With many at once, not everybody should come back at the same moment.
+      if (tries > 1) await new Promise((done) => { setTimeout(done, Math.random() * 40 * Math.min(tries, 10)); });
+    }
   };
-  const song = new SharedSong({ ...hooks, client: 'client' in hooks.start ? hooks.start.client : crypto.randomUUID(), transport });
-  const people = new People(transport.tell, hooks.onPeople);
+
+  let role: string | undefined;
+  let saved: number | null = null;
+  let saveAfter = 0;
+  const keepUp = async () => {
+    const state = song.confirmed;
+    if (role !== 'owner' || !state.number || Date.now() < saveAfter) return;
+    saveAfter = Date.now() + 60_000;
+    try {
+      saved ??= await savedNumber(s);
+      if (!closed && state.number - saved >= SAVE_EVERY) { await saveVersion(s, state); saved = state.number; }
+      saveAfter = 0;
+    } catch (e) { hooks.onError(e); }
+  };
+
+  // --- People ----------------------------------------------------------------------------------
+
+  let names = new Map<string, string>();
+  let here: Record<string, Record<string, { who: string; at: number }>> = {};
+  /** What was heard last from each tab. */
+  const heard = new Map<string, number>();
+  const look = () => {
+    const now = new Set<string>();
+    for (const [id, tabs] of Object.entries(here)) for (const [t, x] of Object.entries(tabs)) {
+      // Where in the database it is says whose it is; what they say about that doesn't count.
+      const name = names.get(id);
+      if (t === tab || name === undefined || typeof x?.who !== 'string') continue;
+      const key = `${id} ${t}`;
+      now.add(key);
+      if (heard.get(key) === x.at) continue;
+      heard.set(key, x.at);
+      let who: Presence;
+      try { who = JSON.parse(x.who) as Presence; } catch { continue; }
+      if (isPerson(who)) people.hear(key, { ...who, person: id, name });
+    }
+    for (const key of [...heard.keys()]) if (!now.has(key)) { heard.delete(key); people.hear(key, null); }
+  };
+  const tell = (who: Presence | null) => {
+    if (!on || !connected) return;
+    const { fb, db, me } = on;
+    fb.update(fb.ref(db, `here/${s}/${me}`), { [tab]: who && { who: JSON.stringify(who), at: fb.serverTimestamp() } }).catch(hooks.onError);
+  };
+
+  const song = new SharedSong({
+    ...hooks, client: 'client' in hooks.start ? hooks.start.client : crypto.randomUUID(), transport: { uploaded: hooks.uploaded, ask: take, send: (batch) => void send(batch), tell },
+  });
+  const people = new People(tell, hooks.onPeople);
+
+  // --- The line --------------------------------------------------------------------------------
 
   const down = () => {
+    for (const stop of listeners) stop();
+    listeners = [];
+    list = null;
     if (!connected) return;
     connected = false;
     song.disconnect();
     hooks.onLine(false);
   };
-  const join = async () => {
-    clearTimeout(retry);
+  const up = () => {
+    if (!on || connected || closed) return;
+    const { fb, db, me } = on;
+    connected = true;
+    const listen = (q: Query, change: (x: DataSnapshot) => void) => { listeners.push(fb.onValue(q, (x) => { if (!closed) change(x); }, () => void shutOut())); };
+    const place = (what: string) => fb.ref(db, `${what}/${s}`);
+    // The database does this by itself as soon as the line is gone, however it went.
+    fb.onDisconnect(fb.ref(db, `here/${s}/${me}/${tab}`)).remove().catch(hooks.onError);
+    listen(place('members'), (x) => {
+      const all = peopleOf(x.val());
+      names = new Map(all.map((p) => [p.id, p.name]));
+      role = all.find((p) => p.id === me)?.role;
+      if (!role) { void shutOut(); return; }
+      hooks.onMembers(all);
+      look();
+    });
+    // From the first one that isn't here, so that a line that comes and goes doesn't bring everything again.
+    listen(fb.query(fb.ref(db, `edits/${s}/list`), fb.orderByKey(), fb.startAt(String(song.confirmed.number + 1))), (x) => { list = x; take(); });
+    listen(fb.query(place('messages'), fb.orderByChild('at'), fb.startAt(hooks.lastMessage()), fb.limitToLast(MESSAGES)), (x) => hooks.onMessages(messagesOf(x.val() as Record<string, Row> | null)));
+    listen(place('here'), (x) => { here = x.val() ?? {}; look(); });
+    people.again();
+    song.connect();
+    hooks.onLine(true);
+  };
+
+  let looking = false;
+  /** The database no longer lets this person listen. That can also be a sign-in that ran out, so ask again with a new one. */
+  const shutOut = async (): Promise<void> => {
+    if (closed || looking) return;
+    looking = true;
+    down();
     try {
-      const db = await client();
-      if (!(await db.auth.getSession()).data.session) throw new Error('Not signed in.');
-      // Without it the first request to join goes out before the sign-in is known, and is turned away.
-      await db.realtime.setAuth();
-      if (closed || line) return;
-      const channel = db.channel('song:' + s, { config: { private: true } });
-      const mine = { drop: () => { void db.removeChannel(channel); } };
-      line = mine;
-      channel.on('broadcast', { event: 'batches' }, () => void refresh())
-        .on('broadcast', { event: 'messages' }, () => hooks.onMessage())
-        .on('broadcast', { event: 'members' }, () => { hooks.onMembers(); void refresh(); })
-        .on('broadcast', { event: 'person' }, ({ payload }) => {
-          // The database says whose message this is, so nobody can speak for someone else's tab.
-          if (typeof payload?.tab !== 'string' || typeof payload.person !== 'string' || payload.tab === tab) return;
-          const who = payload.who as Presence | null;
-          if (who === null || (who && isPerson(who) && who.person === payload.person)) people.hear(`${payload.person} ${payload.tab}`, who);
-        })
-        .subscribe((status) => {
-          if (closed || line !== mine) return;
-          if (status === 'SUBSCRIBED') {
-            connected = true;
-            connection++;
-            people.again();
-            song.connect();
-            hooks.onLine(true);
-            hooks.onMessage();
-            return;
-          }
-          down();
-          // The library joins again after errors, but not when the server has closed the channel, as it does when a sign-in runs out.
-          if (status === 'CLOSED') {
-            line = null;
-            mine.drop();
-            retry = setTimeout(() => void join(), 1000);
-          }
-        });
+      await read(`members/${s}/${on!.me}/role`, {}, true);
+      looking = false;
+      // Only a moment later, so that this can't go round and round.
+      retry = setTimeout(up, 2000);
+    } catch (e) {
+      looking = false;
+      if (closed) return;
+      if (e instanceof Refused && e.message === DENIED) { hooks.onGone(); return; }
+      hooks.onError(e);
+      retry = setTimeout(() => void shutOut(), 5000);
+    }
+  };
+
+  const join = async () => {
+    try {
+      const [lib, { uid }] = [await client(), await person()];
+      if (closed) return;
+      on = { ...lib, me: uid };
+      const { fb, db } = lib;
+      fb.goOnline(db);
+      watching = fb.onValue(fb.ref(db, '.info/connected'), (x) => { if (x.val()) up(); else down(); });
     } catch (e) {
       hooks.onError(e);
       if (!closed) retry = setTimeout(() => void join(), 5000);
     }
   };
   // The browser notices a lost network long before the line does.
-  const onOffline = () => down();
-  const onOnline = () => {
-    if (closed || connected) return;
-    line?.drop();
-    line = null;
-    void join();
-  };
+  const onOffline = () => on?.fb.goOffline(on.db);
+  const onOnline = () => on?.fb.goOnline(on.db);
   globalThis.addEventListener?.('offline', onOffline);
   globalThis.addEventListener?.('online', onOnline);
   void join();
 
   const timer = setInterval(() => { song.tick(); people.tick(); }, 50);
-  // The last notification can be lost without another one to reveal the gap.
-  const check = setInterval(() => void refresh(), 30_000);
   return {
-    song, people, refresh,
+    song, people,
     get connected() { return connected; },
     close() {
       if (closed) return;
       people.leave();
       closed = true;
-      connected = false;
       clearInterval(timer);
-      clearInterval(check);
       clearTimeout(retry);
       globalThis.removeEventListener?.('offline', onOffline);
       globalThis.removeEventListener?.('online', onOnline);
+      for (const stop of listeners) stop();
+      watching();
+      connected = false;
       song.disconnect();
-      line?.drop();
-      line = null;
+      // Only a hundred lines may be open at a time, so none stays open without a song.
+      on?.fb.goOffline(on.db);
     },
   };
 }

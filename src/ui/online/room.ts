@@ -2,16 +2,14 @@
 import { newId } from '../../model/ops.ts';
 import type { Id, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
-import { messages, post } from '../../online/chat.ts';
+import { type Message, post } from '../../online/chat.ts';
 import { goLive, type Live } from '../../online/live.ts';
-import { profilesById } from '../../online/profiles.ts';
-import { deleteSong, newSong, openSong, publish, removeMember, type Role, saveVersion, songPeople, songs, version } from '../../online/songs.ts';
-import { cleanup, download, type OnlineSound, sounds, upload } from '../../online/sounds.ts';
+import { deleteSong, newSong, openSong, removeMember, type Role, saveVersion, type SongPerson, songs, version } from '../../online/songs.ts';
+import { download, type OnlineSound, sounds, upload } from '../../online/sounds.ts';
 import { diff } from '../../share/changes.ts';
 import type { Kept } from '../../share/session.ts';
 import { usedAssets } from '../../storage/validate.ts';
 import { edit, song } from '../actions.ts';
-import { exportSong } from '../exporting.ts';
 import { db, syncPlayer, toast, transport, useTransportState } from '../session.ts';
 import { openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
 import { keepFile, unsavedSounds } from '../sounds.ts';
@@ -27,6 +25,8 @@ interface Open {
   live: Live;
   /** The server has said, on this connection, that this person may only listen. */
   listening: boolean;
+  /** What the server said last about messages. */
+  heard: Message[];
   /** What the server has of the song's sounds, by asset. */
   files: Map<Id, OnlineSound>;
   /** Sounds that are neither here nor there, so nothing should wait for them. */
@@ -122,10 +122,10 @@ function enter(link: Link, state: Kept, place: Place): void {
   leaveRoom();
   const { role, messages: old, outbox, seen, song: s } = link;
   useOnline.setState({
-    room: { song: s, role, line: 'reconnecting', waiting: 0, people: [], others: new Map(), messages: old, outbox, seen, names: {}, upload: null, starting: false, problem: '' },
+    room: { song: s, role, line: 'reconnecting', waiting: 0, people: [], others: new Map(), messages: old, outbox, seen, upload: null, starting: false, problem: '' },
   });
   const over = new AbortController();
-  const mine = { link, place, listening: false, files: new Map(), lost: new Set(), over, off: [] } as unknown as Open;
+  const mine = { link, place, listening: false, heard: [], files: new Map(), lost: new Set(), over, off: [] } as unknown as Open;
   const here = () => now === mine;
   let givingUp: ReturnType<typeof setTimeout> | undefined;
   const lineDown = () => {
@@ -142,13 +142,14 @@ function enter(link: Link, state: Kept, place: Place): void {
     onChange: (change) => useStudio.getState().receive(change),
     onRefused: (reason, had) => refused.show(reason, had, useOnline.getState().room?.role === 'listener'),
     onPeople: (others) => setRoom({ others }),
-    onMessage: () => { void talk(mine); },
-    onMembers: () => { void meet(mine); },
+    lastMessage: () => useOnline.getState().room?.messages.at(-1)?.at ?? 0,
+    onMessages: (list) => { mine.heard = list; talk(mine); },
+    onMembers: (people) => meet(mine, people),
     onLine: (up) => {
       if (!up) { lineDown(); return; }
       clearTimeout(givingUp);
       setRoom({ line: 'online', waiting: 0 });
-      void meet(mine);
+      sendOutbox(mine).catch(quietly);
       syncSounds();
     },
     onGone: () => {
@@ -171,11 +172,11 @@ function enter(link: Link, state: Kept, place: Place): void {
   );
   const present = setInterval(() => {
     const me = my();
-    if (!me?.profile) return;
+    if (!me?.name) return;
     const { selection } = useStudio.getState();
     const { playing, recording } = useTransportState.getState();
     live.people.show({
-      person: me.id, name: me.profile.name, color: colorsOf(useOnline.getState().room?.people ?? []).get(me.id) ?? '#f2b84b',
+      person: me.id, name: me.name, color: colorsOf(useOnline.getState().room?.people ?? []).get(me.id) ?? '#f2b84b',
       trackId: selection.trackId, regionIds: [...selection.regionIds].slice(0, 100), playhead: transport.position(), playing, recording,
     });
   }, 200);
@@ -237,38 +238,27 @@ async function flush(): Promise<void> {
 
 // --- People and messages ---------------------------------------------------------------------
 
-async function meet(o: Open): Promise<void> {
-  try {
-    const people = await songPeople(o.link.song);
-    if (now !== o) return;
-    const role = people.find((p) => p.id === my()?.id)?.role;
-    if (role) setRoom({ people, role });
-  } catch (e) { quietly(e); }
-  // When the answer got lost, what was known before counts.
-  if (now === o) o.listening = o.live.connected && useOnline.getState().room?.role === 'listener';
+function meet(o: Open, people: SongPerson[]): void {
+  if (now !== o) return;
+  const role = people.find((p) => p.id === my()?.id)?.role;
+  if (role) setRoom({ people, role });
+  o.listening = role === 'listener';
 }
 
-async function talk(o: Open): Promise<void> {
-  const room = () => useOnline.getState().room!;
-  try {
-    const first = !room().messages.length && !o.link.seen;
-    const got = await messages(o.link.song, room().messages.at(-1)?.id ?? 0);
-    if (now !== o) return;
-    const last = room().messages.at(-1)?.id ?? 0;
-    const all = [...room().messages, ...got.filter((m) => m.id > last)];
-    const keys = new Set(all.map((m) => m.key));
-    // What was said before you came isn't news.
-    const seen = first || useOnline.getState().chat ? all.at(-1)?.id ?? 0 : room().seen;
-    setRoom({ messages: all, seen, outbox: room().outbox.filter((m) => !keys.has(m.key)) });
-    keepSoon();
-    const known = new Set([...room().people.map((p) => p.id), ...Object.keys(room().names)]);
-    const strangers = [...new Set(all.map((m) => m.author))].filter((id) => !known.has(id));
-    if (strangers.length) {
-      const names = Object.fromEntries((await profilesById(strangers)).map((p) => [p.id, p.name]));
-      if (now === o) setRoom({ names: { ...room().names, ...names } });
-    }
-    await sendOutbox(o);
-  } catch (e) { quietly(e); }
+/** Mine that is on its way. The library shows it at once, but it hasn't been said before the server has it. */
+let posting = '';
+function talk(o: Open): void {
+  const { room, chat } = useOnline.getState();
+  if (now !== o || !room) return;
+  const known = new Set(room.messages.map((m) => m.key));
+  const news = o.heard.filter((m) => !known.has(m.key) && m.key !== posting);
+  if (!news.length) return;
+  const all = [...room.messages, ...news].sort((a, b) => a.at - b.at);
+  const keys = new Set(all.map((m) => m.key));
+  // What was said before you came isn't news.
+  const seen = chat || (!room.messages.length && !o.link.seen) ? all.at(-1)!.at : room.seen;
+  setRoom({ messages: all, seen, outbox: room.outbox.filter((m) => !keys.has(m.key)) });
+  keepSoon();
 }
 
 let sending = false;
@@ -277,18 +267,19 @@ async function sendOutbox(o: Open): Promise<void> {
   sending = true;
   try {
     for (;;) {
-      const message = now === o && o.live.connected ? useOnline.getState().room?.outbox[0] : undefined;
+      const { room } = useOnline.getState();
+      const message = now === o && o.live.connected ? room?.outbox[0] : undefined;
       if (!message) return;
-      await post(o.link.song, message.text, message.key);
-      const got = await messages(o.link.song, useOnline.getState().room?.messages.at(-1)?.id ?? 0);
+      const me = my()!;
+      posting = message.key;
+      try { await post(o.link.song, { id: me.id, name: room?.people.find((p) => p.id === me.id)?.name ?? me.name ?? '' }, message.text, message.key); } finally { posting = ''; }
       if (now !== o) return;
-      const { messages: old, outbox } = useOnline.getState().room!;
-      const last = old.at(-1)?.id ?? 0;
-      setRoom({ messages: [...old, ...got.filter((m) => m.id > last)], outbox: outbox.filter((m) => m.key !== message.key) });
+      talk(o);
+      setRoom({ outbox: useOnline.getState().room!.outbox.filter((m) => m.key !== message.key) });
       keepSoon();
     }
   } catch (e) {
-    // Said too much in a minute, or the answer got lost. The others wait in line behind it.
+    // The answer got lost. The others wait in line behind it.
     setTimeout(() => { if (now === o) sendOutbox(o).catch(quietly); }, 15_000);
     throw e;
   } finally { sending = false; }
@@ -308,7 +299,7 @@ export function showChat(chat: boolean): void {
 }
 export function markRead(): void {
   const { room } = useOnline.getState();
-  const last = room?.messages.at(-1)?.id ?? 0;
+  const last = room?.messages.at(-1)?.at ?? 0;
   if (room && last > room.seen) { setRoom({ seen: last }); keepSoon(); }
 }
 
@@ -337,7 +328,7 @@ function fetchSound(id: Id): Promise<Blob | undefined> {
           const file = o.files.get(id);
           if (!file) return undefined;
           if (file.ready) {
-            const blob = await download(file.file);
+            const blob = await download(o.link.song, id);
             if (now !== o) return undefined;
             keepFile(id, blob);
             return blob;
@@ -365,7 +356,8 @@ function syncSounds(): void {
     syncing = false;
     if (now && now !== o) syncSounds();
     else if (now === o && syncAgain) syncSounds();
-    else if (now === o && !done) setTimeout(() => { if (now === o) syncSounds(); }, 5000);
+    // When the shared space is full, it won't have changed in a moment.
+    else if (now === o && !done) setTimeout(() => { if (now === o) syncSounds(); }, useOnline.getState().room?.problem ? 300_000 : 5000);
   });
 }
 
@@ -397,13 +389,13 @@ async function exchange(o: Open): Promise<boolean> {
       for (let x = up.shift(); x && now === o; x = up.shift()) {
         const { id, file } = x;
         try {
-          const f = await upload(o.link.song, id, file, (done, all) => { if (now === o) { parts.set(id, done / all * file.size); tell(); } }, o.over.signal);
-          if (now === o) o.files.set(id, { asset: id, file: f, bytes: file.size, ready: true });
+          await upload(o.link.song, id, file, (done, all) => { if (now === o) { parts.set(id, done / all * file.size); tell(); } }, o.over.signal);
+          if (now === o) o.files.set(id, { asset: id, bytes: file.size, ready: true });
         } catch (e) {
           if (now !== o) return;
           quietly(e);
           whole = false;
-          if (/no room|too large|unfinished/.test(messageOf(e))) { setRoom({ problem: messageOf(e) }); return; }
+          if (/shared space is full|too large/.test(messageOf(e))) { setRoom({ problem: messageOf(e) }); return; }
         }
         parts.set(id, file.size);
       }
@@ -411,8 +403,6 @@ async function exchange(o: Open): Promise<boolean> {
     // Two at a time: each may need a packed copy of the file in memory.
     await Promise.all([work(), work()]);
     if (now === o) setRoom({ upload: null });
-    // Parts of uploads that were given up take room until they are deleted.
-    cleanup().catch(quietly);
   }
   for (const id of down) {
     if (now !== o) return true;
@@ -470,7 +460,7 @@ export async function openOnline(s: string): Promise<void> {
     const total = wanted.reduce((sum, f) => sum + f.bytes, 0);
     let before = 0;
     for (const f of wanted) {
-      got.set(f.asset, await download(f.file, (done) => busy('Bringing the sounds here', (before + done) / total)));
+      got.set(f.asset, await download(s, f.asset, (done) => busy('Bringing the sounds here', (before + done) / total)));
       before += f.bytes;
     }
     // Never write over a song that happens to have the same id, such as one opened with another account. Whoever shares a
@@ -493,24 +483,10 @@ export async function openOnline(s: string): Promise<void> {
 
 /** The owner takes the song offline for everyone; others only leave it. */
 export async function endSharing(s: string, role: Role): Promise<void> {
-  if (role === 'owner') await deleteSong(s);
-  else {
-    const me = my()!.id;
-    if ((await songPeople(s)).find((p) => p.id === me)?.in_band) throw new Error('You are in this song because its band is. To leave it, leave the band.');
-    await removeMember(s, me);
-  }
+  if (role === 'owner') await deleteSong(s); else await removeMember(s, my()!.id);
   if (now?.link.song === s) await unlink();
   else for (const l of await keep.links()) if (l.song === s) await keep.remove(l.id);
 }
-
-/** Make the mix, send it, and put it on my profile. */
-export async function publishSong(copyable: boolean, tell: (fraction: number) => void, signal: AbortSignal): Promise<void> {
-  const o = now!;
-  const { blob } = await exportSong(song(), { kind: 'mp3', bits: 24, kbps: 192, range: 'song', normalise: false, fader: 'post' }, signal, (f) => tell(f * 0.7));
-  await publish(o.link.song, new Blob([blob], { type: 'audio/mpeg' }), copyable, () => o.live.song.confirmed, (done, total) => tell(0.7 + 0.3 * done / total), signal);
-}
-
-export const currentPeople = (): void => { if (now) void meet(now); };
 
 async function keepVersion(title: string): Promise<void> {
   if (now?.live.connected && now.live.song.settled) await saveVersion(now.link.song, now.live.song.confirmed, title.slice(0, 256));
@@ -521,7 +497,7 @@ function goBack(old: Project): void {
   edit('Go back to a version', (p) => ({ ...old, id: p.id, loop: p.loop, assets: { ...old.assets, ...p.assets } }));
   toast({ text: 'The song is back at that version, for everyone. Undo takes this back.' });
 }
-export const goBackOnline = async (id: string): Promise<void> => goBack(await version(id));
+export const goBackOnline = async (id: string): Promise<void> => { if (now) goBack(await version(now.link.song, id)); };
 
 /** Connects this file to the studio. */
 export function watchRoom(): void {

@@ -1,21 +1,62 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Auth, User } from 'firebase/auth';
+import type { Database } from 'firebase/database';
 import { config, onlineAvailable } from './config.ts';
 
-/** Where this browser keeps the sign-in. The library empties it once the server no longer takes it. */
-export const SIGNED_IN = 'openlab:auth';
-let connection: Promise<SupabaseClient> | undefined;
-export async function client(): Promise<SupabaseClient> {
+type Library = typeof import('./firebase.ts');
+export interface Client { fb: Library; auth: Auth; db: Database }
+let loading: Promise<Client> | undefined;
+/** The library, connected to the online studio. The line to the database only comes up with the first thing that needs it. */
+export async function client(): Promise<Client> {
   if (!onlineAvailable) throw new Error('Online songs are not set up here.');
-  return connection ??= import('@supabase/supabase-js').then(({ createClient }) => createClient(config.url, config.key, { auth: { storageKey: SIGNED_IN } }));
+  return loading ??= import('./firebase.ts').then((fb) => {
+    const { apiKey, authDomain, databaseURL, projectId, authEmulator } = config;
+    const app = fb.initializeApp({ apiKey, authDomain, databaseURL, projectId });
+    const auth = fb.initializeAuth(app, { persistence: fb.browserLocalPersistence, popupRedirectResolver: fb.browserPopupRedirectResolver });
+    if (authEmulator) fb.connectAuthEmulator(auth, authEmulator, { disableWarnings: true });
+    return { fb, auth, db: fb.getDatabase(app) };
+  }).catch((e) => { loading = undefined; throw e; });
 }
 
-export function checked<T extends { data: unknown; error: { message: string } | null }>(result: T): T['data'] {
-  if (result.error) throw new Error(result.error.message);
-  return result.data;
+export async function person(): Promise<User> {
+  const { auth } = await client();
+  await auth.authStateReady();
+  if (!auth.currentUser) throw new Error('Sign in first.');
+  return auth.currentUser;
 }
 
-export async function rpc<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  const result = await (await client()).rpc(name, args);
-  if (result.error) throw Object.assign(new Error(result.error.message), { status: result.status });
-  return result.data as T;
+/** What a request came back with when it wasn't what was asked for. */
+export class Refused extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+export const DENIED = 'This song is private.';
+
+/** Asks the doorman, who decides everything about who may do what. */
+export async function ask<T = void>(what: string, about: Record<string, unknown> = {}): Promise<T> {
+  const token = await (await person()).getIdToken();
+  const got = await fetch(config.doorman, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ do: what, ...about }) });
+  const answer = await got.json().catch(() => ({})) as T & { error?: string };
+  if (!got.ok) throw new Refused(answer.error ?? 'The online studio doesn\'t answer. Try again in a moment.', got.status);
+  return answer;
+}
+
+/**
+ * Reads one place in the database, by an ordinary request: unlike the library's own line that isn't one of the
+ * 100 connections the free plan allows at a time.
+ */
+export async function read<T>(path: string, query: Record<string, string> = {}, renew = false): Promise<T | null> {
+  const url = new URL(config.databaseURL);
+  url.pathname = `/${path}.json`;
+  for (const [k, v] of Object.entries({ ...query, auth: await (await person()).getIdToken(renew) })) url.searchParams.set(k, v);
+  const got = await fetch(url);
+  if (got.status === 401 || got.status === 403) throw new Refused(DENIED, 403);
+  if (!got.ok) throw new Refused('The online studio doesn\'t answer. Try again in a moment.', got.status);
+  return got.json() as Promise<T | null>;
+}
+
+/** Writes several places in the database, all or nothing. The rules in firebase/database.rules.json decide whether it may. */
+export async function write(values: Record<string, unknown>): Promise<void> {
+  const { fb, db } = await client();
+  await person();
+  fb.goOnline(db);
+  await fb.update(fb.ref(db), values);
 }

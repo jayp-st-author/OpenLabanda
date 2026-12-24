@@ -1,80 +1,100 @@
 import type { Project } from '../model/types.ts';
 import { applyBatch, checkShared } from '../share/batch.ts';
+import type { Change } from '../share/changes.ts';
 import type { Numbered, Snapshot } from '../share/session.ts';
-import { checked, client, rpc } from './client.ts';
+import { ask, client, person, read, Refused, write } from './client.ts';
 import type { Access } from './invites.ts';
-import type { Person } from './profiles.ts';
-import { cleanup, upload, type Progress } from './sounds.ts';
+import type { Person } from './people.ts';
 
 export type Role = 'owner' | Access;
-export interface OnlineSong {
-  id: string; name: string; owner: string; owner_name: string; role: Role; band: string | null; band_name: string | null;
-  updated_at: string; updated_by: string | null; published: boolean; allow_copy: boolean;
-}
-export type SongPerson = Person & { role: Role; in_band: boolean };
-export interface OnlineVersion { id: string; name: string | null; number: number; author: string | null; at: string }
-export interface Published { id: string; name: string; owner: string; listen: string; allow_copy: boolean; published_at: string }
+/** `at`: when it was last changed, in ms. */
+export interface OnlineSong { id: string; name: string; owner: string; role: Role; at: number }
+export type SongPerson = Person & { role: Role };
+export interface OnlineVersion { id: string; name: string | null; number: number; author: string; at: number }
 
-export const songs = () => rpc<OnlineSong[]>('my_songs');
-export const songPeople = (s: string) => rpc<SongPerson[]>('song_people', { s });
-export const setRole = (s: string, who: string, access: Access) => rpc<void>('set_role', { s, who, access });
-export const setBand = (s: string, b: string | null) => rpc<void>('set_band', { s, b });
-/** Also how someone leaves by themselves. */
-export const removeMember = async (song: string, person: string) => checked(await (await client()).from('members').delete().match({ song, person }).select().single());
+const ROLES = ['owner', 'editor', 'listener'];
+/** The owner first, then by name. */
+export const peopleOf = (rows: Record<string, { role: Role; name: string }> | null): SongPerson[] => Object.entries(rows ?? {})
+  .filter(([, m]) => ROLES.includes(m?.role)).map(([id, { role, name }]) => ({ id, role, name: String(name) }))
+  .sort((a, b) => Number(b.role === 'owner') - Number(a.role === 'owner') || a.name.localeCompare(b.name));
+export const songPeople = async (song: string) => peopleOf(await read(`members/${song}`));
 
-export const versions = async (song: string): Promise<OnlineVersion[]> => checked(await (await client()).from('versions').select('id,name,number,author,at').eq('song', song).order('at', { ascending: false })) ?? [];
-export const version = async (id: string) => checkShared(checked(await (await client()).from('versions').select('project').eq('id', id).single())?.project);
-export const saveVersion = (s: string, state: Snapshot, title?: string) => rpc<void>('save_version', { s, num: state.number, doc: state.project, title });
-/** Only the owner can. */
-export const deleteVersion = (v: string) => rpc<void>('delete_version', { v });
-
-export const published = (person: string) => rpc<Published[]>('published', { person });
-export async function unpublish(s: string) {
-  await rpc('publish', { s, mix: null, copyable: false });
-  await cleanup();
-}
-/** `mix` is what people hear. `state` gives the newest confirmed song, which is what a copy starts from. */
-export async function publish(s: string, mix: Blob, copyable: boolean, state: () => Snapshot, progress?: Progress, signal?: AbortSignal) {
-  const file = await upload(s, 'mix-' + crypto.randomUUID(), mix, progress, signal);
-  for (let tries = 1; ; tries++) {
+export async function songs(): Promise<OnlineSong[]> {
+  const mine = Object.entries(await read<Record<string, Role>>(`mine/${(await person()).uid}`) ?? {});
+  const all = await Promise.all(mine.map(async ([id, role]): Promise<OnlineSong[]> => {
     try {
-      await saveVersion(s, state());
-      await rpc('publish', { s, mix: file, copyable });
-      break;
+      const [song, at] = await Promise.all([read<{ title: string; by: string }>(`songs/${id}`), read<number>(`edits/${id}/at`)]);
+      return song ? [{ id, role, name: song.title, owner: song.by, at: at ?? 0 }] : [];
     } catch (e) {
-      // Someone made an edit in between. The next notice brings it here.
-      if (tries === 8) throw e;
-      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      // Taken out of it just now.
+      if (e instanceof Refused && e.status === 403) return [];
+      throw e;
     }
-  }
-  await cleanup();
+  }));
+  return all.flat().sort((a, b) => b.at - a.at);
 }
-/** A copy of a published song, with a new id inside, so both can be open on one computer. */
-export const copySong = (s: string) => rpc<string>('copy_song', { s });
-
-export async function deleteSong(s: string) {
-  await rpc('delete_song', { s });
-  await cleanup();
-}
+export const setRole = (song: string, who: string, role: Access) => ask('role', { song, person: who, role });
+/** Also how someone leaves by themselves. */
+export const removeMember = (song: string, who: string) => ask('remove', { song, person: who });
+export const deleteSong = (song: string) => ask('delete', { song });
+export const setTitle = (song: string, title: string) => ask('title', { song, title });
 
 /** Puts a song online without its sounds. Send those with `upload`. */
-export const newSong = (doc: Project) => rpc<string>('new_song', { doc: checkShared(doc), b: null });
-
-interface Reply { project: unknown; number: number; done: number; saved: number | null; batches: Numbered[] }
-/** `saved`: for the owner, the number of the newest version of theirs. New people start from that one. */
-export async function catchUp(s: string, c: string, since: number) {
-  const { project, number, done, saved, batches } = await rpc<Reply>('catch_up', { s, c, since });
-  if (!project) return { type: 'batches' as const, batches, answer: true, saved };
-  const state = { project: checkShared(project), number };
-  for (const batch of batches) {
-    state.project = applyBatch(state.project, batch.changes) ?? state.project;
-    state.number = batch.number;
+export async function newSong(doc: Project): Promise<string> {
+  const project = checkShared(doc);
+  const { song } = await ask<{ song: string }>('create', { title: project.name });
+  try { await saveVersion(song, { project, number: 0 }); } catch (e) {
+    await deleteSong(song).catch(() => {});
+    throw e;
   }
-  return { type: 'snapshot' as const, ...state, done, saved };
+  return song;
 }
 
-export async function openSong(s: string): Promise<Snapshot> {
-  const state = await catchUp(s, crypto.randomUUID(), 0);
-  if (state.type !== 'snapshot') throw new Error('No saved version of this song is available.');
+// --- Versions --------------------------------------------------------------------------------
+
+/** Everything about a song is stored as text: the database would drop what is empty or null, and doesn't allow every name. */
+const LARGEST = 5_000_000;
+/** Without a title it is where new people start, and only the owner can save one. */
+export async function saveVersion(song: string, state: Snapshot, title?: string): Promise<void> {
+  const { fb } = await client();
+  const project = JSON.stringify(state.project);
+  if (project.length > LARGEST) throw new Error('This song is too large to keep online, even without its sounds.');
+  const [key, by] = [crypto.randomUUID(), (await person()).uid];
+  await write({
+    [`saves/${song}/list/${key}`]: { number: state.number, by, at: fb.serverTimestamp(), ...(title ? { name: title } : {}) },
+    [`saves/${song}/songs/${key}`]: project, ...(title ? {} : { [`saves/${song}/base`]: { key, number: state.number } }),
+  });
+}
+export async function versions(song: string): Promise<(OnlineVersion & { base: boolean })[]> {
+  const [list, base] = await Promise.all([read<Record<string, { number: number; by: string; at: number; name?: string }>>(`saves/${song}/list`), read<string>(`saves/${song}/base/key`)]);
+  return Object.entries(list ?? {}).map(([id, { number, by, at, name }]) => ({ id, number, author: by, at, name: name ?? null, base: id === base })).sort((a, b) => b.at - a.at);
+}
+export const version = async (song: string, id: string): Promise<Project> => checkShared(JSON.parse(await read<string>(`saves/${song}/songs/${id}`) ?? 'null'));
+/** Only the owner can, and not the one that new people start from. */
+export const deleteVersion = (song: string, id: string) => write({ [`saves/${song}/list/${id}`]: null, [`saves/${song}/songs/${id}`]: null });
+/** The number of the version that new people start from. */
+export const savedNumber = async (song: string): Promise<number> => await read<number>(`saves/${song}/base/number`) ?? 0;
+
+// --- Edits -----------------------------------------------------------------------------------
+
+export interface BatchRow { client: string; n: number; by: string; changes: string }
+/** Someone else's edit. One that can't be read still has its number, and then changes nothing. */
+export function batchOf(number: number, row: BatchRow): Numbered {
+  let changes: Change[] | null = null;
+  try { changes = JSON.parse(row.changes) as Change[]; } catch { /* It stays as it is: `applyBatch` leaves out what isn't a list of changes. */ }
+  return { number, client: row.client, n: row.n, changes: changes as Change[] };
+}
+/** From where new people start, and everything since. */
+export async function openSong(song: string): Promise<Snapshot> {
+  const base = await read<{ key: string; number: number }>(`saves/${song}/base`);
+  if (!base) throw new Error('This song never got online completely. Ask its owner to share it again.');
+  const state = { project: await version(song, base.key), number: base.number };
+  const rows = await read<Record<string, BatchRow | null>>(`edits/${song}/list`, { orderBy: '"$key"', startAt: `"${base.number + 1}"` });
+  for (const [number, row] of Object.entries(rows ?? {}).sort(([a], [b]) => Number(a) - Number(b))) {
+    // The numbers have no gaps. The database fills what comes before with null when it answers with a list.
+    if (!row || Number(number) !== state.number + 1) continue;
+    state.project = applyBatch(state.project, batchOf(Number(number), row).changes) ?? state.project;
+    state.number = Number(number);
+  }
   return state;
 }

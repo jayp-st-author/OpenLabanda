@@ -1,5 +1,4 @@
 .face { position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size, 28px); height: var(--size, 28px); overflow: hidden; border-radius: 50%; background: var(--face, var(--dim)); color: var(--ink); font-size: calc(var(--size, 28px) * .42); font-weight: 600; line-height: 1; object-fit: cover; }
-.face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 2px solid var(--face); border-radius: 50%; }
 
 /* In the top bar */
 .faces { display: flex; flex: none; align-items: center; }
@@ -27,19 +26,11 @@
 .ctl-field.wide { width: 100%; }
 .ctl-field.wide > textarea { height: auto; padding: 6px 8px; resize: vertical; line-height: 1.4; }
 .ctl-field small { color: var(--dim); }
-.ctl-field small .free { color: var(--ok); }
-.ctl-field small :is(.taken, .bad) { color: var(--text); }
 .online-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .online-links button { padding: 4px 0; background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; }
 .online-links button:disabled { color: var(--dim); }
 .copy-field { display: flex; align-items: flex-end; gap: 8px; }
 .copy-field .ctl-field { flex: 1; min-width: 0; }
-.online-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.online-main { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-.online-bio { white-space: pre-wrap; overflow-wrap: anywhere; }
-.online-songs { list-style: none; margin: 0; padding: 0; }
-.online-songs li { padding: 10px 0; border-bottom: 1px solid var(--line); }
-.online-songs audio { width: 100%; margin-top: 8px; }
 
 /* Start screen */
 .start-account { display: flex; }

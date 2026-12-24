@@ -5,25 +5,22 @@ import { indexedDb } from './online-kit.ts';
 import { addRegion, addTrack, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import type { Room } from '../src/ui/online/state.ts';
 
-const auth = vi.hoisted(() => ({ signIn: vi.fn(async (..._: unknown[]) => {}), register: vi.fn(async () => ({ session: null })), emailLink: vi.fn(async (..._: unknown[]) => {}) }));
-const answers = vi.hoisted(() => ({ asked: [] as [string, unknown][], of: {} as Record<string, unknown>, rows: [] as unknown[] }));
-vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), forgotPassword: vi.fn(), newPassword: vi.fn(), signOut: vi.fn(), watchPerson: vi.fn(async () => () => {}) }));
-vi.mock('../src/online/client.ts', () => {
-  const query = (): object => new Proxy({}, {
-    get: (_, key) => (key === 'then' ? (done: (v: unknown) => void) => done({ data: answers.rows, error: null }) : key === 'maybeSingle' ? async () => ({ data: answers.rows[0] ?? null, error: null }) : query),
-  });
-  return { rpc: async (name: string, args: unknown) => { answers.asked.push([name, args]); return answers.of[name] ?? []; }, client: async () => ({ from: query }), checked: (r: { data: unknown }) => r.data };
-});
-vi.stubEnv('VITE_SUPABASE_URL', 'http://studio.test');
-vi.stubEnv('VITE_SUPABASE_KEY', 'key');
+const auth = vi.hoisted(() => ({ signIn: vi.fn(async (..._: unknown[]) => {}), register: vi.fn(async (..._: unknown[]) => {}), verifyMail: vi.fn(async () => {}), emailLink: vi.fn(async (..._: unknown[]) => {}), openLink: vi.fn(async (..._: unknown[]) => {}) }));
+const answers = vi.hoisted(() => ({ asked: [] as [string, unknown][], of: {} as Record<string, unknown> }));
+vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), forgotPassword: vi.fn(), signOut: vi.fn(), linkMail: () => '', isSignInLink: () => false, watchPerson: vi.fn(async () => () => {}) }));
+vi.mock('../src/online/client.ts', () => ({
+  ask: async (what: string, about: unknown) => { answers.asked.push([what, about]); return answers.of[what] ?? []; }, read: async () => null, write: vi.fn(), client: vi.fn(), person: async () => ({ uid: 'a0', reload: async () => {}, getIdToken: async () => 'token' }),
+  Refused: class extends Error {}, DENIED: 'private',
+}));
+const SETTINGS = { VITE_FIREBASE_API_KEY: 'key', VITE_FIREBASE_AUTH_DOMAIN: 'studio.test', VITE_FIREBASE_DATABASE_URL: 'http://database.test', VITE_FIREBASE_PROJECT_ID: 'demo', VITE_DOORMAN_URL: 'http://door.test' };
+for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
 vi.stubGlobal('indexedDB', indexedDb());
 vi.stubGlobal('location', new URL('http://studio.test/app/'));
 Object.assign(Stand.prototype, { showModal() {}, close() {} });
 
 const { useStudio } = await import('../src/model/store.ts');
 const { useOnline, lineText, unread, colorsOf } = await import('../src/ui/online/state.ts');
-const { SignInDialog } = await import('../src/ui/online/SignIn.tsx');
-const { EditProfileDialog } = await import('../src/ui/online/Profile.tsx');
+const { SignInDialog, NameDialog, NotInvitedDialog } = await import('../src/ui/online/SignIn.tsx');
 const { ShareDialog } = await import('../src/ui/online/ShareDialog.tsx');
 const { ChatPanel, openChat } = await import('../src/ui/online/Chat.tsx');
 const { useNotes } = await import('../src/ui/notes.ts');
@@ -33,12 +30,13 @@ const { transport, useView } = await import('../src/ui/session.ts');
 const { outlines } = await import('../src/ui/online/Others.tsx');
 const { keep } = await import('../src/ui/online/keep.ts');
 
-const ANNA = { id: 'a0', handle: 'anna', name: 'Anna Ray', picture: null };
-const BEN = { id: 'b0', handle: 'ben', name: 'Ben Oh', picture: null };
-const at = '2026-01-02T10:00:00Z';
+const ANNA = { id: 'a0', name: 'Anna Ray' };
+const BEN = { id: 'b0', name: 'Ben Oh' };
+const at = Date.parse('2026-01-02T10:00:00Z');
+const when = new Date(at).toISOString();
 const online = (change: Partial<Room> = {}): Room => ({
-  song: 's', role: 'owner', line: 'online', waiting: 0, people: [{ ...ANNA, role: 'owner', in_band: false }, { ...BEN, role: 'listener', in_band: false }],
-  others: new Map(), messages: [], outbox: [], seen: 0, names: {}, upload: null, starting: false, problem: '', ...change,
+  song: 's', role: 'owner', line: 'online', waiting: 0, people: [{ ...ANNA, role: 'owner' }, { ...BEN, role: 'listener' }],
+  others: new Map(), messages: [], outbox: [], seen: 0, upload: null, starting: false, problem: '', ...change,
 });
 const type = (el: Stand, value: string) => { el.value = value; fire(el, 'onChange'); };
 const field = (s: Shown, kind: string) => s.all('input').find((el) => attribute(el, 'type') === kind)!;
@@ -47,14 +45,13 @@ const submit = async (s: Shown) => { fire(s.all('form')[0]!, 'onSubmit'); await 
 beforeEach(() => {
   answers.asked = [];
   answers.of = {};
-  answers.rows = [];
   useStudio.getState().open(newProject('Our song'));
-  useOnline.setState({ me: { ...ANNA, email: 'anna@example.test', invited: true, profile: { ...ANNA, bio: '', admin: false } }, room: null, chat: false, songs: [], invites: [] });
+  useOnline.setState({ me: { ...ANNA, email: 'anna@example.test', verified: true, invited: true, admin: false }, room: null, chat: false, songs: [], invites: [] });
 });
 afterEach(() => { closeAll(); vi.clearAllMocks(); vi.useRealTimers(); });
 
 it('signs in, and says in plain words why it didn\'t work', async () => {
-  auth.signIn.mockRejectedValueOnce(new Error('Invalid login credentials'));
+  auth.signIn.mockRejectedValueOnce(new Error('Firebase: Error (auth/invalid-credential).'));
   const s = show(SignInDialog, {});
   expect(s.find('Continue with Google')).toBeUndefined();
   type(field(s, 'email'), ' anna@example.test ');
@@ -69,60 +66,70 @@ it('signs in, and says in plain words why it didn\'t work', async () => {
   expect(s.text()).toContain('A link is on its way to anna@example.test');
 });
 
-it('says while typing whether a handle is free', async () => {
-  vi.useFakeTimers();
-  useOnline.setState((s) => ({ me: { ...s.me!, profile: null } }));
-  const s = show(EditProfileDialog, { first: true });
-  const [name, handle] = s.all('input');
-  type(name!, 'Anna');
-  answers.of.find_profile = [BEN];
-  type(handle!, '@Ben');
-  expect(handle!.fiber.props.value).toBe('ben');
-  await vi.advanceTimersByTimeAsync(400);
-  refresh();
-  expect(s.text()).toContain('Someone else has this one.');
-  expect(attribute(s.get('Go on'), 'disabled')).toBe(true);
-  answers.of.find_profile = [];
-  type(handle!, 'anna_r');
-  await vi.advanceTimersByTimeAsync(400);
-  refresh();
-  expect(s.text()).toContain('This one is free.');
-  expect(attribute(s.get('Go on'), 'disabled')).toBe(false);
-  type(handle!, 'a');
-  expect(s.text()).toContain('Use 2 to 32 small letters');
+it('leads a new person from the account to the mail and then to a name', async () => {
+  const s = show(SignInDialog, {});
+  fire(s.get('Create account'), 'onClick');
+  type(field(s, 'email'), 'new@example.test');
+  type(field(s, 'password'), 'secret-12');
+  await submit(s);
+  expect(auth.register).toHaveBeenCalledWith('new@example.test', 'secret-12');
+  expect(auth.verifyMail).toHaveBeenCalledOnce();
+
+  useOnline.setState({ me: { id: 'n0', email: 'new@example.test', verified: false, invited: false, admin: false, name: null } });
+  answers.of.who = { verified: false, invited: false, admin: false, name: null };
+  const wait = show(NotInvitedDialog, {});
+  expect(wait.text()).toMatch(/We sent an email to.*new@example\.test/);
+  fire(wait.get('I opened it'), 'onClick');
+  await vi.waitFor(() => { refresh(); expect(wait.text()).toContain('wasn\'t opened yet'); });
+  answers.of.who = { verified: true, invited: false, admin: false, name: null };
+  fire(wait.get('I opened it'), 'onClick');
+  await vi.waitFor(() => { refresh(); expect(wait.text()).toContain('only open to invited people'); });
+
+  answers.of.who = { verified: true, invited: true, admin: false, name: 'Nina' };
+  const name = show(NameDialog, { first: true });
+  expect(attribute(name.get('Go on'), 'disabled')).toBe(true);
+  type(name.all('input')[0]!, 'Nina');
+  await submit(name);
+  expect(answers.asked).toContainEqual(['who', { name: 'Nina' }]);
+  expect(useOnline.getState().me).toEqual({ id: 'n0', email: 'new@example.test', verified: true, invited: true, admin: false, name: 'Nina' });
+});
+
+it('asks for the address when a link from a mail is opened on another device', async () => {
+  const s = show(SignInDialog, { link: 'http://studio.test/app/?oobCode=x' });
+  expect(field(s, 'password')).toBeUndefined();
+  type(field(s, 'email'), 'anna@example.test');
+  await submit(s);
+  expect(auth.openLink).toHaveBeenCalledWith('anna@example.test', 'http://studio.test/app/?oobCode=x');
 });
 
 it('explains putting a song online, and lets only the owner invite and change roles', async () => {
-  answers.of.room = { used: 800_000_000, mine: 250_000_000, total: 1_000_000_000, most: 300_000_000 };
+  answers.of.room = { used: 9_950_000_000, total: 10_000_000_000 };
   const s = show(ShareDialog, {});
-  await vi.waitFor(() => { refresh(); expect(s.text()).toContain('You have 50 MB left online.'); });
+  await vi.waitFor(() => { refresh(); expect(s.text()).toContain('50 MB of the shared space is free.'); });
   expect(s.text()).toContain('Only people you invite can open it, and it keeps a copy on this computer.');
 
-  answers.of.invite = 'c0de';
+  answers.of.invite = { code: 'c0de' };
   useOnline.setState({ room: online() });
   refresh();
   fire(s.get('What Ben Oh may do'), 'onChange', { target: { value: 'editor', blur() {}, matches: () => true } });
   await settle();
-  expect(answers.asked).toContainEqual(['set_role', { s: 's', who: 'b0', access: 'editor' }]);
+  expect(answers.asked).toContainEqual(['role', { song: 's', person: 'b0', role: 'editor' }]);
   type(s.all('input').find((el) => attribute(el, 'autoComplete') === 'off')!, 'new@example.test');
   await submit(s);
-  expect(answers.asked).toContainEqual(['invite', { s: 's', b: null, access: 'editor', handle: null, mail: 'new@example.test' }]);
+  expect(answers.asked).toContainEqual(['invite', { song: 's', role: 'editor', mail: 'new@example.test' }]);
   await vi.waitFor(() => { refresh(); expect(s.all('input').map((el) => attribute(el, 'value'))).toContain('http://studio.test/app/#invite=c0de'); });
 
   useOnline.setState({ room: online({ role: 'listener' }) });
   refresh();
-  expect([s.find('Invite'), s.find('Publish'), s.find('Remove Ben Oh'), s.find('Stop sharing')]).toEqual([undefined, undefined, undefined, undefined]);
+  expect([s.find('Invite'), s.find('Remove Ben Oh'), s.find('Stop sharing')]).toEqual([undefined, undefined, undefined]);
   expect(s.find('Leave song')).toBeDefined();
 });
 
 it('shows messages, goes to a time in them, and marks what still waits', () => {
   const seek = vi.spyOn(transport, 'seek').mockImplementation(() => {});
-  const message = { at, key: null as unknown as string };
+  const by = (person: typeof BEN, key: string, text: string, kind: 'text' | 'joined' = 'text') => ({ key, author: person.id, name: person.name, kind, text, at });
   useOnline.setState({
-    room: online({
-      messages: [{ ...message, id: 1, author: 'b0', kind: 'joined', text: 'joined' }, { ...message, id: 2, author: 'b0', kind: 'text', text: 'Louder at 1:23, not 12:345' }, { ...message, id: 3, author: 'a0', kind: 'text', text: 'Done' }],
-      outbox: [{ key: 'k', text: 'On the train', at }],
-    }),
+    room: online({ messages: [by(BEN, '1', 'joined', 'joined'), by(BEN, '2', 'Louder at 1:23, not 12:345'), by(ANNA, '3', 'Done')], outbox: [{ key: 'k', text: 'On the train', at: when }] }),
   });
   const { room, me } = useOnline.getState();
   expect(unread(room, me)).toBe(1);
@@ -177,7 +184,7 @@ it('outlines what someone else has chosen, with their name once', () => {
 
 it('keeps unsent edits with the song', async () => {
   const project = newProject('Kept');
-  const link = { id: project.id, song: 's', person: 'a0', name: 'Kept', role: 'owner' as const, messages: [], outbox: [{ key: 'k', text: 'Hi', at }], seen: 0 };
+  const link = { id: project.id, song: 's', person: 'a0', name: 'Kept', role: 'owner' as const, messages: [], outbox: [{ key: 'k', text: 'Hi', at: when }], seen: 0 };
   const state = { project, number: 4, shown: { ...project, name: 'Changed' }, client: 'c', n: 2, sent: null, rounded: false };
   const [mine, other] = [crypto.randomUUID(), crypto.randomUUID()];
   await keep.put(link, mine, state);
@@ -226,7 +233,7 @@ it('keeps what a listener recorded in a song of their own, and says so', async (
 });
 
 it('shows nothing of all this where no server is set up', async () => {
-  vi.stubEnv('VITE_SUPABASE_URL', '');
+  vi.stubEnv('VITE_DOORMAN_URL', '');
   vi.resetModules();
   const bare = { ...await import('../src/ui/TopBar.tsx'), ...await import('../src/ui/StartScreen.tsx'), ...await import('../src/ui/online/Account.tsx') };
   const bar = show(bare.TopBar, { openFiles() {} });

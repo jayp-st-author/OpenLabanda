@@ -23,7 +23,7 @@ export interface Link {
   role: Role;
   messages: Message[];
   outbox: Outgoing[];
-  /** The last message that was read. */
+  /** The time of the last message that was read. */
   seen: number;
   /** A new name from the start screen, for when the song is opened. */
   renamed?: string;

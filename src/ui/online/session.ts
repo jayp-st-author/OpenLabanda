@@ -1,23 +1,22 @@
-/** Signing in and what follows from it: the profile, invitations, and the lists on the start screen. */
-import { signOut, watchPerson } from '../../online/auth.ts';
-import { SIGNED_IN } from '../../online/client.ts';
+/** Signing in and what follows from it: a name, invitations, and the lists on the start screen. */
+import { isSignInLink, linkMail, openLink, signOut, watchPerson } from '../../online/auth.ts';
 import { onlineAvailable } from '../../online/config.ts';
 import { accept, myInvites } from '../../online/invites.ts';
-import { whoami } from '../../online/profiles.ts';
+import { whoami } from '../../online/people.ts';
 import { songs } from '../../online/songs.ts';
 import { closeSong } from '../song.ts';
-import { toast, toastError } from '../toast.ts';
+import { toastError } from '../toast.ts';
 import { keep } from './keep.ts';
 import { linkedPerson, openOnline, watchRoom } from './room.ts';
 import { setMe, useOnline } from './state.ts';
 
 /** Filled in by the dialogs, which this file would otherwise have to import. */
 export const screens = {
-  signIn: (_about: string): void => {}, notInvited: (): void => {}, profile: (): void => {}, newPassword: (): void => {}, page: (_handle: string): void => {},
+  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {}, linkMail: (_address: string): void => {},
 };
 
 const INVITE = 'openlab:invite';
-/** What to go on with once someone has signed in and has a profile. */
+/** What to go on with once someone has signed in and has a name. */
 let after: (() => void) | null = null;
 
 /** Signing in was cancelled, so what was to follow is off too. */
@@ -26,20 +25,20 @@ export const forget = (): void => { after = null; localStorage.removeItem(INVITE
 /** Do something that needs an account. Without one, signing in comes first and then this goes on. */
 export function withAccount(about: string, then: () => void): void {
   const { me } = useOnline.getState();
-  if (me?.profile && me.invited) { then(); return; }
+  if (me?.name && me.invited) { then(); return; }
   after = then;
-  if (!me) screens.signIn(about); else if (!me.invited) screens.notInvited(); else screens.profile();
+  if (!me) screens.signIn(about); else if (!me.invited) screens.notInvited(); else screens.name();
 }
 
-/** Ask again who I am, after signing in and after changing the profile. */
-export async function refreshMe(id: string, email: string): Promise<void> {
-  setMe({ id, email, ...await whoami() });
+/** Ask again who I am, after signing in. With `name`, that is what others see from now on. */
+export async function refreshMe(id: string, email: string, name?: string): Promise<void> {
+  setMe({ id, email, ...await whoami(name) });
 }
 
 export async function refreshLists(): Promise<void> {
   const { me } = useOnline.getState();
   if (!me) return;
-  if (!me.invited || !me.profile) {
+  if (!me.invited || !me.name) {
     if (me.invited) useOnline.setState({ songs: [], invites: await myInvites() });
     return;
   }
@@ -48,10 +47,13 @@ export async function refreshLists(): Promise<void> {
 }
 export const refreshQuietly = (): void => { refreshLists().catch((e) => console.debug('Online:', e)); };
 
-export async function answer(code: string): Promise<void> {
-  const { song } = await accept(code);
+export async function answer(it: { code: string } | { id: string }): Promise<void> {
+  const song = await accept(it);
+  // Accepting may have been what let this account in.
+  const { me } = useOnline.getState();
+  if (me) await refreshMe(me.id, me.email).catch((e) => console.debug('Online:', e));
   refreshQuietly();
-  if (song) await openOnline(song); else toast({ text: 'You are in the band. Its songs are on your start screen.' });
+  await openOnline(song);
 }
 
 /** Go on with what someone came for: an invitation link, or what they pressed before signing in. */
@@ -59,12 +61,12 @@ export function proceed(): void {
   const { me } = useOnline.getState();
   if (!me) return;
   if (!me.invited) { screens.notInvited(); return; }
-  if (!me.profile) { screens.profile(); return; }
+  if (!me.name) { screens.name(); return; }
   const code = localStorage.getItem(INVITE);
   localStorage.removeItem(INVITE);
   const then = after;
   after = null;
-  if (code) answer(code).catch(toastError);
+  if (code) answer({ code }).catch(toastError);
   else then?.();
 }
 
@@ -79,7 +81,7 @@ async function changed(id: string | null, email: string, pressed: boolean): Prom
   await refreshMe(id, email);
   if (known !== id) return;
   refreshQuietly();
-  if (pressed || localStorage.getItem(INVITE) || (useOnline.getState().me?.invited && !useOnline.getState().me?.profile)) proceed();
+  if (pressed || localStorage.getItem(INVITE) || (useOnline.getState().me?.invited && !useOnline.getState().me?.name)) proceed();
 }
 
 export async function leaveAccount(): Promise<void> {
@@ -88,44 +90,38 @@ export async function leaveAccount(): Promise<void> {
 }
 
 function readAddress(): void {
-  const hash = new URLSearchParams(location.hash.slice(1));
-  const clean = () => history.replaceState(null, '', location.pathname + location.search);
-  const code = hash.get('invite');
-  const handle = hash.get('u');
-  if (code) {
-    clean();
-    localStorage.setItem(INVITE, code);
-    const { me } = useOnline.getState();
-    if (known) proceed(); else if (!me) screens.signIn('Sign in to open your invitation.');
-  } else if (handle) {
-    clean();
-    screens.page(handle);
-  } else if (hash.get('error')) {
-    clean();
-    toast({ text: hash.get('error_code') === 'otp_expired' ? 'This link has expired or was used before. Ask for a new one.' : hash.get('error_description') ?? 'Signing in didn\'t work. Try again.', tone: 'error' });
-  }
+  const code = new URLSearchParams(location.hash.slice(1)).get('invite');
+  if (!code) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  localStorage.setItem(INVITE, code);
+  if (known) proceed(); else if (!useOnline.getState().me) screens.signIn('Sign in to open your invitation.');
+}
+
+/** The studio was opened with the link from a mail. */
+function comeIn(address: string): void {
+  history.replaceState(null, '', location.pathname);
+  const mail = linkMail();
+  if (mail) openLink(mail, address).catch((e) => { console.debug('Online:', e); toastError(new Error('This link has expired or was used before. Ask for a new one.')); });
+  else screens.linkMail(address);
 }
 
 /** Does nothing where the online studio isn't set up. */
 export function watchOnline(): () => void {
   if (!onlineAvailable) return () => {};
   watchRoom();
-  // Coming back from a mail or from Google counts as having pressed "Sign in".
-  let pressed = /access_token=|code=/.test(location.hash + location.search);
-  const cameBack = pressed;
+  const cameBack = isSignInLink(location.href) ? location.href : null;
+  /** Until the library has said for the first time who is signed in, nobody has pressed anything. */
+  let first = !cameBack;
   readAddress();
   const off: (() => void)[] = [];
   let stopped = false;
   let tries: ReturnType<typeof setTimeout> | undefined;
-  const watch = () => watchPerson((user, event) => {
-    // Calling the library from inside its own callback would lock it up.
+  const watch = () => watchPerson((user) => {
+    const pressed = !first;
+    first = false;
+    // Calling the library from inside its own callback could lock it up.
     setTimeout(() => {
-      if (event === 'PASSWORD_RECOVERY') { known = user?.id ?? null; if (user) void refreshMe(user.id, user.email ?? '').then(refreshQuietly, console.debug); screens.newPassword(); return; }
-      // The sign-in is still there, but couldn't be renewed without a connection. That isn't signing out.
-      if (!user && localStorage.getItem(SIGNED_IN)) return;
-      const mine = pressed || event === 'SIGNED_IN';
-      if (user) pressed = false;
-      const attempt = () => changed(user?.id ?? null, user?.email ?? '', mine).catch((e) => {
+      const attempt = () => changed(user?.uid ?? null, user?.email ?? '', pressed && !!user).catch((e) => {
         // Offline: what was remembered from last time will do for now.
         console.debug('Online:', e);
         known = undefined;
@@ -138,6 +134,7 @@ export function watchOnline(): () => void {
     console.debug('Online:', e);
     if (!stopped) tries = setTimeout(watch, 10_000);
   });
+  if (cameBack) comeIn(cameBack);
   // The library is big, so on an ordinary start the studio comes first.
   if (cameBack || useOnline.getState().me || localStorage.getItem(INVITE)) void watch();
   else tries = setTimeout(watch, 1500);

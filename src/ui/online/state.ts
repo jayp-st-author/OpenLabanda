@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import type { Message } from '../../online/chat.ts';
 import type { Invite } from '../../online/invites.ts';
-import type { Me as Account, Person } from '../../online/profiles.ts';
+import type { Me as Account, Person } from '../../online/people.ts';
 import type { OnlineSong, Role, SongPerson } from '../../online/songs.ts';
 import type { Heard } from '../../share/presence.ts';
 import type { Outgoing } from './keep.ts';
@@ -21,9 +21,8 @@ export interface Room {
   others: ReadonlyMap<string, Heard>;
   messages: Message[];
   outbox: Outgoing[];
+  /** The time of the last message that was read. */
   seen: number;
-  /** People who wrote something and have left since. */
-  names: Record<string, string>;
   /** Bytes of sounds on their way up. */
   upload: { done: number; total: number } | null;
   /** It is only just going online, and its sounds aren't all there yet. */
@@ -59,7 +58,7 @@ const COLORS = ['#f2b84b', '#4fc3b0', '#f08a5d', '#9ccc50', '#f07fb0', '#5fb0ee'
 export function colorsOf(people: readonly Pick<Person, 'id'>[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const { id } of [...people].sort((a, b) => (a.id < b.id ? -1 : 1))) {
-    const from = parseInt(id.slice(0, 6), 16) || 0;
+    const from = [...id].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 9973, 7);
     const free = COLORS.map((_, i) => COLORS[(from + i) % COLORS.length]!).find((c) => ![...out.values()].includes(c));
     out.set(id, free ?? COLORS[from % COLORS.length]!);
   }
@@ -79,5 +78,5 @@ export function lineText(room: Room | null, signedIn = true): string | null {
   return room.line === 'reconnecting' ? 'Reconnecting' : `Offline${waiting}`;
 }
 export const unread = (room: Room | null, me: Me | null): number => (
-  room?.messages.filter((m) => m.id > room.seen && m.kind === 'text' && m.author !== me?.id).length ?? 0
+  room?.messages.filter((m) => m.at > room.seen && m.kind === 'text' && m.author !== me?.id).length ?? 0
 );

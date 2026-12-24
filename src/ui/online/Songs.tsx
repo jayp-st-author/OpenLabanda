@@ -24,8 +24,8 @@ export function Invitations() {
       <ul className="online-invites" aria-label="Invitations">
         {invites.map((i) => (
           <li key={i.id}>
-            <span><b>{i.sender}</b> invites you to {i.band ? 'the band' : i.role === 'editor' ? 'work on' : 'listen to'} <b>{i.title}</b></span>
-            <Button primary disabled={busy} aria-label={`Accept the invitation to ${i.title}`} onClick={() => void work(async () => { await answer(i.id); closeDialog(); })}>Accept</Button>
+            <span><b>{i.sender}</b> invites you to {i.role === 'editor' ? 'work on' : 'listen to'} <b>{i.title}</b></span>
+            <Button primary disabled={busy} aria-label={`Accept the invitation to ${i.title}`} onClick={() => void work(async () => { await answer({ id: i.id }); closeDialog(); })}>Accept</Button>
             <Button disabled={busy} aria-label={`Decline the invitation to ${i.title}`} onClick={() => void work(async () => { await endInvite(i.id); await refreshLists(); })}>Decline</Button>
           </li>
         ))}
@@ -36,10 +36,10 @@ export function Invitations() {
 }
 
 const about = (s: OnlineSong): string => [
-  formatWhen(s.updated_at), s.updated_by && `by ${s.updated_by}`, s.role !== 'owner' && `from ${s.owner_name}`, s.role === 'listener' && 'listen only', s.band_name,
+  formatWhen(s.at), s.role !== 'owner' && `from ${s.owner}`, s.role === 'listener' && 'listen only',
 ].filter(Boolean).join(', ');
 
-export function OnlineSongs({ band }: { band?: string }) {
+export function OnlineSongs() {
   const songs = useOnline((s) => s.songs);
   const room = useOnline((s) => s.room);
   const [here, setHere] = useState<Link[]>([]);
@@ -54,8 +54,7 @@ export function OnlineSongs({ band }: { band?: string }) {
       </>
     );
   }
-  const shown = band ? songs.filter((s) => s.band === band) : songs;
-  if (!shown.length) return <p className="dim">{band ? 'No songs yet. Open one of yours that is online and share it with the band.' : 'Nothing yet. Open a song, press Share, and it shows here on every device you sign in on.'}</p>;
+  if (!songs.length) return <p className="dim">Nothing yet. Open a song, press Share, and it shows here on every device you sign in on.</p>;
   const end = (s: OnlineSong) => {
     const owner = s.role === 'owner';
     askSure({
@@ -67,7 +66,7 @@ export function OnlineSongs({ band }: { band?: string }) {
   };
   return (
     <ul>
-      {shown.map((s) => (
+      {songs.map((s) => (
         <li key={s.id}>
           <button type="button" className="start-song" onClick={() => open(openOnline(s.id))}><span>{s.name}</span><span className="dim">{about(s)}</span></button>
           <Menu label={`More for ${s.name}, online`} items={() => [{ label: s.role === 'owner' ? 'Stop sharing' : 'Leave song', run: () => end(s) }]}><Icon name="more" /></Menu>
@@ -95,7 +94,7 @@ export function OnlineList() {
     <section className="online-list" aria-label="Online">
       <h2>Online</h2>
       <Invitations />
-      {me.invited && me.profile && <OnlineSongs />}
+      {me.invited && me.name && <OnlineSongs />}
     </section>
   );
 }

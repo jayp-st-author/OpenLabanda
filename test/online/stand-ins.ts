@@ -16,7 +16,8 @@ export class Bucket {
   stored = 0;
   downloaded = 0;
   readonly asked: string[] = [];
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(private readonly now: () => number = Date.now, private readonly region = KEY.region) {}
+  /** What is in it now, all versions together. */
   get bytes(): number { return [...this.objects.values()].flat().reduce((sum, v) => sum + v.body.length, 0); }
 
   async handle(request: Request): Promise<Response> {
@@ -32,7 +33,7 @@ export class Bucket {
     for (const k of Object.keys(q)) if (k.startsWith('X-Amz-')) plain.searchParams.delete(k);
     // The length is the one that really came, whatever the sender said.
     const signed = (q['X-Amz-SignedHeaders'] ?? '').split(';').filter((k) => k !== 'host').map((k) => [k, k === 'content-length' ? String(body.length) : request.headers.get(k) ?? '']);
-    const right = new URL(sign(request.method, plain, Object.fromEntries(signed), Number(q['X-Amz-Expires']), KEY, at));
+    const right = new URL(sign(request.method, plain, Object.fromEntries(signed), Number(q['X-Amz-Expires']), { ...KEY, region: this.region }, at));
     if (right.searchParams.get('X-Amz-Signature') !== q['X-Amz-Signature']) return no(403, 'SignatureDoesNotMatch');
 
     const [, bucket, ...rest] = url.pathname.split('/');

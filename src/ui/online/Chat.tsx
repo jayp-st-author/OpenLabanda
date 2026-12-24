@@ -1,6 +1,7 @@
 /** Messages beside the song. A time in a message jumps there. */
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useStudio } from '../../model/store.ts';
+import type { Message } from '../../online/chat.ts';
 import { IconButton } from '../controls.tsx';
 import { formatWhen } from '../format.ts';
 import { useNotes } from '../notes.ts';
@@ -24,7 +25,7 @@ function Words({ text }: { text: string }) {
   ));
 }
 
-const clock = (at: string): string => {
+const clock = (at: number): string => {
   const date = new Date(at);
   const today = date.toDateString() === new Date().toDateString();
   return today ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : formatWhen(date);
@@ -50,7 +51,8 @@ function Panel({ room }: { room: Room }) {
     if (el && atEnd.current) el.scrollTop = el.scrollHeight;
   }, [count]);
   const colors = colorsOf(room.people);
-  const nameOf = (id: string) => room.people.find((p) => p.id === id)?.name ?? room.names[id] ?? 'Someone';
+  /** Who has left since is still called what they were called then. */
+  const nameOf = ({ author: id, name }: Message) => room.people.find((p) => p.id === id)?.name ?? name;
   const send = () => {
     if (!text.trim()) return;
     atEnd.current = true;
@@ -63,15 +65,15 @@ function Panel({ room }: { room: Room }) {
       <div className="chat-list" ref={list} role="log" aria-label={`Messages about ${name}`} tabIndex={0} onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}><ul>
         {!count && <li className="chat-line">No messages yet. Write a time such as 1:23 to point at a place in the song.</li>}
         {room.messages.map((m, i) => {
-          if (m.kind === 'joined') return <li key={m.id} className="chat-line">{nameOf(m.author)} joined</li>;
+          if (m.kind === 'joined') return <li key={m.key} className="chat-line">{nameOf(m)} joined</li>;
           const mine = m.author === me?.id;
           const before = room.messages[i - 1];
-          const follows = before?.kind === 'text' && before.author === m.author && Date.parse(m.at) - Date.parse(before.at) < 5 * 60_000;
+          const follows = before?.kind === 'text' && before.author === m.author && m.at - before.at < 5 * 60_000;
           return (
-            <li key={m.id} className={mine ? 'mine' : undefined}>
-              {!follows && !mine && <Face size={22} color={colors.get(m.author)} person={room.people.find((p) => p.id === m.author) ?? { id: m.author, name: nameOf(m.author) }} />}
+            <li key={m.key} className={mine ? 'mine' : undefined}>
+              {!follows && !mine && <Face size={22} color={colors.get(m.author)} person={room.people.find((p) => p.id === m.author) ?? { id: m.author, name: nameOf(m) }} />}
               <div>
-                {!follows && <small>{mine ? <span className="sr-only">You</span> : <b>{nameOf(m.author)}</b>} <time dateTime={m.at}>{clock(m.at)}</time></small>}
+                {!follows && <small>{mine ? <span className="sr-only">You</span> : <b>{nameOf(m)}</b>} <time dateTime={new Date(m.at).toISOString()}>{clock(m.at)}</time></small>}
                 <p><Words text={m.text} /></p>
               </div>
             </li>

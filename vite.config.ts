@@ -12,14 +12,14 @@ function offline(): Plugin {
   return {
     name: 'offline',
     apply: 'build',
-    configResolved({ publicDir: dir, env }) { publicDir = dir; online = !!(env.VITE_SUPABASE_URL && env.VITE_SUPABASE_KEY); },
+    configResolved({ publicDir: dir, env }) { publicDir = dir; online = !!(env.VITE_FIREBASE_API_KEY && env.VITE_DOORMAN_URL); },
     writeBundle: {
       order: 'post',
       handler({ dir }, bundle) {
         // Without a server nothing ever loads its library, so nobody has to download it in advance.
         const needless = (f: string) => {
           const file = bundle[f];
-          return !online && file?.type === 'chunk' && file.isDynamicEntry && file.moduleIds.some((id) => id.includes('/node_modules/@supabase/'));
+          return !online && file?.type === 'chunk' && file.isDynamicEntry && file.moduleIds.some((id) => id.includes('/node_modules/@firebase/'));
         };
         // Browsers old enough for .woff have no service workers.
         const names = [...new Set([...Object.keys(bundle), ...readdirSync(publicDir)])].filter((f) => !/\.(woff|map)$/.test(f) && !needless(f)).sort();

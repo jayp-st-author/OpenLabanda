@@ -1,13 +1,13 @@
 /** Signing in, and what to do when that isn't enough yet. */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { emailLink, forgotPassword, google, newPassword, register, signIn } from '../../online/auth.ts';
+import { emailLink, forgotPassword, google, openLink, register, signIn, verifyMail } from '../../online/auth.ts';
 import { config } from '../../online/config.ts';
 import { Button, Dialog } from '../controls.tsx';
 import { closeDialog } from '../dialogs/ask.tsx';
 import { toast, toastError } from '../toast.ts';
 import { Failed, Text, useJob } from './bits.tsx';
-import { forget, leaveAccount, proceed, refreshMe } from './session.ts';
+import { forget, leaveAccount, proceed, refreshMe, refreshQuietly } from './session.ts';
 import { useOnline } from './state.ts';
 
 type Way = 'password' | 'link' | 'new' | 'forgot';
@@ -16,8 +16,9 @@ const WAYS: Record<Way, { title: string; action: string }> = {
   new: { title: 'Create account', action: 'Create account' }, forgot: { title: 'Reset password', action: 'Send link' },
 };
 
-export function SignInDialog({ about = '', way: first = 'password' }: { about?: string; way?: Way }) {
-  const [way, setWay] = useState<Way>(first);
+/** `link`: the studio was opened with this link from a mail, and only its address is missing. */
+export function SignInDialog({ about = '', link }: { about?: string; link?: string }) {
+  const [way, setWay] = useState<Way>('password');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [sent, setSent] = useState('');
@@ -28,10 +29,14 @@ export function SignInDialog({ about = '', way: first = 'password' }: { about?: 
     e.preventDefault();
     void run(async () => {
       const to = email.trim();
+      if (link) { await openLink(to, link); closeDialog(); return; }
       if (way === 'password') { await signIn(to, password); closeDialog(); return; }
       if (way === 'new') {
-        const { session } = await register(to, password);
-        if (session) { closeDialog(); return; }
+        await register(to, password);
+        // They are signed in now, and the next step says that the mail has to be opened first.
+        closeDialog();
+        verifyMail().catch(toastError);
+        return;
       } else await (way === 'link' ? emailLink : forgotPassword)(to);
       setSent(to);
     });
@@ -47,12 +52,24 @@ export function SignInDialog({ about = '', way: first = 'password' }: { about?: 
       </Dialog>
     );
   }
+  if (link) {
+    return (
+      <Dialog title="Which address was this link sent to?" onClose={cancel}>
+        <form className="form" onSubmit={submit}>
+          <p>You asked for the link on another device, so this one doesn't know.</p>
+          <Text label="Email" type="email" autoComplete="email" required value={email} onChange={setEmail} />
+          <Failed>{error}</Failed>
+          <Button primary large type="submit" disabled={busy}>Sign in</Button>
+        </form>
+      </Dialog>
+    );
+  }
   const { title, action } = WAYS[way];
   return (
     <Dialog title={title} onClose={cancel}>
       <form className="form" onSubmit={submit}>
         <p>{about || 'With an account you can put songs online and work on them with others. Your songs here stay as they are.'}</p>
-        {config.google && way !== 'forgot' && <Button large disabled={busy} onClick={() => void run(google)}>Continue with Google</Button>}
+        {config.google && way !== 'forgot' && <Button large disabled={busy} onClick={() => void run(async () => { await google(); closeDialog(); })}>Continue with Google</Button>}
         <Text label="Email" type="email" autoComplete="email" required value={email} onChange={setEmail} />
         {(way === 'password' || way === 'new') && (
           <Text
@@ -74,35 +91,56 @@ export function SignInDialog({ about = '', way: first = 'password' }: { about?: 
   );
 }
 
-export function NewPasswordDialog() {
-  const [password, setPassword] = useState('');
+/** What others see. `first`: right after signing in for the first time. */
+export function NameDialog({ first }: { first?: boolean }) {
+  const me = useOnline((s) => s.me);
+  const [name, setName] = useState(me?.name ?? '');
   const { busy, error, run } = useJob();
+  const save = () => void run(async () => {
+    if (me) await refreshMe(me.id, me.email, name);
+    closeDialog();
+    refreshQuietly();
+    if (first) proceed();
+  });
   return (
-    <Dialog title="Choose a new password" onClose={closeDialog}>
-      <form
-        className="form" onSubmit={(e) => {
-          e.preventDefault();
-          void run(async () => { await newPassword(password); closeDialog(); toast({ text: 'Your password is changed.' }); proceed(); });
-        }}
-      >
-        <Text label="New password" type="password" autoComplete="new-password" required minLength={8} value={password} onChange={setPassword} note="At least 8 characters." />
+    <Dialog title={first ? 'What is your name?' : 'Change your name'} onClose={closeDialog}>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+        <p>This is what people you work with see.{first && ' You can change it later.'}</p>
+        <Text label="Name" autoComplete="name" required maxLength={80} value={name} onChange={setName} />
         <Failed>{error}</Failed>
-        <Button primary large type="submit" disabled={busy}>Save password</Button>
+        <Button primary large type="submit" disabled={busy || !name.trim()}>{first ? 'Go on' : 'Save'}</Button>
       </form>
     </Dialog>
   );
 }
 
-/** Signed in, but nobody has let this address in yet. */
+/** Signed in, but the link in the mail wasn't opened, or nobody has let this address in yet. */
 export function NotInvitedDialog() {
   const me = useOnline((s) => s.me);
   const { busy, error, setError, run } = useJob();
   const look = () => void run(async () => {
     if (me) await refreshMe(me.id, me.email);
-    if (!useOnline.getState().me?.invited) { setError('Still not invited.'); return; }
+    const now = useOnline.getState().me;
+    if (!now?.invited) { setError(now?.verified ? 'Still not invited.' : 'The link in the email wasn\'t opened yet.'); return; }
     closeDialog();
     proceed();
   });
+  if (me && !me.verified) {
+    return (
+      <Dialog title="Open the link in your email" onClose={closeDialog}>
+        <div className="form">
+          <p>We sent an email to <b>{me.email}</b>. Open the link in it, so it is certain that the address is yours. Then come back here.</p>
+          <p>It can take a minute, and it may land in the spam folder.</p>
+          <Failed>{error}</Failed>
+        </div>
+        <div className="ctl-dialog-actions">
+          <Button onClick={() => { closeDialog(); leaveAccount().catch(toastError); }}>Sign out</Button>
+          <Button disabled={busy} onClick={() => void run(async () => { await verifyMail(); toast({ text: 'The email is on its way again.' }); })}>Send it again</Button>
+          <Button primary disabled={busy} onClick={look}>I opened it</Button>
+        </div>
+      </Dialog>
+    );
+  }
   return (
     <Dialog title="You aren't invited yet" onClose={closeDialog}>
       <div className="form">
