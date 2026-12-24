@@ -22,15 +22,21 @@ vi.mock('../src/online/client.ts', () => ({
       };
     },
     removeChannel() {},
+    auth: { getSession: async () => ({ data: { session: {} } }) },
+    realtime: { setAuth: async () => {} },
   }),
 }));
 beforeAll(async () => { d = await database(); }, 30000);
 afterAll(async () => { await d?.db.close(); });
 
-const join = (user: string) => users.run(user, async () => goLive(d.s, {
+const join = (user: string) => users.run(user, async () => {
+  const live = goLive(d.s, {
   start: await openSong(d.s), uploaded: () => true, onChange() {}, onRefused: (reason) => errors.push(reason),
-  onPeople() {}, onError: (error) => errors.push(error), onMessage() {},
-}));
+  onPeople() {}, onMembers() {}, onLine() {}, onGone() {}, onError: (error) => errors.push(error), onMessage() {},
+  });
+  await expect.poll(() => live.connected).toBe(true);
+  return live;
+});
 
 test('numbering survives duplicate delivery, a lost notice, offline edits and a pruned log', async () => {
   const { s, rpc, db } = d;
@@ -42,7 +48,7 @@ test('numbering survives duplicate delivery, a lost notice, offline edits and a 
   const later = channels.get(editor)!;
   const all = [a,b];
   try {
-    later.status('CLOSED');
+    later.status('CHANNEL_ERROR');
     a.song.edit({ ...a.song.project, notes: 'Changed online' });
     b.song.edit({ ...b.song.project, name: 'Changed offline' });
     await expect.poll(() => a.song.confirmed.number).toBe(2);

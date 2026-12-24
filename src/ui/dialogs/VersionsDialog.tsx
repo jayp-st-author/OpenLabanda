@@ -3,6 +3,7 @@ import type { VersionInfo } from '../../storage/db.ts';
 import { run, song } from '../actions.ts';
 import { Button, Dialog } from '../controls.tsx';
 import { formatWhen } from '../format.ts';
+import { OnlineVersions } from '../online/OnlineVersions.tsx';
 import { db, toastError } from '../session.ts';
 import { restoreVersion } from '../song.ts';
 import { closeDialog } from './ask.tsx';
@@ -22,6 +23,7 @@ export function VersionsDialog() {
           </li>
         ))}
       </ul>
+      <OnlineVersions />
     </Dialog>
   );
 }

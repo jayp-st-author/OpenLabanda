@@ -1,0 +1,91 @@
+/** Messages beside the song. A time in a message jumps there. */
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { useStudio } from '../../model/store.ts';
+import { IconButton } from '../controls.tsx';
+import { formatWhen } from '../format.ts';
+import { useNotes } from '../notes.ts';
+import { transport } from '../session.ts';
+import { Face } from './bits.tsx';
+import { markRead, say, showChat } from './room.ts';
+import { colorsOf, type Room, useOnline } from './state.ts';
+
+/** There is room for one panel beside the song. */
+export function openChat(on: boolean): void {
+  if (on) useNotes.setState({ open: false });
+  showChat(on);
+}
+useNotes.subscribe((s) => { if (s.open && useOnline.getState().chat) showChat(false); });
+
+const secondsOf = (time: string): number => time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+/** The message with its times as buttons. */
+function Words({ text }: { text: string }) {
+  return text.split(/(?<![\d:])(\d{1,2}(?::[0-5]\d){1,2})(?![\d:])/).map((part, i) => (
+    i % 2 ? <button key={i} type="button" className="chat-time" aria-label={`Go to ${part}`} onClick={() => transport.seek(secondsOf(part))}>{part}</button> : <Fragment key={i}>{part}</Fragment>
+  ));
+}
+
+const clock = (at: string): string => {
+  const date = new Date(at);
+  const today = date.toDateString() === new Date().toDateString();
+  return today ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : formatWhen(date);
+};
+
+export function ChatPanel() {
+  const chat = useOnline((s) => s.chat);
+  const room = useOnline((s) => s.room);
+  return chat && room ? <Panel key={room.song} room={room} /> : null;
+}
+
+function Panel({ room }: { room: Room }) {
+  const me = useOnline((s) => s.me);
+  const name = useStudio((s) => s.project.name);
+  const [text, setText] = useState('');
+  const list = useRef<HTMLDivElement>(null);
+  /** Whoever scrolled up to read stays there. */
+  const atEnd = useRef(true);
+  const count = room.messages.length + room.outbox.length;
+  useEffect(() => {
+    markRead();
+    const el = list.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [count]);
+  const colors = colorsOf(room.people);
+  const nameOf = (id: string) => room.people.find((p) => p.id === id)?.name ?? room.names[id] ?? 'Someone';
+  const send = () => {
+    if (!text.trim()) return;
+    atEnd.current = true;
+    say(text);
+    setText('');
+  };
+  return (
+    <aside className="chat" aria-label="Chat" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); openChat(false); } }}>
+      <header><h2>Chat</h2><IconButton icon="close" label="Close chat" onClick={() => openChat(false)} /></header>
+      <div className="chat-list" ref={list} role="log" aria-label={`Messages about ${name}`} tabIndex={0} onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}><ul>
+        {!count && <li className="chat-line">No messages yet. Write a time such as 1:23 to point at a place in the song.</li>}
+        {room.messages.map((m, i) => {
+          if (m.kind === 'joined') return <li key={m.id} className="chat-line">{nameOf(m.author)} joined</li>;
+          const mine = m.author === me?.id;
+          const before = room.messages[i - 1];
+          const follows = before?.kind === 'text' && before.author === m.author && Date.parse(m.at) - Date.parse(before.at) < 5 * 60_000;
+          return (
+            <li key={m.id} className={mine ? 'mine' : undefined}>
+              {!follows && !mine && <Face size={22} color={colors.get(m.author)} person={room.people.find((p) => p.id === m.author) ?? { id: m.author, name: nameOf(m.author) }} />}
+              <div>
+                {!follows && <small>{mine ? <span className="sr-only">You</span> : <b>{nameOf(m.author)}</b>} <time dateTime={m.at}>{clock(m.at)}</time></small>}
+                <p><Words text={m.text} /></p>
+              </div>
+            </li>
+          );
+        })}
+        {room.outbox.map((m) => <li key={m.key} className="mine"><div><p><Words text={m.text} /></p><small>waiting</small></div></li>)}
+      </ul></div>
+      <form onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <textarea
+          className="ctl-input" rows={2} maxLength={4000} aria-label="Message" placeholder="Write a message" value={text} autoFocus onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+        />
+        <IconButton icon="send" label="Send" type="submit" disabled={!text.trim()} />
+      </form>
+    </aside>
+  );
+}

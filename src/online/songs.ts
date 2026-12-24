@@ -1,25 +1,58 @@
 import type { Project } from '../model/types.ts';
 import { applyBatch } from '../share/batch.ts';
 import type { Numbered, Snapshot } from '../share/session.ts';
-import { usedAssets, validateProject } from '../storage/validate.ts';
+import { validateProject } from '../storage/validate.ts';
 import { checked, client, rpc } from './client.ts';
-import { cleanup, upload } from './sounds.ts';
+import type { Access } from './invites.ts';
+import type { Person } from './profiles.ts';
+import { cleanup, upload, type Progress } from './sounds.ts';
 
-export const songs = async () => checked(await (await client()).from('songs').select('*').order('updated_at', { ascending: false }));
-export const members = async (song: string) => checked(await (await client()).from('members').select('person,role').eq('song', song));
+export type Role = 'owner' | Access;
+export interface OnlineSong {
+  id: string; name: string; owner: string; owner_name: string; role: Role; band: string | null; band_name: string | null;
+  updated_at: string; updated_by: string | null; published: boolean; allow_copy: boolean;
+}
+export type SongPerson = Person & { role: Role; in_band: boolean };
+export interface OnlineVersion { id: string; name: string | null; number: number; author: string | null; at: string }
+export interface Published { id: string; name: string; owner: string; listen: string; allow_copy: boolean; published_at: string }
+
+export const songs = () => rpc<OnlineSong[]>('my_songs');
+export const songPeople = (s: string) => rpc<SongPerson[]>('song_people', { s });
+export const setRole = (s: string, who: string, access: Access) => rpc<void>('set_role', { s, who, access });
+export const setBand = (s: string, b: string | null) => rpc<void>('set_band', { s, b });
+/** Also how someone leaves by themselves. */
 export const removeMember = async (song: string, person: string) => checked(await (await client()).from('members').delete().match({ song, person }).select().single());
-export const invite = (s: string, access: 'editor' | 'listener', handle?: string) => rpc<string | null>('invite', { s, b: null, access, handle });
-export const accept = (code: string) => rpc<string>('accept_invite', { code });
-export const versions = async (song: string) => checked(await (await client()).from('versions').select('id,name,number,author,at').eq('song', song).order('at', { ascending: false }));
+
+export const versions = async (song: string): Promise<OnlineVersion[]> => checked(await (await client()).from('versions').select('id,name,number,author,at').eq('song', song).order('at', { ascending: false })) ?? [];
 export const version = async (id: string) => validateProject(checked(await (await client()).from('versions').select('project').eq('id', id).single())?.project);
 export const saveVersion = (s: string, state: Snapshot, title?: string) => rpc<void>('save_version', { s, num: state.number, doc: state.project, title });
-export const copySong = (s: string) => rpc<string>('copy_song', { s });
-export const published = (person: string) => rpc<{ id: string; name: string; owner: string; listen: string; allow_copy: boolean; published_at: string }[]>('published', { person });
-export const unpublish = (s: string) => rpc<void>('publish', { s, mix: null, copyable: false });
 
-export async function publish(s: string, file: Blob, copyable: boolean) {
-  const mix = await upload(s, 'mix-' + crypto.randomUUID(), file);
-  await rpc('publish', { s, mix, copyable });
+export const published = (person: string) => rpc<Published[]>('published', { person });
+export async function unpublish(s: string) {
+  await rpc('publish', { s, mix: null, copyable: false });
+  await cleanup();
+}
+/** `mix` is what people hear. `state` gives the newest confirmed song, which is what a copy starts from. */
+export async function publish(s: string, mix: Blob, copyable: boolean, state: () => Snapshot, progress?: Progress, signal?: AbortSignal) {
+  const file = await upload(s, 'mix-' + crypto.randomUUID(), mix, progress, signal);
+  for (let tries = 1; ; tries++) {
+    try {
+      await saveVersion(s, state());
+      await rpc('publish', { s, mix: file, copyable });
+      break;
+    } catch (e) {
+      // Someone made an edit in between. The next notice brings it here.
+      if (tries === 8) throw e;
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+    }
+  }
+  await cleanup();
+}
+/** A copy of a published song, with a new id inside, so both can be open on one computer. */
+export async function copySong(s: string) {
+  const copy = await rpc<string>('copy_song', { s });
+  await rpc('send_batch', { s: copy, c: crypto.randomUUID(), seq: 1, edits: [{ at: [], set: { id: crypto.randomUUID() } }] });
+  return copy;
 }
 
 export async function deleteSong(s: string) {
@@ -27,20 +60,8 @@ export async function deleteSong(s: string) {
   await cleanup();
 }
 
-export async function putOnline(doc: Project, read: (id: string) => Promise<Blob | undefined>, b?: string) {
-  const s = await rpc<string>('new_song', { doc: validateProject(doc), b });
-  const required = usedAssets(doc);
-  try {
-    for (const [id, asset] of Object.entries(doc.assets)) {
-      const data = await read(id);
-      if (data) await upload(s, id, data);
-      else if (required.has(id)) throw new Error('The audio for “' + asset.name + '” is missing.');
-    }
-    return s;
-  } catch (cause) {
-    throw Object.assign(new Error('Upload stopped. The incomplete song is online. Resume or delete it.', { cause }), { song: s });
-  }
-}
+/** Puts a song online without its sounds. Send those with `upload`. */
+export const newSong = (doc: Project) => rpc<string>('new_song', { doc: validateProject(doc), b: null });
 
 interface Reply { project: unknown; number: number; done: number; batches: Numbered[] }
 export async function catchUp(s: string, c: string, since: number) {

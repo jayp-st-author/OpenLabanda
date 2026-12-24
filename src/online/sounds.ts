@@ -6,8 +6,9 @@ export type Progress = (done: number, total: number) => void;
 interface FileInfo { bytes: number; parts: number; type: string; packed: boolean }
 
 export const room = () => rpc<{ used: number; mine: number } | null>('room');
-export const linkSound = (s: string, a: string, f: string) => rpc<void>('link_sound', { s, a, f });
-export const sounds = async (song: string) => checked(await (await client()).from('sounds').select('asset,file').eq('song', song));
+/** `ready`: all of it is there. */
+export interface OnlineSound { asset: string; file: string; bytes: number; ready: boolean }
+export const sounds = (s: string) => rpc<OnlineSound[]>('song_sounds', { s });
 
 /** Preserve the original WAV header, sample representation and metadata byte for byte. */
 export async function pack(file: Blob): Promise<Blob> {
@@ -30,12 +31,14 @@ export async function unpack(file: Blob, type: string): Promise<Blob> {
   }
 }
 
-export async function upload(s: string, a: string, file: Blob, progress?: Progress): Promise<string> {
+/** Call it again with the same file to go on where it stopped. */
+export async function upload(s: string, a: string, file: Blob, progress?: Progress, signal?: AbortSignal): Promise<string> {
   const bucket = (await client()).storage.from('sounds');
   const data = await pack(file);
   const f = await rpc<string>('reserve_sound', { s, a, size: data.size, mime: file.type, compressed: data !== file });
   const there = checked(await bucket.list(f, { limit: Math.ceil(LIMIT / PART) }));
   for (let offset = 0; offset < data.size; offset += PART) {
+    signal?.throwIfAborted();
     const i = String(offset / PART);
     const piece = data.slice(offset, offset + PART);
     const path = f + '/' + i;
@@ -46,6 +49,7 @@ export async function upload(s: string, a: string, file: Blob, progress?: Progre
     } else checked(await bucket.upload(path, piece, { contentType: 'application/octet-stream' }));
     progress?.(offset + piece.size, data.size);
   }
+  signal?.throwIfAborted();
   await rpc('finish_sound', { f });
   return f;
 }

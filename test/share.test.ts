@@ -9,8 +9,8 @@ import { reuse, useStudio, type StudioState } from '../src/model/store.ts';
 import { lane, type Asset, type Id, type MidiRegion, type Note, type Project, type Region, type SamplerPad, type Track } from '../src/model/types.ts';
 import { apply, diff, type Change } from '../src/share/changes.ts';
 import { applyBatch, firstBatch } from '../src/share/batch.ts';
-import { People, type Presence } from '../src/share/presence.ts';
-import { SharedSong, type Batch, type FromServer, type Numbered, type Transport } from '../src/share/session.ts';
+import { type Heard, People, playheadOf, type Presence } from '../src/share/presence.ts';
+import { type Kept, SharedSong, type Batch, type FromServer, type Numbered, type Transport } from '../src/share/session.ts';
 import { validateProject } from '../src/storage/validate.ts';
 import { makeSong } from './fixtures/make-song.ts';
 import { deps } from './fixtures/stand-ins.ts';
@@ -902,22 +902,63 @@ test('speed on a song of 32 tracks, 600 clips and 20,000 notes', () => {
 });
 
 test('who is here: at most twice a second, again when still, and gone after a while', () => {
-  const me = (playhead: number): Presence => ({ name: 'Ann', color: '#ffb000', trackId: null, playhead, recording: false });
+  const me = (playhead: number, playing = false): Presence => ({ person: 'a', name: 'Ann', color: '#ffb000', trackId: null, regionIds: [], playhead, playing, recording: false });
   const told: (Presence | null)[] = [];
-  let seen: ReadonlyMap<Id, Presence> = new Map();
+  let seen: ReadonlyMap<Id, Heard> = new Map();
   const people = new People((who) => told.push(who), (others) => { seen = others; });
   for (let t = 0; t < 2000; t += 50) { people.show(me(t)); people.tick(t); }
   expect(told).toHaveLength(4);
   for (let t = 2000; t < 23_000; t += 50) people.tick(t);
   expect(told).toHaveLength(7);
 
-  people.hear('b', me(1), 23_000);
+  // Someone new is told at once.
+  people.hear('b', me(1, true), 23_000);
   people.hear('c', me(2), 23_000);
+  people.tick(23_050);
+  expect(told).toHaveLength(8);
   expect([...seen.keys()]).toEqual(['b', 'c']);
+  expect([...seen.values()].map((x) => playheadOf(x, 25_000))).toEqual([3, 2]);
   people.hear('c', null);
   expect([...seen.keys()]).toEqual(['b']);
   people.tick(49_000);
   expect(seen.size).toBe(0);
   people.leave();
   expect(told.at(-1)).toBeNull();
+});
+
+test('a playhead that just runs on is not told again, a jump is', () => {
+  const told: (Presence | null)[] = [];
+  const people = new People((who) => told.push(who), () => {});
+  const at = (playhead: number): Presence => ({ person: 'a', name: 'Ann', color: '#ffb000', trackId: null, regionIds: [], playhead, playing: true, recording: false });
+  for (let t = 0; t < 5000; t += 50) { people.show(at(t / 1000)); people.tick(t); }
+  expect(told).toHaveLength(1);
+  people.show(at(60));
+  people.tick(5000);
+  expect(told).toHaveLength(2);
+});
+
+test('edits that were not confirmed survive closing the tab, and are not made twice', () => {
+  const start = ops.addTrack({ ...ops.newProject('Song'), id: 'song' }, ops.newTrack('audio', 'Vox'));
+  const sent: Batch[] = [];
+  const open = (from: { project: Project; number: number } | Kept) => new SharedSong({
+    client: 'me', start: from, onChange() {}, onRefused() {},
+    transport: { send: (b) => sent.push(b), ask() {}, tell() {}, uploaded: () => true },
+  });
+  const before = open({ project: start, number: 4 });
+  before.connect(0);
+  before.edit({ ...start, name: 'First' });
+  before.tick(1000);
+  before.edit({ ...before.project, notes: 'Second' });
+  expect(before.waiting).toBe(2);
+  const after = open(wire(before.kept));
+  expect(after.project).toMatchObject({ name: 'First', notes: 'Second' });
+  after.connect(0);
+  expect(sent).toEqual([sent[0], sent[0]]);
+  // The first time did arrive, and someone else was there in between.
+  after.hear({ type: 'batches', batches: [{ client: 'you', n: 1, number: 5, changes: [{ at: [], set: { key: 'C' } }] }, { ...sent[0]!, number: 6 }] });
+  after.tick(2000);
+  expect(sent.at(-1)).toEqual({ client: 'me', n: 2, changes: [{ at: [], set: { notes: 'Second' } }] });
+  after.hear({ type: 'batches', batches: [{ ...sent.at(-1)!, number: 7 }] });
+  expect(after.settled).toBe(true);
+  expect(after.project).toMatchObject({ name: 'First', notes: 'Second', key: 'C' });
 });

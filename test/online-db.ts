@@ -23,7 +23,7 @@ export async function database() {
     create function realtime.topic() returns text language sql stable as $$ select current_setting('test.topic',true) $$;
     create function realtime.send(jsonb,text,text,boolean) returns void language sql as $$ select null::void $$;
   `);
-  for (const name of ['001_studio','002_sounds']) await db.exec(readFileSync('supabase/migrations/' + name + '.sql','utf8'));
+  for (const name of ['001_studio','002_sounds','003_people']) await db.exec(readFileSync('supabase/migrations/' + name + '.sql','utf8'));
   for (const [i,id] of ids.entries()) {
     await db.query('insert into auth.users values($1,$2,$3)',[id,i+'@example.com',id===unverified?null:new Date()]);
     if (id!==inactive) await db.query('insert into public.passes values($1)',[i+'@example.com']);
@@ -43,8 +43,7 @@ export async function database() {
   const doc = newProject('Start');
   const band = await rpc<string>(owner,'make_band',{title:'Band'});
   const s = await rpc<string>(owner,'new_song',{doc,b:band});
-  await rpc(owner,'invite',{s,b:null,access:'editor',handle:'user1'});
-  await rpc(owner,'invite',{s,b:null,access:'listener',handle:'user2'});
-  await rpc(owner,'invite',{s:null,b:band,access:'editor',handle:'user3'});
+  for (const [who,target] of [[editor,{s,b:null,access:'editor',handle:'user1'}],[listener,{s,b:null,access:'listener',handle:'user2'}],
+    [bandmate,{s:null,b:band,access:'editor',handle:'user3'}]] as const) await rpc(who,'accept_invite',{code:await rpc(owner,'invite',target)});
   return {db,as,rpc,s,doc,band};
 }

@@ -32,6 +32,15 @@ export interface Snapshot {
   number: number;
 }
 
+/** Everything needed to go on after the tab was closed, with edits the server hasn't confirmed. Plain data. */
+export interface Kept extends Snapshot {
+  client: Id;
+  n: number;
+  sent: Batch | null;
+  shown: Project;
+  rounded: boolean;
+}
+
 export type FromServer =
   /** Sent to everyone, the sender too, when a batch gets its number, and as the answer to `ask`. */
   | { type: 'batches'; batches: Numbered[]; answer?: boolean }
@@ -67,7 +76,8 @@ export interface Transport {
 
 export interface Options {
   client: Id;
-  start: Snapshot;
+  /** With a `Kept` from the same client, its edits are sent again; the server knows the ones it already has. */
+  start: Snapshot | Kept;
   transport: Transport;
   /** Give this to the store's `receive`. It turns the song you see into the new one, and undo steps into theirs. */
   onChange(change: (p: Project) => Project): void;
@@ -101,9 +111,20 @@ export class SharedSong {
   private readonly early = new Map<number, Numbered>();
 
   constructor(private readonly options: Options) {
-    this.server = this.base = this.shown = options.start.project;
-    this.number = options.start.number;
+    const { start } = options;
+    this.server = this.base = this.shown = start.project;
+    this.number = start.number;
+    if (!('sent' in start)) return;
+    ({ sent: this.sent, shown: this.shown, n: this.n, rounded: this.rounded } = start);
+    if (this.sent) this.base = apply(this.server, this.sent.changes);
   }
+
+  get kept(): Kept {
+    const { server, number, n, sent, shown, rounded } = this;
+    return { project: server, number, client: this.options.client, n, sent, shown, rounded };
+  }
+  /** How many changes made here the server hasn't confirmed. */
+  get waiting(): number { return (this.sent?.changes.length ?? 0) + this.pending().length; }
 
   get project(): Project { return this.shown; }
   get confirmed(): Snapshot { return { project: this.server, number: this.number }; }
