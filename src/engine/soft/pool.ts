@@ -6,7 +6,7 @@
  * does what needs the whole mix, at the same time. Plain tracks are added up here, so their sounds need no copies.
  */
 import type { Id, Project, Track } from '../../model/types.ts';
-import { createGraph, openSends, realDeps } from '../graph.ts';
+import { createGraph, heardBuses, realDeps } from '../graph.ts';
 import { clipOf, needsStretch, type AudioSource, type Clip } from '../regions.ts';
 import { BLOCK } from './core.ts';
 import type { Job, Reply, Sent, Sound } from './worker.ts';
@@ -79,14 +79,14 @@ export async function renderInWorkers(options: PoolOptions): Promise<AudioBuffer
     const stretched = t.regions.reduce((sum, r) => sum + (r.type === 'audio' && !r.muted && needsStretch(r) ? r.duration : 0), 0);
     return {
       job: {
-        ...base, sounds, track: t.id,
-        project: { ...project, exactMix: null, tracks: [t], buses: project.buses.filter((b) => openSends(t).some((s) => s.busId === b.id)) },
+        ...base, sounds, track: t.id, buses: heardBuses(project, [t]).map((b) => b.id),
+        project: { ...project, exactMix: null, tracks: [t] },
       } satisfies Job,
       bytes: WORKER + 8 * sampleRate * stretched + sounds.reduce((n, s) => n + (s.clip ? bytesOf(s.clip) : 0), 0),
     };
   });
   const rest = includeMaster && !onlyTracks ? project.exactMix?.rest : null;
-  const whole: Job = { ...base, project: { ...project, buses: project.buses.filter((b) => buses.includes(b.id)) }, track: null, sounds: rest ? soundOf(audio, rest.assetId, true) : [] };
+  const whole: Job = { ...base, project, buses, track: null, sounds: rest ? soundOf(audio, rest.assetId, true) : [] };
 
   // The sum of what has come in. Twice as precise, so that it doesn't matter who comes first.
   const sums = new Map<number, Float64Array[]>();

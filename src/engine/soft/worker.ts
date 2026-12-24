@@ -19,6 +19,8 @@ export interface Sound {
 
 export interface Job {
   project: Project;
+  /** Those that the sound going in or out has channels for. */
+  buses: Id[];
   sounds: Sound[];
   sampleRate: number;
   /** Seconds of the song. */
@@ -104,7 +106,7 @@ async function latencyOf(project: Project, ids: Id[], sampleRate: number): Promi
   return graph.trackLatency;
 }
 
-async function work({ project, sounds, sampleRate, start, end, total, step, onlyTracks, includeMaster, track, heavy }: Job): Promise<void> {
+async function work({ project, buses, sounds, sampleRate, start, end, total, step, onlyTracks, includeMaster, track, heavy }: Job): Promise<void> {
   const { audio, idOf } = sourceOf(sounds);
   const latency = track === null ? await latencyOf(project, heavy, sampleRate) : 0;
   if (track === null) post({ latency });
@@ -120,14 +122,13 @@ async function work({ project, sounds, sampleRate, start, end, total, step, only
       return answer;
     },
   };
-  const channels = track === null ? 2 : 2 + 2 * project.buses.length;
+  const channels = track === null ? 2 : 2 + 2 * buses.length;
   const ctx = new OfflineAudioContext(channels, total, sampleRate);
   const part = track === null ? { without: new Set(project.tracks.map((t) => t.id)), latency } : { only: new Set([track]) };
   const graph = await createGraph(asContext(ctx), project, audio, { deps, onlyTracks, includeMaster, render: true, part });
   if (track !== null) graph.trackLatency = (await next('latency')).latency;
   // Only automation could still turn something up that begins at zero.
   ctx.settled = track === null || Object.values(project.tracks[0]!.automation).every((points) => !points.length);
-  const buses = project.buses.map((b) => b.id);
   const late = Math.round(graph.latency * sampleRate);
   const ahead = (2 * step) / sampleRate;
   const run = graph.schedule(start, 0, end, Math.min(end, start + ahead));

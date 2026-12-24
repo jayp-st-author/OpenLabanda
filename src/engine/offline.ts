@@ -3,7 +3,7 @@ import type { Id, Project, Track } from '../model/types.ts';
 import { soundSignature } from '../model/ops.ts';
 import type { EffectCategory } from '../effects/types.ts';
 import { effectById } from '../effects/registry.ts';
-import { createGraph, heardMix, isPlain, openSends, projectEnd, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
+import { createGraph, heardBuses, heardMix, isPlain, projectEnd, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
 import type { AudioSource } from './regions.ts';
 import { keptParts, restEnd } from './rest.ts';
@@ -203,7 +203,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const work = async (): Promise<AudioBuffer> => {
     const solo = project.tracks.some((t) => t.solo);
     const heavy = tracks.filter((t) => !t.muted && (t.solo || !solo) && workOf(t) > 0);
-    const busesOf = (some: Track[]) => project.buses.filter((b) => some.some((t) => openSends(t).some((s) => s.busId === b.id))).map((b) => b.id);
+    const busesOf = (some: Track[]) => heardBuses(project, some).map((b) => b.id);
     const channels = 2 + 2 * busesOf(heavy).length;
     const pays = heavy.reduce((sum, t) => sum + workOf(t), 0) * (total / sampleRate) > WORTH;
     // A context has at most 32 channels.

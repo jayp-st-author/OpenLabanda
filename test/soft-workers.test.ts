@@ -1,6 +1,7 @@
 /** Renders in workers have to give what one pass of the browser gives. */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { renderProject, type RenderOptions } from '../src/engine/offline.ts';
+import { describeTrack } from '../src/engine/rest.ts';
 import { type Effect, lane, type Project, type Track } from '../src/model/types.ts';
 import { audio, audioTrack, midiTrack, noise, song, SR } from './engine-kit.ts';
 import { apart, likeChromium } from './soft-kit.ts';
@@ -75,6 +76,30 @@ test('buses, sends, automation, fades, speed, pitch, notes, tails and mastering,
 test('solo, from the middle of the song', () => same({ ...made, tracks: made.tracks.map((t) => ({ ...t, solo: ['driven', 'plain', 'muted'].includes(t.id) })) }, { start: 0.6345, end: 6.2 }));
 
 test('one track without the master', () => same(made, { onlyTracks: ['tuned'], includeMaster: false }));
+
+test('a bus that is turned down is left out, and the rest still knows the tracks that send to it', async () => {
+  const off = { id: 'off', name: 'Off', returnLevel: 0, effects: [fx('studio-reverb'), fx('harmonizer')] };
+  const p: Project = {
+    ...song(clip('driven', { effects: [drive], volume: 0.5, sends: [{ busId: 'off', level: 1 }] }), clip('plain', { sends: [{ busId: 'off', level: 0.5 }] }, { assetId: 'b' })),
+    buses: [off], mastering: null,
+  };
+  const BLOCK = 2048;
+  const shares = { tracks: 2, block: BLOCK, data: new Uint8Array(Math.ceil((SECONDS * SR) / BLOCK) * 16 * 2 * 2).fill(127) };
+  const rest = { assetId: 'rest', gain: 1, mastered: false, tracks: p.tracks.map((t) => describeTrack(t, p, SR)) };
+  const withRest: Project = { ...p, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1, rest } };
+  const store = { get: (id: string) => (id === 'rest' ? sounds.get('a') : sounds.get(id)), shares: (id: string) => (id === 'rest' ? shares : undefined) };
+  const play = async (x: Project, options: RenderOptions) => {
+    const out = await renderProject(x, store, { end: 3, tail: 0, ...options });
+    return [0, 1].map((c) => out.getChannelData(c).slice());
+  };
+  const [ours, theirs] = [await play(withRest, { workers: true }), await play(withRest, { groups: 1 })];
+  expect(warned).not.toHaveBeenCalled();
+  expect(mixers().length).toBeGreaterThan(1);
+  expect(apart(ours, theirs).off).toBeLessThan(-90);
+  expect(apart(theirs, await play(p, { groups: 1 })).off).toBeGreaterThan(-30);
+  const without = { ...p, buses: [], tracks: p.tracks.map((t) => ({ ...t, sends: [] })) };
+  expect(apart(await play(p, { groups: 1 }), await play(without, { groups: 1 })).off).toBeLessThan(-150);
+});
 
 test('stopping ends all workers at once', async () => {
   const stop = new AbortController();

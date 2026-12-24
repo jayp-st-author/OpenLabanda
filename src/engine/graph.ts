@@ -96,6 +96,9 @@ export const isPlain = (t: Track): boolean => isExact(t) || (t.kind === 'audio' 
 /** Sends that do something. Imported songs have many that are turned all the way down. */
 export const openSends = (t: Track) => t.sends.filter((s) => s.level > 0 || lanePoints(t, lane.send(s.busId)));
 
+/** The buses a render of these tracks needs. One that is turned down stays silent, because nothing can move it. */
+export const heardBuses = ({ buses }: Project, tracks: Track[]): Bus[] => buses.filter((b) => b.returnLevel > 0 && tracks.some((t) => openSends(t).some((s) => s.busId === b.id)));
+
 /** Whether automation moves settings of its effects. */
 const hasSteps = (t: Track): boolean => t.effects.some((e) => Object.keys(t.automation).some((k) => k.startsWith(lane.effect(e.id, '')) && lanePoints(t, k)));
 
@@ -595,10 +598,8 @@ export class Graph {
     const without = options.part && 'without' in options.part ? options.part.without : null;
     const heard = this.tracks();
     const tracks = only ? heard.filter((t) => only.has(t.id)) : heard;
-    for (const b of project.buses) {
-      // The effects of a bus work on all it gets together, so a part leaves them out.
-      if (!options.render || tracks.some((t) => openSends(t).some((s) => s.busId === b.id))) this.buses.set(b.id, new BusStrip(this, only ? { ...b, effects: [] } : b));
-    }
+    // The effects of a bus work on all it gets together, so a part leaves them out.
+    for (const b of options.render ? heardBuses(project, tracks) : project.buses) this.buses.set(b.id, new BusStrip(this, only ? { ...b, effects: [] } : b));
     if (only) this.separate();
     else this.out.connect(ctx.destination);
     for (const t of tracks) {
