@@ -6,7 +6,7 @@ import { formatWhen } from '../format.ts';
 import { useNotes } from '../notes.ts';
 import { transport } from '../session.ts';
 import { Face } from './bits.tsx';
-import { markRead, say, showChat } from './room.ts';
+import { LONGEST, markRead, say, showChat } from './room.ts';
 import { colorsOf, type Room, useOnline } from './state.ts';
 
 /** There is room for one panel beside the song. */
@@ -81,7 +81,7 @@ function Panel({ room }: { room: Room }) {
       </ul></div>
       <form onSubmit={(e) => { e.preventDefault(); send(); }}>
         <textarea
-          className="ctl-input" rows={2} maxLength={4000} aria-label="Message" placeholder="Write a message" value={text} autoFocus onChange={(e) => setText(e.target.value)}
+          className="ctl-input" rows={2} maxLength={LONGEST} aria-label="Message" placeholder="Write a message" value={text} autoFocus onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
         />
         <IconButton icon="send" label="Send" type="submit" disabled={!text.trim()} />

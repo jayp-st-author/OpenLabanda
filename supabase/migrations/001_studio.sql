@@ -3,6 +3,15 @@ begin;
 create schema studio;
 grant usage on schema studio to authenticated, anon;
 
+-- What may be stored, in bytes: by everybody together, and by one person who isn't an admin. To change it:
+--   update studio.limits set total_bytes = 5000000000, person_bytes = 1000000000;
+create table studio.limits(
+  one boolean primary key default true check(one),
+  total_bytes bigint not null default 1000000000, person_bytes bigint not null default 300000000
+);
+insert into studio.limits default values;
+alter table studio.limits enable row level security;
+
 create table public.passes(email text primary key check(email = lower(btrim(email))));
 create table public.profiles(
   id uuid primary key default auth.uid() references auth.users,
@@ -54,14 +63,15 @@ create index on public.versions(song,number desc,at desc);
 create table public.messages(
   id bigint generated always as identity primary key, song uuid not null references public.songs on delete cascade,
   author uuid not null default auth.uid() references public.profiles,
-  text text not null check(length(btrim(text)) between 1 and 4000), at timestamptz not null default now()
+  text text not null check(length(btrim(text)) between 1 and 2000), at timestamptz not null default now()
 );
 create index on public.messages(song,id);
+create index on public.messages(author,at);
 create table studio.files(
   id uuid primary key default gen_random_uuid(), bytes int not null check(bytes between 1 and 1000000000),
   parts int generated always as ((bytes + 8388607)/8388608) stored,
   type text not null check(length(type)<=100), packed boolean not null, uploader uuid not null,
-  ready boolean not null default false, cleanup uuid
+  ready boolean not null default false, cleanup uuid, at timestamptz not null default now()
 );
 create table public.sounds(
   song uuid references public.songs on delete cascade, asset text check(length(asset)<=256 and asset ~ '^[a-zA-Z0-9_.-]+$'),
@@ -101,9 +111,9 @@ $$;
 
 grant select,insert,delete on public.passes to authenticated;
 create policy manage on public.passes to authenticated using(studio.admin()) with check(studio.admin());
-grant select(id,handle,name,bio) on public.profiles to authenticated,anon;
+grant select(id,handle,name,bio) on public.profiles to authenticated;
 grant insert(handle,name,bio),update(handle,name,bio) on public.profiles to authenticated;
-create policy visible on public.profiles for select using(true);
+create policy visible on public.profiles for select to authenticated using((select studio.active()));
 create policy own on public.profiles to authenticated using(id=auth.uid() and studio.active()) with check(id=auth.uid() and studio.active());
 grant select on public.songs,public.members,public.bands,public.band_members,public.versions,public.messages,public.sounds to authenticated;
 grant update(name) on public.bands to authenticated;
@@ -162,12 +172,26 @@ begin
   return coalesce(i.song,i.band);
 end $$;
 
+-- Only the outline. Whoever opens a song checks the rest, because it comes from another person.
+create function studio.check_song(doc json) returns void language plpgsql set search_path = '' as $$
+begin
+  if json_typeof(doc) is distinct from 'object' or doc->>'format' is distinct from 'openlab-project' or doc->>'version' is distinct from '1'
+    or exists(select from (values ('id','string'),('name','string'),('tracks','array'),('groups','array'),('buses','array'),('markers','array'),('assets','object')) f(field,kind)
+      where json_typeof(doc->field) is distinct from kind) then raise exception 'Invalid project.'; end if;
+  if octet_length(doc::text)>5000000 then raise exception 'This song is too large to keep online, even without its sounds.'; end if;
+end $$;
+create function studio.title(doc json) returns text language sql immutable set search_path = '' as $$
+  select coalesce(nullif(left(doc->>'name',256),''),'Untitled song')
+$$;
 create function public.new_song(doc json,b uuid default null) returns uuid language plpgsql security definer set search_path = '' as $$
 declare s uuid;
 begin
   if not studio.active() or (b is not null and not studio.in_band(b)) then raise exception 'An invitation is required.'; end if;
-  if doc->>'format' is distinct from 'openlab-project' then raise exception 'Invalid project.'; end if;
-  insert into public.songs(name,band) values(doc->>'name',b) returning id into s;
+  perform studio.check_song(doc);
+  -- One at a time, so that nobody gets past the limit by asking twice at once.
+  perform from public.profiles where id=auth.uid() for update;
+  if (select count(*) from public.songs where owner=auth.uid())>=100 then raise exception 'You have 100 songs online, and that is the most. Take an old one offline first.'; end if;
+  insert into public.songs(name,band) values(studio.title(doc),b) returning id into s;
   insert into public.versions(song,number,project) values(s,0,doc);
   return s;
 end $$;
@@ -191,33 +215,55 @@ begin
   return num;
 end $$;
 
+-- What people who are new in the song start from. Only the owner decides that; the changes after it are always kept.
+create function studio.base(s uuid) returns public.versions language sql stable set search_path = '' as $$
+  select v from public.versions v where v.song=s and v.author=(select owner from public.songs where id=s) order by v.number desc,v.at desc limit 1
+$$;
 create function public.catch_up(s uuid,c uuid,since bigint) returns json language plpgsql stable security definer set search_path = '' as $$
-declare v public.versions; start_at bigint := since;
+declare v public.versions; b public.versions; start_at bigint := since;
 begin
   if not studio.can_read(s) then raise exception 'This song is private.'; end if;
+  b := studio.base(s);
   if since<=0 or not exists(select from public.batches where song=s and number=since+1)
     and since < (select number from public.songs where id=s) then
-    select * into strict v from public.versions where song=s order by number desc,at desc limit 1;
+    v := b;
     start_at := v.number;
   end if;
   return json_build_object('project',v.project,'number',v.number,
     'done',coalesce((select n from studio.receipts where song=s and client=c and author=auth.uid()),0),
+    -- Tells the owner's app when it is time to save again. Null for everyone else.
+    'saved',case when studio.owns(s) then b.number end,
     'batches',coalesce((select json_agg(json_build_object('number',number,'client',client,'n',n,'changes',changes) order by number)
       from public.batches where song=s and number>start_at),'[]'::json));
 end $$;
 
+-- Without a title it is one the owner's app saves by itself. Those of others are only for going back to.
 create function public.save_version(s uuid,num bigint,doc json,title text default null) returns void language plpgsql security definer set search_path = '' as $$
+declare mine boolean := studio.owns(s);
 begin
-  perform from public.songs where id=s and number=num for update;
+  perform from public.songs where id=s and num between 0 and number for update;
   if not found or not studio.can_read(s,true) then raise exception 'Refresh the song before saving a version.'; end if;
-  if doc->>'format' is distinct from 'openlab-project' then raise exception 'Invalid project.'; end if;
+  if title is null and not mine then raise exception 'Give the version a name.'; end if;
+  if title is not null and (select count(*) from public.versions where song=s and author=auth.uid() and name is not null)>=30
+    then raise exception 'You have 30 versions of this song online, and that is the most. The owner of the song can delete old ones.'; end if;
+  perform studio.check_song(doc);
   insert into public.versions(song,number,project,name) values(s,num,doc,title);
-  update public.songs set name=doc->>'name',updated_at=now() where id=s;
+  if not mine then return; end if;
+  update public.songs set name=studio.title(doc),updated_at=now() where id=s;
   delete from public.versions where id in (select id from public.versions where song=s and name is null order by number desc,at desc offset 10)
     and id is distinct from (select published_version from public.songs where id=s);
   delete from public.batches where song=s and number<=num and at<now()-interval '1 day';
 end $$;
+create function public.delete_version(v uuid) returns void language plpgsql security definer set search_path = '' as $$
+declare s uuid := (select song from public.versions where id=v);
+begin
+  if s is null or not studio.owns(s) then raise exception 'Only the owner of the song can delete versions.'; end if;
+  perform from public.songs where id=s for update;
+  if v=(studio.base(s)).id then raise exception 'New people start from this version. Save a newer one first, then delete this one.'; end if;
+  if exists(select from public.songs where id=s and published_version=v) then raise exception 'This version is published. Publish the song again or take it back first.'; end if;
+  delete from public.versions where id=v;
+end $$;
 
-revoke all on function public.make_band,public.invite,public.accept_invite,public.new_song,public.send_batch,public.catch_up,public.save_version from public,anon;
-grant execute on function public.make_band,public.invite,public.accept_invite,public.new_song,public.send_batch,public.catch_up,public.save_version to authenticated;
+revoke all on function public.make_band,public.invite,public.accept_invite,public.new_song,public.send_batch,public.catch_up,public.save_version,public.delete_version from public,anon;
+grant execute on function public.make_band,public.invite,public.accept_invite,public.new_song,public.send_batch,public.catch_up,public.save_version,public.delete_version to authenticated;
 commit;

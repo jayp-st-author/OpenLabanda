@@ -1,5 +1,5 @@
 import type { MidiRegion, Project, Track } from '../model/types.ts';
-import { validateProject } from '../storage/validate.ts';
+import { safeColors, tooMuch, validateProject } from '../storage/validate.ts';
 import { apply, byTime, type Change } from './changes.ts';
 import type { Batch } from './session.ts';
 
@@ -64,12 +64,54 @@ export function firstBatch(client: string, n: number, all: Change[]): Batch | nu
   return batch;
 }
 
+const isKey = (x: unknown): boolean => typeof x === 'string' || Number.isFinite(x);
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isTimed = (x: unknown): boolean => Array.isArray(x) && x.every(isObject);
+/** What makes it this song and this format stays as it is for everyone; `loop` is personal. */
+const FIXED = ['id', 'format', 'version', 'loop'];
+/** A change comes from another person's computer, so nothing about its form is certain. */
+function wellFormed(c: unknown): c is Change {
+  if (!isObject(c) || !Array.isArray(c.at) || c.at.length > 8 || !c.at.every(isKey)) return false;
+  const top = !c.at.length;
+  if (['tempo', 'set', 'unset', 'put', 'move', 'drop', 'cut'].filter((k) => k in c).length !== 1) return false;
+  if (top ? !('tempo' in c || 'set' in c || 'unset' in c) : FIXED.includes(String(c.at[0]))) return false;
+  if ('tempo' in c) return top && Number.isFinite(c.tempo) && typeof c.stretch === 'boolean';
+  if ('set' in c) return isObject(c.set) && !(top && FIXED.some((k) => Object.hasOwn(c.set as object, k)));
+  if ('unset' in c) return Array.isArray(c.unset) && c.unset.every((k) => typeof k === 'string' && !(top && FIXED.includes(k)));
+  if ('drop' in c) return Array.isArray(c.drop) && c.drop.every(isKey);
+  if ('cut' in c) return isTimed(c.cut) && isTimed(c.add) && (c.lane == null || typeof c.lane === 'string');
+  return (c.after === null || isKey(c.after)) && (c.before === undefined || isKey(c.before)) && ('put' in c ? isObject(c.put) : isKey(c.move));
+}
+
+/** File validation accepts any finite length. Keep shared timelines within a day of audio. */
+export function withinReach({ tracks, markers, assets, exactMix }: Pick<Project, 'tracks' | 'markers' | 'assets' | 'exactMix'>): boolean {
+  const limit = 86_400;
+  for (const t of tracks) {
+    for (const r of t.regions) {
+      if (r.start + r.duration > limit || Math.abs(r.offset) > limit || r.loopLength > limit || r.fadeIn > limit || r.fadeOut > limit) return false;
+      if (r.type === 'audio' && r.playbackRate > 1_000) return false;
+      if (r.type === 'midi' && r.notes.some((n, i) => Math.abs(n.start) > limit || n.duration > limit || (i && n.start < r.notes[i - 1]!.start))) return false;
+    }
+    for (const points of Object.values(t.automation)) if (points.some((x) => Math.abs(x.time) > limit)) return false;
+    if (t.instrument?.pads?.some((pad) => pad.length > limit || pad.offset > limit)) return false;
+  }
+  // It is never shown, but played through once to measure it.
+  if (exactMix?.untouched && !withinReach(exactMix.untouched)) return false;
+  return !markers.some((m) => Math.abs(m.time) > limit) && !Object.values(assets).some((a) => Math.abs(a.duration ?? 0) > limit);
+}
+/** A whole song from someone else: throws when it can't be used. */
+export function checkShared(song: unknown): Project {
+  const p = validateProject(song);
+  if (!withinReach(p)) throw new Error('This song is longer than a day, which is too long to work on together.');
+  return p;
+}
+
 /** Validate the result as a unit. Only skip regions already checked against this same asset list. */
 export function applyBatch(before: Project, changes: Change[], history?: { theirs: Change[]; check?: boolean }): Project | null {
   try {
+    if (!Array.isArray(changes) || !changes.every(wellFormed)) return null;
     let p = before;
     for (const c of changes) {
-      if ('tempo' in c && (c.at.length || !Number.isFinite(c.tempo) || typeof c.stretch !== 'boolean')) return null;
       const next = apply(p, [c]);
       // Of two people deleting the same thing, only the first keeps the undo step.
       if (history && (next !== p || !('drop' in c))) {
@@ -80,7 +122,7 @@ export function applyBatch(before: Project, changes: Change[], history?: { their
       p = next;
     }
     if (p === before) return p;
-    if (p.loop !== before.loop) return null;
+    if (tooMuch(p)) return null;
     const tracks = p.tracks.map((t, i) => {
       const old = before.tracks[i];
       if (p.assets !== before.assets || !old) return t;
@@ -88,19 +130,7 @@ export function applyBatch(before: Project, changes: Change[], history?: { their
       return { ...t, regions: t.regions.filter((r, j) => r !== old.regions[j]) };
     });
     validateProject({ ...p, tracks });
-    // File validation accepts any finite length. Keep shared timelines within a day of audio.
-    const limit = 86_400;
-    for (const t of tracks) {
-      for (const r of t.regions) {
-        if (r.start + r.duration > limit || Math.abs(r.offset) > limit || r.loopLength > limit || r.fadeIn > limit || r.fadeOut > limit) return null;
-        if (r.type === 'audio' && r.playbackRate > 1_000) return null;
-        if (r.type === 'midi' && r.notes.some((n, i) => Math.abs(n.start) > limit || n.duration > limit || (i && n.start < r.notes[i - 1]!.start))) return null;
-      }
-      for (const points of Object.values(t.automation)) if (points.some((x) => Math.abs(x.time) > limit)) return null;
-      if (t.instrument?.pads?.some((pad) => pad.length > limit || pad.offset > limit)) return null;
-    }
-    if (p.markers.some((m) => Math.abs(m.time) > limit) || Object.values(p.assets).some((a) => Math.abs(a.duration ?? 0) > limit)) return null;
-    return p;
+    return withinReach({ tracks, markers: p.markers, assets: p.assets, exactMix: p.exactMix === before.exactMix ? null : p.exactMix }) ? safeColors(p) : null;
   } catch {
     return null;
   }

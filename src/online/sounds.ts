@@ -5,7 +5,8 @@ const LIMIT = 1_000_000_000;
 export type Progress = (done: number, total: number) => void;
 interface FileInfo { bytes: number; parts: number; type: string; packed: boolean }
 
-export const room = () => rpc<{ used: number; mine: number } | null>('room');
+/** In bytes. `most`: what I may use of it, null when only the total counts. */
+export const room = () => rpc<{ used: number; mine: number; total: number; most: number | null } | null>('room');
 /** `ready`: all of it is there. */
 export interface OnlineSound { asset: string; file: string; bytes: number; ready: boolean }
 export const sounds = (s: string) => rpc<OnlineSound[]>('song_sounds', { s });

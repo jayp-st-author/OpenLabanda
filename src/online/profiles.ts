@@ -8,7 +8,8 @@ export interface Me { invited: boolean; profile: (Profile & { admin: boolean }) 
 
 const COLUMNS = 'id,handle,name,bio,picture';
 export const whoami = () => rpc<Me>('whoami');
-export const profileOf = async (handle: string): Promise<Profile | null> => checked(await (await client()).from('profiles').select(COLUMNS).eq('handle', handle.trim().toLowerCase()).maybeSingle());
+/** Also without an account, but only for exactly this handle. */
+export const profileOf = async (h: string): Promise<Profile | null> => (await rpc<Profile[]>('find_profile', { h: h.trim().toLowerCase() }))[0] ?? null;
 export const profilesById = async (ids: string[]): Promise<Profile[]> => checked(await (await client()).from('profiles').select(COLUMNS).in('id', ids)) ?? [];
 export const pictureUrl = ({ id, picture }: Person) => (picture ? `${config.url}/storage/v1/object/public/pictures/${id}?v=${Date.parse(picture)}` : null);
 

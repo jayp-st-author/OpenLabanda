@@ -100,6 +100,16 @@ export class Tab {
   dead = false;
   app!: App;
   off = (): void => {};
+  private readonly end = new AbortController();
+  /** The real locks, but each computer has its own, and a tab lets go of its when it is gone. */
+  readonly locks = {
+    request: (name: string, ...rest: unknown[]) => {
+      const work = rest.pop() as (lock: unknown) => unknown;
+      const over = new Promise<void>((done) => { this.end.signal.addEventListener('abort', () => done()); });
+      return locks.request(`${this.computer.name} ${name}`, (rest[0] ?? {}) as LockOptions, (lock) => tabs.run(this, () => Promise.race([work(lock), over])));
+    },
+    query: () => locks.query(),
+  };
   readonly line: Line;
   readonly page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
   constructor(readonly computer: Computer, server: string) { this.line = new Line(new URL(server)); }
@@ -109,14 +119,17 @@ export class Tab {
   kill(): void {
     this.dead = true;
     this.line.close();
+    this.end.abort();
     this.run(({ room }) => { room.liveSong()?.close(); this.off(); });
   }
 }
 const tabs = new AsyncLocalStorage<Tab>();
+const { locks } = navigator;
 const here = (): Tab => { const tab = tabs.getStore(); if (!tab) throw new Error('This runs outside every tab.'); return tab; };
 
 export class Computer {
   readonly kept = new Map<string, string>();
+  readonly name = crypto.randomUUID();
   readonly files = indexedDb();
   constructor(private readonly server: string, private readonly key: string) {}
   async tab(): Promise<Tab> {
@@ -150,6 +163,6 @@ export function browser(): void {
   });
   // It would carry one computer's sign-in over to the other.
   Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, value: undefined });
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true, get locks() { return tabs.getStore()?.locks; } } });
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, get: () => (here().dead ? never : here().computer.files) });
 }

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { type Access, endInvite, invite, type SentInvite, sentInvites, type Target } from '../../online/invites.ts';
 import { Button, Select } from '../controls.tsx';
 import { plural } from '../format.ts';
+import { useOnline } from './state.ts';
 import { CopyField, Failed, linkTo, Text, useJob } from './bits.tsx';
 
 export const ACCESS: { value: Access; label: string }[] = [{ value: 'editor', label: 'Can edit' }, { value: 'listener', label: 'Can listen' }];
@@ -16,6 +17,7 @@ export function InvitePeople({ target }: { target: Target }) {
   const [sent, setSent] = useState<SentInvite[]>([]);
   const [made, setMade] = useState<{ text: string; link?: string } | null>(null);
   const { busy, error, run } = useJob();
+  const admin = useOnline((s) => !!s.me?.profile?.admin);
   const load = useCallback(() => sentInvites({ song, band }).then(setSent, (e) => console.debug('Online:', e)), [song, band]);
   useEffect(() => { void load(); }, [load]);
   const role = band ? 'editor' : access;
@@ -25,14 +27,14 @@ export function InvitePeople({ target }: { target: Target }) {
     const mail = name.includes('@');
     const code = await invite(target, role, mail ? { mail: name } : { handle: name });
     setMade(mail
-      ? { text: `Nothing is mailed for you, so send this link to ${name}. It only works for that address, also for someone who is new here.`, link: linkTo('invite', code) }
+      ? { text: `Nothing is mailed for you, so send this link to ${name}. It only works for that address${admin ? ', also for someone who is new here' : ''}.`, link: linkTo('invite', code) }
       : { text: `@${name.toLowerCase()} finds the invitation on the start screen.` });
     setTo('');
     await load();
   });
   const makeLink = () => run(async () => {
     const code = await invite(target, role);
-    setMade({ text: 'This link lets one person in, within 7 days. Someone who is new here has to be invited by email instead.', link: linkTo('invite', code) });
+    setMade({ text: 'This link lets one person in, within 7 days. Someone who is new here needs an invitation by email from whoever runs this studio.', link: linkTo('invite', code) });
     await load();
   });
   return (

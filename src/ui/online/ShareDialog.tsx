@@ -16,8 +16,6 @@ import { currentPeople, endSharing, publishSong, putOnline, sizeOf } from './roo
 import { refreshLists, refreshQuietly, withAccount } from './session.ts';
 import { colorsOf, type Room, useOnline } from './state.ts';
 
-/** What everything online together may take. */
-const SPACE = 1_000_000_000;
 const ROLE = { owner: 'Owner', editor: 'Can edit', listener: 'Can listen' };
 
 export const openShare = (): void => withAccount('Sign in to put this song online and work on it with others.', () => showDialog(<ShareDialog />));
@@ -36,14 +34,14 @@ function Local() {
   const [size, setSize] = useState<{ bytes: number; left: number | null } | null>(null);
   const { busy, error, run } = useJob();
   useEffect(() => {
-    void Promise.all([sizeOf(song()), onlineRoom().catch(() => null)]).then(([bytes, r]) => setSize({ bytes, left: r && SPACE - r.used }), toastError);
+    void Promise.all([sizeOf(song()), onlineRoom().catch(() => null)]).then(([bytes, r]) => setSize({ bytes, left: r && Math.min(r.total - r.used, (r.most ?? Infinity) - r.mine) }), toastError);
   }, []);
   // Sounds are packed on their way, so one that seems a little too large may still fit. The server has the last word.
   const tight = size?.left != null && size.bytes > size.left;
   return (
     <div className="form">
       <p>Only people you invite can open it, and it keeps a copy on this computer.</p>
-      <p role="status" className="dim">{size ? `Its sounds take ${formatSize(size.bytes)}.${size.left == null ? '' : ` There is ${formatSize(Math.max(0, size.left))} left online.`}` : 'Looking how large it is'}</p>
+      <p role="status" className="dim">{size ? `Its sounds take ${formatSize(size.bytes)}.${size.left == null ? '' : ` You have ${formatSize(Math.max(0, size.left))} left online.`}` : 'Looking how large it is'}</p>
       {tight && <Failed>This may not fit. Take an old song offline first, or remove recordings you don't use.</Failed>}
       <Failed>{error}</Failed>
       <div className="ctl-dialog-actions">

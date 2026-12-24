@@ -1,5 +1,6 @@
 /** When the server doesn't take a change, what someone made is offered or kept as a song of its own. */
 import type { Project } from '../../model/types.ts';
+import { song } from '../actions.ts';
 import { Button, Dialog } from '../controls.tsx';
 import { closeDialog, showDialog } from '../dialogs/ask.tsx';
 import { db, toast, toastError } from '../session.ts';
@@ -16,6 +17,13 @@ const open = (copy: Project) => { closeDialog(); openSaved(copy.id).catch(toastE
 
 export function watchRefusals(): void {
   refused.show = (reason, mine, listening) => {
+    // Sounds are more than a change: a recording can't be made again, so it is kept without asking.
+    if (listening && Object.keys(mine.assets).some((id) => !(id in song().assets))) {
+      keepCopy(mine).then((copy) => toast({
+        text: `You can only listen to this song, so what you added is in a song of your own: "${copy.name}".`, actions: [{ label: 'Open it', run: () => open(copy) }],
+      }), toastError);
+      return;
+    }
     if (listening) {
       toast({
         text: 'You can only listen to this song, so your change was taken back.',

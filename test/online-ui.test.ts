@@ -75,14 +75,14 @@ it('says while typing whether a handle is free', async () => {
   const s = show(EditProfileDialog, { first: true });
   const [name, handle] = s.all('input');
   type(name!, 'Anna');
-  answers.rows = [BEN];
+  answers.of.find_profile = [BEN];
   type(handle!, '@Ben');
   expect(handle!.fiber.props.value).toBe('ben');
   await vi.advanceTimersByTimeAsync(400);
   refresh();
   expect(s.text()).toContain('Someone else has this one.');
   expect(attribute(s.get('Go on'), 'disabled')).toBe(true);
-  answers.rows = [];
+  answers.of.find_profile = [];
   type(handle!, 'anna_r');
   await vi.advanceTimersByTimeAsync(400);
   refresh();
@@ -93,9 +93,9 @@ it('says while typing whether a handle is free', async () => {
 });
 
 it('explains putting a song online, and lets only the owner invite and change roles', async () => {
-  answers.of.room = { used: 400_000_000, mine: 0 };
+  answers.of.room = { used: 800_000_000, mine: 250_000_000, total: 1_000_000_000, most: 300_000_000 };
   const s = show(ShareDialog, {});
-  await vi.waitFor(() => { refresh(); expect(s.text()).toContain('There is 600 MB left online.'); });
+  await vi.waitFor(() => { refresh(); expect(s.text()).toContain('You have 50 MB left online.'); });
   expect(s.text()).toContain('Only people you invite can open it, and it keeps a copy on this computer.');
 
   answers.of.invite = 'c0de';
@@ -179,12 +179,50 @@ it('keeps unsent edits with the song', async () => {
   const project = newProject('Kept');
   const link = { id: project.id, song: 's', person: 'a0', name: 'Kept', role: 'owner' as const, messages: [], outbox: [{ key: 'k', text: 'Hi', at }], seen: 0 };
   const state = { project, number: 4, shown: { ...project, name: 'Changed' }, client: 'c', n: 2, sent: null, rounded: false };
-  await keep.put(link, state);
-  await keep.put({ ...link, seen: 7 });
-  expect(await keep.links()).toEqual([{ ...link, seen: 7 }]);
-  expect(await keep.state(project.id)).toEqual(state);
+  const [mine, other] = [crypto.randomUUID(), crypto.randomUUID()];
+  await keep.put(link, mine, state);
+  // Another tab with the same song keeps its own.
+  await keep.put({ ...link, seen: 7 }, other, { ...state, shown: project });
+  await keep.put({ ...link, id: 'another song' }, crypto.randomUUID(), state);
+  expect((await keep.links())[0]).toEqual({ ...link, seen: 7 });
+  expect((await keep.slots(project.id)).sort()).toEqual([mine, other].sort());
+  expect(await keep.state(project.id, mine)).toEqual(state);
+  await keep.drop(project.id, other);
+  expect(await keep.slots(project.id)).toEqual([mine]);
   await keep.remove(project.id);
-  expect([await keep.links(), await keep.state(project.id)]).toEqual([[], undefined]);
+  expect([(await keep.links()).length, await keep.slots(project.id), (await keep.slots('another song')).length]).toEqual([1, [], 1]);
+});
+
+it('a song comes back with its newest name: from the start screen, or as it was before the tab was gone', async () => {
+  const { watchRoom } = await import('../src/ui/online/room.ts');
+  const { db } = await import('../src/ui/session.ts');
+  const { sharing } = await import('../src/ui/song.ts');
+  watchRoom();
+  const project = newProject('Old name');
+  await db.save(project);
+  const link = { id: project.id, song: 's', person: 'a0', name: 'Old name', role: 'owner' as const, messages: [], outbox: [], seen: 0 };
+  const shown = { ...project, name: 'New name' };
+  await keep.put(link, crypto.randomUUID(), { project: shown, number: 1, shown, client: 'c', n: 0, sent: null, rounded: false });
+  expect((await sharing.load(project.id))!.name).toBe('New name');
+  await db.rename(project.id, 'Newest name');
+  expect((await sharing.load(project.id))!.name).toBe('Newest name');
+  await keep.remove(project.id);
+});
+
+it('keeps what a listener recorded in a song of their own, and says so', async () => {
+  const { refused } = await import('../src/ui/online/room.ts');
+  const { keepFile } = await import('../src/ui/sounds.ts');
+  const { db } = await import('../src/ui/session.ts');
+  const { useToasts } = await import('../src/ui/toast.ts');
+  const { project } = useStudio.getState();
+  const take = { id: 'take', name: 'Take', kind: 'audio' as const, ext: 'wav', duration: 1 };
+  keepFile('take', new Blob(['sound']));
+  refused.show('You can only listen to this song.', { ...project, assets: { take } }, true);
+  await vi.waitFor(() => { expect(JSON.stringify(useToasts.getState())).toContain('You can only listen to this song, so what you added is in a song of your own'); });
+  const [copy] = (await db.list()).filter((x) => x.name === 'Our song (my version)');
+  expect(copy!.id).not.toBe(project.id);
+  expect((await db.load(copy!.id)).assets).toEqual({ take });
+  expect(await (await db.asset('take'))!.text()).toBe('sound');
 });
 
 it('shows nothing of all this where no server is set up', async () => {

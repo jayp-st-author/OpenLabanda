@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { database, editor, owner, bandmate } from './online-db.ts';
+import { database, editor, listener, owner, bandmate } from './online-db.ts';
 import { goLive } from '../src/online/live.ts';
 import { openSong, saveVersion } from '../src/online/songs.ts';
 import { pack, unpack } from '../src/online/sounds.ts';
@@ -7,16 +7,17 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 let d: Awaited<ReturnType<typeof database>>;
 const users = new AsyncLocalStorage<string>();
-const channels = new Map<string, { status(state: string): void; events: Map<string, () => void> }>();
+const channels = new Map<string, { status(state: string): void; events: Map<string, (message?: unknown) => void> }>();
+const asked: [string, string, Record<string, unknown>][] = [];
 const errors: unknown[] = [];
 vi.mock('../src/online/client.ts', () => ({
-  rpc: (name: string, args: Record<string, unknown>) => d.rpc(users.getStore()!, name, args),
+  rpc: (name: string, args: Record<string, unknown>) => { asked.push([users.getStore()!, name, args]); return d.rpc(users.getStore()!, name, args); },
   client: async () => ({
     channel() {
-      const handlers = { status: (_: string) => {}, events: new Map<string, () => void>() };
+      const handlers = { status: (_: string) => {}, events: new Map<string, (message?: unknown) => void>() };
       channels.set(users.getStore()!, handlers);
       return {
-        on(_: string, { event }: { event: string }, callback: () => void) { handlers.events.set(event, callback); return this; },
+        on(_: string, { event }: { event: string }, callback: (message?: unknown) => void) { handlers.events.set(event, callback); return this; },
         subscribe(fn: (state: string) => void) { handlers.status = fn; fn('SUBSCRIBED'); },
         send: async () => {},
       };
@@ -35,6 +36,8 @@ const join = (user: string) => users.run(user, async () => {
   onPeople() {}, onMembers() {}, onLine() {}, onGone() {}, onError: (error) => errors.push(error), onMessage() {},
   });
   await expect.poll(() => live.connected).toBe(true);
+  const { close } = live;
+  live.close = () => users.run(user, close);
   return live;
 });
 
@@ -67,6 +70,58 @@ test('numbering survives duplicate delivery, a lost notice, offline edits and a 
     expect(errors).toEqual([]);
   } finally { for (const peer of all) await peer.close(); }
 });
+
+test('others never learn a client id, and one that was used up all the same is replaced', async () => {
+  const a = await join(owner);
+  try {
+    const { client } = a.song.kept;
+    a.people.show({ person: owner, name: 'Me', color: '#ffffff', trackId: null, regionIds: [], playhead: 1, playing: false, recording: false });
+    const told = () => asked.filter(([who, name]) => who === owner && name === 'tell');
+    await expect.poll(() => told().length).toBeGreaterThan(0);
+    expect(JSON.stringify(told())).not.toContain(client);
+
+    const theirs = await d.rpc<number>(editor, 'send_batch', { s: d.s, c: client, seq: 1, edits: [{ at: [], set: { name: 'Taken' } }] });
+    a.song.edit({ ...a.song.project, notes: 'Mine all the same' });
+    await expect.poll(() => a.song.confirmed.number, { timeout: 5000 }).toBe(theirs + 1);
+    expect(a.song.confirmed.project).toMatchObject({ name: 'Taken', notes: 'Mine all the same' });
+    expect([a.song.settled, a.song.kept.client === client, errors]).toEqual([true, false, []]);
+  } finally { await a.close(); }
+});
+
+test('only the database says who a message about someone is from', async () => {
+  const a = await join(owner);
+  try {
+    const hear = (payload: unknown) => channels.get(owner)!.events.get('person')!({ payload });
+    const who = { person: editor, name: 'Ed', color: '#ffffff', trackId: null, regionIds: [], playhead: 1, playing: false, recording: false };
+    hear({ tab: 't', person: listener, who });
+    hear({ tab: 't', who });
+    expect([...a.people.others.values()]).toEqual([]);
+    hear({ tab: 't', person: editor, who });
+    // Nobody else can send that tab away.
+    hear({ tab: 't', person: listener, who: null });
+    expect([...a.people.others.values()]).toMatchObject([{ who }]);
+    hear({ tab: 't', person: editor, who: null });
+    expect([...a.people.others.values()]).toEqual([]);
+  } finally { await a.close(); }
+});
+
+test('after many edits the owner\'s app saves the song for new people, and nobody else\'s does', async () => {
+  const { s, db } = d;
+  const [a, b] = [await join(owner), await join(editor)];
+  try {
+    await db.query(`insert into batches(song,number,client,n,changes,author)
+      select id,number+i,gen_random_uuid(),1,'[{"at":[],"set":{"key":"D"}}]',$2 from songs,generate_series(1,200) i where id=$1`, [s, editor]);
+    await db.query('update songs set number=number+200 where id=$1', [s]);
+    const saved = async () => (await db.query<{ author: string; behind: number }>('select v.author,(s.number-v.number)::int behind from versions v join songs s on s.id=v.song order by v.number desc,v.at desc limit 1')).rows[0]!;
+    await users.run(editor, () => b.refresh());
+    await expect.poll(() => b.song.project.key).toBe('D');
+    expect((await saved()).behind).toBeGreaterThanOrEqual(200);
+    await users.run(owner, () => a.refresh());
+    await expect.poll(saved).toEqual({ author: owner, behind: 0 });
+    expect(asked.filter(([who, name]) => who === editor && name === 'save_version')).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await a.close(); await b.close(); }
+}, 15000);
 
 test('lossless WAV packing preserves headers and every byte, and leaves other formats alone', async () => {
   for (const bits of [16,24,32]) for (const channels of [1,2]) {

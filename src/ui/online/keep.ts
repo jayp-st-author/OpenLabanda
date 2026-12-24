@@ -3,7 +3,8 @@
  * edits the server hasn't got yet. Beside the songs' own storage, because it is written while you work.
  *
  *   links   small, one per song
- *   states  the shared song with its unsent edits, under the same id
+ *   states  the shared song with its unsent edits, one for each tab that had it open. A tab only writes its own, so
+ *           two tabs with the same song can't write over each other's edits
  */
 import type { Id } from '../../model/types.ts';
 import type { Message } from '../../online/chat.ts';
@@ -24,6 +25,8 @@ export interface Link {
   outbox: Outgoing[];
   /** The last message that was read. */
   seen: number;
+  /** A new name from the start screen, for when the song is opened. */
+  renamed?: string;
 }
 
 let opening: Promise<IDBDatabase> | null = null;
@@ -47,9 +50,24 @@ async function transact<T>(mode: IDBTransactionMode, work: (links: IDBObjectStor
   });
 }
 
+/** A slot is a UUID, always this long. */
+const SLOT = 36;
+const keyOf = (id: Id, slot: string): string => `${slot} ${id}`;
+const isOf = (id: Id) => (key: IDBValidKey): boolean => String(key).slice(SLOT + 1) === id;
+
 export const keep = {
   links: () => transact<Link[]>('readonly', (links) => links.getAll()),
-  state: (id: Id) => transact<Kept | undefined>('readonly', (_, states) => states.get(id)),
-  put: (link: Link, state?: Kept) => transact<void>('readwrite', (links, states) => { links.put(link, link.id); if (state) states.put(state, link.id); }),
-  remove: (id: Id) => transact<void>('readwrite', (links, states) => { links.delete(id); states.delete(id); }),
+  slots: async (id: Id): Promise<string[]> => (await transact<IDBValidKey[]>('readonly', (_, states) => states.getAllKeys())).filter(isOf(id)).map((key) => String(key).slice(0, SLOT)),
+  state: (id: Id, slot: string) => transact<Kept | undefined>('readonly', (_, states) => states.get(keyOf(id, slot))),
+  put: (link: Link, slot?: string, state?: Kept) => transact<void>('readwrite', (links, states) => { links.put(link, link.id); if (slot && state) states.put(state, keyOf(link.id, slot)); }),
+  rename: (id: Id, renamed: string) => transact<void>('readwrite', (links) => {
+    const link = links.get(id);
+    link.onsuccess = () => { if (link.result) links.put({ ...link.result, renamed }, id); };
+  }),
+  drop: (id: Id, slot: string) => transact<void>('readwrite', (_, states) => { states.delete(keyOf(id, slot)); }),
+  remove: (id: Id) => transact<void>('readwrite', (links, states) => {
+    links.delete(id);
+    const keys = states.getAllKeys();
+    keys.onsuccess = () => { for (const key of keys.result.filter(isOf(id))) states.delete(key); };
+  }),
 };

@@ -39,6 +39,9 @@ const settled = async (...all: Tab[]) => {
 };
 const bytes = async (b: Blob | undefined) => Buffer.from(await b!.arrayBuffer());
 
+/** What a computer keeps of the open song, one for each tab. */
+const kept = (t: Tab) => t.run(async ({ keep: { keep } }) => { const { id } = shared(t); return (await Promise.all((await keep.slots(id)).map((slot) => keep.state(id, slot)))).map((x) => x!); });
+
 async function signIn(t: Tab, who: Who): Promise<void> {
   await t.run((a) => a.auth.signIn(who.email, who.password));
   await expect.poll(() => me(t)?.email, wait).toBe(who.email);
@@ -58,16 +61,16 @@ describe.skipIf(SUPABASE_LOCAL !== '1')('two people, two computers', () => {
   let b: Tab;
   let c: Tab;
   let id = '';
+  const admin = createClient(SUPABASE_URL || 'http://127.0.0.1', SUPABASE_SECRET || 'none', { auth: { persistSession: false, storageKey: 'admin' } });
 
   beforeAll(async () => {
     if (!['127.0.0.1', 'localhost'].includes(new URL(SUPABASE_URL).hostname)) throw new Error('This test is only for a server on this computer.');
     browser();
-    const admin = createClient(SUPABASE_URL, SUPABASE_SECRET, { auth: { persistSession: false, storageKey: 'admin' } });
     for (const { email, password } of [anna, ben, cleo, dan]) {
       const { error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
       if (error) throw error;
     }
-    // Ben isn't invited to the studio: an invitation to a song has to be enough.
+    // Ben isn't invited to the studio: an invitation to a song has to be enough when it comes from an admin.
     const { error } = await admin.from('passes').insert([anna, cleo, dan].map(({ email }) => ({ email })));
     if (error) throw error;
     a = await at(computer());
@@ -79,6 +82,7 @@ describe.skipIf(SUPABASE_LOCAL !== '1')('two people, two computers', () => {
   test('one puts a song online, the other is invited by email and gets all of it', async () => {
     await Promise.all([arrive(a, anna), signIn(b, ben), arrive(c, cleo)]);
     expect(me(b)).toMatchObject({ invited: false, profile: null });
+    expect((await admin.from('profiles').update({ admin: true }).eq('handle', anna.handle)).error).toBeNull();
 
     let p = newProject('Two of us');
     for (const [name, kind] of [['Voice', 'audio'], ['Guitar', 'audio'], ['Keys', 'instrument']] as const) { const t = newTrack(kind, name); names[name] = t.id; p = addTrack(p, t); }
@@ -165,7 +169,7 @@ describe.skipIf(SUPABASE_LOCAL !== '1')('two people, two computers', () => {
     await expect.poll(() => room(b)?.line, wait).not.toBe('online');
     edit(b, 'Change tempo', (p) => ({ ...p, notes: 'Written offline' }));
     b.run((x) => x.room.say('Second try'));
-    await expect.poll(async () => (await b.run((x) => x.keep.keep.state(shared(b).id)))?.shown.notes, wait).toBe('Written offline');
+    await expect.poll(async () => (await kept(b)).map((x) => x.shown.notes), wait).toEqual(['Written offline']);
     b.kill();
     edit(a, 'Rename song', (p) => ({ ...p, name: 'Two of us, again' }));
 
@@ -186,6 +190,35 @@ describe.skipIf(SUPABASE_LOCAL !== '1')('two people, two computers', () => {
     await expect.poll(() => said(b), wait).toEqual(said(a));
     expect(room(b)!.outbox).toEqual([]);
   }, 90_000);
+
+  test('the same song in two tabs of one browser', async () => {
+    let two = await at(bens);
+    await two.run((x) => x.song.reopenLast());
+    await expect.poll(() => room(two)?.line, wait).toBe('online');
+    const notes = (t: Tab) => shared(t).tracks[2]!.regions.flatMap((r) => (r.type === 'midi' ? r.notes.map((n) => n.start) : []));
+    const before = notes(a);
+    // Each with an id of its own, or each would take the other's edits for its own and leave them out.
+    for (const i of [0, 1, 2]) { edit(b, 'Add notes', addNote(10 + i, 50)); edit(two, 'Add notes', addNote(20 + i, 51)); }
+    await settled(a, b, two);
+    expect(notes(a).slice().sort()).toEqual([...before, 10, 11, 12, 20, 21, 22].sort());
+    for (const t of [b, two]) expect(shared(t)).toEqual(shared(a));
+
+    // Both have edits that never went out when the browser ends. Each of the next two tabs takes over those of one.
+    for (const t of [b, two]) t.line.cut();
+    for (const t of [b, two]) await expect.poll(() => room(t)?.line, wait).not.toBe('online');
+    edit(b, 'Add notes', addNote(30, 50));
+    edit(two, 'Add notes', addNote(31, 51));
+    await expect.poll(async () => (await kept(b)).map((x) => JSON.stringify(x.shown).match(/"start":3[01]\b/g)?.length), wait).toEqual([1, 1]);
+    b.kill();
+    two.kill();
+    [b, two] = [await at(bens), await at(bens)];
+    await Promise.all([b, two].map((t) => t.run((x) => x.song.reopenLast())));
+    for (const t of [b, two]) await expect.poll(() => room(t)?.line, wait).toBe('online');
+    await settled(a, b, two);
+    expect(notes(a).slice().sort()).toEqual([...before, 10, 11, 12, 20, 21, 22, 30, 31].sort());
+    for (const t of [b, two]) expect(shared(t)).toEqual(shared(a));
+    two.kill();
+  }, 60_000);
 
   test('a sign-in the server no longer takes counts as signed out', async () => {
     const old = computer();
@@ -213,8 +246,13 @@ describe.skipIf(SUPABASE_LOCAL !== '1')('two people, two computers', () => {
     const refusals: [string, string, boolean][] = [];
     c.run((x) => { x.room.refused.show = (reason, mine, listening) => { refusals.push([reason, mine.name, listening]); }; });
     edit(c, 'Rename song', (p) => ({ ...p, name: 'Mine now' }));
-    await expect.poll(() => refusals, wait).toEqual([['This song cannot be edited.', 'Mine now', true]]);
+    await expect.poll(() => refusals, wait).toEqual([['You can only listen to this song.', 'Mine now', true]]);
     expect([shared(c), shared(a)]).toEqual([before, before]);
+    // A recording would wait for its sound to go up, which it never may.
+    c.run((x) => { x.sounds.keepFile('take-c', noise(1)); });
+    edit(c, 'Record', (p) => addRegion({ ...p, name: 'With my take', assets: { ...p.assets, 'take-c': { id: 'take-c', name: 'Take', kind: 'audio', ext: 'wav', duration: 1 } } }, names.Voice!, newAudioRegion('take-c', 20, 1, 'Take')));
+    await expect.poll(() => refusals[1], wait).toEqual(['You can only listen to this song.', 'With my take', true]);
+    expect(shared(c)).toEqual(before);
 
     const d = await at(computer());
     await arrive(d, dan);
@@ -225,6 +263,17 @@ describe.skipIf(SUPABASE_LOCAL !== '1')('two people, two computers', () => {
       await expect(x.songs.openSong(id)).rejects.toThrow('This song is private.');
       expect((await db.storage.from('sounds').list('')).data ?? []).toEqual([]);
     });
+
+    // Someone's own song with the same id inside stays as it is when they open this one.
+    const own = { ...newProject('My own'), id: before.id };
+    await d.run((x) => x.studio.db.save(own));
+    await a.run((x) => x.invites.invite({ song: id }, 'listener', { handle: dan.handle }));
+    await d.run(async (x) => { await x.session.refreshLists(); await x.session.answer(x.online.useOnline.getState().invites[0]!.id); });
+    await expect.poll(() => room(d)?.line, wait).toBe('online');
+    expect(shared(d)).toEqual({ ...before, id: shared(d).id });
+    expect(shared(d).id).not.toBe(before.id);
+    expect(await d.run((x) => x.studio.db.load(before.id))).toEqual(own);
+    await d.run((x) => x.room.endSharing(id, 'listener'));
 
     const cleos = room(a)!.people.find((x) => x.name === 'Cleo')!.id;
     await a.run((x) => x.songs.removeMember(id, cleos));

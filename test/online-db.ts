@@ -12,7 +12,7 @@ export async function database() {
     create role authenticated; create role anon;
     create schema auth; create schema storage; create schema realtime;
     grant usage on schema auth,storage,realtime to authenticated,anon;
-    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,created_at timestamptz default now());
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.person',true),'')::uuid $$;
     create table storage.buckets(id text,name text,public boolean,file_size_limit int);
     create table storage.objects(bucket_id text,name text,metadata jsonb,primary key(bucket_id,name));
@@ -21,7 +21,8 @@ export async function database() {
     alter table realtime.messages enable row level security;
     grant select,insert,update,delete on storage.objects,realtime.messages to authenticated,anon;
     create function realtime.topic() returns text language sql stable as $$ select current_setting('test.topic',true) $$;
-    create function realtime.send(jsonb,text,text,boolean) returns void language sql as $$ select null::void $$;
+    create table realtime.sent(payload jsonb,event text,topic text);
+    create function realtime.send(p jsonb,e text,t text,boolean) returns void language sql as $$ insert into realtime.sent values(p,e,t) $$;
   `);
   for (const name of ['001_studio','002_sounds','003_people']) await db.exec(readFileSync('supabase/migrations/' + name + '.sql','utf8'));
   for (const [i,id] of ids.entries()) {

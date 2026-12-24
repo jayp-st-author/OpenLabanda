@@ -3,6 +3,9 @@ import { SharedSong, type Options, type Transport } from '../share/session.ts';
 import { client, rpc } from './client.ts';
 import { catchUp, saveVersion } from './songs.ts';
 
+/** After this many edits the owner's app saves the song as it is, so that new people needn't go through all of them. */
+const SAVE_EVERY = 200;
+
 interface Hooks extends Omit<Options, 'transport' | 'client'> {
   uploaded: Transport['uploaded'];
   onPeople(others: ReadonlyMap<string, Heard>): void;
@@ -27,9 +30,9 @@ const isPerson = (who: Presence): boolean => (
  * Returns at once, also without a connection: the song can be edited and the line comes up when it can.
  */
 export function goLive(s: string, hooks: Hooks) {
-  const id = 'client' in hooks.start ? hooks.start.client : crypto.randomUUID();
+  /** What others know this tab by. Never the client id: whoever knows that one can use it up before me. */
+  const tab = crypto.randomUUID();
   let line: { drop(): void } | null = null;
-  let tellLine: ((who: Presence | null) => Promise<unknown>) | null = null;
   let closed = false;
   let connected = false;
   /** Which connection is being read on. An answer that never comes must not hold up the next one. */
@@ -48,30 +51,38 @@ export function goLive(s: string, hooks: Hooks) {
     try {
       do {
         again = false;
-        const response = await catchUp(s, id, song.confirmed.number);
-        if (!closed && mine === connection) song.hear(response);
+        const response = await catchUp(s, song.kept.client, song.confirmed.number);
+        if (closed || mine !== connection) continue;
+        song.hear(response);
+        void keepUp(response.saved);
       } while (again && connected && !closed && mine === connection);
     } catch (error) { if (!closed && mine === connection) failed(error); }
     finally { if (reading === mine) reading = 0; }
+  };
+  let saveAfter = 0;
+  const keepUp = async (saved: number | null) => {
+    const state = song.confirmed;
+    if (saved === null || state.number - saved < SAVE_EVERY || Date.now() < saveAfter) return;
+    saveAfter = Date.now() + 60_000;
+    try { await saveVersion(s, state); saveAfter = 0; } catch (e) { hooks.onError(e); }
   };
   const transport: Transport = {
     uploaded: hooks.uploaded,
     ask: () => void refresh(),
     send(batch) {
-      void rpc<number>('send_batch', { s, c: id, seq: batch.n, edits: batch.changes }).then((number) => {
-        if (closed) return;
-        song.hear({ type: 'batches', batches: [{ ...batch, number }] });
-        if (number % 200 === 0 && song.confirmed.number === number) void saveVersion(s, song.confirmed).catch(hooks.onError);
+      void rpc<number>('send_batch', { s, c: batch.client, seq: batch.n, edits: batch.changes }).then((number) => {
+        if (!closed) song.hear({ type: 'batches', batches: [{ ...batch, number }] });
       }, (e) => {
         if (closed) return;
+        if (e.message === 'Choose another client id.') { song.hear({ type: 'taken', client: batch.client }); return; }
         // Keep pending edits on connection failures. The same sequence number is retried.
         if ([400, 403, 409].includes(e.status)) song.hear({ type: 'refused', n: batch.n, reason: e.message });
         else hooks.onError(e);
       });
     },
-    tell(who) { if (connected) void tellLine?.(who).catch(hooks.onError); },
+    tell(who) { if (connected) void rpc('tell', { s, tab, who }).catch(hooks.onError); },
   };
-  const song = new SharedSong({ ...hooks, client: id, transport });
+  const song = new SharedSong({ ...hooks, client: 'client' in hooks.start ? hooks.start.client : crypto.randomUUID(), transport });
   const people = new People(transport.tell, hooks.onPeople);
 
   const down = () => {
@@ -91,14 +102,14 @@ export function goLive(s: string, hooks: Hooks) {
       const channel = db.channel('song:' + s, { config: { private: true } });
       const mine = { drop: () => { void db.removeChannel(channel); } };
       line = mine;
-      tellLine = (who) => channel.send({ type: 'broadcast', event: 'person', payload: { client: id, who } });
       channel.on('broadcast', { event: 'batches' }, () => void refresh())
         .on('broadcast', { event: 'messages' }, () => hooks.onMessage())
         .on('broadcast', { event: 'members' }, () => { hooks.onMembers(); void refresh(); })
         .on('broadcast', { event: 'person' }, ({ payload }) => {
-          if (!payload || typeof payload.client !== 'string' || payload.client === id) return;
+          // The database says whose message this is, so nobody can speak for someone else's tab.
+          if (typeof payload?.tab !== 'string' || typeof payload.person !== 'string' || payload.tab === tab) return;
           const who = payload.who as Presence | null;
-          if (who === null || (who && isPerson(who))) people.hear(payload.client, who);
+          if (who === null || (who && isPerson(who) && who.person === payload.person)) people.hear(`${payload.person} ${payload.tab}`, who);
         })
         .subscribe((status) => {
           if (closed || line !== mine) return;

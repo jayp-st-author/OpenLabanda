@@ -3,7 +3,7 @@ begin;
 
 -- When it was last changed, so a new picture gets a new address. Null: no picture.
 alter table public.profiles add column picture timestamptz;
-grant select(picture) on public.profiles to authenticated,anon;
+grant select(picture) on public.profiles to authenticated;
 grant insert(picture),update(picture) on public.profiles to authenticated;
 
 -- What someone did in other people's songs stays when their account goes. Only their name goes.
@@ -29,11 +29,13 @@ alter table public.invites drop constraint invites_pkey, alter column token drop
   drop constraint invites_created_by_fkey, add foreign key(created_by) references public.profiles on delete cascade;
 create index on public.invites(email);
 
--- Being invited to a song or band by email is enough to come in.
+-- Without a pass, an invitation by email opens the studio only when it comes from an admin.
+create function studio.let_in(mail text) returns boolean language sql stable security definer set search_path = '' as $$
+  select exists(select from public.passes where email=mail) or exists(select from public.invites i join public.profiles p on p.id=i.created_by
+    where i.email=mail and i.expires_at>now() and p.admin)
+$$;
 create or replace function studio.active() returns boolean language sql stable security definer set search_path = '' as $$
-  select exists(select from auth.users u where u.id=auth.uid() and u.email_confirmed_at is not null and (
-    exists(select from public.passes where email=lower(u.email)) or
-    exists(select from public.invites where email=lower(u.email) and expires_at>now())))
+  select exists(select from auth.users u where u.id=auth.uid() and u.email_confirmed_at is not null and studio.let_in(lower(u.email)))
 $$;
 create function studio.for_me(i public.invites) returns boolean language sql stable security definer set search_path = '' as $$
   select i.expires_at>now() and coalesce(i.person=auth.uid() or
@@ -68,6 +70,11 @@ begin
     code := gen_random_uuid()::text || gen_random_uuid()::text;
   end if;
   mail := lower(btrim(mail));
+  if mail=(select lower(email) from auth.users where id=auth.uid()) then raise exception 'You can''t invite yourself.'; end if;
+  if mail is not null and not studio.admin() and not studio.let_in(mail) then
+    raise exception 'Only % can let new people in. Ask them to invite this address first.',
+      coalesce((select p.name from public.profiles p join auth.users u on u.id=p.id where p.admin order by u.created_at,u.id limit 1),'the owner of this studio');
+  end if;
   delete from public.invites i where i.song is not distinct from s and i.band is not distinct from b and (i.person=who or i.email=mail);
   insert into public.invites(token,person,email,song,band,role,created_by,expires_at)
     values(case when code is not null then sha256(convert_to(code,'UTF8')) end,who,case when who is null then mail end,s,b,access,auth.uid(),
@@ -81,7 +88,7 @@ begin
   if not exists(select from public.profiles where id=auth.uid()) then raise exception 'Make your profile first.'; end if;
   delete from public.invites x where expires_at>now() and (token=sha256(convert_to(code,'UTF8')) or (x.id::text=code and studio.for_me(x))) returning * into i;
   if not found then raise exception 'This invitation is no longer valid.'; end if;
-  if i.email is not null then insert into public.passes values(i.email) on conflict do nothing; end if;
+  if i.email is not null and exists(select from public.profiles where id=i.created_by and admin) then insert into public.passes values(i.email) on conflict do nothing; end if;
   perform studio.join_group(i.song,i.band,auth.uid(),i.role);
   return json_build_object('song',i.song,'band',i.band);
 end $$;
@@ -136,14 +143,63 @@ begin
   update public.songs set band=b where id=s;
 end $$;
 create policy leave on public.members for delete to authenticated using(person=auth.uid());
-create function public.leave_band(b uuid) returns void language plpgsql security definer set search_path = '' as $$
+create function studio.leave_band(b uuid,who uuid) returns void language plpgsql security definer set search_path = '' as $$
 begin
   perform from public.bands where id=b for update;
-  delete from public.band_members where band=b and person=auth.uid();
+  delete from public.band_members where band=b and person=who;
   if not exists(select from public.band_members where band=b) then delete from public.bands where id=b;
   elsif not exists(select from public.band_members where band=b and admin) then
     update public.band_members set admin=true where band=b and person=(select person from public.band_members where band=b order by person limit 1);
   end if;
+end $$;
+create function public.leave_band(b uuid) returns void language sql security definer set search_path = '' as $$
+  select studio.leave_band(b,auth.uid())
+$$;
+
+-- Taking a pass away ends everything that would keep the door open. What is theirs stays, closed to them.
+create function studio.pass_taken() returns trigger language plpgsql security definer set search_path = '' as $$
+declare who uuid := (select id from auth.users where lower(email)=old.email); b uuid;
+begin
+  delete from public.invites where email=old.email or person=who or created_by=who;
+  delete from public.members where person=who;
+  for b in select m.band from public.band_members m where m.person=who and exists(select from public.band_members o where o.band=m.band and o.person<>who) loop
+    perform studio.leave_band(b,who);
+  end loop;
+  return null;
+end $$;
+create trigger taken after delete on public.passes for each row execute function studio.pass_taken();
+
+-- For people without an account, and for seeing whether a handle is free: one profile, for exactly this handle.
+create function public.find_profile(h text) returns table(id uuid,handle text,name text,bio text,picture timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select p.id,p.handle,p.name,p.bio,p.picture from public.profiles p where p.handle=h
+$$;
+
+create function studio.check_message() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  -- One at a time for each person, or many at once would each see too few.
+  perform pg_advisory_xact_lock(hashtextextended('chat '||new.author,0));
+  if (select count(*) from public.messages where author=new.author and kind='text' and at>now()-interval '1 minute')>=60
+    then raise exception 'These are too many messages at once. Wait a minute.'; end if;
+  return new;
+end $$;
+create trigger checked before insert on public.messages for each row when(new.kind='text') execute function studio.check_message();
+
+-- Who is in the song and where. The database says who it is; a null 'who' means that this tab has left.
+-- More than 40 in ten seconds is more than two busy tabs say, and is dropped.
+create unlogged table studio.told(person uuid primary key, since timestamptz not null default now(), n int not null default 1);
+alter table studio.told enable row level security;
+create function public.tell(s uuid,tab uuid,who jsonb) returns void language plpgsql security definer set search_path = '' as $$
+declare count int;
+begin
+  if not studio.can_read(s) then raise exception 'This song is private.'; end if;
+  if octet_length(who::text)>10000 then raise exception 'This is too much to tell.'; end if;
+  insert into studio.told as t(person) values(auth.uid()) on conflict(person) do update set
+    n=case when t.since<now()-interval '10 seconds' then 1 else t.n+1 end, since=case when t.since<now()-interval '10 seconds' then now() else t.since end
+    returning n into count;
+  if count>40 then return; end if;
+  perform realtime.send(jsonb_build_object('tab',tab,'person',auth.uid(),'who',case when jsonb_typeof(who)='object' then
+    who||jsonb_build_object('person',auth.uid(),'name',(select name from public.profiles where id=auth.uid())) end),'person','song:'||s,true);
 end $$;
 
 -- As before, and also keeps who changed the song last and its name.
@@ -168,44 +224,6 @@ begin
   return num;
 end $$;
 
--- As before, but an upload that never finished may begin again with a file of another size.
-create or replace function public.reserve_sound(s uuid,a text,size int,mime text,compressed boolean) returns uuid language plpgsql security definer set search_path = '' as $$
-declare f studio.files;
-begin
-  if not studio.can_read(s,true) then raise exception 'You cannot upload to this song.'; end if;
-  lock table studio.files in share row exclusive mode;
-  select * into f from studio.files where id=(select file from public.sounds where song=s and asset=a);
-  if found then
-    if f.uploader<>auth.uid() or (f.ready and (f.bytes<>size or f.packed<>compressed)) then raise exception 'This sound already exists.'; end if;
-    if f.bytes=size and f.packed=compressed then return f.id; end if;
-    delete from public.sounds where song=s and asset=a;
-    update studio.files set cleanup=auth.uid() where id=f.id;
-  end if;
-  if (select coalesce(sum(bytes),0) from studio.files)+size>1000000000 then raise exception 'There is no room left online.'; end if;
-  insert into studio.files(bytes,type,packed,uploader) values(size,mime,compressed,auth.uid()) returning * into f;
-  insert into public.sounds values(s,a,f.id);
-  return f.id;
-end $$;
-
--- As before, and lets go of the mixes that were there until now.
-create or replace function public.publish(s uuid,mix uuid,copyable boolean) returns void language plpgsql security definer set search_path = '' as $$
-declare v uuid;
-begin
-  if not studio.owns(s) then raise exception 'Only the owner can publish a song.'; end if;
-  if mix is not null then
-    if not exists(select from public.sounds a join studio.files f on a.file=f.id
-      where a.song=s and f.id=mix and f.ready and f.uploader=auth.uid() and f.type in ('audio/mpeg','audio/mp4','audio/ogg'))
-      then raise exception 'Upload a finished mix first.'; end if;
-    select id into v from public.versions where song=s and number=(select number from public.songs where id=s) order by at desc limit 1;
-    if not found then raise exception 'The song has changed. Publish it again.'; end if;
-  end if;
-  update public.songs set listen=mix,allow_copy=copyable and mix is not null,published_version=v,
-    published_at=case when mix is not null then now() end where id=s;
-  -- Also mixes whose upload was broken off.
-  with gone as (delete from public.sounds where song=s and asset like 'mix-%' and file is distinct from mix returning file)
-    update studio.files f set cleanup=auth.uid() from gone where f.id=gone.file and not exists(select from public.sounds a where a.file=f.id and a.song<>s);
-end $$;
-
 -- The browser first deletes the songs and files, because only the storage service can.
 create function public.delete_account(h text) returns void language plpgsql security definer set search_path = '' as $$
 declare me uuid := auth.uid(); b uuid;
@@ -215,6 +233,7 @@ begin
     or exists(select from storage.objects where bucket_id='pictures' and name=me::text) then raise exception 'Some of your songs or files are still there. Try again.'; end if;
   for b in select band from public.band_members where person=me loop perform public.leave_band(b); end loop;
   delete from studio.receipts where author=me;
+  delete from studio.told where person=me;
   delete from public.passes where email=(select lower(email) from auth.users where id=me);
   delete from public.profiles where id=me;
   delete from auth.users where id=me;
@@ -231,10 +250,15 @@ do $$
 declare f regprocedure;
 begin
   for f in select oid::regprocedure from pg_proc where pronamespace='public'::regnamespace and proname in ('invite','accept_invite','my_invites',
-    'sent_invites','end_invite','whoami','my_songs','song_people','song_sounds','set_role','set_band','leave_band','delete_account')
+    'sent_invites','end_invite','whoami','my_songs','song_people','song_sounds','set_role','set_band','leave_band','delete_account','find_profile','tell')
   loop
     execute format('revoke all on function %s from public,anon,authenticated',f);
     execute format('grant execute on function %s to authenticated',f);
   end loop;
 end $$;
+grant execute on function public.find_profile to anon;
+-- Of the helpers, people only need those that the policies ask.
+revoke all on all functions in schema studio from public,anon,authenticated;
+grant execute on function studio.active,studio.admin,studio.in_band,studio.owns,studio.can_read to authenticated;
+grant execute on function studio.part to authenticated,anon;
 commit;

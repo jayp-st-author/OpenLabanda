@@ -36,7 +36,7 @@ export class People {
   private told: Heard | null = null;
   private toldAt = -Infinity;
 
-  /** `tell` is the transport's; `onChange` gets everyone else, by client id. */
+  /** `tell` is the transport's; `onChange` gets everyone else, by person and tab. */
   constructor(private readonly tell: (me: Presence | null) => void, private readonly onChange: (others: ReadonlyMap<Id, Heard>) => void) {}
 
   get others(): ReadonlyMap<Id, Heard> { return new Map(this.heard); }
@@ -51,12 +51,12 @@ export class People {
   /** The line was down: everyone may have to be told anew. */
   again(): void { this.told = null; }
 
-  hear(client: Id, who: Presence | null, now = Date.now()): void {
+  hear(tab: Id, who: Presence | null, now = Date.now()): void {
     if (who) {
       // Someone new hasn't heard of me yet.
-      if (!this.heard.has(client)) this.again();
-      this.heard.set(client, { who, at: now });
-    } else if (!this.heard.delete(client)) return;
+      if (!this.heard.has(tab)) this.again();
+      this.heard.set(tab, { who, at: now });
+    } else if (!this.heard.delete(tab)) return;
     this.onChange(this.others);
   }
 
@@ -70,7 +70,7 @@ export class People {
       this.tell(mine);
     }
     const gone = [...this.heard].filter(([, { at }]) => now - at > GONE_MS);
-    for (const [client] of gone) this.heard.delete(client);
+    for (const [tab] of gone) this.heard.delete(tab);
     if (gone.length) this.onChange(this.others);
   }
 

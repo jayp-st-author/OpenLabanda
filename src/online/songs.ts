@@ -1,7 +1,6 @@
 import type { Project } from '../model/types.ts';
-import { applyBatch } from '../share/batch.ts';
+import { applyBatch, checkShared } from '../share/batch.ts';
 import type { Numbered, Snapshot } from '../share/session.ts';
-import { validateProject } from '../storage/validate.ts';
 import { checked, client, rpc } from './client.ts';
 import type { Access } from './invites.ts';
 import type { Person } from './profiles.ts';
@@ -24,8 +23,10 @@ export const setBand = (s: string, b: string | null) => rpc<void>('set_band', { 
 export const removeMember = async (song: string, person: string) => checked(await (await client()).from('members').delete().match({ song, person }).select().single());
 
 export const versions = async (song: string): Promise<OnlineVersion[]> => checked(await (await client()).from('versions').select('id,name,number,author,at').eq('song', song).order('at', { ascending: false })) ?? [];
-export const version = async (id: string) => validateProject(checked(await (await client()).from('versions').select('project').eq('id', id).single())?.project);
+export const version = async (id: string) => checkShared(checked(await (await client()).from('versions').select('project').eq('id', id).single())?.project);
 export const saveVersion = (s: string, state: Snapshot, title?: string) => rpc<void>('save_version', { s, num: state.number, doc: state.project, title });
+/** Only the owner can. */
+export const deleteVersion = (v: string) => rpc<void>('delete_version', { v });
 
 export const published = (person: string) => rpc<Published[]>('published', { person });
 export async function unpublish(s: string) {
@@ -49,11 +50,7 @@ export async function publish(s: string, mix: Blob, copyable: boolean, state: ()
   await cleanup();
 }
 /** A copy of a published song, with a new id inside, so both can be open on one computer. */
-export async function copySong(s: string) {
-  const copy = await rpc<string>('copy_song', { s });
-  await rpc('send_batch', { s: copy, c: crypto.randomUUID(), seq: 1, edits: [{ at: [], set: { id: crypto.randomUUID() } }] });
-  return copy;
-}
+export const copySong = (s: string) => rpc<string>('copy_song', { s });
 
 export async function deleteSong(s: string) {
   await rpc('delete_song', { s });
@@ -61,18 +58,19 @@ export async function deleteSong(s: string) {
 }
 
 /** Puts a song online without its sounds. Send those with `upload`. */
-export const newSong = (doc: Project) => rpc<string>('new_song', { doc: validateProject(doc), b: null });
+export const newSong = (doc: Project) => rpc<string>('new_song', { doc: checkShared(doc), b: null });
 
-interface Reply { project: unknown; number: number; done: number; batches: Numbered[] }
+interface Reply { project: unknown; number: number; done: number; saved: number | null; batches: Numbered[] }
+/** `saved`: for the owner, the number of the newest version of theirs. New people start from that one. */
 export async function catchUp(s: string, c: string, since: number) {
-  const { project, number, done, batches } = await rpc<Reply>('catch_up', { s, c, since });
-  if (!project) return { type: 'batches' as const, batches, answer: true };
-  const state = { project: validateProject(project), number };
+  const { project, number, done, saved, batches } = await rpc<Reply>('catch_up', { s, c, since });
+  if (!project) return { type: 'batches' as const, batches, answer: true, saved };
+  const state = { project: checkShared(project), number };
   for (const batch of batches) {
     state.project = applyBatch(state.project, batch.changes) ?? state.project;
     state.number = batch.number;
   }
-  return { type: 'snapshot' as const, ...state, done };
+  return { type: 'snapshot' as const, ...state, done, saved };
 }
 
 export async function openSong(s: string): Promise<Snapshot> {

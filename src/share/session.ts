@@ -12,6 +12,7 @@
 import { reuse } from '../model/store.ts';
 import type { Id, Project } from '../model/types.ts';
 import { applyBatch, firstBatch } from './batch.ts';
+import { safeColors } from '../storage/validate.ts';
 import { apply, diff, stretches, type Change } from './changes.ts';
 import type { Presence } from './presence.ts';
 
@@ -47,8 +48,10 @@ export type FromServer =
   /** The other answer to `ask`. `done` is the `n` of this client's last batch that is in the song, or 0. */
   | ({ type: 'snapshot'; done: number } & Snapshot)
   | { type: 'refused'; n: number; reason: string }
+  /** Nothing of this client is in the song, because someone else has used its id. */
+  | { type: 'taken'; client: Id }
   /** Goes to `People`. Null: this person left. */
-  | { type: 'presence'; client: Id; who: Presence | null };
+  | { type: 'presence'; tab: Id; who: Presence | null };
 
 /**
  * The line to the server. Nothing here waits or fails: what gets lost is sent again.
@@ -79,6 +82,8 @@ export interface Options {
   /** With a `Kept` from the same client, its edits are sent again; the server knows the ones it already has. */
   start: Snapshot | Kept;
   transport: Transport;
+  /** True while it is certain that this person may not edit. Then a change comes back at once, also one that would wait for its sound. */
+  listening?(): boolean;
   /** Give this to the store's `receive`. It turns the song you see into the new one, and undo steps into theirs. */
   onChange(change: (p: Project) => Project): void;
   /**
@@ -96,6 +101,7 @@ const RETRY_MS = 3000;
 interface Step { before: Project; after: Project; theirs: Change[]; mine: Change[]; check?: boolean }
 
 export class SharedSong {
+  private client: Id;
   private server: Project;
   private base: Project;
   private shown: Project;
@@ -112,6 +118,7 @@ export class SharedSong {
 
   constructor(private readonly options: Options) {
     const { start } = options;
+    this.client = options.client;
     this.server = this.base = this.shown = start.project;
     this.number = start.number;
     if (!('sent' in start)) return;
@@ -120,8 +127,8 @@ export class SharedSong {
   }
 
   get kept(): Kept {
-    const { server, number, n, sent, shown, rounded } = this;
-    return { project: server, number, client: this.options.client, n, sent, shown, rounded };
+    const { server, number, n, sent, shown, rounded, client } = this;
+    return { project: server, number, client, n, sent, shown, rounded };
   }
   /** How many changes made here the server hasn't confirmed. */
   get waiting(): number { return (this.sent?.changes.length ?? 0) + this.pending().length; }
@@ -157,8 +164,9 @@ export class SharedSong {
     }
     if (this.shown === this.base || now - this.sentAt < PACE_MS) return;
     const all = this.pending();
-    if (!all.length) { this.advance(this.server, [], []); return; }
-    const { transport, client } = this.options;
+    if (!all.length) { this.advance({ server: this.server }, [], []); return; }
+    const { client, options: { transport, listening } } = this;
+    if (listening?.()) { this.refuse('You can only listen to this song.'); return; }
     const missing = all.flatMap((c) => ('set' in c && c.at[0] === 'assets' ? Object.keys(c.set) : [])).filter((id) => !transport.uploaded(id));
     const changes = missing.length ? all.filter((c) => !missing.some((id) => JSON.stringify(c).includes(id))) : all;
     if (!changes.length) return;
@@ -170,7 +178,7 @@ export class SharedSong {
     this.n++;
     if (this.rounded) {
       const whole = batch.changes.length === all.length && batch.changes.every((c, i) => c === all[i]);
-      this.show(whole ? this.base : apply(before, all), []);
+      this.prepare(whole ? this.base : apply(before, all), []).put();
     }
     this.send(this.sent, now);
   }
@@ -185,6 +193,13 @@ export class SharedSong {
       if (message.number > this.number) this.takeSnapshot(message);
     } else if (message.type === 'refused' && this.sent?.n === message.n) {
       this.refuse(message.reason);
+    } else if (message.type === 'taken' && message.client === this.client) {
+      // What was on its way isn't in the song, so it goes again, under a new name.
+      this.client = crypto.randomUUID();
+      this.n = 0;
+      this.sent = null;
+      this.base = this.server;
+      this.rounded ||= this.shown.bpm !== this.server.bpm;
     }
   }
 
@@ -210,70 +225,84 @@ export class SharedSong {
   }
 
   private takeBatches(): void {
-    if (!this.early.has(this.number + 1)) return;
     const unsent = this.pending();
     const steps: Step[] = [];
-    let { server } = this;
-    for (let b = this.early.get(this.number + 1); b; b = this.early.get(this.number + 1)) {
-      this.early.delete(b.number);
-      this.number = b.number;
+    let { server, number, sent } = this;
+    for (let b = this.early.get(number + 1); b; b = this.early.get(number + 1)) {
+      number = b.number;
       const history = { theirs: [] as Change[] };
       const next = applyBatch(server, b.changes, history);
+      const own = b.client === this.client;
       if (!next) {
-        if (b.client === this.options.client && b.n === this.sent?.n) {
-          this.server = server;
-          this.refuse('This edit was skipped because it would damage the song.');
-          this.takeBatches();
-          return;
-        }
-        continue;
+        if (!own || b.n !== sent?.n) continue;
+        this.server = server;
+        this.reach(number);
+        this.refuse('This edit was skipped because it would damage the song.');
+        this.takeBatches();
+        return;
       }
       const before = server;
       server = next;
-      if (b.client === this.options.client) {
-        if (b.n === this.sent?.n) this.sent = null;
-        continue;
-      }
-      steps.push({ before, after: next, ...history, mine: [...this.sent?.changes ?? [], ...unsent] });
+      if (!own) steps.push({ before, after: next, ...history, mine: [...sent?.changes ?? [], ...unsent] });
+      else if (b.n === sent?.n) sent = null;
     }
-    this.advance(server, unsent, steps);
+    if (number > this.number) this.advance({ server, number, sent }, unsent, steps);
   }
 
-  private takeSnapshot({ project, number, done }: Snapshot & { done: number }): void {
+  private takeSnapshot({ project: theirs, number, done }: Snapshot & { done: number }): void {
     const unsent = this.pending();
     const arrived = !!this.sent && done >= this.sent.n;
+    const sent = arrived ? null : this.sent;
     const from = arrived ? this.base : this.server;
-    if (arrived) this.sent = null;
-    this.number = number;
-    for (const early of [...this.early.keys()]) if (early <= number) this.early.delete(early);
-    this.advance(reuse(from, project), unsent, [{ before: from, after: project, theirs: diff(from, project), mine: [...this.sent?.changes ?? [], ...unsent] }]);
+    // Here the song may have another id, and the loop is everyone's own.
+    const project = { ...theirs, id: from.id, loop: from.loop };
+    this.advance({ server: reuse(from, project), number, sent }, unsent, [{ before: from, after: project, theirs: diff(from, project), mine: [...sent?.changes ?? [], ...unsent] }]);
     this.takeBatches();
   }
 
-  /** Put my own changes on top of a newer song from the server. */
-  private advance(server: Project, unsent: Change[], steps: Step[]): void {
-    const base = this.sent ? apply(server, this.sent.changes) : server;
-    this.base = base;
-    this.show(apply(base, unsent), steps);
-    if (!unsent.length) this.base = this.shown;
-    this.server = this.sent ? server : this.base;
+  private reach(number: number): void {
+    this.number = number;
+    for (const early of [...this.early.keys()]) if (early <= number) this.early.delete(early);
   }
 
-  private show(project: Project, steps: Step[]): void {
-    const before = this.shown;
-    const next = reuse(before, { ...project, loop: before.loop });
-    const rounded = this.rounded;
-    this.rounded = false;
-    this.shown = next;
-    if (next === before && !steps.length) return;
+  /** Put my own changes on top of a newer song from the server. */
+  private advance({ server, number = this.number, sent = this.sent }: { server: Project; number?: number; sent?: Batch | null }, unsent: Change[], steps: Step[]): void {
+    const base = sent ? apply(server, sent.changes) : server;
+    const { next, put } = this.prepare(apply(base, unsent), steps);
+    // Everything is worked out, so nothing can fail from here on: this and the store move together or not at all.
+    this.reach(number);
+    this.sent = sent;
+    this.base = unsent.length ? base : next;
+    this.server = sent ? server : this.base;
+    put();
+  }
+
+  /** What to show next. Only `put` changes anything. */
+  private prepare(project: Project, steps: Step[]): { next: Project; put(): void } {
+    const { shown: before, rounded } = this;
+    const next = reuse(before, { ...project, id: before.id, loop: before.loop });
     const older = forHistory(steps);
-    this.options.onChange((p) => {
+    const change = (p: Project): Project => {
       if (p === before) return next;
-      const old = older(p);
-      if (!rounded || old.bpm !== next.bpm) return old;
-      // Later undo steps at the same tempo must use the very same rounded times too.
-      return { ...apply(next, diff(next, old, true)), loop: old.loop };
-    });
+      try {
+        const old = older(p);
+        if (!rounded || old.bpm !== next.bpm) return old;
+        // Later undo steps at the same tempo must use the very same rounded times too.
+        return { ...apply(next, diff(next, old, true)), loop: old.loop };
+      } catch (e) {
+        // An undo step that can't take this in goes; the song itself must not stop here.
+        console.error(e);
+        return next;
+      }
+    };
+    return {
+      next,
+      put: () => {
+        this.rounded = false;
+        this.shown = next;
+        if (next !== before || steps.length) this.options.onChange(change);
+      },
+    };
   }
 }
 
@@ -302,10 +331,10 @@ function forHistory(steps: Step[]): (p: Project) => Project {
     };
     return { atTempo, decided, check };
   });
-  return (p) => parts.reduce((song, { atTempo, decided, check }) => {
+  return (p) => safeColors(parts.reduce((song, { atTempo, decided, check }) => {
     const kept = decided.filter((c) => apply(song, [c]) === song);
     const changes = atTempo(song);
     const next = check ? applyBatch(song, changes) : apply(song, changes);
     return next ? apply(next, kept) : song;
-  }, p);
+  }, p));
 }

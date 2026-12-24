@@ -162,10 +162,12 @@ class Server {
   bytes: number[] = [];
   constructor(readonly start: Project) {}
 
-  song(upTo = this.batches.length): Project { return this.batches.slice(0, upTo).reduce((p, b) => apply(p, b.changes), this.start); }
+  /** As everyone has to see it: whatever would damage the song is skipped. */
+  song(upTo = this.batches.length): Project { return this.batches.slice(0, upTo).reduce((p, b) => applyBatch(p, b.changes) ?? p, this.start); }
 
   take(batch: Batch): void {
-    const reply = this.everyone.get(batch.client)!;
+    /** Not there for a batch that no tab of the test has sent. */
+    const reply = this.everyone.get(batch.client) ?? (() => {});
     let last = this.answers.get(batch.client);
     const isNew = batch.n > (last?.n ?? 0);
     if (isNew) {
@@ -195,7 +197,7 @@ class Server {
 class Net {
   now = 0;
   bad = false;
-  private queue: { at: number; run(): void }[] = [];
+  queue: { at: number; run(): void }[] = [];
   constructor(private readonly c: Chance) {}
   post(run: () => void): void {
     if (this.bad && this.c.chance(0.15)) return;
@@ -221,6 +223,7 @@ class Person {
   online = false;
   refusals: { reason: string; mine: Project }[] = [];
   readonly uploading = new Set<Id>();
+  listening = false;
 
   constructor(readonly name: Id, server: Server, readonly net: Net) {
     const start = wire({ project: server.song(), number: server.batches.length });
@@ -235,7 +238,7 @@ class Person {
       if (this.online) net.post(() => { if (this.online) this.act(() => this.song.hear(message)); });
     });
     this.song = new SharedSong({
-      client: name, start, transport,
+      client: name, start, transport, listening: () => this.listening,
       onChange: (change) => useStudio.getState().receive(change),
       onRefused: (reason, mine) => this.refusals.push({ reason, mine }),
     });
@@ -675,6 +678,147 @@ describe('a bad line', () => {
     expect(b.refusals).toEqual([]);
   });
 
+  test('a batch without the right form is skipped whole, and the next edit takes nothing back from anyone', () => {
+    const { a, b, net, server, sync, people } = studio(2);
+    const theirs: Change = { at: ['tracks', 'vox'], set: { name: 'Theirs' } };
+    const bad = [
+      { at: ['nowhere'], set: null }, { at: ['nowhere'], unset: null }, { at: ['nowhere'], unset: [1] }, { at: 'tracks', set: {} }, { at: [{}], set: {} }, null, {},
+      { at: ['nowhere'], drop: 'x' }, { at: ['regions', 'gone', 'notes'], cut: [null], add: [] }, { at: ['nowhere'], put: null, after: null }, { at: ['nowhere'], move: 'x', after: {} },
+      { at: ['nowhere'], set: {}, drop: [] },
+    ] as unknown as Change[];
+    for (const [i, change] of bad.entries()) {
+      server.take({ client: `x${i}`, n: 1, changes: [theirs, change] });
+      sync();
+      for (const p of people) expect(p.project.tracks[0]!.name, JSON.stringify(change)).toBe('vox');
+    }
+    server.take({ client: 'y', n: 1, changes: [theirs] });
+    a.edit((p) => ({ ...p, notes: 'Mine' }));
+    net.pass(50, people);
+    sync();
+    a.edit((p) => ({ ...p, key: 'C' }));
+    sync();
+    expect(b.project).toMatchObject({ notes: 'Mine', key: 'C', tracks: [{ name: 'Theirs' }, {}, {}, {}] });
+    expectAgreement(server, people);
+  });
+
+  test('when something fails on the way, the song and the store stay together', () => {
+    const { a, server, sync, people } = studio(2);
+    a.edit((p) => ({ ...p, key: 'D' }));
+    sync();
+    // An undo step nothing can be put into any more, for whatever reason.
+    a.state = { ...a.state, past: a.state.past.map((step) => ({ ...step, project: { ...step.project, tracks: null as never } })) };
+    const complain = vi.spyOn(console, 'error').mockImplementation(() => {});
+    server.take({ client: 'y', n: 1, changes: [{ at: ['tracks', 'vox'], set: { name: 'Theirs' } }] });
+    sync();
+    expect(complain).toHaveBeenCalled();
+    complain.mockRestore();
+    expect([a.project.tracks[0]!.name, a.song.project === a.project, a.state.past]).toEqual(['Theirs', true, []]);
+    // My next edit is only that, and doesn't take theirs back.
+    a.edit((p) => ({ ...p, key: 'C' }));
+    sync();
+    expect(server.batches.at(-1)!.changes).toEqual([{ at: [], set: { key: 'C' } }]);
+    expectAgreement(server, people);
+  });
+
+  test('nobody can change which song it is, its format, or where others loop', () => {
+    const { a, b, server, sync, people } = studio(2);
+    a.edit((p) => ({ ...p, loop: { start: 1, end: 2, enabled: true } }));
+    const before = { a: a.project, b: b.project };
+    const bad: Change[] = [
+      ...['id', 'format', 'version', 'loop'].flatMap((k): Change[] => [{ at: [], set: { [k]: 'other' } }, { at: [], unset: [k] }]), { at: ['loop'], set: { start: 5 } },
+    ];
+    bad.forEach((c, i) => server.take({ client: `x${i}`, n: 1, changes: [c] }));
+    sync();
+    expect([a.project, b.project]).toEqual([before.a, before.b]);
+    // The song as the server has it may go by another id, as when it was made on another computer.
+    a.act(() => a.song.hear({ type: 'snapshot', number: 50, done: 0, project: { ...server.song(), id: 'other', notes: 'New', loop: { start: 0, end: 9, enabled: false } } }));
+    expect(a.project).toMatchObject({ id: 'song', notes: 'New', loop: { start: 1, end: 2, enabled: true } });
+    expect(a.song.settled).toBe(true);
+    expect(people).toHaveLength(2);
+  });
+
+  test('numbers that would keep others drawing forever are refused, in changes and in files', () => {
+    const { a, server, sync } = studio(2);
+    const many = Array.from({ length: 1000 }, (_, i) => note(i / 1e6));
+    const bad: Change[] = [
+      { at: ['regions', 'r1'], set: { loopLength: 1e-12 } }, { at: ['regions', 'r1'], set: { loopLength: 0.0099 } },
+      { at: ['regions', 'r1'], set: { loopLength: 0.01, duration: 80_000 } },
+      { at: ['regions', 'n1'], set: { loopLength: 0.01, duration: 100, notes: many } },
+      { at: ['regions', 'r1'], set: { pitchShift: 1e300 } }, { at: [], set: { timeSignature: [255, 1] } }, { at: [], tempo: 1e-9, stretch: false },
+      { at: ['tracks', 'vox'], set: { effects: Array.from({ length: 1000 }, (_, i) => effect(`e${i}`)) } },
+    ];
+    for (const [i, c] of bad.entries()) {
+      expect(() => validateProject(apply(smallSong(), [c])), JSON.stringify(c).slice(0, 80)).toThrow('damaged');
+      server.take({ client: `x${i}`, n: 1, changes: [c] });
+    }
+    // The song inside an imported one is played through on everyone's computer.
+    const far = { ...smallSong(), exactMix: null, markers: [{ id: 'm', time: 1e300, name: '' }] };
+    const mix: Change = { at: [], set: { exactMix: { assetId: 'a1', delay: 0, signature: '', masterVolume: 1, untouched: far } } };
+    validateProject(apply(smallSong(), [mix]));
+    server.take({ client: 'y', n: 1, changes: [mix] });
+    sync();
+    expect(a.project).toEqual(smallSong());
+    validateProject(apply(smallSong(), [{ at: ['regions', 'r1'], set: { loopLength: 0.01 } }]));
+    // What the studio makes itself never gets there: such a clip no longer loops.
+    const short = apply(smallSong(), [{ at: ['regions', 'n1'], set: { loopLength: 0.012 } }]);
+    expect(clip(ops.setTempo(short, 240), 'n1')!.loopLength).toBe(0);
+    expect(ops.loopTo({ ...ops.newMidiRegion(0, 0.006), id: 'x' }, 4).loopLength).toBe(0);
+  });
+
+  test('a colour is a hex colour, whatever someone sends, also in undo steps', () => {
+    const { a, b, server, sync, people } = studio(2);
+    const evil = 'url(https://example.test/x.png)';
+    a.edit((p) => ({ ...p, key: 'C' }));
+    sync();
+    server.take({ client: 'x', n: 1, changes: [{ at: ['groups', 'g1'], set: { color: evil } }, { at: ['tracks', 'vox'], set: { color: ['#abcdef'] } }, { at: ['tracks', 'keys'], set: { color: '#abc' } }] });
+    sync();
+    a.undo();
+    sync();
+    for (const p of [a.project, b.project]) {
+      expect(JSON.stringify(p)).not.toContain('url(');
+      expect([p.groups[0]!.color, p.tracks[0]!.color, p.tracks[2]!.color]).toEqual([ops.TRACK_COLORS[0], ops.TRACK_COLORS[0], '#abc']);
+    }
+    expectAgreement(server, people);
+    // An old or imported song still opens.
+    const old = { ...smallSong(), groups: [{ id: 'g1', name: 'Voices', color: 'tomato', collapsed: false }] };
+    expect(validateProject(old).groups[0]!.color).toBe(ops.TRACK_COLORS[0]);
+    expect(validateProject(smallSong())).toEqual(smallSong());
+  });
+
+  test('when someone else has used up my client id, my edits go out under a new one', () => {
+    const { a, b, server, net, sync, people } = studio(2);
+    a.edit((p) => ops.setTempo(p, 90));
+    a.edit((p) => ({ ...p, name: 'Mine' }));
+    a.act(() => a.song.tick(net.now));
+    const { client } = a.song.kept;
+    a.act(() => { a.song.hear({ type: 'taken', client }); a.song.hear({ type: 'taken', client }); });
+    expect(a.song.kept.client).not.toBe(client);
+    // The server never took the first one.
+    server.batches.length = 0;
+    server.answers.clear();
+    net.queue = [];
+    sync(3000);
+    expect(server.batches.map((x) => x.client)).toEqual([a.song.kept.client]);
+    expect(b.project).toMatchObject({ name: 'Mine', bpm: 90 });
+    expect(a.refusals).toEqual([]);
+    expectAgreement(server, people);
+  });
+
+  test('someone who may only listen is told at once, also when the change waits for its sound', () => {
+    const { a, server, sync, people } = studio(2);
+    a.uploading.add('take');
+    a.edit((p) => ops.addRegion({ ...p, assets: { ...p.assets, take: asset('take') } }, 'vox', { ...ops.newAudioRegion('take', 9, 1, 'Take'), id: 'new' }));
+    sync();
+    expect([a.refusals, !!clip(a.project, 'new')]).toEqual([[], true]);
+    const before = server.batches.length;
+    a.listening = true;
+    sync();
+    expect(a.refusals).toMatchObject([{ reason: expect.stringContaining('only listen'), mine: { assets: { take: {} } } }]);
+    expect(clip(a.project, 'new')).toBeUndefined();
+    expect(server.batches).toHaveLength(before);
+    expectAgreement(server, people);
+  });
+
   test('the limit includes UTF-8 and the batch envelope', () => {
     const c = { at: [], set: { notes: '' } };
     const left = 1_000_000 - bytes({ client: 'p', n: 10, changes: [c] });
@@ -707,7 +851,7 @@ describe('a bad line', () => {
     step('quantize', () => a.edit((p) => ops.setNotes(p, r.id, ops.quantize(notes, 0.125))));
     step('undo quantize', () => a.undo());
     step('undo paste', () => a.undo());
-    step('BandLab import', () => a.edit(() => big));
+    step('BandLab import', () => a.edit((p) => ({ ...big, id: p.id })));
   });
 
   test('the next piece waits for confirmation and undo cancels the unsent remainder', () => {
