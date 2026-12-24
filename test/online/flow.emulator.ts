@@ -320,6 +320,21 @@ test('a sound that doesn\'t get through is given up after a few tries, by name, 
   await expect.poll(() => line(a), wait).toBe('Online');
 }, 60_000);
 
+test('a sound that nobody has online is named on both sides, and comes by itself once it is there', async () => {
+  const line = (t: Tab) => t.run((x) => x.online.lineText(room(t)));
+  edit(a, 'Add clip', (p) => addRegion({ ...p, assets: { ...p.assets, ghost: { id: 'ghost', name: 'Ghost', kind: 'audio', ext: 'wav', duration: 1 } } }, names.Voice!, newAudioRegion('ghost', 20, 1, 'Ghost')));
+  for (const t of [a, b]) await expect.poll(() => [line(t), room(t)?.stuck], wait).toEqual(['Sounds missing', [{ id: 'ghost', name: 'Ghost', way: 'get', over: false }]]);
+  const there = await (await fetch(`http://${DATABASE}/sounds/${id}/guitar.json?ns=${PROJECT}-default-rtdb`, { headers: { authorization: 'Bearer owner' } })).json() as object;
+  // Someone began to send it, and then all of it is there.
+  await server({ [`sounds/${id}/ghost`]: { ...there, ready: false } });
+  await new Promise((r) => { setTimeout(r, 1500); });
+  expect([line(a), line(b)]).toEqual(['Sounds missing', 'Sounds missing']);
+  await server({ [`sounds/${id}/ghost`]: there });
+  for (const t of [a, b]) { await arrives(t, 'ghost', files.get('guitar')!); await expect.poll(() => line(t), wait).toBe('Online'); }
+  a.run((x) => { x.store.useStudio.getState().undo(); });
+  await settled(a, b);
+}, 40_000);
+
 test('with the shared space full the song goes on, and says why a sound doesn\'t', async () => {
   const ref = `http://${DATABASE}/store/used.json?ns=${PROJECT}-default-rtdb`;
   const used = await (await fetch(ref, { headers: { authorization: 'Bearer owner' } })).json() as number;
@@ -415,6 +430,12 @@ test('a listener can\'t edit, a stranger sees nothing, and whoever is removed is
   edit(c, 'Rename song', (p) => ({ ...p, name: 'Mine now' }));
   await expect.poll(() => refusals, wait).toEqual([['You can only listen to this song.', 'Mine now', true]]);
   expect([shared(c), shared(a)]).toEqual([before, before]);
+
+  // A link that lets in editors changes nothing for her, and is used up.
+  const link = await a.run((x) => x.invites.invite(id, 'editor'));
+  await c.run((x) => x.session.answer({ code: link }));
+  await expect(c.run((x) => x.invites.accept({ code: link }))).rejects.toThrow('no longer valid');
+  expect((await a.run((x) => x.songs.songPeople(id))).find((x) => x.name === 'Cleo')?.role).toBe('listener');
 
   // Now she may, and then she may no longer.
   const cleos = me(c)!.id;

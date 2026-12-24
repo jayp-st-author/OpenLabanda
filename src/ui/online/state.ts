@@ -7,7 +7,7 @@ import type { OnlineSong, Role, SongPerson } from '../../online/songs.ts';
 import type { Heard } from '../../share/presence.ts';
 import type { Outgoing } from './keep.ts';
 
-/** A sound that didn't get through more than once. `over`: it isn't tried again by itself. */
+/** A sound that didn't get through, or that nobody has online. `over`: it isn't tried again by itself. */
 export interface Stuck { id: string; name: string; way: 'send' | 'get'; over: boolean }
 
 export interface Me extends Account { id: string; email: string }
@@ -79,8 +79,10 @@ export function lineText(room: Room | null, signedIn = true): string | null {
   const waiting = room.waiting ? `: ${room.waiting} ${room.waiting === 1 ? 'change' : 'changes'} waiting` : '';
   if (!signedIn) return `Signed out${waiting}`;
   if (room.line === 'online') {
-    if (room.problem || room.stuck.some((x) => x.way === 'send')) return 'Sounds not sent';
+    const unsent = room.stuck.filter((x) => x.way === 'send');
+    if (room.problem || unsent.some((x) => x.over)) return 'Sounds not sent';
     if (room.upload?.total) return `Sending sounds, ${Math.floor(room.upload.done / room.upload.total * 100)} %`;
+    if (unsent.length) return 'Sounds not sent';
     return room.stuck.length ? 'Sounds missing' : 'Online';
   }
   return room.line === 'reconnecting' ? 'Reconnecting' : `Offline${waiting}`;

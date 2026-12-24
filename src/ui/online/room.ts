@@ -35,6 +35,10 @@ interface Open {
   tried: Map<Id, { times: number; next: number; there: number }>;
   over: AbortController;
   off: (() => void)[];
+  /** Messages are being sent. */
+  sending: boolean;
+  /** Mine that is on its way. The library shows it at once, but it hasn't been said before the server has it. */
+  posting: string;
 }
 let now: Open | null = null;
 /** Set just before a song opens, for `opened`. */
@@ -127,7 +131,7 @@ function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): 
     room: { song: s, role, line: 'reconnecting', waiting: 0, people: [], others: new Map(), messages: old, outbox, seen, upload: null, starting: false, problem: '', stuck: [] },
   });
   const over = new AbortController();
-  const mine = { link, place, listening: false, heard: [], files: new Map(), lost: new Set(), tried: new Map(), over, off: [] } as unknown as Open;
+  const mine = { link, place, listening: false, heard: [], files: new Map(), lost: new Set(), tried: new Map(), over, off: [], sending: false, posting: '' } as unknown as Open;
   const here = () => now === mine;
   let givingUp: ReturnType<typeof setTimeout> | undefined;
   const lineDown = () => {
@@ -247,13 +251,11 @@ function meet(o: Open, people: SongPerson[]): void {
   o.listening = role === 'listener';
 }
 
-/** Mine that is on its way. The library shows it at once, but it hasn't been said before the server has it. */
-let posting = '';
 function talk(o: Open): void {
   const { room, chat } = useOnline.getState();
   if (now !== o || !room) return;
   const known = new Set(room.messages.map((m) => m.key));
-  const news = o.heard.filter((m) => !known.has(m.key) && m.key !== posting);
+  const news = o.heard.filter((m) => !known.has(m.key) && m.key !== o.posting);
   if (!news.length) return;
   const all = [...room.messages, ...news].sort((a, b) => a.at - b.at).slice(-MESSAGES);
   const keys = new Set(all.map((m) => m.key));
@@ -269,18 +271,17 @@ function said(o: Open, key: string): void {
   setRoom({ outbox: useOnline.getState().room!.outbox.filter((m) => m.key !== key) });
   keep.said(o.link.id, key).catch(quietly);
 }
-let sending = false;
 async function sendOutbox(o: Open): Promise<void> {
-  if (sending) return;
-  sending = true;
+  if (o.sending) return;
+  o.sending = true;
   try {
     for (;;) {
       const { room } = useOnline.getState();
       const message = now === o && o.live.connected ? room?.outbox[0] : undefined;
       if (!message) return;
       const me = my()!;
-      posting = message.key;
-      try { await post(o.link.song, { id: me.id, name: room?.people.find((p) => p.id === me.id)?.name ?? me.name ?? '' }, message.text, message.key); } finally { posting = ''; }
+      o.posting = message.key;
+      try { await post(o.link.song, { id: me.id, name: room?.people.find((p) => p.id === me.id)?.name ?? me.name ?? '' }, message.text, message.key); } finally { o.posting = ''; }
       if (now !== o) return;
       talk(o);
       said(o, message.key);
@@ -289,7 +290,7 @@ async function sendOutbox(o: Open): Promise<void> {
     // The answer got lost. The others wait in line behind it.
     setTimeout(() => { if (now === o) sendOutbox(o).catch(quietly); }, 15_000);
     throw e;
-  } finally { sending = false; }
+  } finally { o.sending = false; }
 }
 /** As long as a message may be. */
 export const LONGEST = 2000;
@@ -325,29 +326,31 @@ async function look(o: Open): Promise<void> {
 
 /**
  * A sound that doesn't get through is tried again after longer and longer, and then given up: each time costs from what
- * may be downloaded in a day. Tests set the first wait shorter.
+ * may be downloaded in a day. One that nobody has online yet costs nothing, so it is looked for once a minute. Tests set
+ * the first wait shorter.
  */
 export const retry = { first: 5000, times: 4 };
 const waits = (o: Open, id: Id): number => { const t = o.tried.get(id); return !t ? 0 : t.times >= retry.times ? Infinity : Math.max(0, t.next - Date.now()); };
+const stuckOf = (id: Id, way: Stuck['way'], over: boolean): Stuck => ({ id, way, name: song().assets[id]?.name ?? 'A sound', over });
 let forgetToast = () => {};
 function failed(o: Open, id: Id, way: Stuck['way'], e: unknown, there = 0): void {
   quietly(e);
   // When it was the line, it goes on once that is back.
   if (now !== o || !o.live.connected) return;
-  if (/Someone else is sending/.test(messageOf(e))) { o.tried.set(id, { times: 0, next: Date.now() + 30_000, there }); return; }
+  const other = /Someone else is sending/.test(messageOf(e));
   const old = o.tried.get(id);
   // More of it got there than the last time, so it isn't stuck.
-  const times = /too large/.test(messageOf(e)) ? retry.times : old && there <= old.there ? old.times + 1 : 1;
-  o.tried.set(id, { times, next: Date.now() + retry.first * 4 ** (times - 1), there });
-  if (times < 2) return;
-  const stuck = [...useOnline.getState().room!.stuck.filter((x) => x.id !== id), { id, way, name: song().assets[id]?.name ?? 'A sound', over: times >= retry.times }];
+  const times = other ? 0 : /too large/.test(messageOf(e)) ? retry.times : old && there <= old.there ? old.times + 1 : 1;
+  o.tried.set(id, { times, next: Date.now() + (other ? 30_000 : retry.first * 4 ** (times - 1)), there });
+  const stuck = [...useOnline.getState().room!.stuck.filter((x) => x.id !== id), stuckOf(id, way, times >= retry.times)];
   setRoom({ stuck });
   if (times < retry.times) return;
   forgetToast();
   forgetToast = toast({ text: stuckText(stuck.filter((x) => x.over)), tone: 'error', actions: [{ label: 'Try again', run: tryAgain }] });
 }
 function through(o: Open, id: Id): void {
-  if (o.tried.delete(id)) setRoom({ stuck: useOnline.getState().room!.stuck.filter((x) => x.id !== id) });
+  o.tried.delete(id);
+  setRoom({ stuck: useOnline.getState().room!.stuck.filter((x) => x.id !== id) });
 }
 export function tryAgain(): void {
   now?.tried.clear();
@@ -369,7 +372,7 @@ function fetchSound(id: Id): Promise<Blob | undefined> {
           if (!o.files.get(id)?.ready) await look(o);
         } catch (e) { quietly(e); }
         const file = o.files.get(id);
-        if (!file) return undefined;
+        if (!file) break;
         if (file.ready) {
           try {
             const blob = await download(o.link.song, id);
@@ -381,6 +384,8 @@ function fetchSound(id: Id): Promise<Blob | undefined> {
         }
         await pause(1500);
       }
+      // A clip may have come back whose sound nobody has online. That is found out and said there.
+      if (now === o && !useOnline.getState().room!.stuck.some((x) => x.id === id)) syncSounds();
       return undefined;
     })().finally(() => coming.delete(id));
     coming.set(id, job);
@@ -415,13 +420,23 @@ async function exchange(o: Open): Promise<number> {
   const assets = Object.keys(project.assets).sort((a, b) => Number(used.has(b)) - Number(used.has(a)));
   const { role } = useOnline.getState().room!;
   const missing: { id: Id; file?: Blob }[] = [];
+  /** Neither here nor online, or not all of it. */
+  const absent: Id[] = [];
   for (const id of assets) {
     const file = await localSound(id);
     if (now !== o) return Infinity;
     const ready = o.files.get(id)?.ready;
     if (file ? !ready && role !== 'listener' : ready) missing.push({ id, file });
-    else if (!file && !o.files.has(id)) o.lost.add(id);
+    else if (!file) {
+      if (!o.files.has(id)) o.lost.add(id);
+      // An old take that no clip plays isn't missed.
+      if (used.has(id)) absent.push(id);
+    }
   }
+  // What someone put right meanwhile, or took out of the song, isn't stuck any more.
+  const open = new Set([...missing.map((x) => x.id), ...absent]);
+  const stuck = useOnline.getState().room!.stuck.filter((x) => open.has(x.id));
+  setRoom({ stuck: [...stuck, ...absent.filter((id) => !stuck.some((x) => x.id === id)).map((id) => stuckOf(id, 'get', false))] });
   const may = missing.filter((x) => !waits(o, x.id));
   const up = may.flatMap(({ id, file }) => (file ? [{ id, file }] : []));
   let full = false;
@@ -461,7 +476,7 @@ async function exchange(o: Open): Promise<number> {
   const left = missing.filter((x) => (x.file ? !o.files.get(x.id)?.ready : !unsavedSounds().has(x.id)));
   if (!left.length) setRoom({ starting: false });
   // When the shared space is full, it won't have changed in a moment. What only the line stopped is tried when that is back.
-  return Math.min(full ? 300_000 : Infinity, ...left.filter((x) => o.tried.has(x.id)).map((x) => waits(o, x.id)));
+  return Math.min(full ? 300_000 : Infinity, absent.length ? retry.first * 12 : Infinity, ...left.filter((x) => o.tried.has(x.id)).map((x) => waits(o, x.id)));
 }
 
 // --- What the screens ask for ----------------------------------------------------------------

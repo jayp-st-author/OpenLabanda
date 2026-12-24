@@ -110,13 +110,21 @@ it('explains putting a song online, and lets only the owner invite and change ro
   expect(answers.asked).toContainEqual(['invite', { song: 's', role: 'editor', mail: 'new@example.test' }]);
   await vi.waitFor(() => { refresh(); expect(s.all('input').map((el) => attribute(el, 'value'))).toContain('http://studio.test/app/#invite=c0de'); });
 
+  // Allowing less says which links could still undo it, allowing more doesn't.
+  const { useToasts } = await import('../src/ui/toast.ts');
+  answers.of.role = { links: 1 };
+  const may = async (value: string) => { fire(s.get('What Ben Oh may do'), 'onChange', { target: { value, blur() {}, matches: () => true } }); await settle(); await settle(); };
+  await may('editor');
+  expect(useToasts.getState().toasts).toEqual([]);
+  await may('listener');
+  await vi.waitFor(() => { expect(useToasts.getState().toasts.at(-1)?.text).toBe('Ben Oh can only listen now, but 1 invitation link to this song still works. If Ben Oh may have it, take it back under Share.'); });
+
   // Removing someone ends the invitations to their address, but nobody knows who has a link.
   answers.of.remove = { links: 2 };
   answers.of.sent = [{ id: 'i', mail: null, role: 'editor', until: Date.now() + 86_400_000 }];
   fire(s.get('Remove Ben Oh'), 'onClick');
   await settle();
   expect(answers.asked).toContainEqual(['remove', { song: 's', person: 'b0' }]);
-  const { useToasts } = await import('../src/ui/toast.ts');
   await vi.waitFor(() => { expect(useToasts.getState().toasts.at(-1)?.text).toBe('Ben Oh is out, but 2 invitation links to this song still work. If Ben Oh may have one, take them back under Share.'); });
   useOnline.setState({ room: online({ people: [{ ...ANNA, role: 'owner' }] }) });
   refresh();
@@ -160,6 +168,9 @@ it('says how the connection is, and draws everyone in a colour of their own', ()
   const stuck = (way: 'send' | 'get', name: string) => ({ id: name, name, way, over: true });
   expect(lineText(online({ upload: { done: 0, total: 4 }, stuck: [stuck('get', 'A'), stuck('send', 'B')] }))).toBe('Sounds not sent');
   expect(lineText(online({ stuck: [stuck('get', 'A')] }))).toBe('Sounds missing');
+  // Before it is tried again nothing pretends that all were sent, and while others are on their way that is what counts.
+  const soon = { ...stuck('send', 'B'), over: false };
+  expect([lineText(online({ stuck: [soon] })), lineText(online({ upload: { done: 1, total: 4 }, stuck: [soon] }))]).toEqual(['Sounds not sent', 'Sending sounds, 25 %']);
   expect(stuckText([stuck('get', 'Bass'), stuck('send', 'Take 1'), stuck('send', 'Take 2')])).toBe('"Take 1", "Take 2" couldn\'t be sent, so the others don\'t hear them yet. "Bass" couldn\'t be fetched, so it stays silent here.');
   expect(stuckText(['A', 'B', 'C', 'D', 'E'].map((x) => stuck('get', x)))).toBe('"A", "B", "C" and 2 more sounds couldn\'t be fetched, so they stay silent here.');
   useOnline.setState({ room: online({ stuck: [stuck('get', 'Bass')] }) });
