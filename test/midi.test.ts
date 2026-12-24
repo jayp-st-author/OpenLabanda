@@ -108,7 +108,7 @@ describe('live input', () => {
     expect(log).toEqual([['on', 60, 1], ['off', 60], ['off', 61], ['pedal', true], ['pedal', false], ['cc', 1, 1], ['bend', 0], ['bend', 1], ['bend', -1]]);
   });
 
-  test('unplugging a MIDI keyboard lets go of its notes', async () => {
+  test('unplugging a MIDI keyboard lets go of its notes, pedal and pitch wheel', async () => {
     const input = { id: 'k', name: 'Keys', state: 'connected', onmidimessage: null as ((e: { data: Uint8Array }) => void) | null };
     const access = { inputs: new Map([['k', input]]), onstatechange: null as (() => void) | null };
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access, configurable: true });
@@ -118,7 +118,7 @@ describe('live input', () => {
     input.onmidimessage!({ data: Uint8Array.of(0x90, 60, 127) });
     input.state = 'disconnected';
     access.onstatechange!();
-    expect(log).toEqual([['on', 60, 1], ['off', 60], ['pedal', false]]);
+    expect(log).toEqual([['on', 60, 1], ['off', 60], ['pedal', false], ['bend', 0]]);
     expect(seen).toEqual([1, 0]);
     midi.close();
   });

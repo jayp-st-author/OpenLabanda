@@ -51,6 +51,7 @@ export async function openMidiInput(on: PlayHandlers, onDevices?: (devices: Midi
     for (const pitch of down.get(id)!) on.noteOff(pitch);
     down.delete(id);
     on.sustain?.(false);
+    on.bend?.(0);
   };
   const connected = () => [...access.inputs.values()].filter((i) => i.state === 'connected');
   const devices = () => connected().map((i) => ({ id: i.id, name: i.name || 'MIDI device' }));
