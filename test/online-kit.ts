@@ -86,6 +86,9 @@ class Line {
     await new Promise<void>((done) => { this.server.listen(0, '127.0.0.1', done); });
     this.port = (this.server.address() as { port: number }).port;
   }
+  /** What is sent now, either way, is only on its way until `let`. */
+  hold(): void { for (const s of this.sockets) s.cork(); }
+  let(): void { for (const s of this.sockets) s.uncork(); }
   cut(): void { this.up = false; for (const s of this.sockets) s.destroy(); }
   join(): void { this.up = true; }
   close(): void { this.cut(); this.server.close(); }

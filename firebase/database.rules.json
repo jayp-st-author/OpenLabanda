@@ -158,9 +158,9 @@
         "$uid": {
           "$tab": {
             ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()))",
-            ".validate": "$tab.matches(/^[0-9a-f-]{36}$/) && newData.hasChildren(['who', 'at'])",
+            ".validate": "$tab.matches(/^[a-d]$/) && newData.hasChildren(['who', 'at'])",
             "who": {
-              ".validate": "newData.isString() && newData.val().length <= 10000"
+              ".validate": "newData.isString() && newData.val().length <= 500"
             },
             "at": {
               ".validate": "newData.val() === now"

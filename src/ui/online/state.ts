@@ -7,6 +7,9 @@ import type { OnlineSong, Role, SongPerson } from '../../online/songs.ts';
 import type { Heard } from '../../share/presence.ts';
 import type { Outgoing } from './keep.ts';
 
+/** A sound that didn't get through more than once. `over`: it isn't tried again by itself. */
+export interface Stuck { id: string; name: string; way: 'send' | 'get'; over: boolean }
+
 export interface Me extends Account { id: string; email: string }
 
 /** The open song, when it is also online. */
@@ -29,6 +32,7 @@ export interface Room {
   starting: boolean;
   /** Why sounds aren't going up, when waiting won't help. */
   problem: string;
+  stuck: Stuck[];
 }
 interface Online {
   me: Me | null;
@@ -74,8 +78,22 @@ export function lineText(room: Room | null, signedIn = true): string | null {
   if (!room) return null;
   const waiting = room.waiting ? `: ${room.waiting} ${room.waiting === 1 ? 'change' : 'changes'} waiting` : '';
   if (!signedIn) return `Signed out${waiting}`;
-  if (room.line === 'online') return room.upload?.total ? `Sending sounds, ${Math.floor(room.upload.done / room.upload.total * 100)} %` : room.problem ? 'Sounds not sent' : 'Online';
+  if (room.line === 'online') {
+    if (room.problem || room.stuck.some((x) => x.way === 'send')) return 'Sounds not sent';
+    if (room.upload?.total) return `Sending sounds, ${Math.floor(room.upload.done / room.upload.total * 100)} %`;
+    return room.stuck.length ? 'Sounds missing' : 'Online';
+  }
   return room.line === 'reconnecting' ? 'Reconnecting' : `Offline${waiting}`;
+}
+/** Which sounds are stuck, and what that means. */
+export function stuckText(stuck: Stuck[]): string {
+  return (['send', 'get'] as const).flatMap((way) => {
+    const names = stuck.filter((x) => x.way === way).map((x) => `"${x.name}"`);
+    if (!names.length) return [];
+    const one = names.length === 1;
+    const which = names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more sounds` : names.join(', ');
+    return way === 'send' ? `${which} couldn't be sent, so the others don't hear ${one ? 'it' : 'them'} yet.` : `${which} couldn't be fetched, so ${one ? 'it stays' : 'they stay'} silent here.`;
+  }).join(' ');
 }
 export const unread = (room: Room | null, me: Me | null): number => (
   room?.messages.filter((m) => m.at > room.seen && m.kind === 'text' && m.author !== me?.id).length ?? 0

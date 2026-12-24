@@ -1,7 +1,7 @@
 /** Signing in, and what to do when that isn't enough yet. */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { emailLink, forgotPassword, google, openLink, register, signIn, verifyMail } from '../../online/auth.ts';
+import { forgotPassword, google, register, signIn, verifyMail } from '../../online/auth.ts';
 import { config } from '../../online/config.ts';
 import { Button, Dialog } from '../controls.tsx';
 import { closeDialog } from '../dialogs/ask.tsx';
@@ -10,14 +10,13 @@ import { Failed, Text, useJob } from './bits.tsx';
 import { forget, leaveAccount, proceed, refreshMe, refreshQuietly } from './session.ts';
 import { useOnline } from './state.ts';
 
-type Way = 'password' | 'link' | 'new' | 'forgot';
+type Way = 'password' | 'new' | 'forgot';
 const WAYS: Record<Way, { title: string; action: string }> = {
-  password: { title: 'Sign in', action: 'Sign in' }, link: { title: 'Email me a link', action: 'Send link' },
+  password: { title: 'Sign in', action: 'Sign in' },
   new: { title: 'Create account', action: 'Create account' }, forgot: { title: 'Reset password', action: 'Send link' },
 };
 
-/** `link`: the studio was opened with this link from a mail, and only its address is missing. */
-export function SignInDialog({ about = '', link }: { about?: string; link?: string }) {
+export function SignInDialog({ about = '' }: { about?: string }) {
   const [way, setWay] = useState<Way>('password');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -29,7 +28,6 @@ export function SignInDialog({ about = '', link }: { about?: string; link?: stri
     e.preventDefault();
     void run(async () => {
       const to = email.trim();
-      if (link) { await openLink(to, link); closeDialog(); return; }
       if (way === 'password') { await signIn(to, password); closeDialog(); return; }
       if (way === 'new') {
         await register(to, password);
@@ -37,7 +35,8 @@ export function SignInDialog({ about = '', link }: { about?: string; link?: stri
         closeDialog();
         verifyMail().catch(toastError);
         return;
-      } else await (way === 'link' ? emailLink : forgotPassword)(to);
+      }
+      await forgotPassword(to);
       setSent(to);
     });
   };
@@ -45,22 +44,9 @@ export function SignInDialog({ about = '', link }: { about?: string; link?: stri
     return (
       <Dialog title="Look in your email" onClose={closeDialog}>
         <p>
-          {way === 'forgot' ? `If ${sent} has an account, a link to choose a new password is on its way.` : `A link is on its way to ${sent}. Open it on this device to come in.`}
-          {' '}It can take a minute, and it may land in the spam folder.
+          If {sent} has an account, a link to choose a new password is on its way. It can take a minute, and it may land in the spam folder.
         </p>
         <div className="ctl-dialog-actions"><Button onClick={() => setSent('')}>Use another address</Button><Button primary onClick={closeDialog}>Done</Button></div>
-      </Dialog>
-    );
-  }
-  if (link) {
-    return (
-      <Dialog title="Which address was this link sent to?" onClose={cancel}>
-        <form className="form" onSubmit={submit}>
-          <p>You asked for the link on another device, so this one doesn't know.</p>
-          <Text label="Email" type="email" autoComplete="email" required value={email} onChange={setEmail} />
-          <Failed>{error}</Failed>
-          <Button primary large type="submit" disabled={busy}>Sign in</Button>
-        </form>
       </Dialog>
     );
   }
@@ -71,18 +57,16 @@ export function SignInDialog({ about = '', link }: { about?: string; link?: stri
         <p>{about || 'With an account you can put songs online and work on them with others. Your songs here stay as they are.'}</p>
         {config.google && way !== 'forgot' && <Button large disabled={busy} onClick={() => void run(async () => { await google(); closeDialog(); })}>Continue with Google</Button>}
         <Text label="Email" type="email" autoComplete="email" required value={email} onChange={setEmail} />
-        {(way === 'password' || way === 'new') && (
+        {way !== 'forgot' && (
           <Text
             label="Password" type="password" autoComplete={way === 'new' ? 'new-password' : 'current-password'} required minLength={way === 'new' ? 8 : undefined}
             value={password} onChange={setPassword} note={way === 'new' ? 'At least 8 characters.' : undefined}
           />
         )}
-        {way === 'link' && <p className="dim">No password needed. The link signs you in.</p>}
         <Failed>{error}</Failed>
         <Button primary large type="submit" disabled={busy}>{action}</Button>
         <div className="online-links">
           {way !== 'password' && <button type="button" onClick={() => go('password')}>Sign in with a password</button>}
-          {way !== 'link' && <button type="button" onClick={() => go('link')}>Email me a link</button>}
           {way !== 'new' && <button type="button" onClick={() => go('new')}>Create account</button>}
           {way === 'password' && <button type="button" onClick={() => go('forgot')}>Forgot the password</button>}
         </div>

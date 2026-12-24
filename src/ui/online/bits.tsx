@@ -45,12 +45,11 @@ export const Failed = ({ children }: { children: string }) => (children ? <p cla
 export function plain(message: string): string {
   const known: [RegExp, string][] = [
     [/fetch|network|load failed/i, 'There is no connection. Check the internet and try again.'],
-    [/invalid-credential|wrong-password|user-not-found|invalid-login/i, 'That email and password don\'t belong together. Try again, or have a link sent to you.'],
+    [/invalid-credential|wrong-password|user-not-found|invalid-login/i, 'That email and password don\'t belong together. Try again, or choose "Forgot the password".'],
     [/email-already-in-use/i, 'There is already an account with this email. Sign in instead.'],
     [/weak-password|password-does-not-meet/i, 'This password is too easy to guess. Use at least 8 characters.'],
-    [/quota-exceeded|too-many-requests/i, 'Too many emails or attempts for now. Try again later, or sign in with a password or Google.'],
+    [/quota-exceeded|too-many-requests/i, 'Too many emails or attempts for now. Try again later.'],
     [/invalid-email|valid email address/i, 'That doesn\'t look like an email address.'],
-    [/invalid-action-code|expired-action-code/i, 'This link has expired or was used before. Ask for a new one.'],
     [/popup-blocked/i, 'The browser didn\'t let the window for signing in open. Allow it and try again.'],
     [/popup-closed|cancelled-popup/i, 'Signing in was cancelled.'],
     [/user-disabled/i, 'This account is closed.'],

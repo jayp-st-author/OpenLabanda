@@ -45,8 +45,6 @@ export interface Kept extends Snapshot {
 export type FromServer =
   /** Sent to everyone, the sender too, when a batch gets its number, and as the answer to `ask`. */
   | { type: 'batches'; batches: Numbered[]; answer?: boolean }
-  /** The other answer to `ask`. `done` is the `n` of this client's last batch that is in the song, or 0. */
-  | ({ type: 'snapshot'; done: number } & Snapshot)
   | { type: 'refused'; n: number; reason: string }
   /** Nothing of this client is in the song, because someone else has used its id. */
   | { type: 'taken'; client: Id }
@@ -63,10 +61,7 @@ export interface Transport {
    * changes nothing and repeats its answer.
    */
   send(batch: Batch): void;
-  /**
-   * Everything after this number. When the server no longer has all of that, it answers with a snapshot,
-   * and that is also how a newcomer gets the song: `ask(0)`.
-   */
+  /** Everything after this number. */
   ask(since: number): void;
   tell(me: Presence | null): void;
   /**
@@ -188,23 +183,25 @@ export class SharedSong {
       if (message.answer) this.asking = false;
       for (const b of message.batches) if (b.number > this.number) this.early.set(b.number, b);
       this.takeBatches();
-    } else if (message.type === 'snapshot') {
-      this.asking = false;
-      if (message.number > this.number) this.takeSnapshot(message);
     } else if (message.type === 'refused' && this.sent?.n === message.n) {
       this.refuse(message.reason);
     } else if (message.type === 'taken' && message.client === this.client) {
       // What was on its way isn't in the song, so it goes again, under a new name.
-      this.client = crypto.randomUUID();
-      this.n = 0;
+      this.rename();
       this.sent = null;
       this.base = this.server;
       this.rounded ||= this.shown.bpm !== this.server.bpm;
     }
   }
 
+  /** The server takes only the next `n` of a client, and the one that was refused never counted. */
+  private rename(): void {
+    this.client = crypto.randomUUID();
+    this.n = 0;
+  }
   private refuse(reason: string): void {
     const mine = this.shown;
+    this.rename();
     this.sent = null;
     this.rounded = false;
     this.base = this.server;
@@ -247,17 +244,6 @@ export class SharedSong {
       else if (b.n === sent?.n) sent = null;
     }
     if (number > this.number) this.advance({ server, number, sent }, unsent, steps);
-  }
-
-  private takeSnapshot({ project: theirs, number, done }: Snapshot & { done: number }): void {
-    const unsent = this.pending();
-    const arrived = !!this.sent && done >= this.sent.n;
-    const sent = arrived ? null : this.sent;
-    const from = arrived ? this.base : this.server;
-    // Here the song may have another id, and the loop is everyone's own.
-    const project = { ...theirs, id: from.id, loop: from.loop };
-    this.advance({ server: reuse(from, project), number, sent }, unsent, [{ before: from, after: project, theirs: diff(from, project), mine: [...sent?.changes ?? [], ...unsent] }]);
-    this.takeBatches();
   }
 
   private reach(number: number): void {

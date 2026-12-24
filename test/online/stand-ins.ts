@@ -16,6 +16,8 @@ export class Bucket {
   /** Versions on one page of a list. Two, so that reading on is tried too. */
   page = 2;
   stored = 0;
+  /** Something is wrong with it: sounds come back changed, or none are taken. */
+  bad: 'changes' | 'refuses' | null = null;
   downloaded = 0;
   readonly asked: string[] = [];
   constructor(private readonly now: () => number = Date.now, private readonly region = KEY.region) {}
@@ -43,6 +45,7 @@ export class Bucket {
     const key = rest.join('/');
     this.asked.push(`${request.method} ${key}`);
     if (request.method === 'PUT') {
+      if (this.bad === 'refuses') return no(503, 'SlowDown');
       const id = `4_z${randomUUID()}`;
       this.objects.set(key, [{ id, at: this.now(), body }, ...this.objects.get(key) ?? []]);
       this.stored += body.length;
@@ -66,7 +69,7 @@ export class Bucket {
     const found = this.objects.get(key)?.find((v) => !q.versionId || v.id === q.versionId);
     if (!found) return no(404, 'NoSuchKey');
     this.downloaded += found.body.length;
-    return new Response(found.body, { headers: cors });
+    return new Response(this.bad === 'changes' ? found.body.map((x, i) => (i ? x : x ^ 1)) : found.body, { headers: cors });
   }
 }
 

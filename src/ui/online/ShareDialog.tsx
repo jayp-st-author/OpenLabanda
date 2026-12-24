@@ -6,13 +6,13 @@ import { useStudio } from '../../model/store.ts';
 import { song } from '../actions.ts';
 import { Button, Dialog, IconButton, Progress, Select } from '../controls.tsx';
 import { askSure, closeDialog, showDialog } from '../dialogs/ask.tsx';
-import { formatSize } from '../format.ts';
+import { formatSize, plural } from '../format.ts';
 import { toast, toastError } from '../toast.ts';
 import { Face, Failed, useJob } from './bits.tsx';
 import { ACCESS, InvitePeople } from './Invite.tsx';
-import { endSharing, putOnline, sizeOf } from './room.ts';
+import { endSharing, putOnline, sizeOf, tryAgain } from './room.ts';
 import { refreshQuietly, withAccount } from './session.ts';
-import { colorsOf, type Room, useOnline } from './state.ts';
+import { colorsOf, type Room, stuckText, useOnline } from './state.ts';
 
 const ROLE = { owner: 'Owner', editor: 'Can edit', listener: 'Can listen' };
 
@@ -67,19 +67,21 @@ function Shared({ room }: { room: Room }) {
         <ul className="rows">{room.people.map((p) => <PersonRow key={p.id} person={p} room={room} owner={owner} />)}</ul>
         {!room.people.length && <p className="dim">Who is in the song shows once there is a connection.</p>}
       </section>
-      {owner && <InvitePeople song={room.song} />}
+      {owner && <InvitePeople song={room.song} people={room.people} />}
       <div className="online-links"><button type="button" onClick={leave}>{owner ? 'Stop sharing' : 'Leave song'}</button></div>
     </div>
   );
 }
 
 /** Sounds on their way. Only while the song first goes online does stopping mean taking it back. */
-function Sending({ room: { upload, starting, problem, line, song: id } }: { room: Room }) {
-  if (!upload && !problem && !starting) return null;
+function Sending({ room: { upload, starting, problem, stuck, line, song: id } }: { room: Room }) {
+  if (!upload && !problem && !starting && !stuck.length) return null;
   const cancel = () => { endSharing(id, 'owner').then(() => { refreshQuietly(); toast({ text: 'The song is only on this computer again.' }); }).catch(toastError); };
   return (
     <section className="online-part">
       <Failed>{problem}</Failed>
+      <Failed>{stuckText(stuck)}</Failed>
+      {stuck.length > 0 && <Button onClick={tryAgain}>Try again</Button>}
       {upload && (
         <>
           <p role="status">{line === 'online' ? `Sending the sounds, ${formatSize(upload.total)}` : 'Waiting for the connection to send the rest'}</p>
@@ -96,6 +98,10 @@ function PersonRow({ person: p, room, owner }: { person: SongPerson; room: Room;
   const { busy, error, run } = useJob();
   const me = p.id === useOnline((s) => s.me?.id);
   const change = (work: () => Promise<unknown>) => void run(work);
+  const remove = async () => {
+    const { links = 0 } = await removeMember(room.song, p.id);
+    if (links) toast({ text: `${p.name} is out, but ${plural(links, 'invitation link')} to this song still ${links === 1 ? 'works' : 'work'}. If ${p.name} may have ${links === 1 ? 'it' : 'one'}, take ${links === 1 ? 'it' : 'them'} back under Share.`, closed() {} });
+  };
   return (
     <li>
       <Face person={p} color={colorsOf(room.people).get(p.id)} />
@@ -103,7 +109,7 @@ function PersonRow({ person: p, room, owner }: { person: SongPerson; room: Room;
       {owner && p.role !== 'owner' ? (
         <>
           <Select hideLabel label={`What ${p.name} may do`} value={p.role} disabled={busy} options={ACCESS} onChange={(to) => change(() => setRole(room.song, p.id, to))} />
-          <IconButton icon="close" label={`Remove ${p.name}`} disabled={busy} onClick={() => change(() => removeMember(room.song, p.id))} />
+          <IconButton icon="close" label={`Remove ${p.name}`} disabled={busy} onClick={() => change(remove)} />
         </>
       ) : <span className="dim">{ROLE[p.role]}</span>}
     </li>

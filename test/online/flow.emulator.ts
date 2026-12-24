@@ -139,6 +139,13 @@ test('both work on it at the same time, end up with the same song, and see each 
   b.run((x) => x.store.useStudio.getState().selectTrack(names.Guitar!));
   await expect.poll(() => [...room(a)!.others.values()].map(({ who }) => [who.name, who.trackId]), wait).toEqual([['Ben', names.Guitar]]);
   await expect.poll(() => [...room(b)!.others.values()].map(({ who }) => who.name), wait).toEqual(['Anna']);
+  // However much someone selects, there is only so much room to say so.
+  const many = Array.from({ length: 40 }, () => crypto.randomUUID());
+  const select = (regionIds: string[]) => b.run((x) => x.store.useStudio.setState((s) => ({ selection: { ...s.selection, regionIds: new Set(regionIds) } })));
+  select(many);
+  await expect.poll(() => [...room(a)!.others.values()][0]!.who.regionIds.length, wait).toBeGreaterThan(3);
+  expect(many).toEqual(expect.arrayContaining([...room(a)!.others.values()][0]!.who.regionIds));
+  select([]);
 }, 40_000);
 
 test('an edit is on the other side in a moment', async () => {
@@ -233,7 +240,23 @@ test('the same song in two tabs of one browser', async () => {
   await settled(a, b, two);
   expect(notes(a).slice().sort()).toEqual([...before, 10, 11, 12, 20, 21, 22, 30, 31, 32].sort());
   for (const t of [b, two]) expect(shared(t)).toEqual(shared(a));
-  two.kill();
+  // Each has a place of its own, under names that can't become more.
+  await expect.poll(() => [...room(a)!.others].map(([key, { who }]) => [key.split(' ')[1], who.name]).sort(), wait).toEqual([['a', 'Ben'], ['b', 'Ben']]);
+
+  // Both write something without a line, and then the browser is ended.
+  const tabs = [b, two];
+  for (const t of tabs) t.line.cut();
+  for (const t of tabs) await expect.poll(() => room(t)?.line, wait).not.toBe('online');
+  b.run((x) => x.room.say('From the first tab'));
+  await new Promise((r) => { setTimeout(r, 400); });
+  two.run((x) => x.room.say('From the second tab'));
+  await new Promise((r) => { setTimeout(r, 800); });
+  for (const t of tabs) t.kill();
+  b = await at(bens);
+  await b.run((x) => x.song.reopenLast());
+  await expect.poll(() => room(a)!.messages.slice(-2).map((m) => m.text), wait).toEqual(['From the first tab', 'From the second tab']);
+  await expect.poll(() => room(b)?.outbox, wait).toEqual([]);
+  await settled(a, b);
 }, 60_000);
 
 const record = (t: Tab, name: string, start: number, file: Blob) => {
@@ -262,19 +285,54 @@ test('a new recording reaches the other side by itself, and goes on where it sto
   await expect.poll(() => room(a)?.line, wait).toBe('online');
 }, 60_000);
 
+test('a sound that doesn\'t get through is given up after a few tries, by name, until someone presses "Try again"', async () => {
+  for (const t of [a, b]) t.run((x) => { x.room.retry.first = 50; });
+  // Lists are asked for with GET too, but without a name.
+  const asked = (method: string) => bucket.asked.filter((x) => x.startsWith(method) && x.length > 4).length;
+  const line = (t: Tab) => t.run((x) => x.online.lineText(room(t)));
+  const said = (t: Tab) => t.run((x) => x.toast.useToasts.getState().toasts.at(-1)?.text);
+  /** Nor does anything else that wants the sound ask for it again. */
+  const quiet = async (method: string, before: number, name: string) => {
+    for (let i = 0; i < 3; i++) { await b.run((x) => x.studio.db.asset(name)); await new Promise((r) => { setTimeout(r, 700); }); }
+    expect(asked(method) - before).toBe(4);
+  };
+
+  const [first, gets] = [noise(1), asked('GET')];
+  bucket.bad = 'changes';
+  record(a, 'take-a', 16, first);
+  await expect.poll(() => room(b)?.stuck, wait).toEqual([{ id: 'take-a', name: 'take-a', way: 'get', over: true }]);
+  await quiet('GET', gets, 'take-a');
+  expect([line(b), said(b)]).toEqual(['Sounds missing', '"take-a" couldn\'t be fetched, so it stays silent here.']);
+  bucket.bad = null;
+  b.run((x) => x.room.tryAgain());
+  await arrives(b, 'take-a', first);
+  await expect.poll(() => line(b), wait).toBe('Online');
+
+  const [second, puts] = [noise(1), asked('PUT')];
+  bucket.bad = 'refuses';
+  record(a, 'take-b', 17, second);
+  await expect.poll(() => room(a)?.stuck, wait).toEqual([{ id: 'take-b', name: 'take-b', way: 'send', over: true }]);
+  await quiet('PUT', puts, 'take-b');
+  expect([line(a), said(a)]).toEqual(['Sounds not sent', '"take-b" couldn\'t be sent, so the others don\'t hear it yet.']);
+  bucket.bad = null;
+  a.run((x) => x.room.tryAgain());
+  await arrives(b, 'take-b', second);
+  await expect.poll(() => line(a), wait).toBe('Online');
+}, 60_000);
+
 test('with the shared space full the song goes on, and says why a sound doesn\'t', async () => {
   const ref = `http://${DATABASE}/store/used.json?ns=${PROJECT}-default-rtdb`;
   const used = await (await fetch(ref, { headers: { authorization: 'Bearer owner' } })).json() as number;
   // Someone else's file, so that counting again doesn't help either.
-  const rest = 10_000_000_000 - used;
+  const rest = 9_500_000_000 - used;
   await server({ 'store/used': used + rest, 'files/huge': { key: 'k', by: 'x', bytes: rest, ready: true, in: { x: true } } });
   const [take, before] = [noise(1), bucket.stored];
   record(b, 'take-2', 14, take);
-  await expect.poll(() => room(b)?.problem, wait).toContain('The shared space is full (10 GB)');
+  await expect.poll(() => room(b)?.problem, wait).toContain('The shared space is full (9.5 GB)');
   edit(b, 'Write a note', (p) => ({ ...p, notes: 'Full, but we go on' }));
   // Only the clip waits for its sound; everything else gets through.
   await expect.poll(() => shared(a).notes, wait).toBe('Full, but we go on');
-  expect([shared(b), shared(a)].map((p) => p.tracks[0]!.regions.length)).toEqual([3, 2]);
+  expect([shared(b), shared(a)].map((p) => p.tracks[0]!.regions.length)).toEqual([5, 4]);
   expect(bucket.stored).toBe(before);
   // Room again. It would look by itself in a few minutes, and does so at once with a new line.
   await server({ 'store/used': used, 'files/huge': null });
@@ -288,6 +346,10 @@ test('with the shared space full the song goes on, and says why a sound doesn\'t
 test('the owner\'s app saves the song after many edits, and a name that is taken is given up for a new one', async () => {
   await settled(a, b);
   const [from, client, by] = [number(a), crypto.randomUUID(), me(b)!.id];
+  // He had it open for a very long time, so there are many versions that saved themselves.
+  const old = Array.from({ length: 25 }, () => crypto.randomUUID());
+  const project = JSON.stringify(shared(a));
+  await server(Object.fromEntries(old.flatMap((key, i) => [[`saves/${id}/list/${key}`, { number: 0, by: me(a)!.id, at: 1000 + i, ...(i ? {} : { name: 'Keep me' }) }], [`saves/${id}/songs/${key}`, project]])));
   // Two hundred edits of Ben's, as his app writes them, only all at once.
   await server({
     [`edits/${id}/last`]: from + 200, [`edits/${id}/clients/${client}`]: { uid: by, n: 200 },
@@ -296,6 +358,10 @@ test('the owner\'s app saves the song after many edits, and a name that is taken
   await expect.poll(() => a.run((x) => x.songs.savedNumber(id)), wait).toBe(from + 200);
   await settled(a, b);
   expect(shared(b).notes).toBe('Note 199');
+  // The newest twenty stay, and every one with a name.
+  await expect.poll(async () => (await a.run((x) => x.songs.versions(id))).filter((v) => !v.name).length, wait).toBe(20);
+  const left = await a.run((x) => x.songs.versions(id));
+  expect([left[0]!.base, left.filter((v) => v.name).map((v) => v.name), left.some((v) => v.id === old[24]), left.some((v) => v.id === old[1])]).toEqual([true, ['Keep me'], true, false]);
   expect((await b.run((x) => x.songs.openSong(id))).number).toBe(from + 200);
 
   const mine = a.run((x) => x.room.liveSong()!.song.kept.client);
@@ -308,7 +374,7 @@ test('the owner\'s app saves the song after many edits, and a name that is taken
 
 test('an online version comes back as one edit for everyone, and only the owner deletes one', async () => {
   await b.run((x) => x.song.keepVersion('Before the chorus'));
-  const [first] = await b.run((x) => x.songs.versions(id));
+  const first = (await b.run((x) => x.songs.versions(id))).find((v) => v.name === 'Before the chorus');
   expect(first).toMatchObject({ name: 'Before the chorus', author: me(b)!.id, base: false });
   edit(a, 'Rename song', (p) => ({ ...p, name: 'Too far' }));
   await settled(a, b);
@@ -321,7 +387,7 @@ test('an online version comes back as one edit for everyone, and only the owner 
   expect(shared(b).name).toBe('Too far');
   await expect(b.run((x) => x.songs.deleteVersion(id, first!.id))).rejects.toThrow(/permission.denied/i);
   await a.run((x) => x.songs.deleteVersion(id, first!.id));
-  expect((await b.run((x) => x.songs.versions(id))).map((v) => v.name)).toEqual(['Before going back', null, null]);
+  expect((await b.run((x) => x.songs.versions(id))).flatMap((v) => v.name ?? [])).toEqual(['Before going back', 'Keep me']);
 }, 40_000);
 
 test('a listener can\'t edit, a stranger sees nothing, and whoever is removed is out at once', async () => {
@@ -357,6 +423,22 @@ test('a listener can\'t edit, a stranger sees nothing, and whoever is removed is
   edit(c, 'Write a note', (p) => ({ ...p, notes: 'From Cleo' }));
   await expect.poll(() => shared(a).notes, wait).toBe('From Cleo');
   await settled(a, b, c);
+  // An edit is on its way when she may only listen again, and is refused. After that she may again, and what she does counts.
+  c.line.hold();
+  edit(c, 'Write a note', (p) => ({ ...p, notes: 'Too late' }));
+  await expect.poll(() => c.run((x) => x.room.liveSong()!.song.kept.sent), { timeout: 5000, interval: 5 }).not.toBeNull();
+  await server({ [`members/${id}/${cleos}/role`]: 'listener' });
+  c.line.let();
+  await expect.poll(() => refusals.slice(1), wait).toEqual([['You can only listen to this song.', 'Too far', expect.any(Boolean)]]);
+  expect([shared(c).notes, shared(a).notes]).toEqual(['From Cleo', 'From Cleo']);
+  await a.run((x) => x.songs.setRole(id, cleos, 'editor'));
+  await expect.poll(() => room(c)?.role, wait).toBe('editor');
+  for (const notes of ['Back again', 'And once more']) {
+    edit(c, 'Write a note', (p) => ({ ...p, notes }));
+    await expect.poll(() => shared(a).notes, wait).toBe(notes);
+  }
+  await settled(a, b, c);
+  expect(refusals).toHaveLength(2);
 
   const last = number(a);
   const token = await c.run(async (x) => (await x.api.person()).getIdToken());
@@ -415,5 +497,5 @@ test('a link lets in someone who has a pass, someone leaves, and the owner takes
   expect(JSON.stringify(left)).not.toContain(id);
   // The files wait only for the last links to them to run out, and don't count any more.
   const waiting = Object.values(gone!).filter((x) => x.song === id);
-  expect([waiting.length, waiting.every((x) => x.gone), store!.used]).toEqual([4, true, 0]);
+  expect([waiting.length, waiting.every((x) => x.gone), store!.used]).toEqual([6, true, 0]);
 }, 60_000);

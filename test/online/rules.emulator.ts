@@ -151,13 +151,16 @@ test('everyone in the song writes messages, each under their own name, and nobod
 });
 
 test('everyone says for themselves where they are', async () => {
-  const tab = randomUUID();
+  const tab = 'a';
   const here = (uid: string, value: unknown = { who: '{}', at: NOW }, t: string = tab) => ({ [`here/${song}/${uid}/${t}`]: value });
   for (const who of [olga, ed, lisa]) expect(await write(who, here(who.uid))).toBe(true);
   for (const [name, who] of outsiders) expect(await write(who, here(typeof who === 'object' && who ? who.uid : 'ed0')), name).toBe(false);
   for (const value of [undefined, null]) expect(await write(ed, here('olga0', value))).toBe(false);
-  for (const value of [{ who: {}, at: NOW }, { who: 'x'.repeat(10_001), at: NOW }, { who: '{}', at: 5 }, { who: '{}' }, { who: '{}', at: NOW, more: 1 }, 'x']) expect(await write(ed, here('ed0', value))).toBe(false);
-  expect(await write(ed, here('ed0', undefined, 'x'))).toBe(false);
+  for (const value of [{ who: {}, at: NOW }, { who: 'x'.repeat(501), at: NOW }, { who: '{}', at: 5 }, { who: '{}' }, { who: '{}', at: NOW, more: 1 }, 'x']) expect(await write(ed, here('ed0', value))).toBe(false);
+  expect(await write(ed, here('ed0', { who: 'x'.repeat(500), at: NOW }))).toBe(true);
+  // Four tabs each, and no more: otherwise one person could fill the database.
+  for (const t of ['b', 'c', 'd']) expect(await write(ed, here('ed0', undefined, t)), t).toBe(true);
+  for (const t of ['e', 'aa', 'A', '0', 'x', randomUUID()]) expect(await write(ed, here('ed0', undefined, t)), t).toBe(false);
   // Whoever was removed may still take themselves away, and only themselves.
   await server({ [`members/${song}/ed0`]: null });
   expect(await write(ed, here('ed0'))).toBe(false);

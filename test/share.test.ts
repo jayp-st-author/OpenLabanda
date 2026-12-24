@@ -168,8 +168,6 @@ class Server {
   readonly batches: Numbered[] = [];
   readonly answers = new Map<Id, { n: number; batch?: Numbered; refused?: string }>();
   readonly everyone = new Map<Id, (m: FromServer) => void>();
-  /** Batches up to here are only kept as a song. */
-  forgotten = 0;
   refuse: string | null = null;
   bytes: number[] = [];
   constructor(readonly start: Project) {}
@@ -198,10 +196,7 @@ class Server {
     reply(last!.batch ? { type: 'batches', batches: [last!.batch] } : { type: 'refused', n: batch.n, reason: last!.refused! });
   }
   answer(client: Id, since: number): void {
-    const done = this.batches.findLast((b) => b.client === client)?.n ?? 0;
-    this.everyone.get(client)!(since < this.forgotten
-      ? { type: 'snapshot', project: this.song(), number: this.batches.length, done }
-      : { type: 'batches', batches: this.batches.slice(since), answer: true });
+    this.everyone.get(client)!({ type: 'batches', batches: this.batches.slice(since), answer: true });
   }
 }
 
@@ -904,10 +899,6 @@ describe('a bad line', () => {
     bad.forEach((c, i) => server.take({ client: `x${i}`, n: 1, changes: [c] }));
     sync();
     expect([a.project, b.project]).toEqual([before.a, before.b]);
-    // The song as the server has it may go by another id, as when it was made on another computer.
-    a.act(() => a.song.hear({ type: 'snapshot', number: 50, done: 0, project: { ...server.song(), id: 'other', notes: 'New', loop: { start: 0, end: 9, enabled: false } } }));
-    expect(a.project).toMatchObject({ id: 'song', notes: 'New', loop: { start: 1, end: 2, enabled: true } });
-    expect(a.song.settled).toBe(true);
     expect(people).toHaveLength(2);
   });
 
@@ -1052,7 +1043,7 @@ describe('a bad line', () => {
     expect(server.song().tracks[0]!.volume).toBe(0.99);
   });
 
-  test.each([[false], [true]])('back after 500 offline edits (the server only has a newer song: %s)', (forgets) => {
+  test('back after 500 offline edits', () => {
     const { a, b, sync, server, people, c } = studio(2);
     a.edit((p) => ({ ...p, name: 'On its way when the line went' }));
     a.act(() => a.song.tick(1e6));
@@ -1061,7 +1052,6 @@ describe('a bad line', () => {
     for (let i = 0; i < 40; i++) { b.edit((p) => c.pick(actions)!(p, c)); sync(200); }
     b.edit((p) => ({ ...p, notes: 'Written meanwhile' }));
     sync();
-    if (forgets) server.forgotten = server.batches.length;
     const before = server.batches.length;
     a.connect();
     sync(8000);
@@ -1071,23 +1061,20 @@ describe('a bad line', () => {
     expect(server.batches.length - before).toBeLessThanOrEqual(2);
   });
 
-  test('a batch whose answer was lost counts once, also when the news is in a snapshot', () => {
-    for (const forgets of [false, true]) {
-      const { a, sync, server, net, people } = studio(2);
-      a.edit((p) => ops.setNotes(p, 'n1', []));
-      a.act(() => a.song.tick(net.now));
-      net.pass(50, people);
-      a.disconnect();
-      sync();
-      expect(server.batches).toHaveLength(1);
-      if (forgets) server.forgotten = 1;
-      a.edit((p) => ops.setNotes(p, 'n1', [note(5)]));
-      a.connect();
-      sync(4000);
-      expectAgreement(server, people);
-      expect(server.batches).toHaveLength(2);
-      expect((clip(server.song(), 'n1') as MidiRegion).notes).toEqual([note(5)]);
-    }
+  test('a batch whose answer was lost counts once', () => {
+    const { a, sync, server, net, people } = studio(2);
+    a.edit((p) => ops.setNotes(p, 'n1', []));
+    a.act(() => a.song.tick(net.now));
+    net.pass(50, people);
+    a.disconnect();
+    sync();
+    expect(server.batches).toHaveLength(1);
+    a.edit((p) => ops.setNotes(p, 'n1', [note(5)]));
+    a.connect();
+    sync(4000);
+    expectAgreement(server, people);
+    expect(server.batches).toHaveLength(2);
+    expect((clip(server.song(), 'n1') as MidiRegion).notes).toEqual([note(5)]);
   });
 
   test('a refused batch puts the song back and says so, with what you had', () => {
@@ -1108,6 +1095,9 @@ describe('a bad line', () => {
     a.edit((p) => ({ ...p, name: 'Allowed again' }));
     sync();
     expect(b.project.name).toBe('Allowed again');
+    // Under a new name and from 1 again: the server takes no `n` after one that never counted.
+    expect(server.batches.at(-1)).toMatchObject({ n: 1 });
+    expect(server.batches.at(-1)!.client).not.toBe('p0');
   });
 
   test('a clip waits until its sound is uploaded, while other edits go ahead', () => {
@@ -1145,7 +1135,6 @@ describe('a bad line', () => {
             } else p.edit((x) => c.pick(together)!(x, c));
           }
         }
-        if (c.chance(0.05)) server.forgotten = server.batches.length;
         net.pass(50 + c.upTo(300), people);
       }
       net.pass(500, people);

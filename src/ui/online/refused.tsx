@@ -33,8 +33,8 @@ export function watchRefusals(): void {
     }
     keepCopy(mine).then((copy) => {
       showDialog(
-        <Dialog title="Your last change didn't fit" onClose={closeDialog}>
-          <p>{/too large/.test(reason) ? 'It was too much at once to send to the others.' : 'It could no longer go together with what the others did, or you may no longer edit this song.'} The song now shows what everyone has.</p>
+        <Dialog title="Your last change isn't in the song" onClose={closeDialog}>
+          <p>{reason} The song now shows what everyone has.</p>
           <p>Nothing of yours is lost: "{copy.name}" on your start screen is the song as you had it.</p>
           <div className="ctl-dialog-actions"><Button onClick={() => open(copy)}>Open my version</Button><Button primary onClick={closeDialog}>Go on here</Button></div>
         </Dialog>,

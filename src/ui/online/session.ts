@@ -1,5 +1,5 @@
 /** Signing in and what follows from it: a name, invitations, and the lists on the start screen. */
-import { isSignInLink, linkMail, openLink, signOut, watchPerson } from '../../online/auth.ts';
+import { signOut, watchPerson } from '../../online/auth.ts';
 import { onlineAvailable } from '../../online/config.ts';
 import { accept, myInvites } from '../../online/invites.ts';
 import { whoami } from '../../online/people.ts';
@@ -12,7 +12,7 @@ import { setMe, useOnline } from './state.ts';
 
 /** Filled in by the dialogs, which this file would otherwise have to import. */
 export const screens = {
-  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {}, linkMail: (_address: string): void => {},
+  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {},
 };
 
 const INVITE = 'openlab:invite';
@@ -97,21 +97,12 @@ function readAddress(): void {
   if (known) proceed(); else if (!useOnline.getState().me) screens.signIn('Sign in to open your invitation.');
 }
 
-/** The studio was opened with the link from a mail. */
-function comeIn(address: string): void {
-  history.replaceState(null, '', location.pathname);
-  const mail = linkMail();
-  if (mail) openLink(mail, address).catch((e) => { console.debug('Online:', e); toastError(new Error('This link has expired or was used before. Ask for a new one.')); });
-  else screens.linkMail(address);
-}
-
 /** Does nothing where the online studio isn't set up. */
 export function watchOnline(): () => void {
   if (!onlineAvailable) return () => {};
   watchRoom();
-  const cameBack = isSignInLink(location.href) ? location.href : null;
   /** Until the library has said for the first time who is signed in, nobody has pressed anything. */
-  let first = !cameBack;
+  let first = true;
   readAddress();
   const off: (() => void)[] = [];
   let stopped = false;
@@ -134,9 +125,8 @@ export function watchOnline(): () => void {
     console.debug('Online:', e);
     if (!stopped) tries = setTimeout(watch, 10_000);
   });
-  if (cameBack) comeIn(cameBack);
   // The library is big, so on an ordinary start the studio comes first.
-  if (cameBack || useOnline.getState().me || localStorage.getItem(INVITE)) void watch();
+  if (useOnline.getState().me || localStorage.getItem(INVITE)) void watch();
   else tries = setTimeout(watch, 1500);
   const onFocus = () => { if (document.visibilityState === 'visible') refreshQuietly(); };
   window.addEventListener('hashchange', readAddress);

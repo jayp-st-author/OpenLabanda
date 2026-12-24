@@ -3,12 +3,16 @@ import { type Heard, People, type Presence } from '../share/presence.ts';
 import { type Batch, SharedSong, type Numbered, type Options, type Transport } from '../share/session.ts';
 import { type Message, messagesOf, type Row } from './chat.ts';
 import { type Client, client, DENIED, person, read, Refused } from './client.ts';
-import { batchOf, type BatchRow, peopleOf, saveVersion, savedNumber, setTitle, type SongPerson } from './songs.ts';
+import { batchOf, type BatchRow, dropOldVersions, peopleOf, saveVersion, savedNumber, setTitle, type SongPerson } from './songs.ts';
 
 /** After this many edits the owner's app saves the song as it is, so that new people needn't go through all of them. */
 const SAVE_EVERY = 200;
 /** The newest messages someone gets who opens a song. */
-const MESSAGES = 500;
+export const MESSAGES = 500;
+/** Where the tabs of one person say where they are. The rules allow no others, so nobody can fill the database with them. */
+const PLACES = ['a', 'b', 'c', 'd'];
+/** As long as that may be. */
+const WHO = 500;
 
 interface Hooks extends Omit<Options, 'transport' | 'client'> {
   uploaded: Transport['uploaded'];
@@ -31,6 +35,17 @@ const isPerson = (who: Presence): boolean => (
   && (who.trackId === null || typeof who.trackId === 'string') && Array.isArray(who.regionIds) && who.regionIds.length <= 200
   && who.regionIds.every((id) => typeof id === 'string') && Number.isFinite(who.playhead) && typeof who.playing === 'boolean' && typeof who.recording === 'boolean'
 );
+/** Without what the others know anyway, and with as many of the selected clips as there is room for. */
+function inShort({ color, trackId, regionIds, playhead, playing, recording }: Presence, tab: string): string {
+  const who = { tab, color, trackId, regionIds: [] as string[], playhead: Math.round(playhead * 1000) / 1000, playing, recording };
+  // Imported songs can have ids of any length.
+  if (JSON.stringify(who).length > WHO) who.trackId = null;
+  for (const id of regionIds) {
+    who.regionIds.push(id);
+    if (JSON.stringify(who).length > WHO) { who.regionIds.pop(); break; }
+  }
+  return JSON.stringify(who);
+}
 const isDenied = (e: unknown): boolean => /permission.denied/i.test(`${(e as { code?: string }).code} ${(e as Error).message}`);
 
 /**
@@ -39,8 +54,8 @@ const isDenied = (e: unknown): boolean => /permission.denied/i.test(`${(e as { c
  * Returns at once, also without a connection: the song can be edited and the line comes up when it can.
  */
 export function goLive(s: string, hooks: Hooks) {
-  /** What others know this tab by. Never the client id: whoever knows that one can use it up before me. */
-  const tab = crypto.randomUUID();
+  /** Tells my tabs apart. Never the client id: whoever knows that one can use it up before me. */
+  const tab = crypto.randomUUID().slice(0, 8);
   let on: (Client & { me: string }) | null = null;
   let closed = false;
   let connected = false;
@@ -76,6 +91,7 @@ export function goLive(s: string, hooks: Hooks) {
     // The library itself sends it again when the line was down.
     if (!on || sending) return;
     const { fb, db, me } = on;
+    let odd = 0;
     for (let tries = 1; !closed; tries++) {
       const number = Math.max(top, song.confirmed.number) + 1;
       sending = batch;
@@ -99,12 +115,13 @@ export function goLive(s: string, hooks: Hooks) {
       try {
         const [role, last, known] = await Promise.all([read<string>(`members/${s}/${me}/role`), read<number>(`edits/${s}/last`), read<{ uid: string; n: number }>(`edits/${s}/clients/${batch.client}`)]);
         if (closed) return;
-        if (role === 'listener') { song.hear({ type: 'refused', n: batch.n, reason: 'You can only listen to this song.' }); return; }
         if (known && known.uid !== me) { song.hear({ type: 'taken', client: batch.client }); return; }
         // It got there the first time, and only the answer was lost.
         if (known && known.n >= batch.n) { take(); return; }
-        if (last === null || last < number) { song.hear({ type: 'refused', n: batch.n, reason: 'This edit wasn\'t accepted.' }); return; }
-        top = Math.max(top, last);
+        if (role === 'listener') { song.hear({ type: 'refused', n: batch.n, reason: 'You can only listen to this song.' }); return; }
+        // Nothing is in the way any more, as when a role was changed and changed back. If it still isn't taken after that, it never will be.
+        if ((last ?? 0) < number && ++odd > 2) { song.hear({ type: 'refused', n: batch.n, reason: 'The online studio didn\'t take your last change. Make it again, and if that doesn\'t help, reload the page.' }); return; }
+        top = Math.max(top, last ?? 0);
       } catch (e) {
         if (closed) return;
         if (e instanceof Refused && e.message === DENIED) void shutOut(); else hooks.onError(e);
@@ -124,7 +141,11 @@ export function goLive(s: string, hooks: Hooks) {
     saveAfter = Date.now() + 60_000;
     try {
       saved ??= await savedNumber(s);
-      if (!closed && state.number - saved >= SAVE_EVERY) { await saveVersion(s, state); saved = state.number; }
+      if (!closed && state.number - saved >= SAVE_EVERY) {
+        await saveVersion(s, state);
+        saved = state.number;
+        await dropOldVersions(s);
+      }
       saveAfter = 0;
     } catch (e) { hooks.onError(e); }
   };
@@ -135,26 +156,40 @@ export function goLive(s: string, hooks: Hooks) {
   let here: Record<string, Record<string, { who: string; at: number }>> = {};
   /** What was heard last from each tab. */
   const heard = new Map<string, number>();
+  /** Which of my places this tab has. Null: none yet, or all are taken, and then the others don't see this tab. */
+  let mine: string | null = null;
+  let looked = false;
   const look = () => {
     const now = new Set<string>();
     for (const [id, tabs] of Object.entries(here)) for (const [t, x] of Object.entries(tabs)) {
       // Where in the database it is says whose it is; what they say about that doesn't count.
       const name = names.get(id);
-      if (t === tab || name === undefined || typeof x?.who !== 'string') continue;
+      if (name === undefined || typeof x?.who !== 'string') continue;
+      let who: Presence & { tab?: unknown };
+      try { who = JSON.parse(x.who) as Presence; } catch { continue; }
+      if (id === on?.me && who?.tab === tab) continue;
+      // Two of my tabs took the same place, and the other one was later.
+      if (id === on?.me && t === mine) { on.fb.onDisconnect(placeOf(t)).cancel().catch(hooks.onError); mine = null; people.again(); }
       const key = `${id} ${t}`;
       now.add(key);
       if (heard.get(key) === x.at) continue;
       heard.set(key, x.at);
-      let who: Presence;
-      try { who = JSON.parse(x.who) as Presence; } catch { continue; }
       if (isPerson(who)) people.hear(key, { ...who, person: id, name });
     }
     for (const key of [...heard.keys()]) if (!now.has(key)) { heard.delete(key); people.hear(key, null); }
   };
+  const placeOf = (t: string) => on!.fb.ref(on!.db, `here/${s}/${on!.me}/${t}`);
   const tell = (who: Presence | null) => {
-    if (!on || !connected) return;
+    if (!on || !connected || !looked) return;
     const { fb, db, me } = on;
-    fb.update(fb.ref(db, `here/${s}/${me}`), { [tab]: who && { who: JSON.stringify(who), at: fb.serverTimestamp() } }).catch(hooks.onError);
+    if (who && !mine) {
+      // One whose tab is long silent is free too.
+      mine = PLACES.find((t) => !people.others.has(`${me} ${t}`)) ?? null;
+      // The database does this by itself as soon as the line is gone, however it went.
+      if (mine) fb.onDisconnect(placeOf(mine)).remove().catch(hooks.onError);
+    }
+    if (!mine) return;
+    fb.update(fb.ref(db, `here/${s}/${me}`), { [mine]: who && { who: inShort(who, tab), at: fb.serverTimestamp() } }).catch(hooks.onError);
   };
 
   const song = new SharedSong({
@@ -168,6 +203,8 @@ export function goLive(s: string, hooks: Hooks) {
     for (const stop of listeners) stop();
     listeners = [];
     list = null;
+    looked = false;
+    mine = null;
     if (!connected) return;
     connected = false;
     song.disconnect();
@@ -179,8 +216,6 @@ export function goLive(s: string, hooks: Hooks) {
     connected = true;
     const listen = (q: Query, change: (x: DataSnapshot) => void) => { listeners.push(fb.onValue(q, (x) => { if (!closed) change(x); }, () => void shutOut())); };
     const place = (what: string) => fb.ref(db, `${what}/${s}`);
-    // The database does this by itself as soon as the line is gone, however it went.
-    fb.onDisconnect(fb.ref(db, `here/${s}/${me}/${tab}`)).remove().catch(hooks.onError);
     listen(place('members'), (x) => {
       const all = peopleOf(x.val());
       names = new Map(all.map((p) => [p.id, p.name]));
@@ -192,8 +227,11 @@ export function goLive(s: string, hooks: Hooks) {
     // From the first one that isn't here, so that a line that comes and goes doesn't bring everything again.
     listen(fb.query(fb.ref(db, `edits/${s}/list`), fb.orderByKey(), fb.startAt(String(song.confirmed.number + 1))), (x) => { list = x; take(); });
     listen(fb.query(place('messages'), fb.orderByChild('at'), fb.startAt(hooks.lastMessage()), fb.limitToLast(MESSAGES)), (x) => hooks.onMessages(messagesOf(x.val() as Record<string, Row> | null)));
-    listen(place('here'), (x) => { here = x.val() ?? {}; look(); });
-    people.again();
+    listen(place('here'), (x) => {
+      here = x.val() ?? {};
+      look();
+      if (!looked) { looked = true; people.again(); }
+    });
     song.connect();
     hooks.onLine(true);
   };

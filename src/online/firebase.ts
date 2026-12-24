@@ -2,6 +2,6 @@
 export { initializeApp } from 'firebase/app';
 export {
   browserLocalPersistence, browserPopupRedirectResolver, connectAuthEmulator, createUserWithEmailAndPassword, GoogleAuthProvider, initializeAuth, onAuthStateChanged,
-  sendEmailVerification, sendPasswordResetEmail, sendSignInLinkToEmail, signInWithEmailAndPassword, signInWithEmailLink, signInWithPopup, signOut,
+  sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut,
 } from 'firebase/auth';
 export { getDatabase, goOffline, goOnline, limitToLast, onDisconnect, onValue, orderByChild, orderByKey, query, ref, remove, serverTimestamp, startAt, update } from 'firebase/database';

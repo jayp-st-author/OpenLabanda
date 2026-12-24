@@ -1,7 +1,8 @@
 import { ask, read } from './client.ts';
 
 const LIMIT = 1_000_000_000;
-export type Progress = (done: number, total: number) => void;
+/** `there`: how much of it had already arrived for good. */
+export type Progress = (done: number, total: number, there: number) => void;
 
 /** In bytes, of everybody together. */
 export const room = () => ask<{ used: number; total: number }>('room');
@@ -61,7 +62,7 @@ export async function upload(song: string, asset: string, file: Blob, progress?:
     const { ready, left, from, size, link } = await ask<Reserved>('reserve', about);
     if (ready) return;
     // Without a type of its own, so that nothing is sent that the link doesn't know of.
-    if (left) await put(link, data.slice(from, from + size, ''), (done) => progress?.(from + Math.min(done, size), data.size), signal);
+    if (left) await put(link, data.slice(from, from + size, ''), (done) => progress?.(from + Math.min(done, size), data.size, from), signal);
     if (left <= 1) break;
   }
   signal?.throwIfAborted();
@@ -78,7 +79,7 @@ export async function download(song: string, asset: string, progress?: Progress)
     const part = await got.blob();
     parts.push(part);
     done += part.size;
-    progress?.(done, bytes);
+    progress?.(done, bytes, done);
   }
   const data = new Blob(parts, { type });
   if (data.size !== bytes || await fingerprint(data) !== sha) throw new Error('The sound did not download completely.');

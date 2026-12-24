@@ -5,9 +5,9 @@ import { indexedDb } from './online-kit.ts';
 import { addRegion, addTrack, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import type { Room } from '../src/ui/online/state.ts';
 
-const auth = vi.hoisted(() => ({ signIn: vi.fn(async (..._: unknown[]) => {}), register: vi.fn(async (..._: unknown[]) => {}), verifyMail: vi.fn(async () => {}), emailLink: vi.fn(async (..._: unknown[]) => {}), openLink: vi.fn(async (..._: unknown[]) => {}) }));
+const auth = vi.hoisted(() => ({ signIn: vi.fn(async (..._: unknown[]) => {}), register: vi.fn(async (..._: unknown[]) => {}), verifyMail: vi.fn(async () => {}) }));
 const answers = vi.hoisted(() => ({ asked: [] as [string, unknown][], of: {} as Record<string, unknown> }));
-vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), forgotPassword: vi.fn(), signOut: vi.fn(), linkMail: () => '', isSignInLink: () => false, watchPerson: vi.fn(async () => () => {}) }));
+vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), forgotPassword: vi.fn(), signOut: vi.fn(), watchPerson: vi.fn(async () => () => {}) }));
 vi.mock('../src/online/client.ts', () => ({
   ask: async (what: string, about: unknown) => { answers.asked.push([what, about]); return answers.of[what] ?? []; }, read: async () => null, write: vi.fn(), client: vi.fn(), person: async () => ({ uid: 'a0', reload: async () => {}, getIdToken: async () => 'token' }),
   Refused: class extends Error {}, DENIED: 'private',
@@ -19,7 +19,7 @@ vi.stubGlobal('location', new URL('http://studio.test/app/'));
 Object.assign(Stand.prototype, { showModal() {}, close() {} });
 
 const { useStudio } = await import('../src/model/store.ts');
-const { useOnline, lineText, unread, colorsOf } = await import('../src/ui/online/state.ts');
+const { useOnline, lineText, stuckText, unread, colorsOf } = await import('../src/ui/online/state.ts');
 const { SignInDialog, NameDialog, NotInvitedDialog } = await import('../src/ui/online/SignIn.tsx');
 const { ShareDialog } = await import('../src/ui/online/ShareDialog.tsx');
 const { ChatPanel, openChat } = await import('../src/ui/online/Chat.tsx');
@@ -36,7 +36,7 @@ const at = Date.parse('2026-01-02T10:00:00Z');
 const when = new Date(at).toISOString();
 const online = (change: Partial<Room> = {}): Room => ({
   song: 's', role: 'owner', line: 'online', waiting: 0, people: [{ ...ANNA, role: 'owner' }, { ...BEN, role: 'listener' }],
-  others: new Map(), messages: [], outbox: [], seen: 0, upload: null, starting: false, problem: '', ...change,
+  others: new Map(), messages: [], outbox: [], seen: 0, upload: null, starting: false, problem: '', stuck: [], ...change,
 });
 const type = (el: Stand, value: string) => { el.value = value; fire(el, 'onChange'); };
 const field = (s: Shown, kind: string) => s.all('input').find((el) => attribute(el, 'type') === kind)!;
@@ -59,11 +59,10 @@ it('signs in, and says in plain words why it didn\'t work', async () => {
   await submit(s);
   expect(auth.signIn).toHaveBeenCalledWith('anna@example.test', 'secret-1');
   expect(s.text()).toContain('That email and password don\'t belong together.');
-  fire(s.get('Email me a link'), 'onClick');
+  fire(s.get('Forgot the password'), 'onClick');
   expect([field(s, 'password'), s.text().includes('belong together')]).toEqual([undefined, false]);
   await submit(s);
-  expect(auth.emailLink).toHaveBeenCalledWith('anna@example.test');
-  expect(s.text()).toContain('A link is on its way to anna@example.test');
+  expect(s.text()).toContain('If anna@example.test has an account, a link to choose a new password is on its way.');
 });
 
 it('leads a new person from the account to the mail and then to a name', async () => {
@@ -94,14 +93,6 @@ it('leads a new person from the account to the mail and then to a name', async (
   expect(useOnline.getState().me).toEqual({ id: 'n0', email: 'new@example.test', verified: true, invited: true, admin: false, name: 'Nina' });
 });
 
-it('asks for the address when a link from a mail is opened on another device', async () => {
-  const s = show(SignInDialog, { link: 'http://studio.test/app/?oobCode=x' });
-  expect(field(s, 'password')).toBeUndefined();
-  type(field(s, 'email'), 'anna@example.test');
-  await submit(s);
-  expect(auth.openLink).toHaveBeenCalledWith('anna@example.test', 'http://studio.test/app/?oobCode=x');
-});
-
 it('explains putting a song online, and lets only the owner invite and change roles', async () => {
   answers.of.room = { used: 9_950_000_000, total: 10_000_000_000 };
   const s = show(ShareDialog, {});
@@ -118,6 +109,18 @@ it('explains putting a song online, and lets only the owner invite and change ro
   await submit(s);
   expect(answers.asked).toContainEqual(['invite', { song: 's', role: 'editor', mail: 'new@example.test' }]);
   await vi.waitFor(() => { refresh(); expect(s.all('input').map((el) => attribute(el, 'value'))).toContain('http://studio.test/app/#invite=c0de'); });
+
+  // Removing someone ends the invitations to their address, but nobody knows who has a link.
+  answers.of.remove = { links: 2 };
+  answers.of.sent = [{ id: 'i', mail: null, role: 'editor', until: Date.now() + 86_400_000 }];
+  fire(s.get('Remove Ben Oh'), 'onClick');
+  await settle();
+  expect(answers.asked).toContainEqual(['remove', { song: 's', person: 'b0' }]);
+  const { useToasts } = await import('../src/ui/toast.ts');
+  await vi.waitFor(() => { expect(useToasts.getState().toasts.at(-1)?.text).toBe('Ben Oh is out, but 2 invitation links to this song still work. If Ben Oh may have one, take them back under Share.'); });
+  useOnline.setState({ room: online({ people: [{ ...ANNA, role: 'owner' }] }) });
+  refresh();
+  await vi.waitFor(() => { refresh(); expect(s.find('Take back the invitation: Link for one person')).toBeDefined(); });
 
   useOnline.setState({ room: online({ role: 'listener' }) });
   refresh();
@@ -154,6 +157,17 @@ it('says how the connection is, and draws everyone in a colour of their own', ()
   expect(lineText(online({ line: 'offline', waiting: 3 }))).toBe('Offline: 3 changes waiting');
   expect(lineText(online({ line: 'offline', waiting: 1 }))).toBe('Offline: 1 change waiting');
   expect(lineText(online({ upload: { done: 1, total: 4 } }))).toBe('Sending sounds, 25 %');
+  const stuck = (way: 'send' | 'get', name: string) => ({ id: name, name, way, over: true });
+  expect(lineText(online({ upload: { done: 0, total: 4 }, stuck: [stuck('get', 'A'), stuck('send', 'B')] }))).toBe('Sounds not sent');
+  expect(lineText(online({ stuck: [stuck('get', 'A')] }))).toBe('Sounds missing');
+  expect(stuckText([stuck('get', 'Bass'), stuck('send', 'Take 1'), stuck('send', 'Take 2')])).toBe('"Take 1", "Take 2" couldn\'t be sent, so the others don\'t hear them yet. "Bass" couldn\'t be fetched, so it stays silent here.');
+  expect(stuckText(['A', 'B', 'C', 'D', 'E'].map((x) => stuck('get', x)))).toBe('"A", "B", "C" and 2 more sounds couldn\'t be fetched, so they stay silent here.');
+  useOnline.setState({ room: online({ stuck: [stuck('get', 'Bass')] }) });
+  const share = show(ShareDialog, {});
+  expect(share.text()).toContain('"Bass" couldn\'t be fetched');
+  fire(share.get('Try again'), 'onClick');
+  expect(useOnline.getState().room!.stuck).toEqual([]);
+  useOnline.setState({ room: null });
   const people = Array.from({ length: 8 }, (_, i) => ({ id: `0000${i % 2}0${i}` }));
   expect(new Set(colorsOf(people).values()).size).toBe(8);
   expect(colorsOf([...people].reverse())).toEqual(colorsOf(people));
@@ -184,7 +198,7 @@ it('outlines what someone else has chosen, with their name once', () => {
 
 it('keeps unsent edits with the song', async () => {
   const project = newProject('Kept');
-  const link = { id: project.id, song: 's', person: 'a0', name: 'Kept', role: 'owner' as const, messages: [], outbox: [{ key: 'k', text: 'Hi', at: when }], seen: 0 };
+  const link = { id: project.id, song: 's', person: 'a0', name: 'Kept', role: 'owner' as const, messages: [], seen: 0 };
   const state = { project, number: 4, shown: { ...project, name: 'Changed' }, client: 'c', n: 2, sent: null, rounded: false };
   const [mine, other] = [crypto.randomUUID(), crypto.randomUUID()];
   await keep.put(link, mine, state);
@@ -196,8 +210,17 @@ it('keeps unsent edits with the song', async () => {
   expect(await keep.state(project.id, mine)).toEqual(state);
   await keep.drop(project.id, other);
   expect(await keep.slots(project.id)).toEqual([mine]);
+  // Messages one by one, so two tabs can't write over each other's.
+  const said = ['2', '1'].map((at) => ({ key: crypto.randomUUID(), text: `Said at ${at}`, at }));
+  for (const m of said) await keep.say(project.id, m);
+  await keep.say('another song', said[0]!);
+  await keep.put(link, mine, state);
+  expect(await keep.outbox(project.id)).toEqual([said[1], said[0]]);
+  await keep.said(project.id, said[1]!.key);
+  expect(await keep.outbox(project.id)).toEqual([said[0]]);
   await keep.remove(project.id);
   expect([(await keep.links()).length, await keep.slots(project.id), (await keep.slots('another song')).length]).toEqual([1, [], 1]);
+  expect([await keep.outbox(project.id), (await keep.outbox('another song')).length]).toEqual([[], 1]);
 });
 
 it('a song comes back with its newest name: from the start screen, or as it was before the tab was gone', async () => {
@@ -207,7 +230,7 @@ it('a song comes back with its newest name: from the start screen, or as it was 
   watchRoom();
   const project = newProject('Old name');
   await db.save(project);
-  const link = { id: project.id, song: 's', person: 'a0', name: 'Old name', role: 'owner' as const, messages: [], outbox: [], seen: 0 };
+  const link = { id: project.id, song: 's', person: 'a0', name: 'Old name', role: 'owner' as const, messages: [], seen: 0 };
   const shown = { ...project, name: 'New name' };
   await keep.put(link, crypto.randomUUID(), { project: shown, number: 1, shown, client: 'c', n: 0, sent: null, rounded: false });
   expect((await sharing.load(project.id))!.name).toBe('New name');

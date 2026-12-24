@@ -34,8 +34,8 @@ export async function songs(): Promise<OnlineSong[]> {
   return all.flat().sort((a, b) => b.at - a.at);
 }
 export const setRole = (song: string, who: string, role: Access) => ask('role', { song, person: who, role });
-/** Also how someone leaves by themselves. */
-export const removeMember = (song: string, who: string) => ask('remove', { song, person: who });
+/** Also how someone leaves by themselves. `links`: how many open invitation links could let them in again. */
+export const removeMember = (song: string, who: string) => ask<{ links?: number }>('remove', { song, person: who });
 export const deleteSong = (song: string) => ask('delete', { song });
 export const setTitle = (song: string, title: string) => ask('title', { song, title });
 
@@ -72,6 +72,11 @@ export async function versions(song: string): Promise<(OnlineVersion & { base: b
 export const version = async (song: string, id: string): Promise<Project> => checkShared(JSON.parse(await read<string>(`saves/${song}/songs/${id}`) ?? 'null'));
 /** Only the owner can, and not the one that new people start from. */
 export const deleteVersion = (song: string, id: string) => write({ [`saves/${song}/list/${id}`]: null, [`saves/${song}/songs/${id}`]: null });
+/** Those that saved themselves: only the newest stay, the one that new people start from among them. */
+const KEEP = 20;
+export async function dropOldVersions(song: string): Promise<void> {
+  for (const { id } of (await versions(song)).filter((v) => !v.name && !v.base).slice(KEEP - 1)) await deleteVersion(song, id);
+}
 /** The number of the version that new people start from. */
 export const savedNumber = async (song: string): Promise<number> => await read<number>(`saves/${song}/base/number`) ?? 0;
 

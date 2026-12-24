@@ -18,7 +18,6 @@ Object.assign(screens, {
   signIn: (about) => showDialog(<SignInDialog about={about} />),
   notInvited: () => showDialog(<NotInvitedDialog />),
   name: () => showDialog(<NameDialog first />),
-  linkMail: (address) => showDialog(<SignInDialog link={address} />),
 } satisfies typeof screens);
 watchRefusals();
 

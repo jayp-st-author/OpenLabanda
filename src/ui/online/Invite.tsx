@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { type Access, endInvite, invite, type SentInvite, sentInvites } from '../../online/invites.ts';
 import { Button, Select } from '../controls.tsx';
+import type { SongPerson } from '../../online/songs.ts';
 import { plural } from '../format.ts';
 import { useOnline } from './state.ts';
 import { CopyField, Failed, inviteLink, Text, useJob } from './bits.tsx';
@@ -10,7 +11,8 @@ export const ACCESS: { value: Access; label: string }[] = [{ value: 'editor', la
 const roleText = (role: Access) => ACCESS.find((a) => a.value === role)!.label;
 const daysLeft = (until: number) => plural(Math.max(1, Math.ceil((until - Date.now()) / 86_400_000)), 'day');
 
-export function InvitePeople({ song }: { song: string }) {
+/** With the `people` in the song the list of invitations changes too: one was accepted, or ended because someone was removed. */
+export function InvitePeople({ song, people }: { song: string; people: readonly SongPerson[] }) {
   const [to, setTo] = useState('');
   const [access, setAccess] = useState<Access>('editor');
   const [sent, setSent] = useState<SentInvite[]>([]);
@@ -18,12 +20,12 @@ export function InvitePeople({ song }: { song: string }) {
   const { busy, error, run } = useJob();
   const admin = useOnline((s) => !!s.me?.admin);
   const load = useCallback(() => sentInvites(song).then(setSent, (e) => console.debug('Online:', e)), [song]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, people]);
   const send = () => run(async () => {
     const mail = to.trim();
     if (!mail) return;
     const code = await invite(song, access, mail);
-    setMade({ text: `Nothing is mailed for you, so send this link to ${mail}. It only works for that address${admin ? ', also for someone who is new here' : ''}.`, link: inviteLink(code) });
+    setMade({ text: `Nothing is mailed for you, so send this link to ${mail}. It only works for that address. ${admin ? 'It also lets in someone who is new here.' : 'Someone who is new here also needs an invitation from whoever runs this studio.'}`, link: inviteLink(code) });
     setTo('');
     await load();
   });
