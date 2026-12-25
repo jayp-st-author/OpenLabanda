@@ -1,10 +1,23 @@
 .dock-sound { height: 100%; display: flex; min-height: 0; }
-.dock-picker { flex: none; width: 236px; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.dock-picker { flex: none; width: 360px; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 .dock-picker > .dock-row { flex: none; flex-wrap: nowrap; gap: 6px; padding: 6px 8px; }
 .dock-picker .ctl-input { flex: 1; width: 0; }
-.dock-picker .ctl-select { width: 96px; }
-.dock-picker-list { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 8px; }
+.dock-picker-body { flex: 1; min-height: 0; display: flex; }
+.dock-families { flex: none; width: 126px; display: flex; flex-direction: column; padding: 0 0 8px 4px; overflow: auto; }
+.dock-families button { flex: none; min-height: 24px; padding: 0 8px; background: none; border: 0; border-radius: 4px; color: var(--dim); text-align: left; }
+.dock-families button:hover { color: var(--text); }
+.dock-families button[aria-pressed='true'] { background: var(--raised); color: var(--text); font-weight: 600; }
+.dock-families button:focus-visible, .dock-picker-list button:focus-visible { outline-offset: -2px; }
+.dock-picker-list { flex: 1; min-width: 0; min-height: 0; outline: 0; overflow: auto; padding: 0 4px 8px; }
 .dock-picker-list h3 { position: sticky; top: 0; z-index: 1; padding: 6px 6px 3px; background: var(--panel); color: var(--dim); font-weight: 500; }
+/* Families out of sight are not laid out: there are hundreds of sounds. */
+.dock-picker-list section { content-visibility: auto; contain-intrinsic-size: auto 400px; }
+.dock-picker-list .dock-picker-row > button { scroll-margin-top: 30px; }
+.dock-heart { opacity: .5; }
+.dock-heart svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.dock-heart[aria-pressed='true'] { opacity: 1; color: var(--lamp); }
+.dock-heart[aria-pressed='true'] svg { fill: currentColor; }
+.dock-picker-row:hover .dock-heart, .dock-heart:focus-visible { opacity: 1; }
 .dock-picker-hint { padding: 2px 8px 6px; }
 .dock-picker-row { display: flex; align-items: center; border-radius: 4px; }
 .dock-picker-row > button:first-child { flex: 1; height: 26px; padding: 0 8px; background: none; border: 0; border-radius: 4px; text-align: left; }
@@ -56,7 +69,10 @@
 .dock-scale button:focus-visible { z-index: 2; outline-offset: -3px; }
 
 @media (max-width: 899px) {
-  .dock-picker { width: 180px; }
+  /* No room for a second column: the families become one row that moves sideways. */
+  .dock-picker { width: 220px; }
+  .dock-picker-body { flex-direction: column; }
+  .dock-families { width: auto; flex-direction: row; padding: 0 8px 6px; overflow: auto hidden; scrollbar-width: none; }
   .dock-sampler { flex-direction: column; overflow: auto; }
 }
 
@@ -72,3 +88,11 @@
 .dock-tuner-scale::before, .dock-tuner-scale::after { content: ''; position: absolute; inset: 50% 0 auto; height: 1px; background: var(--dim); }
 .dock-tuner-scale::after { inset: -6px auto -6px 50%; width: 1px; height: auto; }
 .dock-tuner-scale i { position: absolute; z-index: 1; inset-block: -4px; width: 4px; margin-left: -2px; }
+
+/* A phone may be wider than 899 pixels on its side. */
+html[data-size='phone'] {
+  .dock-sound .dock-picker { height: min(420px, calc(var(--room) * .6)); }
+  .dock-picker-body { flex-direction: column; }
+  .dock-families { width: auto; flex-direction: row; padding: 0 8px 6px; overflow: auto hidden; scrollbar-width: none; }
+  .dock-families button { min-height: 44px; padding: 0 12px; }
+}
