@@ -78,9 +78,6 @@ const DAY = 86_400;
 const MOST_REPEATS = 100_000;
 /** Samples per second of BandLab's songs. */
 const RATE = 44100;
-/** Seconds, measured on clips at 0.5 to 1.5 times the speed and two semitones up and down, forwards and backwards. Half a window of 4096 samples fits best for the speed. */
-const PITCH_LAG = 0.055;
-const SPEED_LAG = 2048 / RATE;
 const and = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 /** BandLab's own name for a mastering preset where we know it, else its id made readable. */
@@ -452,9 +449,6 @@ export function parseRevision(
       const loopLength = givenLoop >= MIN_LOOP && duration / givenLoop < MOST_REPEATS ? givenLoop : 0;
       if (loopLength !== givenLoop && givenLoop < duration) note('approximate', id, `Some repeats on ${quoted} are too short for OpenLabanda.Studio, so those clips play without repeating${when}.`);
       const preservePitch = r.pitchTimeCorrection !== false;
-      // Its time stretching misses the beat by this much for every time longer it makes a sound, which is then higher
-      // and shorter again. Ours doesn't, so the clip begins elsewhere in the sound. Repeats never begin with a gap.
-      if (!midi && preservePitch) offset = Math.max(loopLength ? Math.min(0, offset) : -DAY, offset + PITCH_LAG * (2 ** (pitchShift / 12) - 1) + SPEED_LAG * (1 - rate));
       const placing = {
         offset, loopLength, gain: reach(cut, 'clip gain', 0, 100)(r.gain, 1),
         fadeIn: num(r.fadeIn, 0, 0, duration), fadeOut: num(r.fadeOut, 0, 0, duration),
@@ -462,6 +456,7 @@ export function parseRevision(
       const region: Region = midi ? { ...newMidiRegion(start, duration, notesOf(midi, rate, pitchShift), clip), ...placing } : {
         ...newAudioRegion(assetFor(path, str(sample.name) || clip), start, duration, clip), ...placing,
         playbackRate: rate, pitchShift, preservePitch, reversed: speed < 0,
+        ...(preservePitch && (rate !== 1 || pitchShift !== 0) && { stretch: { start, offset, loopLength, into: 0 } }),
       };
       if (start >= 0) return [region];
       // Our timeline has nothing before zero. What sounds after it stays where it is.

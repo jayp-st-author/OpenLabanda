@@ -2,7 +2,7 @@
 import { expect, test } from 'vitest';
 import { addRegionAudio, type Clip, clipOf, stretchRate } from '../src/engine/regions.ts';
 import { piecesOf } from '../src/engine/kept.ts';
-import { joinSpans, spanOf } from '../src/engine/stretch.ts';
+import { joinSpans, spanOf, stretched } from '../src/engine/stretch.ts';
 import * as ops from '../src/model/ops.ts';
 import type { AudioRegion, Project, Region } from '../src/model/types.ts';
 import { validateProject } from '../src/storage/validate.ts';
@@ -20,10 +20,13 @@ const copyOf = (r: AudioRegion): Clip => {
   return { channels, sampleRate, length, segments: [{ at: 0, from: 0, frames: length }] };
 };
 /** All clips together, in blocks of any length. */
-function play(regions: readonly Region[], block: number): Float32Array[] {
+function play(regions: readonly Region[], block: number, soundOf: (r: AudioRegion) => Clip | null = copyOf): Float32Array[] {
   const out = [0, 1].map(() => new Float32Array(9 * SR));
   for (let from = 0; from < out[0]!.length; from += block) {
-    for (const r of regions as AudioRegion[]) addRegionAudio({ from, sampleRate: SR, channels: out.map((c) => c.subarray(from, from + block)) }, r, copyOf(r));
+    for (const r of regions as AudioRegion[]) {
+      const clip = soundOf(r);
+      if (clip) addRegionAudio({ from, sampleRate: SR, channels: out.map((c) => c.subarray(from, from + block)) }, r, clip);
+    }
   }
   return out;
 }
@@ -63,6 +66,49 @@ test('the parts of a clip play the very samples the whole one did, also moved to
     if (!one[0]!.loopLength) expect(joinSpans(spans), `clip ${seed}`).toEqual([spanOf(one[0]!, recording) ?? []].flat());
   }
   expect(parts).toBeGreaterThan(400);
+});
+
+test('so do the parts of a clip that stretches as BandLab does', async () => {
+  let parts = 0;
+  for (let seed = 0; seed < 60; seed++) {
+    const d = dice(seed);
+    const clip = { ...anyClip(d), preservePitch: true, ...d.pick([{ playbackRate: 1.25 }, { playbackRate: 0.8 }, { playbackRate: 1, pitchShift: 2 }]) };
+    const { start, offset, loopLength } = clip as AudioRegion;
+    // Some had their content moved since they were imported, so their stretching began anew.
+    const changed = d.chance(0.3);
+    let whole = song(audioTrack('t', [{ ...clip, stretch: { start, offset: offset + (changed ? 0.1 : 0), loopLength, into: 0 } }]));
+    let cut = cutUp(whole, d);
+    if (!changed) {
+      const by = time(d, 1);
+      [whole, cut] = [ops.moveRegions(whole, all(whole), by), cutUp(ops.moveRegions(cut, all(cut), by), d)];
+    }
+    const [one, many] = [whole, cut].map((p) => p.tracks[0]!.regions as AudioRegion[]) as [AudioRegion[], AudioRegion[]];
+    parts += many.length;
+    const spans = joinSpans(many.flatMap((r) => spanOf(r, recording) ?? []));
+    expect(spans, `clip ${seed}`).toEqual([spanOf(one[0]!, recording) ?? []].flat());
+    const copy = spans[0] ? await stretched(recording, spans[0]) : null;
+    const soundOf = (r: AudioRegion) => (spanOf(r, recording) ? copy : null);
+    const [a, b] = [play(one, 9 * SR, soundOf), play(many, 1000 + d.int(50_000), soundOf)];
+    for (const c of [0, 1]) expect(a[c]!.findIndex((x, i) => x !== b[c]![i]), `clip ${seed}, side ${c}: first sample that differs`).toBe(-1);
+  }
+  expect(parts).toBeGreaterThan(150);
+}, 60_000);
+
+test.each([
+  ['halfway between two samples', 0, Array.from({ length: 100 }, (_, i) => (30_000 + 397 * i + 0.5) / SR)],
+  // The stretching sounds up to a window earlier than the recording, which begins at second 1.
+  ['just before the recording begins', -0.4, [0.97]],
+])('cuts %s leave a clip that stretches as BandLab does as it was', async (_, offset, cuts) => {
+  const start = 0.5 + 0.3 / SR;
+  const clip = { id: 'a', assetId: 'a', start, duration: 1.5, offset, playbackRate: 0.8, stretch: { start, offset, loopLength: 0, into: 0 } };
+  const whole = song(audioTrack('t', [clip]));
+  const cut = cuts.reduce((p, at) => ops.splitRegions(p, all(p), at), whole);
+  // Moved by whole samples, which changes the last digits of the times.
+  const moved = (p: Project) => ops.moveRegions(p, all(p), 12_345 / SR).tracks[0]!.regions;
+  const copy = await stretched(recording, spanOf(whole.tracks[0]!.regions[0] as AudioRegion, recording)!);
+  const [a, b] = [whole, cut].map((p) => play(moved(p), 9 * SR, (r) => (spanOf(r, recording) ? copy : null))) as [Float32Array[], Float32Array[]];
+  expect(cut.tracks[0]!.regions).toHaveLength(cuts.length + 1);
+  expect(a[0]!.findIndex((x, i) => x !== b[0]![i])).toBe(-1);
 });
 
 test('a cut just beside a repeat leaves no hole', () => {

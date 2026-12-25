@@ -6,7 +6,7 @@
  * doing it here gives the same samples everywhere, live and in an export.
  */
 import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit, Region } from '../model/types.ts';
-import { clamp, regionEnd } from '../model/ops.ts';
+import { clamp, regionEnd, stretchStart } from '../model/ops.ts';
 import type { Shares } from './mastering.ts';
 
 /** Audio with long silences left out. Everything outside the segments is silent. */
@@ -20,6 +20,8 @@ export interface Clip {
   length: number;
   /** `frames` frames, stored from `from` on, belong at `at`. In order, never overlapping. */
   segments: { at: number; from: number; frames: number }[];
+  /** Made for one clip, from its `stretchStart` on, as it is played: turned round and with its repeats. */
+  whole?: boolean;
 }
 
 /** Where the engine gets audio from: an `AudioStore`, or anything with `get`, such as a Map. */
@@ -207,6 +209,10 @@ export function addRegionAudio(w: Window, r: AudioRegion, clip: Clip): void {
   const sr = w.sampleRate;
   const until = (w.from + w.channels[0]!.length) / sr;
   const level = envelope(r);
+  if (clip.whole) {
+    addClip(w, clip, frameAt(r.start, sr), frameAt(regionEnd(r), sr), r.start - (stretchStart(r)?.into ?? 0), 1, false, level);
+    return;
+  }
   for (const { start, end } of repeats(r, w.from / sr, until + 1 / sr)) {
     // The offset counts seconds of the original content, which plays `playbackRate` times as fast.
     const origin = start - r.offset / r.playbackRate;

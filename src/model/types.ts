@@ -293,6 +293,18 @@ export interface AudioRegion extends RegionBase {
    * to the clip, so splits and trims leave the list as it is.
    */
   pitchEdits?: PitchEdit[];
+  /** On clips of an imported song: change speed and pitch as the original app does, which depends on where the clip began. */
+  stretch?: StretchStart;
+}
+
+/** Where a stretched sound began. Cut and moved clips go on with the same one, so that no cut is heard. */
+export interface StretchStart {
+  /** Timeline second, and what the clip had there for `offset` and `loopLength`. */
+  start: number;
+  offset: number;
+  loopLength: number;
+  /** Seconds between there and where the clip begins now. */
+  into: number;
 }
 
 export interface PitchEdit {
