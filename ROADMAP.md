@@ -38,6 +38,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | BandLab songs come over exactly | December 24, 2026 | Until you change something, an imported song plays BandLab's own finished mix, sample for sample. |
 | Exports in seconds | December 24, 2026 | A song of 4:18 with effects on many tracks takes 5 to 6 seconds. It took 82. |
 | Edits keep BandLab's sound | December 24, 2026 | Move a clip or change a beat, and everything you didn't touch still sounds like BandLab's mix. |
+| New effects and a new tempo keep it too | December 25, 2026 | An effect you add plays on top of BandLab's sound, and a faster or slower song still takes its hits and notes from BandLab's recording. |
 | Bringing BandLab songs over | By January 22, 2027 | The whole project with its tracks, notes, effects and mix. [What comes along](#bringing-your-songs-over) |
 | Making a full song | By January 22, 2027 | [Recording](#recording), [arranging](#arranging), [notes and drums](#notes-and-drums), [instruments](#instruments-and-sounds), [effects](#effects), [mixing](#mixing-and-mastering) and [exporting](#exporting) |
 | Working on songs together | By January 22, 2027 | [Sharing and working together](#sharing-and-working-together). Inviting, live changes and chat are built, but not switched on yet. |

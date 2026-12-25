@@ -18,6 +18,7 @@ import { createAutoPitch } from '../effects/autopitch.ts';
 import { isMeasured, measureLeft } from './added.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
 import { endOf, FADE, isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf } from './kept.ts';
+import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type MasteringNode, type Shares } from './mastering.ts';
 import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
@@ -228,6 +229,7 @@ class Strip {
   readonly chains: { chain: EffectChain; after: number }[] = [];
   /** The one that has the wet/dry mix. */
   private mixing: EffectChain | null = null;
+  private readonly matches: MatchNode[] = [];
   autoPitch: ReturnType<GraphDeps['createAutoPitch']> | null = null;
   instrument: InstrumentNode | null = null;
   /** Only where the original render is heard in some places: closes our own sound there. */
@@ -291,6 +293,11 @@ class Strip {
       }
       through(added.length ? track.effects.filter((e) => !added.includes(e)) : track.effects, !mixesAdded(track));
       if (track.kind !== 'audio') this.instrument = this.newInstrument(this.input);
+      const match = last !== this.gate && this.match();
+      if (match) {
+        last.connect(match.input);
+        last = match.output;
+      }
       // Without anything on the way to the gate, `mix` does it.
       if (isPieced(track) && last !== this.gate) last = last.connect(this.own = new GainNode(ctx, { ...stereo, gain: ownLevel(track)[0]!.value }));
     }
@@ -304,6 +311,15 @@ class Strip {
     if (lanePoints(track, lane.pan)) this.movePan(this.start(lane.pan, 0));
     else if (track.pan !== 0) this.balanced(track.pan);
     this.setSends(false);
+  }
+
+  /** Our own sound at the loudness and tone of the original render, as far as that is known. */
+  private match(): MatchNode | null {
+    const gains = matchOf(this.track);
+    if (!gains) return null;
+    const match = createMatch(this.graph.ctx, gains);
+    this.matches.push(match);
+    return match;
   }
 
   /** The chain glides to a new wet/dry mix; automation has to follow its line exactly, so it gets its own faders. */
@@ -324,7 +340,7 @@ class Strip {
     const added = addedTo(t);
     const effects = [kinds(added.some(isOn) ? added : []), !!lanePoints(t, lane.fxMix)];
     if (isWhole(t)) return JSON.stringify(['exact', t.exact!.assetId, instrument, ...(isPlain(t) ? [] : [p.bpm, effects])]);
-    return JSON.stringify([isPieced(t) && t.exact!.assetId, p.bpm, t.kind, instrument, !!pitchOn(t), kinds(t.effects), effects]);
+    return JSON.stringify([isPieced(t) && t.exact!.assetId, matchOf(t), p.bpm, t.kind, instrument, !!pitchOn(t), kinds(t.effects), effects]);
   }
 
   /** Seconds it is held back so that all tracks come out together. */
@@ -356,7 +372,12 @@ class Strip {
   /** Play a key by hand. A track that plays its original render only gets an instrument when this asks for it. */
   keyDown(pitch: number, velocity: number): ((at: number) => void) | null {
     if (this.track.kind === 'audio') return null;
-    const instrument = this.own ? this.keys ??= this.newInstrument(this.render) : this.instrument ??= this.newInstrument(this.input);
+    const create = (into: AudioNode) => {
+      const match = this.match();
+      match?.output.connect(into);
+      return this.newInstrument(match?.input ?? into);
+    };
+    const instrument = this.own ? this.keys ??= create(this.render) : this.instrument ??= create(this.input);
     return instrument.play(pitch, velocity, this.graph.ctx.currentTime, null);
   }
 
@@ -512,7 +533,7 @@ class Strip {
     this.instrument?.dispose();
     this.keys?.dispose();
     this.autoPitch?.dispose();
-    for (const { chain } of this.chains) chain.dispose();
+    for (const part of [...this.chains.map((c) => c.chain), ...this.matches]) part.dispose();
     this.panSource?.stop();
     this.meter?.drop();
     for (const node of [this.input, this.own, this.render, this.gate, this.fader, this.sides?.split, ...(this.sides?.levels ?? []), this.sides?.join, this.panSource, this.panner, ...[...this.sends.values()].map((s) => s.node)]) node?.disconnect();

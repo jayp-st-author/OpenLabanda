@@ -52,13 +52,14 @@ export function holdTracks(): () => void {
 }
 /** What is played instead of the song as it is: one take by itself, for example. */
 export const instead = { play: (p: Project): Project => p };
-/** Hand the player the newest song now. Resolves when its sounds are ready. */
-export async function syncPlayer(): Promise<void> {
+/** Hand the player the newest song now. Resolves when its sounds are ready. With `anew`, it looks at a song it already has again. */
+export async function syncPlayer(anew = false): Promise<void> {
   clearTimeout(timer);
   timer = 0;
   const mine = ++request;
   useTransportState.setState({ loading: true });
-  const project = instead.play(useStudio.getState().project);
+  const now = instead.play(useStudio.getState().project);
+  const project = anew ? { ...now } : now;
   await player.setProject(holds ? tracksOnly(project) : project);
   if (mine === request) useTransportState.setState({ loading: false });
 }

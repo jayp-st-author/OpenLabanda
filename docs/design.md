@@ -66,7 +66,7 @@ Nothing is blocked. Clips of an Exact track can be edited, and BandLab's sound g
 
 New effects play on top of BandLab's sound. Those that are already in it have a small lock on their card.
 
-A change to one of those, to the tuning or to the instrument of an Exact track switches all of it: "Vocals now plays your clips with OpenLabanda's effects." with **Undo** and **Keep the original sound**, which turns BandLab's render into ordinary clips instead and reapplies only the effects that were added on top. At another tempo BandLab's sound doesn't fit, so then Exact can't be chosen.
+A change to one of those, to the tuning or to the instrument of an Exact track switches all of it: "Vocals now plays your clips with OpenLabanda's effects." with **Undo** and **Keep the original sound**, which turns BandLab's render into ordinary clips instead and reapplies only the effects that were added on top. At another tempo, clips and notes take their part of BandLab's sound along. Only a track with an effect in time with the song, or an automated one, becomes Editable then, and is Exact again when the old tempo is back.
 
 After an import, the report opens once: how close the song is to BandLab's mixdown, in words first ("Matches BandLab's mix") with the numbers under it, then notes grouped by track. It stays available from the song menu, with a Copy button.
 

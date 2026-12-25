@@ -7,6 +7,7 @@
  */
 import type { Id, Project, Track } from '../../model/types.ts';
 import { measured } from '../added.ts';
+import { matches } from '../match.ts';
 import { createGraph, heardBuses, realDeps } from '../graph.ts';
 import { clipOf, needsStretch, type AudioSource, type Clip } from '../regions.ts';
 import { BLOCK } from './core.ts';
@@ -90,7 +91,7 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
   const { project, audio, heavy, plain, buses, sampleRate, start, end, total, frames, onlyTracks, includeMaster, onProgress, signal } = options;
   const step = Math.ceil((PIECE * sampleRate) / BLOCK) * BLOCK;
   const pieces = Math.ceil(total / step);
-  const base = { sampleRate, start, end, total, step, onlyTracks, includeMaster, measured, heavy: heavy.map((t) => t.id) };
+  const base = { sampleRate, start, end, total, step, onlyTracks, includeMaster, measured, matches, heavy: heavy.map((t) => t.id) };
 
   const jobs = heavy.map((t) => {
     const sounds = soundsOf(audio, t);

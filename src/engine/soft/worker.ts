@@ -3,6 +3,7 @@ import type { Id, Project, Track } from '../../model/types.ts';
 import { type Left, measured } from '../added.ts';
 import { createGraph, realDeps } from '../graph.ts';
 import { isPieced, isWhole } from '../kept.ts';
+import { type Match, matches } from '../match.ts';
 import type { Shares } from '../mastering.ts';
 import type { AudioSource, Clip } from '../regions.ts';
 import type { Span } from '../stretch.ts';
@@ -35,6 +36,8 @@ export interface Job {
   includeMaster: boolean;
   /** What is known of effects on top of the original app's renders; see added.ts. */
   measured: Map<string, Left>;
+  /** What brings our own sound to the original app's; see match.ts. */
+  matches: Map<Id, Match>;
   /** The track this is about, or null for the last pass. */
   track: Id | null;
   /** The tracks that others work on. */
@@ -116,6 +119,7 @@ async function latencyOf(project: Project, ids: Id[], sampleRate: number): Promi
 
 async function work({ project, buses, sounds, sampleRate, start, end, total, step, onlyTracks, includeMaster, track, heavy, ...job }: Job): Promise<void> {
   for (const [key, left] of job.measured) measured.set(key, left);
+  for (const [id, match] of job.matches) matches.set(id, match);
   const { audio, idOf } = sourceOf(sounds);
   const latency = track === null ? await latencyOf(project, heavy, sampleRate) : 0;
   if (track === null) post({ latency });

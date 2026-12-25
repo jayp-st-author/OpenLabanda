@@ -11,6 +11,7 @@ import { DockFrame } from './DockFrame.tsx';
 import { watchExact } from './exact-watch.ts';
 import { type DropPlace, receiveSong, takeFiles } from './files.ts';
 import { watchMix } from './live-mix.tsx';
+import { watchMatches } from './match-watch.ts';
 import { watchRest } from './rest-watch.ts';
 import { useMapping, watchController } from './midi-input.ts';
 import { NotesPanel } from './NotesPanel.tsx';
@@ -76,7 +77,7 @@ export function App() {
     window.addEventListener('keydown', saveKey, true);
     document.addEventListener('mousedown', keepFocus);
     // Before the last song opens: it may be one that is also online.
-    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
+    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
     void watchController().catch(toastError);
     if (location.hash === '#receive') {
       useApp.setState({ busy: { text: 'Looking for the newest version', fraction: 0 } });
