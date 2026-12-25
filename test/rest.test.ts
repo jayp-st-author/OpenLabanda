@@ -200,7 +200,10 @@ describe('a track that plays a render with an effect in it', () => {
     const [all, clips] = [await s.play(off), await s.play(off, { onlyTracks: ['c'] })];
     expect(playsClips(off.tracks[2]!)).toBe(true);
     // They go on after the render has ended, so what is left without them is compared.
-    for (const c of [0, 1]) all.getChannelData(c).forEach((v, i, data) => { data[i] = v - (clips.getChannelData(c)[i] ?? 0); });
+    for (const c of [0, 1]) {
+      const own = clips.getChannelData(c);
+      all.getChannelData(c).forEach((v, i, data) => { data[i] = v - (own[i] ?? 0); });
+    }
     expect(left(all, s.mix, 3.2)).toBeLessThan(-75);
     expect(describeTrack(off.tracks[2]!, off, SR)).toEqual(describeTrack(s.p.tracks[2]!, s.p, SR));
   }, 30_000);
