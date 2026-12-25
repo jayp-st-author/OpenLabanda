@@ -1,6 +1,6 @@
 /** Measure the rest of an imported song and whose it is; see src/engine/rest.ts for what that means. */
-import type { Id, MixRest, Project, Track } from '../model/types.ts';
-import { digest, isAudible } from '../model/ops.ts';
+import type { Id, MixRest, Project, Track, UnlikeTrack } from '../model/types.ts';
+import { digest, isAudible, renderOf } from '../model/ops.ts';
 import { createGraph, isPlain, openSends, type GraphDeps } from '../engine/graph.ts';
 import type { Shares } from '../engine/mastering.ts';
 import { renderProject } from '../engine/offline.ts';
@@ -26,14 +26,43 @@ const sidesOf = (of: AudioBuffer) => ({ of, data: Array.from({ length: Math.min(
 /** A copy to give away. */
 const cut = ({ data }: ReturnType<typeof sidesOf>, from: number, to: number): Sound => data.map((x) => x.slice(from, to));
 
-/** How loud a track is in each block and band, times how little of that is in the finished mix. Writes over `level`. */
-function weighed({ level, power, both }: { level: Float32Array; power: Float64Array; both: Float64Array }, gains: Float32Array, masterVolume: number): Float32Array {
+interface Measured { level: Float32Array; power: Float64Array; both: Float64Array }
+
+/** How much of a track is in the finished mix, and how much would be if it were there the way we play it, for each band. */
+function held({ power, both }: Measured, gains: Float32Array, masterVolume: number): { there: Float64Array; meant: Float64Array } {
   const [there, meant] = [new Float64Array(STRIDE), new Float64Array(STRIDE)];
   for (let i = 0; i < gains.length; i++) {
     const g = gains[i]! * masterVolume;
     there[i % STRIDE]! += both[i]! * g;
     meant[i % STRIDE]! += power[i]! * g * g;
   }
+  return { there, meant };
+}
+
+/** Files can't hold anything above full scale, so tracks that are louder have their peaks cut off there. */
+function isCut(render: AudioBuffer): boolean {
+  let top = 0;
+  for (const v of render.getChannelData(0)) if (Math.abs(v) > 0.98) top++;
+  return top > render.length / 100;
+}
+/** What counts as unlike has to be this much of all tracks together: 20 dB below them, which is what the compression of the finished mix leaves anyway. */
+const MATTERS = 0.01;
+/** Tracks of which the finished mix has something else than their files. Nothing our mixer does could bring those closer. */
+function unlikeTracks(tracks: { track: Track; there: number; meant: number }[], audio: AudioSource): UnlikeTrack[] {
+  const all = tracks.reduce((sum, t) => sum + t.meant, 0);
+  return tracks.flatMap(({ track, there, meant }) => {
+    const file = track.playback === 'exact' ? audio.get(renderOf(track)!) : undefined;
+    if (!file || !meant) return [];
+    const like = there / meant;
+    // Different sound leaves theirs and ours. Of a file that is cut off, only what it has itself is known.
+    const other = like < 0.5;
+    const size = other ? 2 * meant * (1 - Math.max(0, like)) : meant;
+    return size >= all * MATTERS && (other || isCut(file)) ? [{ id: track.id, why: other ? 'other' as const : 'cut' as const, size }] : [];
+  }).sort((a, b) => b.size - a.size).map(({ id, why }) => ({ id, why }));
+}
+
+/** How loud a track is in each block and band, times how little of that is in the finished mix. Writes over `level`. */
+function weighed(level: Float32Array, { there, meant }: ReturnType<typeof held>): Float32Array {
   // Sound that isn't in the finished mix the way we play it leaves twice its power in the rest: theirs and ours.
   const unlike = there.map((v, i) => ALWAYS + 2 * (1 - Math.min(1, Math.max(0, v / Math.max(1e-12, meant[i]!)))));
   for (let i = 0; i < level.length; i++) level[i]! *= unlike[i % STRIDE]!;
@@ -129,7 +158,7 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
       return { files, gains, peak: sums.peak };
     };
 
-    const measured = new Map<Track, { level: Float32Array; power: Float64Array; both: Float64Array }>();
+    const measured = new Map<Track, Measured>();
     const measure = async (t: Track, sound: (from: number, to: number) => Sound | null, fader?: Fader) => {
       await begun;
       const size = parts * PART * STRIDE;
@@ -175,7 +204,10 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
     await direct;
     await (early ?? renders());
 
-    const levels = heard.map((t) => weighed(measured.get(t)!, gains, masterVolume));
+    const inMix = heard.map((t) => held(measured.get(t)!, gains, masterVolume));
+    const total = (bands: Float64Array) => bands.reduce((sum, v) => sum + v, 0);
+    const unlike = unlikeTracks(heard.map((track, i) => ({ track, there: total(inMix[i]!.there), meant: total(inMix[i]!.meant) })), audio);
+    const levels = heard.map((t, i) => weighed(measured.get(t)!.level, inMix[i]!));
     const tracks = levels.length;
     const data = new Uint8Array(blocks * STRIDE * tracks);
     /** Whose each band was last. What rings on there after our own tracks are silent is theirs as well. */
@@ -189,7 +221,7 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
     const assetId: Id = `rest-${digest(`${project.id} ${project.exactMix!.assetId} ${project.exactMix!.signature} ${MIXER}`)}`;
     return {
       file: addShares(joined(files), shares),
-      rest: { assetId, mixer: MIXER, gain: peak, mastered: !!learned, tracks: heard.map((t) => describeTrack(t, project, sampleRate)) },
+      rest: { assetId, mixer: MIXER, gain: peak, mastered: !!learned, tracks: heard.map((t) => describeTrack(t, project, sampleRate)), ...(unlike.length ? { unlike } : {}) },
     };
   } finally {
     options.signal?.removeEventListener('abort', stop);

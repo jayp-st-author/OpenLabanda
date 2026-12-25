@@ -1,7 +1,7 @@
 /** The import report: how close the song is, listening to both, and what could not be carried over. */
 import { useEffect, useRef } from 'react';
 import type { Comparison } from '../../engine/compare.ts';
-import type { Id, ImportNote, Project } from '../../model/types.ts';
+import type { Id, ImportNote, Project, UnlikeTrack } from '../../model/types.ts';
 import { thawed } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, isCurrent, stopComparing, uncompared, useComparison, verdict } from '../comparison.ts';
@@ -59,11 +59,26 @@ const hearing = (p: Project): string => {
 const aloneTitle = (result: Comparison, edited: boolean): string => `${edited ? 'With your changes, our mixer alone' : 'On its own, our mixer'} is ${verdict(result)}`;
 const EDITED = 'These numbers count what you changed yourself too. Undo your changes to see how close the import is.';
 
+/** Where BandLab's own files of the tracks differ from its mix, so that no mixer could make that mix from them. */
+export function unlikeText(p: Project): string {
+  const names = (why: UnlikeTrack['why']) => (p.exactMix?.rest?.unlike ?? []).flatMap((u) => {
+    const t = u.why === why && p.tracks.find((x) => x.id === u.id && thawed(x).playback === 'exact');
+    return t ? [`'${t.name}'`] : [];
+  });
+  const [other, cut] = [names('other'), names('cut')];
+  const said = [
+    ...(other.length ? [`The sound of ${listed(other)} in that mix isn't the one in BandLab's own ${other.length > 1 ? 'files of those tracks' : 'file of that track'}.`] : []),
+    ...(cut.length ? [`BandLab's own ${cut.length > 1 ? 'files' : 'file'} of ${listed(cut)} ${cut.length > 1 ? 'have their' : 'has its'} loudest moments cut off.`] : []),
+  ];
+  return said.length ? `Our mixer can't come closer to BandLab's mix on some tracks. ${said.join(' ')}` : '';
+}
+const listed = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}` : names[0]!);
+
 /** The report as text, for the Copy button. */
 export function reportText(p: Project, result: Comparison | null, kept: Comparison | null = null, edited = false): string {
   const { groups, later } = groupNotes(p);
   return [
-    `${p.name}: import report`, hearing(p), kept ? keptText(p, kept) : '', result ? `${aloneTitle(result, edited)}. ${numbersOf(p, result)}. ${edited ? `${EDITED} ` : ''}${MEANING}` : '',
+    `${p.name}: import report`, hearing(p), kept ? keptText(p, kept) : '', result ? `${aloneTitle(result, edited)}. ${numbersOf(p, result)}. ${edited ? `${EDITED} ` : ''}${[unlikeText(p), MEANING].filter(Boolean).join(' ')}` : '',
     ...(result ? worstOf(result).map((w) => `${formatTime(w.time, 0)}: ${w.residualDb.toFixed(1)} dB`) : []),
     ...groups.flatMap((g) => ['', g.name, ...g.notes.map((n) => `- ${LEVELS[n.level]}: ${n.text}`)]),
     ...(later.length ? ['', laterTitle(later), LATER, ...later.map((n) => `- ${n.text}`)] : []),
@@ -118,6 +133,7 @@ export function ReportDialog() {
           <h3>{aloneTitle(result, state.edited)}</h3>
           <p className="num">{numbersOf(project, result)}</p>
           {state.edited && <p>{EDITED}</p>}
+          {unlikeText(project) && <p>{unlikeText(project)}</p>}
           <p className="dim">{MEANING}</p>
           {worst.length > 0 && (
             <>

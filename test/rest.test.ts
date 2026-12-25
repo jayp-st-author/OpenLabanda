@@ -335,6 +335,28 @@ test('a loud track that is quite different in the finished mix does not cost the
   expect(left(quiet, alone)).toBeLessThan(0);
 });
 
+test('says which files have something else than the finished mix, and which are cut off at full scale', async () => {
+  const louder = (x: AudioBuffer, by: number, top = Infinity) => audio(...[0, 1].map((c) => x.getChannelData(c).map((v) => Math.max(-top, Math.min(top, v * by)))));
+  const [same, tuned, drums, faint] = [bursts(1, 5), bursts(2, 9), bursts(3, 7), bursts(4, 3)];
+  const files: Record<string, AudioBuffer> = { same, tuned, drums: louder(drums, 8, 1), faint };
+  const volumes: Record<string, number> = { same: 0.5, tuned: 0.4, drums: 0.1, faint: 0.005 };
+  // Another take of two of them, and the drums with their peaks.
+  const inMix: Record<string, AudioBuffer> = { ...files, tuned: bursts(60, 9), drums: louder(drums, 8), faint: bursts(70, 3) };
+  const mix = audio(...[0, 1].map((c) => {
+    const parts = Object.entries(inMix).map(([id, x]) => [volumes[id]!, x.getChannelData(c)] as const);
+    return parts[0]![1].map((_, i) => parts.reduce((sum, [volume, data]) => sum + volume * data[i]!, 0));
+  }));
+  const store = new AudioStore();
+  for (const [id, x] of Object.entries({ ...files, mix })) store.put(id, x);
+  const p: Project = {
+    ...song(...Object.keys(files).map((id) => audioTrack(id, [], { volume: volumes[id]!, playback: 'exact', exact: { assetId: id } }))),
+    assets: Object.fromEntries(['mix', ...Object.keys(files)].map((id) => [id, { id, name: id, kind: 'audio', ext: 'wav' }])), mastering: null, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1 },
+  };
+  const { rest } = (await measureRest(p, store, mix))!;
+  expect(rest.unlike).toEqual([{ id: 'drums', why: 'cut' }, { id: 'tuned', why: 'other' }]);
+  expect(() => validateProject({ ...p, exactMix: { ...p.exactMix!, rest }, assets: { ...p.assets, [rest.assetId]: { id: rest.assetId, name: '', kind: 'audio', ext: 'wav' } } })).not.toThrow();
+});
+
 test('the file is an ordinary WAV that says whose it is', async () => {
   const { file, rest, mix } = await imported(null);
   const bytes = await file.arrayBuffer();

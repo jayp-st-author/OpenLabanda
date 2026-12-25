@@ -283,6 +283,17 @@ describe('a song from BandLab', () => {
     expect(both).toContain('What a change doesn\'t touch stays the same as BandLab\'s mix. Similarity 100.00 %, difference left -82.7 dB, worst second 1:12 at -42.7 dB');
     expect(both).toContain('difference left -17.5 dB');
   });
+  it('names the tracks whose BandLab files are not what its mix has, as long as they play', () => {
+    const p = studio().project;
+    const [a, b] = p.tracks;
+    const text = (playback: 'exact' | 'editable') => ui.report.unlikeText({
+      ...p, tracks: p.tracks.map((t) => ({ ...t, playback, exact: { assetId: 'tone' } })),
+      exactMix: { assetId: 'tone', delay: 0, signature: '', masterVolume: 1, rest: { assetId: 'r', gain: 1, mastered: false, tracks: [], unlike: [{ id: a!.id, why: 'other' }, { id: b!.id, why: 'cut' }, { id: 'gone', why: 'cut' }] } },
+    });
+    expect(text('exact')).toBe(`Our mixer can't come closer to BandLab's mix on some tracks. The sound of '${a!.name}' in that mix isn't the one in BandLab's own file of that track. BandLab's own file of '${b!.name}' has its loudest moments cut off.`);
+    expect(text('editable')).toBe('');
+    expect(ui.report.unlikeText(p)).toBe('');
+  });
   it('stops comparing at once when another song opens', async () => {
     const { zip } = await makeSong({ seconds: 4 });
     await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
