@@ -11,13 +11,13 @@ import { divisionSeconds } from '../grid.ts';
 import { type LaneInfo, shownLane } from '../lanes.ts';
 import { gridSeconds, onFrame, showDock, transport, useTransportState, useView } from '../session.ts';
 import { liveTakes } from '../recording.ts';
-import { type Box, clipGesture, type Gesture, type Keys, laneGesture, marqueeGesture, type Point, pointAt, tap } from './gestures.ts';
+import { type Box, addLanePoint, clipGesture, type Gesture, type Keys, laneGesture, marqueeGesture, nearLine, type Point, pointAt, tap } from './gestures.ts';
 import { type ClipHit, contentEnd, hitClip, layoutRows, type Row, rowAt, rowsHeight, type TrackRow } from './layout.ts';
 import { clipMenu, emptyMenu, laneMenu, takeMenu } from './menus.ts';
 import { type PadDrop, padDrop } from './pad-drop.ts';
 import { paintTimeline } from './paint.ts';
 import { peaksOf } from './peak-store.ts';
-import { usePoints } from './points.ts';
+import { choosePoints, deletePoints, usePoints } from './points.ts';
 import { useRedraw } from './redraw.ts';
 import { Ruler } from './Ruler.tsx';
 import { laneCounts, openComp, toggleTakes, useTakes } from '../takes-view.ts';
@@ -126,7 +126,16 @@ export function Timeline({ children }: { children?: ReactNode }) {
     apply();
     return () => { resize.disconnect(); for (const stop of off) stop(); };
   }, []);
-  usePinch(scroller, (at) => { const hit = find(locate(at).point, true); return !!hit && isChosen(hit); });
+  usePinch(scroller, (at) => {
+    const { point, row } = locate(at);
+    const over = laneRow(row, point.y);
+    if (over) {
+      const info = lane(over);
+      return !!info && !!pointAt(over, info, point, true);
+    }
+    const hit = find(point, true);
+    return !!hit && isChosen(hit);
+  });
 
   useEffect(() => {
     let shown = NaN;
@@ -166,10 +175,16 @@ export function Timeline({ children }: { children?: ReactNode }) {
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || !gesture.current) return;
-      e.preventDefault();
-      e.stopPropagation();
-      abandon.current();
+      if (e.key !== 'Escape') return;
+      if (gesture.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        abandon.current();
+      } else if (useView.getState().choosing) {
+        e.preventDefault();
+        e.stopPropagation();
+        useView.setState({ choosing: false });
+      }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -206,13 +221,15 @@ export function Timeline({ children }: { children?: ReactNode }) {
       if (!toggleTakes(hit.row.track.id, hit.region.id)) openMenu({ x: e.clientX, y: e.clientY }, takeMenu(hit.region), 'Takes');
       return;
     }
-    // A finger scrolls; it moves only a clip that was tapped before.
-    if (touch) finger.current = at;
-    if (touch && !(hit && isChosen(hit))) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    // A finger scrolls; it moves only a clip that was tapped before, or an automation point directly under it.
     const over = laneRow(row, point.y);
+    const overInfo = over ? lane(over) : null;
+    const touchPoint = touch && over && overInfo ? pointAt(over, overInfo, point, true) : undefined;
+    if (touch) finger.current = at;
+    if (touch && !touchPoint && !(hit && isChosen(hit))) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     const pads = !over && hit?.part === 'body' && hit.region.type === 'audio' ? padDrop(hit.region) : null;
-    const run = over ? laneGesture(over, lane(over)!, point, e, showBox)
+    const run = over ? laneGesture(over, overInfo!, point, e, showBox, touch)
       : hit ? clipGesture(hit, point, e, rows) : marqueeGesture(point, e, rows, showBox);
     gesture.current = { run, at, keys: e, still: touch ? at : null, pads, away: false };
   };
@@ -254,7 +271,22 @@ export function Timeline({ children }: { children?: ReactNode }) {
     const { at, point, row } = locate(e);
     const tapped = finger.current && apart(finger.current, at) < TAP && gesture.current?.still !== null;
     finish(true);
-    if (tapped) tap(point, find(point, true), row);
+    if (!tapped) return;
+    const over = laneRow(row, point.y);
+    const info = over ? lane(over) : null;
+    if (over && info) {
+      const pt = pointAt(over, info, point, true);
+      if (pt) {
+        openMenu({ x: e.clientX, y: e.clientY }, [
+          { heading: info.format(pt.value) },
+          { label: 'Delete point', icon: 'trash', run: () => { choosePoints({ trackId: over.track.id, key: info.key, times: new Set([pt.time]) }); deletePoints(); } },
+        ], info.label);
+      } else if (nearLine(over, info, point, true)) {
+        addLanePoint(over, info, point);
+      }
+      return;
+    }
+    tap(point, find(point, true), row);
   };
 
   const onDoubleClick = (e: MouseEvent) => {

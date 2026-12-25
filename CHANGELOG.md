@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Phone and touch editing: choose several clips at once to merge, move, copy or delete together; tap automation lines to add points, drag them with 44-pixel touch targets or tap a point to inspect and delete it; stretch clips and pick grid sizes in the phone controls; move tracks up or down from the track menu on any screen size; and loop MIDI and drum clips from the Clip tab.
 - New effects: Flanger, Shimmer Reverb, seven One-Knob effects (Warmth, Air, Punch, Echo, Width, Crush, Glue), a Pedal mode for Auto Wah, Guitar & Bass Amps with eight amp characters and matched speaker cabinets, and a live frequency spectrum behind EQ curves while playing.
 - Metronome subdivisions (1 to 4 clicks per beat) and per-beat accent, normal or silent settings in Metronome and tempo options.
 - Tuner string modes for guitar, drop D, bass, ukulele and violin, plus an optional tone once a note stays in tune for half a second.

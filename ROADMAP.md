@@ -16,16 +16,16 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 |---|--:|--:|--:|--:|--:|
 | [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
 | [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
-| [Arranging](#arranging) | 23 | 5 | 0 | 0 | 28 |
+| [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 23 | 1 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 11 | 2 | 6 | 4 | 23 |
 | [Effects](#effects) | 31 | 7 | 3 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 7 | 3 | 4 | 0 | 14 |
 | [Exporting](#exporting) | 3 | 3 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
-| [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
+| [Phones](#phones) | 3 | 0 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 124 | 29 | 25 | 9 | 187 |
+| **All** | 130 | 23 | 25 | 9 | 187 |
 
 ## Milestones
 
@@ -85,26 +85,26 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Up to 32 tracks ◆ | ✅ | We set no limit. How many run smoothly depends on your computer or phone. Tests; 19 tracks checked by hand. |
 | Songs up to 15 minutes long | 🟡 | We set no limit. A made-up song of 15 minutes came in whole with 8 tracks in Chrome, using 2 GB at most, and with 32 tracks in a test outside the browser, using 3.9 GB. |
 | Slice a clip | ✅ | Tests; checked by hand. |
-| Merge clips | 🟡 | Works on a computer. On a phone you can't choose more than one clip, so there is nothing to merge. |
+| Merge clips | ✅ | Works on a computer, and on a phone via Choose several. Tests. |
 | Copy, cut and paste clips | ✅ | Tests. |
 | Shorten or lengthen clips by their edges | ✅ | Several together on a computer; one at a time on a phone. Tests. |
 | Delete clips | ✅ | Tests. |
 | Rename clips | ✅ | Tests. |
-| Choose several clips at once | 🟡 | Move, trim and export them together. On a phone you choose one clip at a time. |
-| Loop a clip | 🟡 | Drag its corner on a computer. A phone can loop sound in the Clip tab, but not clips with notes. |
+| Choose several clips at once | ✅ | Move, trim, merge and export them together, on a computer or with Choose several on a phone. Tests. |
+| Loop a clip | ✅ | Drag its corner on a computer, or use Loop in the Clip tab for sound, instrument and drum clips. Tests. |
 | Fade in and fade out | ✅ | Tests. |
 | Normalise a clip | ✅ | Tests; checked by hand. |
 | Reverse a clip | ✅ | Tests; checked by hand. |
 | Remove noise from one clip | ✅ | In three strengths, and back to the original. Tests; checked by hand. |
 | Change the pitch, speed and level of a clip, and go back | ✅ | Tests; checked by hand. |
-| Stretch a clip without changing its pitch | ✅ | A phone has no stretch tool. Use Speed in the Clip tab there. Tests. |
+| Stretch a clip without changing its pitch | ✅ | Stretch tool on computers and phones, or Speed in the Clip tab. Tests. |
 | Nudge a clip by a few milliseconds | ✅ | With the keyboard, in steps from 1 to 500 ms. Tests; checked by hand. |
 | Loop part of the song | ✅ | Drag on the ruler, or fit it to the chosen clips. Tests. |
-| Snap to the grid | ✅ | A phone can turn it on and off, but not change the grid. Tests. |
+| Snap to the grid | ✅ | Tests. |
 | Set the tempo and time signature | ✅ | Tests; checked by hand. |
 | Change the key, and move the whole song with it if you like | ✅ | Drums stay as they are. Tests; checked by hand. |
 | Automate volume, pan and every number in an effect | ✅ | On a phone, arm the track and move the control while the song plays. Tests; lanes checked by hand. |
-| Draw and edit automation points | 🟡 | A phone shows the line but can't change its points. |
+| Draw and edit automation points | ✅ | Copy, cut and paste points on computers; tap, drag and delete points on phones. Tests. |
 | Record automation with a MIDI knob | ✅ | Also with the mouse or a finger. Tests. |
 | Shortcuts for playing and recording | ✅ | Shift+Space plays from the start or the loop, but doesn't pause. For computers. Tests. |
 | Shortcuts for clips, notes and automation points | ✅ | For computers. Tests. |
@@ -275,8 +275,8 @@ Working on a song together is written on Firebase, Backblaze B2 and a small Verc
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Listen, record and make small edits on a phone | ✅ | Tests; phone layout checked in browser, not yet on a real phone. |
-| The full editor on a phone | 🟡 | Missing: choosing several clips, automation points, the stretch tool, the grid size and moving tracks up or down. |
-| Automation on a phone | 🟡 | Arm a track and move its controls while the song plays. You can't edit the points. |
+| The full editor on a phone | ✅ | Tests; phone layout checked in browser, not yet on a real phone. |
+| Automation on a phone | ✅ | Arm a track while playing, or tap the line to add points, drag to move and tap a point to see its value or delete it. Tests. |
 | Looper | ⬜ |  |
 | Performance effects for the looper: filter and gate pads, stutter, tape stop | ⬜ |  |
 | A safe sound mode for Android phones with trouble | ⬜ |  |

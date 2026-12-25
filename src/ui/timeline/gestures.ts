@@ -1,7 +1,7 @@
 /** Everything a pointer can do on the clip area. A gesture starts on pointer down and hears every move until it ends. */
 import type { AutomationPoint, Id, Project, Region } from '../../model/types.ts';
 import {
-  clamp, loopTo, mapRegions, moveRegions, newId, regionEnd, setAutomation, snap, stretchTo,
+  automationAt, clamp, loopTo, mapRegions, moveRegions, newId, regionEnd, setAutomation, snap, straightPoints, stretchTo,
 } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { clips, edit, endGesture, gestureBase, selectedIds, song, soundLength } from '../actions.ts';
@@ -111,7 +111,7 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
   const ids = selectedIds();
   const copies = keys.altKey ? new Map([...ids].map((id) => [id, newId()])) : null;
   const moving = copies ? new Set(copies.values()) : ids;
-  const deselectOthers = () => { if (wasSelected && !keys.shiftKey) studio.selectRegions([id], row.track.id); };
+  const deselectOthers = () => { if (wasSelected && !keys.shiftKey && !useView.getState().choosing) studio.selectRegions([id], row.track.id); };
   return editing(keys.altKey ? 'Duplicate clip' : 'Move clip', (p, to, k) => {
     if (copies) {
       p = mapRegions(p, ids, (r) => [r, { ...r, id: copies.get(r.id)! }]);
@@ -151,34 +151,76 @@ export function marqueeGesture(from: Point, keys: Keys, rows: readonly Row[], sh
 
 /**
  * A finger's tap: the playhead goes there, also while the song plays, and what is there is chosen.
- * So a tap inside a clip is all it takes before Split.
+ * So a tap inside a clip is all it takes before Split. In Choose several mode, tapping clips toggles them.
  */
 export function tap(at: Point, hit: ClipHit | null, row: Row | undefined): void {
   const studio = useStudio.getState();
   choosePoints(null);
+  if (useView.getState().choosing) {
+    if (hit) {
+      const next = new Set(selectedIds());
+      if (!next.delete(hit.region.id)) next.add(hit.region.id);
+      studio.selectRegions(next, hit.row.track.id);
+    } else {
+      useView.setState({ choosing: false });
+    }
+    return;
+  }
   if (hit) studio.selectRegions([hit.region.id], hit.row.track.id);
   else studio.selectTrack(row?.type === 'track' ? row.track.id : null);
   transport.seek(snap(seconds(at.x), gridSeconds(song())));
 }
 
 const REACH = 8;
+/** Half of a 44-pixel touch target, so fingers can grab small automation points without making them bulky. */
+const TOUCH_REACH = 22;
 
 /** The automation point under the pointer, if any. */
-export function pointAt(row: TrackRow, info: LaneInfo, at: Point): AutomationPoint | undefined {
+export function pointAt(row: TrackRow, info: LaneInfo, at: Point, touch = false): AutomationPoint | undefined {
   const { pps } = useView.getState();
-  return (row.track.automation[info.key] ?? []).find((pt) => (
-    Math.abs(pt.time * pps - at.x) <= REACH && Math.abs(row.y + laneY(row, info, pt.value) - at.y) <= REACH
-  ));
+  const reach = touch ? TOUCH_REACH : REACH;
+  let best: AutomationPoint | undefined;
+  let bestDist = Infinity;
+  for (const pt of row.track.automation[info.key] ?? []) {
+    const dx = Math.abs(pt.time * pps - at.x);
+    const dy = Math.abs(row.y + laneY(row, info, pt.value) - at.y);
+    if (dx <= reach && dy <= reach) {
+      const d = Math.hypot(dx, dy);
+      if (d < bestDist) { bestDist = d; best = pt; }
+    }
+  }
+  return best;
+}
+
+/** Whether `at` sits within reach of the automation line itself. */
+export function nearLine(row: TrackRow, info: LaneInfo, at: Point, touch = false): boolean {
+  const { pps } = useView.getState();
+  const points = row.track.automation[info.key] ?? [];
+  const value = automationAt(straightPoints(info.key, points), Math.max(0, at.x / pps)) ?? info.value;
+  return Math.abs(row.y + laneY(row, info, value) - at.y) <= (touch ? TOUCH_REACH : REACH);
+}
+
+/** Add one automation point at a tapped position on the line, in one undoable step. */
+export function addLanePoint(row: TrackRow, info: LaneInfo, at: Point): void {
+  const trackId = row.track.id;
+  const time = Math.max(0, snap(seconds(at.x), gridSeconds(song())));
+  const value = automationAt(straightPoints(info.key, pointsOf(song(), trackId, info.key)), time) ?? info.value;
+  useStudio.getState().selectTrack(trackId);
+  edit('Add point', (p) => {
+    const points = pointsOf(p, trackId, info.key).filter((pt) => pt.time !== time);
+    return setAutomation(p, trackId, info.key, [...points, { time, value }]);
+  });
+  choosePoints({ trackId, key: info.key, times: new Set([time]) });
 }
 
 /** Press on a point to move it, elsewhere to add one. Shift adds to the choice, or draws a box around points. */
-export function laneGesture(row: TrackRow, info: LaneInfo, from: Point, keys: Keys, show: (box: Box) => void): Gesture {
+export function laneGesture(row: TrackRow, info: LaneInfo, from: Point, keys: Keys, show: (box: Box) => void, touch = false): Gesture {
   const trackId = row.track.id;
   const { key } = info;
   useStudio.getState().selectTrack(trackId);
   const old = usePoints.getState().chosen;
   const kept = old?.trackId === trackId && old.key === key ? old.times : new Set<number>();
-  const hit = pointAt(row, info, from);
+  const hit = pointAt(row, info, from, touch);
 
   if (!hit && keys.shiftKey) {
     let dragged = false;

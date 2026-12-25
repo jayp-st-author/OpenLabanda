@@ -120,9 +120,12 @@ html[data-size='phone'] {
 
   .clipbar {
     position: absolute; left: calc(8px + var(--left)); right: calc(8px + var(--right)); bottom: 8px; width: fit-content; max-width: calc(100% - 16px); margin: 0 auto;
-    background: var(--raised); border: 1px solid #5a5048; border-radius: 4px;
+    align-items: center; background: var(--raised); border: 1px solid #5a5048; border-radius: 4px;
   }
+  .clipbar.choosing { border-color: var(--lamp); }
+  .clipbar-count { padding: 0 10px; color: var(--lamp); font-size: 12px; font-weight: 600; white-space: nowrap; }
   .clipbar button { display: flex; flex: 1 1 60px; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 44px; height: 50px; padding: 0 6px; background: none; border: 0; font-size: 12px; }
+  .clipbar button:disabled { opacity: .4; }
 
   /* One sheet at a time, above its tabs. */
   .dock { grid-area: dock; display: flex; flex-direction: column-reverse; }
