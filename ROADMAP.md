@@ -14,7 +14,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 
 | Section | ✅ | 🟡 | ⬜ | ➖ | Total |
 |---|--:|--:|--:|--:|--:|
-| [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
+| [Bringing your songs over](#bringing-your-songs-over) | 8 | 3 | 0 | 0 | 11 |
 | [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 23 | 1 | 0 | 3 | 27 |
@@ -22,10 +22,10 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Effects](#effects) | 31 | 7 | 3 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 0 | 4 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
-| [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
+| [Sharing and working together](#sharing-and-working-together) | 5 | 4 | 4 | 0 | 13 |
 | [Phones](#phones) | 3 | 0 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 135 | 18 | 25 | 9 | 187 |
+| **All** | 135 | 20 | 25 | 9 | 189 |
 
 ## Milestones
 
@@ -51,6 +51,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Bring a whole BandLab project over with one press | 🟡 | Works on a computer with the bookmark or the extension. A phone can't run them, but it can open the finished file. Sign in to BandLab first. Tests; three songs of up to 19 tracks and 409 MB brought over by hand. |
+| Bring your whole BandLab library over in one go | 🟡 | Not switched on yet: it can't read BandLab's list of your songs. The rest is built, going on after a stop too. Tests with made-up songs only. |
 | Tempo, time signature, key, tracks, clips, fades and mixer settings come along | ✅ | Tests; checked by hand. |
 | Notes and drum patterns come along | ✅ | Tests; checked by hand. |
 | Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
@@ -257,6 +258,7 @@ Working on a song together is written on Firebase, Backblaze B2 and a small Verc
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
+| The Library: all your projects on the home page | 🟡 | A plain list of songs, newest first. You can open, rename, copy, delete and restore them. No search, sorting or covers yet, and with no songs the page shows how to bring them over. |
 | Keep versions of a song and go back to them | ✅ | Tests; checked by hand. |
 | Saved by itself | ✅ | In your browser. Tests; checked by hand. |
 | Get a deleted song back for 30 days | ✅ | Tests; checked by hand. |
