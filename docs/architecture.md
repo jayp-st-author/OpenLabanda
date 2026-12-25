@@ -11,7 +11,7 @@ OpenLabanda.Studio is a static web app: audio is processed, stored and exported 
 | `src/instruments` | Instruments and drum kits | `model`, `effects/types` |
 | `src/midi` | Standard MIDI file reading and writing | `model` |
 | `src/engine` | Playback, recording and offline rendering | `model`, `effects`, `instruments` |
-| `src/analysis` | Pitch, key, tempo and notes from sound | `engine/fft` |
+| `src/analysis` | Pitch, key, tempo, notes and chords from sound | `engine/fft`, types of `model` |
 | `src/storage` | Autosave and `.olab` project files | `model` |
 | `src/share` | Ordered changes, undo and live presence | `model`, `storage` |
 | `src/online` | Optional sign-in, shared songs, file transfer and chat | `model`, `storage`, `share` |

@@ -64,9 +64,9 @@ html[data-size='phone'] {
   .studio { grid-template: 'bar' auto 'main' minmax(0, 1fr) 'dock' auto 'foot' auto / minmax(0, 1fr); }
   .bar { grid-area: bar; height: auto; min-height: calc(48px + var(--up)); gap: 0; padding: var(--up) calc(2px + var(--right)) 0 calc(2px + var(--left)); }
   .bar-song { position: relative; min-width: 0; }
-  .bar-home.ctl-icon { display: none; }
+  .bar-home.ctl-icon { flex: none; width: 44px; margin-right: -8px; }
   .bar-name { height: 48px; padding: 0 8px 14px; font-size: 16px; }
-  .bar-save:not(.failed) { position: absolute; left: 8px; bottom: 5px; font-size: 12px; line-height: 1; pointer-events: none; }
+  .bar-save:not(.failed) { position: absolute; left: 44px; bottom: 5px; font-size: 12px; line-height: 1; pointer-events: none; }
   .bar-save.failed { flex: none; width: 82px; height: 44px; line-height: 1.15; white-space: normal; }
   .bar-mix .dock-pop-button { width: 66px; min-width: 0; height: 44px; line-height: 1.15; white-space: normal; text-align: center; }
   .bar-mix-about { max-width: none; }

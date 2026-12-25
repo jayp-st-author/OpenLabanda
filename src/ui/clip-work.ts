@@ -1,5 +1,5 @@
 /** Longer work on clips, done while the studio stays in use: noise removal, files, and sound into notes. */
-import { type BeatNote, findDrums, findNotes, soundsLikeDrums } from '../analysis/index.ts';
+import { type BeatNote, findChords, findDrums, findNotes, soundsLikeDrums } from '../analysis/index.ts';
 import { renderProject } from '../engine/offline.ts';
 import { addRegionAudio, clipOf, needsStretch, stored } from '../engine/regions.ts';
 import { spanOf, stretched } from '../engine/stretch.ts';
@@ -11,7 +11,7 @@ import { findTrack, mapRegions, newAudioRegion, newId, newMidiRegion } from '../
 import { useStudio } from '../model/store.ts';
 import type { Asset, AudioRegion, Id, Note, Project, Region, Track } from '../model/types.ts';
 import { createDrums, createTrack, edit, endGesture, inOneStep, selectedRegions, song } from './actions.ts';
-import { keyName, noteName } from './dock/music.ts';
+import { chordNames, keyName, noteName } from './dock/music.ts';
 import { fillPad, freePad, newPad, PADS } from './dock/padEdits.ts';
 import { originalId, originalOf, usedContent } from './edits.ts';
 import { plural } from './format.ts';
@@ -224,9 +224,10 @@ export async function clipSamples(clip: AudioRegion, signal: AbortSignal) {
   return { channels, sampleRate };
 }
 
-export type NoteKind = 'melody' | 'drums';
-export const NOTHING_FOUND: Record<NoteKind, string> = {
+export type NoteKind = 'melody' | 'chords' | 'drums';
+const NOTHING_FOUND: Record<NoteKind, string> = {
   melody: 'No notes were found. Try a single voice or instrument playing one note at a time.',
+  chords: 'No notes were found. Try a recording of one instrument, such as a piano or a guitar.',
   drums: 'No drums were found. Try a recording of drums or a beat without other instruments.',
 };
 
@@ -242,34 +243,57 @@ export function guessDrums(clip: AudioRegion): boolean {
   return soundsLikeDrums(sound.channels.map((_, c) => stored(sound, c, from, to)), sound.sampleRate);
 }
 
-/** Listen to a clip and put the notes on a new track below it. False when there were none. `clip` must still be in the song. */
-export async function turnIntoNotes(kind: NoteKind, clip: AudioRegion, signal: AbortSignal, { minNote, heard }: { minNote?: number; heard?(): void } = {}): Promise<boolean> {
+/** Below the first, what was heard is mostly wrong; below the second, a part of it. Measured in test/chords.test.ts. */
+const [GUESSING, UNSURE] = [0.3, 0.6];
+
+/** Listen to a clip and put the notes on a new track below it. True, or why there are none. `clip` must still be in the song. */
+export async function turnIntoNotes(kind: NoteKind, clip: AudioRegion, signal: AbortSignal, { minNote, heard, tell }: {
+  minNote?: number; heard?(): void;
+  /** How far it is, 0..1. Only chords take long enough to say so. */
+  tell?(fraction: number): void;
+} = {}): Promise<true | string> {
   const { channels, sampleRate } = await clipSamples(clip, signal);
   heard?.();
   const { bpm, key } = song();
   const inSeconds = ({ start, length, pitch, velocity }: BeatNote): Note => ({ start: start * 60 / bpm, duration: length * 60 / bpm, pitch, velocity });
-  const notes = kind === 'drums' ? await findDrums(channels, sampleRate, signal)
-    : (await findNotes(channels, sampleRate, { bpm, minNote, key: key && keyName(key).replace('♭', 'b') }, signal)).map(inSeconds);
+  let notes: Note[], confidence = 1;
+  if (kind === 'chords') {
+    ({ notes, confidence } = await findChords(channels, sampleRate, signal, tell));
+    if (notes.length && confidence < GUESSING) return 'The notes in this recording are not clear enough to write down. Try one instrument by itself, without drums and with little reverb.';
+    if (minNote) notes = notes.filter((n) => n.duration >= (0.75 * minNote * 60) / bpm);
+  } else if (kind === 'drums') notes = await findDrums(channels, sampleRate, signal);
+  else notes = (await findNotes(channels, sampleRate, { bpm, minNote, key: key && keyName(key).replace('♭', 'b') }, signal)).map(inSeconds);
   signal.throwIfAborted();
-  if (notes.length) placeNotes(kind, clip, notes);
-  return notes.length > 0;
+  if (!notes.length) return NOTHING_FOUND[kind];
+  if (placeNotes(kind, clip, notes) && kind === 'chords') toast({ text: whatWasFound(notes, confidence) });
+  return true;
 }
 
-function placeNotes(kind: NoteKind, clip: AudioRegion, notes: Note[]): void {
+function whatWasFound(notes: Note[], confidence: number): string {
+  const names = chordNames(notes);
+  return [
+    `Found ${plural(notes.length, 'note')}.`,
+    confidence < UNSURE ? 'Some of them may be wrong, so listen to them next to the recording.' : 'Most of them should be right.',
+    ...(names.length > 1 ? [`The chords: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ' and more' : ''}.`] : []),
+  ].join(' ');
+}
+
+function placeNotes(kind: NoteKind, clip: AudioRegion, notes: Note[]): boolean {
   const index = song().tracks.findIndex((t) => t.regions.includes(clip));
   const track = song().tracks[index];
-  if (!track) { toast({ text: 'The clip changed while it was being turned into notes. Try it again.' }); return; }
+  if (!track) { toast({ text: 'The clip changed while it was being turned into notes. Try it again.' }); return false; }
   const name = clip.name || track.name;
   const region = newMidiRegion(clip.start, clip.duration, notes, name);
   const [trackKind, label] = kind === 'drums' ? ['drums', 'Turn into drums'] as const : ['instrument', 'Turn into notes'] as const;
   const id = createTrack(trackKind, name, { groupId: track.groupId, regions: [region] }, label, index + 1);
   useStudio.getState().selectRegions([region.id], id);
+  return true;
 }
 
 /** From the menu, where there is no panel to show how it goes. */
 export async function clipIntoNotes(kind: NoteKind, clip: AudioRegion): Promise<void> {
-  const found = await inBackground(`Listening to ${clip.name}`, (signal) => turnIntoNotes(kind, clip, signal));
-  if (found === false) toast({ text: NOTHING_FOUND[kind] });
+  const found = await inBackground(`Listening to ${clip.name}`, (signal, tell) => turnIntoNotes(kind, clip, signal, { tell }));
+  if (typeof found === 'string') toast({ text: found });
 }
 
 // --- Sound onto a pad -----------------------------------------------------------------------
