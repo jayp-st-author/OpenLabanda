@@ -209,6 +209,10 @@ export interface Track {
     of?: string;
     /** Unless there is too much of it; see `withOriginals`. */
     made?: MadeFrom;
+    /** The song's tempo, if it is no longer the one the render was made at. */
+    tempo?: number;
+    /** It only plays our own sound because the tempo was changed, and goes back to the render with it. */
+    left?: boolean;
     /** The effects that are in the original app's render. */
     fx?: Id[];
   } | null;

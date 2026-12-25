@@ -374,8 +374,8 @@ describe('changes', () => {
     const tiny = 1 + 1e-11;
     const extra = ops.mapRegions(dragged, only('r2'), (r) => ({ ...r, gain: tiny }));
     expect(diff(p, extra)).toEqual([tempo, { at: ['regions', 'r2'], set: { gain: tiny } }]);
-    const reverse = diff(dragged, p);
-    expect(reverse).toEqual([{ at: [], tempo: 120, stretch }, { at: ['tracks', 'vox'], set: { playback: 'exact' } }]);
+    // The original sound is back with the tempo by itself.
+    expect(diff(dragged, p)).toEqual([{ at: [], tempo: 120, stretch }]);
   });
 
   test('a moved clip is a move, and one track dragged is one change', () => {
@@ -509,7 +509,7 @@ describe('undo with others around', () => {
     sync();
     expectAgreement(server, people);
     expect(clip(a.project, 'new')).toMatchObject({ start: 2, duration: 0.5, notes: [{ start: 0.25 }] });
-    expect(server.batches.at(-1)!.changes).toEqual([{ at: [], tempo: 120, stretch: false }, { at: ['tracks', 'vox'], set: { playback: 'exact' } }]);
+    expect(server.batches.at(-1)!.changes).toEqual([{ at: [], tempo: 120, stretch: false }]);
   });
 
   test('a tempo drag, later edit, undo and redo all use the numbered times, including history', () => {

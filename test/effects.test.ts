@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest';
+import { defaultParams } from '../src/effects/kit.ts';
 import { effectForBandlab, effects, resolveParams } from '../src/effects/registry.ts';
+import type { ParamValue } from '../src/model/types.ts';
+import { onBeats } from '../src/model/ops.ts';
 import { def, sweep } from './effects-helpers.ts';
 
 const SLUGS = `antiSqueal autoFilter autoPan autoWah backCompr beatSyncDelay2 bigMuffPi bitBandit bossBD2 bossCE5 bossGE7 bossMT2 bossVB2 cabinet chorus
@@ -39,3 +42,16 @@ describe('registry', () => {
 });
 
 sweep(0);
+
+test('knows which effects follow the tempo, whatever settings a song has for them', () => {
+  for (const def of effects) {
+    const notes = def.params.filter((x) => x.type === 'choice' && x.options.some((o) => o.value === 'quarterNote')).map((x) => x.key);
+    const choices = def.params.filter((x) => x.key.endsWith('UnitSelection'));
+    const on = (params: Record<string, ParamValue>) => onBeats({ id: 'e', type: def.id, bypass: false, params });
+    const all = defaultParams(def);
+    // Which setting counts is always said in the same way. Without any, a new one of these would need a name in ON_BEATS.
+    const expected = (params: Record<string, ParamValue>) => (choices.length ? choices.some((c) => notes.includes(String(params[c.key]))) : notes.length > 0);
+    expect([def.id, on(all), on({})]).toEqual([def.id, expected(all), expected(all)]);
+    for (const c of choices) if (c.type === 'choice') for (const o of c.options) expect([def.id, o.value, on({ ...all, [c.key]: o.value })]).toEqual([def.id, o.value, expected({ ...all, [c.key]: o.value })]);
+  }
+});

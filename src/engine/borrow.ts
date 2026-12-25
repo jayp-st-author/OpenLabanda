@@ -43,6 +43,8 @@ const LOOK = 200;
 const HIT = 0.12;
 /** Shorter silences, in seconds, are left out. */
 const SHORTEST = 0.02;
+/** Most seconds by which a note may end early at a slower tempo. */
+const EARLY = 0.15;
 /** Seconds in which a sound fades out that can't go on, because something else begins there in the render. */
 const SOFT = 0.2;
 /** Seconds in which a note is let go. */
@@ -74,11 +76,14 @@ function sameBefore(a: Moment, b: Moment): boolean {
   return (p > RING && q > RING) || (!!x && !!y && Math.abs(p - q) < SLACK && pitches(x.notes) === pitches(y.notes));
 }
 
+/** Whether something that goes on for `has` seconds will do for a note of `wants`. At a tempo `slower` times slower, it may last as long as it did before. */
+const lasts = (has: number, wants: number, slower: number): boolean => has > wants - SLACK || (has > wants / slower - SLACK && has > wants - EARLY);
+
 /** How well the render at `there` stands in for `here`, for how many seconds, and how loud it has to be. The lower the cost, the better. */
-function fit(here: Moment, there: Moment, drums: boolean): { room: number; gain: number; cost: number } | null {
+function fit(here: Moment, there: Moment, drums: boolean, slower: number): { room: number; gain: number; cost: number } | null {
   const need = here.next - here.at;
   let room = there.next - there.at;
-  let [mine, theirs] = [0, 0];
+  let [mine, theirs, early] = [0, 0, 0];
   for (const [ours, others] of [[here.notes, there.notes], [here.held, there.held]] as const) {
     for (const [i, a] of ours.entries()) {
       const b = others[i]!;
@@ -88,13 +93,14 @@ function fit(here: Moment, there: Moment, drums: boolean): { room: number; gain:
       if (drums) continue;
       const [end, stop] = [a.to - here.at, b.to - there.at];
       if (Math.abs(end - stop) < SLACK || (end > need && stop > need)) continue;
-      // Held for longer there, it can be let go here. The other way round nothing helps.
-      if (stop < end) return null;
-      room = Math.min(room, end);
+      if (!lasts(stop, end, slower)) return null;
+      // Held for longer there, it can be let go here.
+      if (stop > end) room = Math.min(room, end);
+      else early = Math.max(early, 1 - stop / end);
     }
   }
   if (drums && room < Math.min(need, HIT)) return null;
-  if (!drums && room < need && [...here.notes, ...here.held].some((n) => n.to - here.at > room + SLACK)) return null;
+  if (!drums && room < need && [...here.notes, ...here.held].some((n) => !lasts(room, n.to - here.at, slower))) return null;
   const gain = theirs > 0 ? mine / theirs : 1;
   if (!(gain <= LOUDER && gain >= 1 / LOUDER)) return null;
   const others = [...there.notes, ...there.held];
@@ -104,7 +110,7 @@ function fit(here: Moment, there: Moment, drums: boolean): { room: number; gain:
   const whole = Math.min(need, RING);
   return {
     room, gain: Math.abs(gain - 1) < SAME ? 1 : Math.round(gain * 1e4) / 1e4,
-    cost: Math.abs(Math.log2(gain)) / 2 + uneven + (sameBefore(here, there) ? 0 : 0.3 * since(there) + 0.2 * since(here)) + 0.4 * (1 - Math.min(whole, room) / whole),
+    cost: Math.abs(Math.log2(gain)) / 2 + uneven + early + (sameBefore(here, there) ? 0 : 0.3 * since(there) + 0.2 * since(here)) + 0.4 * (1 - Math.min(whole, room) / whole),
   };
 }
 
@@ -112,7 +118,7 @@ interface Place { here: Moment; there: Moment; d: number; room: number; gain: nu
 
 /** The places for a row of moments that together cost least. Going on in the same place needs no fade; anything else costs a little. */
 function choose(
-  row: Moment[], places: Map<string, Moment[]>, before: number, after: number | null | undefined, drums: boolean, still: boolean, round: (d: number) => number,
+  row: Moment[], places: Map<string, Moment[]>, before: number, after: number | null | undefined, { drums, still, slower, round }: Required<Options>,
 ): Place[] {
   /** The best way to each shift, in milliseconds, and the best of all. */
   let ways = new Map<number, Place | null>([[Math.round(before * 1000), null]]);
@@ -126,7 +132,7 @@ function choose(
     const next: Place[] = [];
     for (const there of list.slice(start, start + LOOK)) {
       let d = round(here.at - there.at);
-      const found = still && Math.abs(d) > TOGETHER ? null : fit(here, there, drums);
+      const found = still && Math.abs(d) > TOGETHER ? null : fit(here, there, drums, slower);
       if (!found) continue;
       const key = Math.round(d * 1000);
       const same = [key, key - 1, key + 1].find((k) => ways.has(k));
@@ -150,12 +156,23 @@ function choose(
   return out;
 }
 
+interface Options {
+  drums?: boolean;
+  /** Notes only fit where they are. */
+  still?: boolean;
+  /** How many times slower the song is than the render. */
+  slower?: number;
+  /** Makes whole samples of a shift. */
+  round?: (d: number) => number;
+}
+
 /**
  * Fills the pieces that would be our own sound with places in the render. `now` is what the track plays and `old`
- * what the render was made from, both in order. With `still`, notes only fit where they are. Where the render has
- * notes only one by one that now begin together, a piece for each of them plays at the same time.
+ * what the render was made from, both in order. Where the render has notes only one by one that now begin together,
+ * a piece for each of them plays at the same time.
  */
-export function borrow(pieces: Piece[], now: readonly Played[], old: readonly Played[], { drums = false, still = false, round = (d: number) => d } = {}): Piece[] {
+export function borrow(pieces: Piece[], now: readonly Played[], old: readonly Played[], { drums = false, still = false, slower = 1, round = (d) => d }: Options = {}): Piece[] {
+  const options = { drums, still, slower, round };
   if (!pieces.some((p) => p.shift === null)) return pieces;
   const places = new Map<string, Moment[]>();
   for (const m of moments(old, drums)) {
@@ -181,7 +198,7 @@ export function borrow(pieces: Piece[], now: readonly Played[], old: readonly Pl
   pieces.forEach((p, i) => {
     if (p.shift !== null) return add(p, true);
     const inside = all.filter((m) => m.at >= p.from - TOGETHER && m.at < p.to - TOGETHER);
-    const found = new Map(choose(inside, places, pieces[i - 1]?.shift ?? 0, pieces[i + 1]?.shift, drums, still, round).map((x) => [x.here, x]));
+    const found = new Map(choose(inside, places, pieces[i - 1]?.shift ?? 0, pieces[i + 1]?.shift, options).map((x) => [x.here, x]));
     let at = p.from;
     // Between them there is silence, unless a note goes on that began before all this.
     const goesOn = !drums && now.some((n) => n.from < at - TOGETHER && n.to > at + SLACK);
@@ -192,7 +209,7 @@ export function borrow(pieces: Piece[], now: readonly Played[], old: readonly Pl
       silence(start);
       if (x) add({ from: start, to: at = Math.min(next, here.at + x.room), shift: x.d, ...(x.gain !== 1 && { gain: x.gain }) }, sameBefore(here, x.there));
       else {
-        const alone = here.held.length || here.notes.length < 2 ? [] : here.notes.map((n) => choose([{ ...here, at: n.from, notes: [n] }], places, 0, 0, drums, still, round)[0]);
+        const alone = here.held.length || here.notes.length < 2 ? [] : here.notes.map((n) => choose([{ ...here, at: n.from, notes: [n] }], places, 0, 0, options)[0]);
         if (alone.length && alone.every((y) => y !== undefined)) {
           const ends = alone.map((y) => Math.min(next, y.here.at + y.room));
           alone.forEach((y, n) => add({ from: start, to: ends[n]!, shift: y.d, ...(y.gain !== 1 && { gain: y.gain }) }));

@@ -41,6 +41,8 @@ const NEAR = 1e-4;
 const HIT = 0.02;
 /** Render and song have the same sample rate, and moving it by whole samples keeps every one of them. */
 const RATE = 44100;
+/** The part of its notes that a track may lack in the render at another tempo, before our instrument plays all of it. */
+const MOST_MISSING = 0.25;
 const whole = (seconds: number): number => Math.round(seconds * RATE) / RATE;
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) < NEAR;
@@ -280,7 +282,14 @@ function plan(t: Track): Piece[] {
     go(c.to, null);
   }
   go(Infinity, 0);
-  if (t.kind !== 'audio' && !audio(was).length && !audio(now).length) return borrow(tidy(pieces), notesOf(now), notesOf(was), { drums, still, round: whole });
+  if (t.kind !== 'audio' && !audio(was).length && !audio(now).length) {
+    const { tempo = made.bpm } = t.exact;
+    const notes = notesOf(now);
+    const found = borrow(tidy(pieces), notes, notesOf(was), { drums, still, slower: made.bpm / tempo, round: whole });
+    // At another tempo every note is elsewhere. With many of them missing, two instruments would take turns all through the song.
+    const missing = found.filter((p) => p.shift === null && !isSilent(p)).reduce((n, p) => n + notes.filter((x) => x.from > p.from - NEAR && x.from < p.to - NEAR).length, 0);
+    return tempo !== made.bpm && missing > notes.length * MOST_MISSING ? ours : found;
+  }
   return tidy(clean(tidy(pieces), old)).map((p, i, all) => {
     const next = all[i + 1];
     if (p.shift === null || !next || next.shift === null) return p;

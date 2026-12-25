@@ -6,7 +6,7 @@
  * What is personal stays out: `loop`. Sounds never leave the list of `assets`, because someone else may
  * have used one in the meantime.
  */
-import { findTrack, fingerprint, fitsTempo, isFrozen, setTempo, soundSignature, thawed, usableMix } from '../model/ops.ts';
+import { atTempo, findTrack, fingerprint, fitsTempo, isFrozen, setTempo, soundSignature, thawed, usableMix } from '../model/ops.ts';
 import { lane, type AutomationPoint, type Id, type Note, type Project, type Region, type Track } from '../model/types.ts';
 
 type Key = string | number;
@@ -243,10 +243,11 @@ export const apply = (project: Project, changes: readonly Change[]): Project => 
  * freezes it. Only once the whole batch is in, because halfway through nothing fits yet.
  */
 export function settle(p: Project, old: Project): Project {
-  const tracks = p.tracks.map((t) => {
+  const tracks = p.tracks.map((x) => {
+    const t = atTempo(x, p.bpm);
     // One person chose Exact while another changed the tempo.
     if (t.playback === 'exact' && !isFrozen(t) && !fitsTempo(t, p.bpm)) return { ...t, playback: 'editable' as const };
-    if (t.exact?.before === undefined || old.tracks.includes(t)) return t;
+    if (t.exact?.before === undefined || old.tracks.includes(x)) return t;
     // Someone who only switched it to Editable didn't know it was frozen.
     return t.playback === 'exact' && t.exact.of === fingerprint(p, t) ? t : thawed({ ...t, playback: 'exact' });
   });

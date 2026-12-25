@@ -91,14 +91,17 @@ export const addedTo = (t: Track): Effect[] => layers(t)?.added ?? [];
 /** Whether the wet/dry mix of its effects is that of the added ones, because the render has none. */
 export const mixesAdded = (t: Track): boolean => addedTo(t).length > 0 && !t.exact!.fx!.length;
 
+/** The original app's render, also while the track plays a frozen sound of ours. */
+export const renderOf = ({ exact }: Track): Id | null => exact && (exact.before === undefined ? exact.assetId : exact.before);
+
 const thaws = new WeakMap<Track, Track>();
 /** The track as it was before it was frozen, or the very same one when it isn't. */
 export function thawed(t: Track): Track {
   if (!isFrozen(t)) return t;
   let out = thaws.get(t);
   if (!out) {
-    const { before, made, fx } = t.exact!;
-    thaws.set(t, out = { ...t, playback: 'editable', exact: before ? { assetId: before, ...(made && { made }), ...(fx && { fx }) } : null });
+    const { assetId: _frozen, of: _of, before, ...known } = t.exact!;
+    thaws.set(t, out = { ...t, playback: 'editable', exact: before ? { ...known, assetId: before } : null });
   }
   return out;
 }
@@ -124,25 +127,48 @@ export const MOST_MADE = 8000;
  * effects. From the moment a song is opened, or undoing the first edit could forget them while someone else's edits stay.
  */
 export function withOriginals(p: Project): Project {
-  const { untouched } = p.exactMix ?? {};
-  const tracks = p.tracks.map((t) => {
-    if (!t.exact || (t.exact.made && t.exact.fx)) return t;
-    const { exact } = t;
-    const render = exact.before === undefined ? exact.assetId : exact.before;
-    const old = render === null ? undefined : untouched?.tracks.find((x) => x.id === t.id && x.exact?.assetId === render);
-    const plays = t.playback === 'exact' && !isFrozen(t);
-    const whose = plays ? t : old;
-    // Until now, a track could only have other effects than its render when it had been set back to Exact. They weren't heard then, and still aren't.
-    const next = exact.fx || !whose ? t : { ...t, exact: { ...exact, fx: whose.effects.filter(isOn).map((e) => e.id) } };
-    if (exact.made) return next;
-    // Before renders knew their clips, a track could be edited and set back to Exact. It then plays all of the render, and the next edit makes it editable.
-    if (plays && old && JSON.stringify(old.regions) !== JSON.stringify(t.regions)) return next;
-    return whose && clipWork(whose.regions) < MOST_MADE ? { ...next, exact: { ...next.exact!, made: { bpm: plays ? p.bpm : untouched!.bpm, regions: whose.regions } } } : next;
-  });
+  const tracks = p.tracks.map((t) => atTempo(remembering(p, t), p.bpm));
   return tracks.every((t, i) => t === p.tracks[i]) ? p : { ...p, tracks };
 }
-/** Whether the original app's render still goes with the song's tempo. */
-export const fitsTempo = (t: Track, bpm: number): boolean => !t.exact?.made || t.exact.made.bpm === bpm;
+/** Notes whether the song has another tempo than the track's render. */
+export function atTempo(t: Track, bpm: number): Track {
+  if (!t.exact?.made) return t;
+  const { tempo, ...exact } = t.exact;
+  const next = bpm === t.exact.made.bpm ? undefined : bpm;
+  return tempo === next ? t : { ...t, exact: next ? { ...exact, tempo: next } : exact };
+}
+function remembering(p: Project, t: Track): Track {
+  const { untouched } = p.exactMix ?? {};
+  if (!t.exact || (t.exact.made && t.exact.fx)) return t;
+  const { exact } = t;
+  const render = renderOf(t);
+  const old = render === null ? undefined : untouched?.tracks.find((x) => x.id === t.id && x.exact?.assetId === render);
+  const plays = t.playback === 'exact' && !isFrozen(t);
+  const whose = plays ? t : old;
+  // Until now, a track could only have other effects than its render when it had been set back to Exact. They weren't heard then, and still aren't.
+  const next = exact.fx || !whose ? t : { ...t, exact: { ...exact, fx: whose.effects.filter(isOn).map((e) => e.id) } };
+  if (exact.made) return next;
+  // Before renders knew their clips, a track could be edited and set back to Exact. It then plays all of the render, and the next edit makes it editable.
+  if (plays && old && JSON.stringify(old.regions) !== JSON.stringify(t.regions)) return next;
+  return whose && clipWork(whose.regions) < MOST_MADE ? { ...next, exact: { ...next.exact!, made: { bpm: plays ? p.bpm : untouched!.bpm, regions: whose.regions } } } : next;
+}
+/** Effects whose timing follows the song unless they are told otherwise. */
+const ON_BEATS = new Set(['pump', 'chopper', 'reverser', 'wide-delay', 'ping-pong-delay']);
+/** Whether its timing follows the song. Effects with a choice name the setting that counts in one that ends in `UnitSelection`; seconds are numbers. */
+export function onBeats({ type, params }: Effect): boolean {
+  const choices = Object.entries(params).filter(([key]) => key.endsWith('UnitSelection'));
+  return choices.length ? choices.some(([, value]) => typeof params[String(value)] !== 'number') : ON_BEATS.has(type);
+}
+/**
+ * Whether the original app's render goes with a tempo. At another one its clips and notes are elsewhere, where they
+ * play what the render has of them. That only works if nothing in it is in time with the song.
+ */
+export function fitsTempo(t: Track, bpm: number): boolean {
+  const { made, fx } = t.exact ?? {};
+  if (!made || made.bpm === bpm) return true;
+  const inside = t.effects.filter((e) => (fx ? fx.includes(e.id) : isOn(e)));
+  return !inside.some((e) => onBeats(e) || Object.entries(t.automation).some(([key, points]) => points.length && (key === lane.fxMix || key.startsWith(lane.effect(e.id, '')))));
+}
 
 /** Switch between the original app's render and our own sound of a track. */
 export const setPlayback = (p: Project, id: Id, playback: Track['playback']): Project => (
@@ -172,6 +198,10 @@ export function editTrack(p: Project, id: Id, change: (t: Track) => Track): Proj
   const next = updateTrack(p, id, (t) => {
     const to = change(t);
     changed = to !== t;
+    if (t.exact?.left && changed && to.exact === t.exact && !fits({ ...t, playback: 'exact' }, { ...to, playback: 'exact' })) {
+      const { left: _, ...exact } = t.exact;
+      return { ...to, exact };
+    }
     if (!changed || t.playback === 'editable' || to.playback === 'editable' || isFrozen(t)) return to;
     return fits(t, to) && (to.regions === t.regions || t.exact?.made) ? to : { ...to, playback: 'editable' };
   });
@@ -482,9 +512,27 @@ export function automationAt(points: readonly AutomationPoint[], time: number): 
 
 // --- Song -----------------------------------------------------------------------------------
 
+/** With every number that is `old`'s but for its last digits replaced by it. */
+function settled<T>(now: T, old: unknown): T {
+  if (typeof now === 'number') return typeof old === 'number' && Math.abs(now - old) < 1e-6 ? old as T : now;
+  if (typeof now !== 'object' || now === null || typeof old !== 'object' || old === null) return now;
+  const from = old as Record<string, unknown>;
+  if (Array.isArray(now)) return now.map((x, i) => settled(x, from[i])) as T;
+  return Object.fromEntries(Object.entries(now).map(([key, x]) => [key, settled(x, from[key])])) as T;
+}
+
+/** The render steps aside where it doesn't fit a tempo, and is back when it does. */
+function playbackAt(t: Track, bpm: number, stretchAudio: boolean): Partial<Track> {
+  if (!t.exact || (t.playback === 'editable' && !t.exact.left)) return { playback: 'editable' };
+  const { left: _, ...exact } = t.exact;
+  const { made } = exact;
+  const fits = !!made && fitsTempo(t, bpm) && (bpm === made.bpm || !stretchAudio || t.regions.every((r) => r.type === 'midi'));
+  return fits ? { playback: 'exact', exact } : { playback: 'editable', exact: { ...exact, left: true } };
+}
+
 /**
  * Change the tempo and keep everything on its beat. Notes follow. Audio keeps its speed unless
- * `stretchAudio` is set. Finished renders only fit the old tempo, so those tracks become editable.
+ * `stretchAudio` is set. Tracks whose finished render doesn't fit are editable for as long as that is so.
  */
 export function setTempo(p: Project, bpm: number, stretchAudio = false): Project {
   const k = p.bpm / bpm;
@@ -494,23 +542,26 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
     const moved = { ...r, start: r.start * k };
     return r.type === 'midi' || stretchAudio ? stretchTo(moved, r.duration * k) : moved;
   };
+  // Back at the tempo a song was imported at, its times are what they were to the last digit, and its finished mix fits again.
+  const { untouched } = p.exactMix ?? {};
+  const old = new Map(untouched?.bpm === bpm ? untouched.tracks.map((t) => [t.id, t]) : []);
   return {
     ...p,
     bpm,
     loop: { ...p.loop, start: p.loop.start * k, end: p.loop.end * k },
     markers: p.markers.map((m) => ({ ...m, time: m.time * k })),
-    tracks: p.tracks.map((t) => ({
+    tracks: p.tracks.map((t) => atTempo({
       ...t,
-      playback: 'editable',
-      regions: t.regions.map(scaleRegion),
+      ...playbackAt(t, bpm, stretchAudio),
+      regions: t.regions.map((r) => settled(scaleRegion(r), old.get(t.id)?.regions.find((x) => x.id === r.id))),
       ...(t.sparePatterns && { sparePatterns: t.sparePatterns.map((r) => ({ ...r, duration: r.duration * k, notes: scaleNotes(r.notes, k) })) }),
-      automation: Object.fromEntries(Object.entries(t.automation).map(([key, pts]) => [key, pts.map((pt) => ({ ...pt, time: pt.time * k }))])),
-    })),
+      automation: Object.fromEntries(Object.entries(t.automation).map(([key, pts]) => [key, settled(pts.map((pt) => ({ ...pt, time: pt.time * k })), old.get(t.id)?.automation[key])])),
+    }, bpm)),
   };
 }
 
 /** What a render was made from only counts through the clips there are now. */
-const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns', 'made', 'fx']);
+const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns', 'made', 'fx', 'tempo', 'left']);
 /** Settings of effects and instruments always count, whatever they are called. */
 const describe = (part: unknown): string => JSON.stringify(part, (key, value: unknown) => (
   key === 'params' ? JSON.stringify(value) : SILENT.has(key) ? undefined : value
