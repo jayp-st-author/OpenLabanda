@@ -212,8 +212,11 @@ describe('which sound plays when', () => {
   });
 
   test('anything but clips makes the whole track ours, and it can go back', () => {
-    const t = edited(three(), (p) => ops.updateEffect(p, 't', 'g', { params: { gain: 0.5 } }));
+    const t = edited(three(), (p) => ops.editTrack(p, 't', (x) => ({ ...x, instrument: { kind: 'sampler' } as unknown as Track['instrument'] })));
     expect([t.playback, isPieced(t)]).toEqual(['editable', false]);
+    // Changed effects keep the render, but it can't play alone.
+    const turned = edited(three(), (p) => ops.updateEffect(p, 't', 'g', { params: { gain: 0.5 } }));
+    expect([turned.playback, ops.isGuided(turned), isWhole(turned), pieces(turned)]).toEqual(['exact', true, false, [[0, end, 0]]]);
     const moved = edited(t, clip('b', { start: 10 }));
     const back = edited(moved, (p) => ops.setPlayback(p, 't', 'exact'));
     expect([moved.playback, back.playback, pieces(back).length]).toEqual(['editable', 'exact', 4]);
@@ -226,7 +229,9 @@ describe('which sound plays when', () => {
       // It is back with the tempo, unless the track was changed or played our effects before.
       const away = ops.setTempo(ops.setTempo(p, 60), 90);
       const back = (q: Project) => { const t = ops.setTempo(q, 120).tracks[0]!; return [t.playback, isWhole(t), t.exact!.left]; };
-      const other = ops.updateEffect(away, 't', p.tracks[0]!.effects[0]!.id, { params: { gain: 0.1 } });
+      const other = ops.addEffect(away, 't', { id: 'tune', type: 'octaver', bypass: false, params: {} }, 0);
+      const turned = ops.setTempo(ops.updateEffect(away, 't', p.tracks[0]!.effects[0]!.id, { params: { gain: 0.1 } }), 120).tracks[0]!;
+      expect([turned.playback, ops.isGuided(turned), turned.exact!.left]).toEqual(['exact', true, undefined]);
       expect([back(away), back(other), back(ops.setTempo(ops.setPlayback(p, 't', 'editable'), 60))]).toEqual([['exact', true, undefined], ['editable', false, undefined], ['editable', false, undefined]]);
       const deleted = ops.setTempo(ops.removeRegions(away, new Set(['b'])), 120).tracks[0]!;
       expect([deleted.playback, isWhole(deleted), validateProject(structuredClone(away)).tracks[0]!.exact!.left]).toEqual(['exact', false, true]);

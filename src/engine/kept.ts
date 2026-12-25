@@ -7,8 +7,7 @@
  * clips the render was made from.
  */
 import type { AudioRegion, AutomationPoint, MidiRegion, Region, Track } from '../model/types.ts';
-import { lane } from '../model/types.ts';
-import { addedTo, clipWork, digest, isFrozen, isOn, MOST_MADE, regionEnd } from '../model/ops.ts';
+import { addedTo, clipWork, digest, isFrozen, isGuided, isMoved, isOn, MOST_MADE, regionEnd } from '../model/ops.ts';
 import { borrow, type Played } from './borrow.ts';
 import { envelope, regionNotes, repeats } from './regions.ts';
 
@@ -246,7 +245,9 @@ function plan(t: Track): Piece[] {
   if (!spans.length) return original;
 
   const inside = t.effects.filter((e) => isOn(e) && !addedTo(t).includes(e));
-  const ring = t.kind !== 'audio' || inside.length ? RING : SHORT;
+  // As they are in the render, which is what goes on or moves along.
+  const { effects, automation } = t.exact.was ?? { effects: inside, automation: t.automation };
+  const ring = t.kind !== 'audio' || inside.length || effects.some(isOn) ? RING : SHORT;
   const all = [...old, ...mine];
   const starts = all.map((s) => s.from).sort((a, b) => a - b);
   /** Another instrument shouldn't take over in the middle of a note, if there is a moment close by where none is held. */
@@ -261,7 +262,7 @@ function plan(t: Track): Piece[] {
   )), ring);
 
   // Automation of effects stays where it is in the song, so a clip or note sounds different anywhere else.
-  const still = inside.some((e) => Object.entries(t.automation).some(([key, points]) => points.length && (key === lane.fxMix || key.startsWith(lane.effect(e.id, '')))));
+  const still = effects.some((e) => isOn(e) && isMoved(e, automation));
   const audio = (regions: Region[]) => regions.filter((r) => r.type === 'audio');
   const moved = still ? [] : moves(audio(was), audio(now), changed, ring);
   const pieces: Piece[] = [];
@@ -308,12 +309,14 @@ export function piecesOf(t: Track): Piece[] {
   return known;
 }
 
-/** Whether nothing but the render of the original app, or a frozen one, is heard, be it through effects added since. */
-export function isWhole(t: Track): boolean {
+/** Whether the original app's render, or a frozen one, plays from beginning to end. */
+export function isUncut(t: Track): boolean {
   if (t.playback !== 'exact' || !t.exact) return false;
   const [first, ...others] = piecesOf(t);
   return !others.length && first!.shift === 0 && first!.gain === undefined;
 }
+/** Whether it does, and nothing of ours is needed for it but effects added since. */
+export const isWhole = (t: Track): boolean => isUncut(t) && !isGuided(t);
 /** The piece that plays a recording from the render, but for a fade where it begins, if there is one. */
 export const pieceOf = (t: Track, r: AudioRegion): Piece | undefined => (
   piecesOf(t).find((p) => p.shift !== null && p.from < r.start + 3 * FADE + NEAR && p.to > regionEnd(r) - NEAR)
@@ -337,7 +340,7 @@ export function oursOfNote(t: Track, from: number, to: number): Span[] {
     return [{ from: !before || endOf(before) <= from ? from : Math.max(from, p.from), to: Math.min(to, p.to) }];
   });
 }
-/** Whether the render is heard in some places and the clips in others. */
+/** Whether our own sound of the clips runs along: to be heard in some places, or to tell what a changed effect does to the render. */
 export const isPieced = (t: Track): boolean => t.playback === 'exact' && !!t.exact && !isWhole(t);
 
 /** How open our own sound of the track is, as a lane. */

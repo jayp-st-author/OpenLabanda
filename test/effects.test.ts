@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { defaultParams } from '../src/effects/kit.ts';
 import { effectForBandlab, effects, resolveParams } from '../src/effects/registry.ts';
 import type { ParamValue } from '../src/model/types.ts';
-import { onBeats } from '../src/model/ops.ts';
+import { changesPitch, onBeats } from '../src/model/ops.ts';
 import { def, sweep } from './effects-helpers.ts';
 
 const SLUGS = `antiSqueal autoFilter autoPan autoWah backCompr beatSyncDelay2 bigMuffPi bitBandit bossBD2 bossCE5 bossGE7 bossMT2 bossVB2 cabinet chorus
@@ -54,4 +54,8 @@ test('knows which effects follow the tempo, whatever settings a song has for the
     expect([def.id, on(all), on({})]).toEqual([def.id, expected(all), expected(all)]);
     for (const c of choices) if (c.type === 'choice') for (const o of c.options) expect([def.id, o.value, on({ ...all, [c.key]: o.value })]).toEqual([def.id, o.value, expected({ ...all, [c.key]: o.value })]);
   }
+});
+
+test('knows which effects change the pitch', () => {
+  expect(effects.filter((e) => changesPitch({ id: 'e', type: e.id, bypass: false, params: {} })).map((e) => e.id)).toEqual(effects.filter((e) => e.category === 'pitch').map((e) => e.id));
 });
