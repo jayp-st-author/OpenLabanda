@@ -5,7 +5,7 @@ import { onlineAvailable } from '../../online/config.ts';
 import { run } from '../actions.ts';
 import { Button, Menu, type MenuItem, topDialog } from '../controls.tsx';
 import { closeDialog, showDialog } from '../dialogs/ask.tsx';
-import { openBandlabDialog } from '../dialogs/ImportDialogs.tsx';
+import { BRING_SONGS, openBandlabDialog } from '../dialogs/ImportDialogs.tsx';
 import { MasterFilesDialog } from '../dialogs/MasterFilesDialog.tsx';
 import { chooseFiles } from '../files.ts';
 import { formatSize, plural } from '../format.ts';
@@ -35,7 +35,6 @@ interface Place { view: View; name: string; icon: ReactNode }
 /** The links on the left. More kinds of songs, or other pages, go in here. */
 const PLACES: Place[] = [{ view: 'all', name: 'All songs', icon: <Icon name="wave" /> }, { view: 'bandlab', name: 'From BandLab', icon: <Icon name="bring" /> }];
 const ONLINE_PLACES: Place[] = [{ view: 'shared', name: 'Shared with me', icon: <Glyph name="person" /> }, { view: 'together', name: 'Collaborations', icon: <Glyph name="share" /> }];
-const WHOLE = 'Bring my whole library';
 const NONE: Record<View, string> = {
   all: 'No songs yet.', bandlab: 'No songs from BandLab yet. Import brings them here.', shared: 'Nobody has shared a song with you yet.',
   together: 'Nothing yet. Open a song, press Share, and it shows here on every device you sign in on.', deleted: '',
@@ -89,8 +88,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   }, []);
 
   const importItems = (): MenuItem[] => [
-    ...(LIBRARY_READY ? [{ label: WHOLE, icon: 'bring', run: openBandlabDialog } satisfies MenuItem] : []),
-    { label: 'Bring songs from BandLab', icon: 'bring', run: openBandlabDialog },
+    { label: BRING_SONGS, icon: 'bring', run: openBandlabDialog },
     { label: 'Open a file', icon: 'folder', ...(!phone && { about: 'Or drop it anywhere: songs, BandLab exports, audio and MIDI' }), run: () => void chooseFiles().then(openFiles) },
     { label: 'Master finished files', icon: 'effects', run: () => showDialog(<MasterFilesDialog />) },
   ];
@@ -102,7 +100,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
     </button>
   );
   const isEmpty = !entries?.length;
-  const whole = LIBRARY_READY && !!songs && isEmpty && <Button icon="bring" className="home-new" onClick={openBandlabDialog}>{WHOLE}</Button>;
+  const whole = !!songs && isEmpty && <Button icon="bring" className="home-new" onClick={openBandlabDialog}>{BRING_SONGS}</Button>;
 
   return (
     <div className="home">
@@ -118,6 +116,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
             {signedIn && bands && screens && <><h2>Bands</h2><screens.BandLinks open={showBand} current={band} /></>}
             <hr />
             {link({ view: 'deleted', name: 'Deleted songs', icon: <Icon name="trash" /> }, bin.songs.length)}
+            <button type="button" onClick={openBandlabDialog}><Icon name="bring" /><span>{BRING_SONGS}</span></button>
           </nav>
           <p className="dim">
             {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
