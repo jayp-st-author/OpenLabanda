@@ -1,6 +1,6 @@
 import type { MidiRegion, Project, Track } from '../model/types.ts';
 import { safeColors, tooMuch, validateProject } from '../storage/validate.ts';
-import { apply, byTime, type Change } from './changes.ts';
+import { applyOne, byTime, settle, type Change } from './changes.ts';
 import type { Batch } from './session.ts';
 
 const LIMIT = 1_000_000;
@@ -112,7 +112,7 @@ export function applyBatch(before: Project, changes: Change[], history?: { their
     if (!Array.isArray(changes) || !changes.every(wellFormed)) return null;
     let p = before;
     for (const c of changes) {
-      const next = apply(p, [c]);
+      const next = applyOne(p, c);
       // Of two people deleting the same thing, only the first keeps the undo step.
       if (history && (next !== p || !('drop' in c))) {
         history.theirs.push(c);
@@ -121,6 +121,7 @@ export function applyBatch(before: Project, changes: Change[], history?: { their
       }
       p = next;
     }
+    p = settle(p, before);
     if (p === before) return p;
     if (tooMuch(p)) return null;
     const tracks = p.tracks.map((t, i) => {

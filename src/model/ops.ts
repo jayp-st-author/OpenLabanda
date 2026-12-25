@@ -113,6 +113,13 @@ export function beforeFader(t: Track): Track {
   };
 }
 
+/** Only this track, and only what reaches its fader. */
+export const alone = (p: Project, t: Track): Project => (
+  { ...p, tracks: [beforeFader(t)], groups: [], buses: [], exactMix: null, mastering: null, masterVolume: 1 }
+);
+/** Stands for everything a frozen sound of this track is made from, the tempo too. */
+export const fingerprint = (p: Project, t: Track): string => soundSignature(alone(p, t));
+
 export function addTrack(p: Project, track: Track, index = p.tracks.length): Project {
   return { ...p, tracks: p.tracks.toSpliced(index, 0, track) };
 }
@@ -135,10 +142,12 @@ export function duplicateTrack(p: Project, id: Id): Project {
     const at = t.effects.findIndex((e) => key.startsWith(`fx:${e.id}:`));
     return [at < 0 ? key : key.replace(t.effects[at]!.id, effects[at]!.id), points];
   }));
-  return addTrack(p, {
+  const copy: Track = {
     ...t, id: newId(), name: `${t.name} copy`, solo: false, effects, automation,
     regions: t.regions.map((r) => ({ ...r, id: newId() })),
-  }, i + 1);
+  };
+  // Its frozen sound still fits, but the new ids count in the fingerprint.
+  return addTrack(p, isFrozen(t) ? { ...copy, exact: { ...t.exact!, of: fingerprint(p, copy) } } : copy, i + 1);
 }
 
 /**

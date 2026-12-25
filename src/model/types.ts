@@ -198,10 +198,10 @@ export interface Track {
    * `editable`. Volume, pan, mute, solo and sends work the same way in both modes.
    *
    * With `exact.before` the track is frozen: `assetId` is then our own render of it, and `before` the original app's
-   * render it had, or null. See `thawed` in ops.ts.
+   * render it had, or null. See `thawed` in ops.ts. `of` is the `fingerprint` of what our render was made from.
    */
   playback: 'exact' | 'editable';
-  exact: { assetId: Id; before?: Id | null } | null;
+  exact: { assetId: Id; before?: Id | null; of?: string } | null;
 }
 
 /** Names of automation lanes. */

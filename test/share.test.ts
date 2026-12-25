@@ -146,6 +146,18 @@ const actions: ((p: Project, c: Chance) => Project)[] = (() => {
   ];
 })();
 
+/** As ui/freeze.ts does it, without making the sound. */
+function freeze(p: Project, id: Id, sound: Id = ops.newId()): Project {
+  const t = ops.findTrack(p, id);
+  if (!t || t.playback === 'exact' || !t.regions.length) return p;
+  return ops.updateTrack({ ...p, assets: { ...p.assets, [sound]: asset(sound) } }, id, { playback: 'exact', exact: { assetId: sound, before: t.exact?.assetId ?? null, of: ops.fingerprint(p, t) } });
+}
+const together: typeof actions = [
+  ...actions, ...Array<(typeof actions)[number]>(4).fill((p, c) => freeze(p, c.pick(p.tracks)?.id ?? '')), (p, c) => { const id = c.pick(p.tracks)?.id; return ops.thaw(p, (t) => t.id === id); },
+];
+/** Tracks whose frozen sound is of something else, and tracks that are only half unfrozen. */
+const stale = (p: Project) => p.tracks.filter((t) => t.exact?.before !== undefined && !(ops.isFrozen(t) && t.exact.of === ops.fingerprint(p, t)));
+
 // --- People and a server ---------------------------------------------------------------------
 
 const wire = <T>(message: T): T => JSON.parse(JSON.stringify(message)) as T;
@@ -587,14 +599,29 @@ describe('undo with others around', () => {
 });
 
 describe('frozen tracks', () => {
-  const freeze = (p: Project, before: Id | null = null) => ops.updateTrack({ ...p, assets: { ...p.assets, ice: asset('ice') } }, 'keys', { playback: 'exact', exact: { assetId: 'ice', before } });
+  const ice = (p: Project) => freeze(p, 'keys', 'ice');
   const keys = (p: Project) => p.tracks.find((t) => t.id === 'keys')!;
+  /** The song when the keys also have an original render, which is then what they go back to. */
+  const withRender = (before: Id | null) => ops.updateTrack(smallSong(), 'keys', { exact: before === null ? null : { assetId: before } });
+  /** The same for both, with nothing left to send, and no frozen sound of something else. */
+  function expectThawed({ server, people, net }: ReturnType<typeof studio>, before: Id | null = null) {
+    expectAgreement(server, people);
+    for (const p of people) {
+      expect(keys(p.project)).toMatchObject({ playback: 'editable', exact: before && { assetId: before } });
+      expect(keys(p.project).exact ?? {}).not.toHaveProperty('before');
+      expect(p.project.assets).toHaveProperty('ice');
+    }
+    const sent = server.batches.length;
+    net.pass(3000, people);
+    expect(server.batches).toHaveLength(sent);
+    validateProject(server.song());
+  }
 
   test.each([null, 'render'])('freezing, editing, a new tempo and undo reach everyone (before: %s)', (before) => {
-    const { a, b, sync, server, people } = studio(2);
-    a.edit((p) => freeze(p, before));
+    const { a, b, sync, server, people } = studio(2, withRender(before));
+    a.edit(ice);
     sync();
-    expect(keys(b.project).exact).toEqual({ assetId: 'ice', before });
+    expect(keys(b.project)).toMatchObject({ playback: 'exact', exact: { assetId: 'ice', before } });
     const { regions } = keys(b.project);
     for (const change of [(p: Project) => ops.removeRegions(p, only('n1')), (p: Project) => ops.setTempo(p, 90), (p: Project) => ops.thaw(p)]) {
       b.edit(change);
@@ -604,16 +631,131 @@ describe('frozen tracks', () => {
       sync();
       expect(keys(a.project)).toMatchObject({ playback: 'exact', exact: { assetId: 'ice', before }, regions });
       expectAgreement(server, people);
+      expect(stale(server.song())).toEqual([]);
     }
   });
 
-  test('a copy made while someone else changes the tempo keeps its sound', () => {
-    const { a, b, sync, server, people } = studio(2, freeze(smallSong()));
+  const edits: Record<string, (p: Project) => Project> = {
+    'edits its notes': (p) => ops.setNotes(p, 'n1', [note(3)]), 'gives it an effect': (p) => ops.addEffect(p, 'keys', effect('new')), 'adds a clip': (p) => ops.addRegion(p, 'keys', ops.newMidiRegion(9, 1, [note(0)])),
+    'changes the tempo': (p) => ops.setTempo(p, 90), 'changes the tempo and stretches': (p) => ops.setTempo(p, 90, true),
+  };
+  describe.each(Object.entries(edits))('one %s while another freezes it', (_, change) => {
+    test.each([['edit', null], ['edit', 'render'], ['freeze', null], ['freeze', 'render']] as const)('(the %s is first, before: %s)', (first, before) => {
+      const s = studio(2, withRender(before));
+      s.a.edit(first === 'edit' ? change : ice);
+      s.b.edit(first === 'edit' ? ice : change);
+      s.sync();
+      expectThawed(s, before);
+    });
+    test.each([['freezes'], ['edits']])('and the one who %s was offline', (away) => {
+      const s = studio(2);
+      const [gone, here] = away === 'freezes' ? [ice, change] : [change, ice];
+      s.a.disconnect();
+      s.a.edit(gone);
+      s.b.edit(here);
+      s.sync();
+      s.a.edit((p) => ({ ...p, name: 'Later' }));
+      s.a.connect();
+      s.sync(4000);
+      expectThawed(s);
+      expect(s.server.song().name).toBe('Later');
+    });
+    test('undoing an edit from before the freeze unfreezes it, also when the undo is numbered first', () => {
+      for (const early of [false, true]) {
+        const s = studio(2);
+        s.a.edit(change);
+        s.sync();
+        if (early) s.a.undo();
+        s.b.edit(ice);
+        if (!early) { s.sync(); expect(ops.isFrozen(keys(s.a.project))).toBe(true); s.a.undo(); }
+        s.sync();
+        expectThawed(s);
+      }
+    });
+  });
+
+  test('moving its fader, renaming it and editing another track leave it frozen', () => {
+    const { a, b, sync, server, people } = studio(2);
+    a.edit(ice);
+    b.edit((p) => ops.updateTrack(ops.setAutomation(ops.setNotes(p, 'n2', []), 'keys', lane.volume, [{ time: 0, value: 0.5 }]), 'keys', { volume: 0.5, muted: true, name: 'Piano', sends: [{ busId: 'b1', level: 1 }] }));
+    sync();
+    expectAgreement(server, people);
+    expect(keys(server.song())).toMatchObject({ playback: 'exact', volume: 0.5, name: 'Piano' });
+  });
+
+  test('older undo steps keep it frozen after a tempo was undone, whose times are rounded', () => {
+    const uneven = Array.from({ length: 50 }, (_, i) => note(i / 7 + 0.013));
+    const { a, sync, server, people } = studio(2, ops.setNotes(smallSong(), 'n1', uneven));
+    a.edit(ice);
+    a.edit((p) => ({ ...p, name: 'Renamed' }));
+    for (const bpm of [121, 127, 90.7]) a.edit((p) => ops.setTempo(p, bpm, true));
+    sync();
+    for (let i = 0; i < 4; i++) { a.undo(); sync(); }
+    expect(server.song()).toMatchObject({ name: 'Song', bpm: 120 });
+    expect(ops.isFrozen(keys(server.song()))).toBe(true);
+    expect(stale(server.song())).toEqual([]);
+    expectAgreement(server, people);
+  });
+
+  test.each([[undefined], ['of something else']])('one that doesn\'t fit on the sender\'s side either is sent once, not forever (%s)', (of) => {
+    const s = studio(2);
+    s.a.edit((p) => ops.updateTrack(ice(p), 'keys', { exact: { assetId: 'ice', before: null, ...(of && { of }) } }));
+    s.sync();
+    expectThawed(s);
+    expect(s.server.batches).toHaveLength(1);
+  });
+
+  test('switching a track to Editable leaves nothing half frozen', () => {
+    const s = studio(2, withRender('render'));
+    s.a.edit(ice);
+    s.sync();
+    s.server.take({ client: 'x', n: 1, changes: [{ at: ['tracks', 'keys'], set: { playback: 'editable' } }] });
+    s.sync();
+    expectThawed(s, 'render');
+  });
+
+  test('a copy stays frozen for everyone, and one made while someone else changes the tempo keeps its sound', () => {
+    const { a, b, sync, server, people } = studio(2, ice(smallSong()));
+    b.edit((p) => ops.duplicateTrack(p, 'keys'));
+    sync();
+    expect(server.song().tracks.filter(ops.isFrozen)).toHaveLength(2);
     a.edit((p) => ops.setTempo(p, 90));
     b.edit((p) => ops.duplicateTrack(p, 'keys'));
     sync();
-    expect(server.song().tracks.filter((t) => t.name.startsWith('keys'))).toHaveLength(2);
+    expect(server.song().tracks.filter((t) => t.name.startsWith('keys'))).toHaveLength(3);
+    expect(server.song().tracks.filter(ops.isFrozen)).toEqual([]);
     expect(server.song().assets).toHaveProperty('ice');
+    expectAgreement(server, people);
+  });
+
+  test('nobody loses a frozen track without a reason, whatever was done to it before and by whom', () => {
+    let frozen = 0;
+    for (let seed = 1; seed <= 150; seed++) {
+      const { c, people, server, sync } = studio(2, smallSong(), seed);
+      for (let n = 0; n < 12; n++) {
+        const p = c.pick(people)!;
+        if (c.chance(0.25)) p.undo(); else p.edit((x) => c.pick(actions)!(x, c));
+        if (c.chance(0.5)) sync(200);
+      }
+      sync();
+      const who = c.pick(people)!;
+      for (const t of who.project.tracks) who.edit((p) => freeze(p, t.id));
+      const mine = who.project.tracks.filter(ops.isFrozen).map((t) => t.id);
+      sync();
+      expect(server.song().tracks.filter(ops.isFrozen).map((t) => t.id), `seed ${seed}`).toEqual(mine);
+      expectAgreement(server, people, seed);
+      frozen += mine.length;
+    }
+    expect(frozen).toBeGreaterThan(150);
+  });
+
+  test('a frozen track too large for one batch arrives frozen', () => {
+    const { a, sync, server, people } = studio(2);
+    const long = ops.newMidiRegion(0, 2501, Array.from({ length: 20_000 }, (_, i) => note(i / 8 + 0.013, i % 70 + 30)));
+    a.edit((p) => freeze(ops.addTrack(p, { ...ops.newTrack('instrument', 'Long'), id: 'long', regions: [long] }), 'long'));
+    sync(3000);
+    expect(server.batches.length).toBeGreaterThan(1);
+    expect(ops.isFrozen(ops.findTrack(server.song(), 'long')!)).toBe(true);
     expectAgreement(server, people);
   });
 });
@@ -984,6 +1126,7 @@ describe('a bad line', () => {
 
   test('three to four people editing at random over a terrible line all end with the same song', () => {
     const sizes: number[] = [];
+    let frozen = 0;
     for (let seed = 1; seed <= 300; seed++) {
       ids = 0;
       const { c, net, people, server, sync } = studio(3 + (seed % 2), smallSong(), seed);
@@ -999,7 +1142,7 @@ describe('a bad line', () => {
               for (let bpm = 100 + c.upTo(50), end = bpm + 3; bpm < end; bpm++) p.edit((x) => ops.setTempo(x, bpm, stretch), 'tempo');
               p.act(() => useStudio.getState().endGesture());
               if (c.chance(0.3)) p.undo();
-            } else p.edit((x) => c.pick(actions)!(x, c));
+            } else p.edit((x) => c.pick(together)!(x, c));
           }
         }
         if (c.chance(0.05)) server.forgotten = server.batches.length;
@@ -1015,11 +1158,14 @@ describe('a bad line', () => {
       const clips = regions(song).map((r) => r.id);
       expect(new Set(clips).size).toBe(clips.length);
       for (const r of regions(song)) if (r.type === 'midi') expect(r.notes).toEqual(ops.sortNotes(r.notes));
+      expect(stale(song), `seed ${seed}`).toEqual([]);
+      frozen += song.tracks.filter(ops.isFrozen).length;
       for (const t of song.tracks) for (const x of t.sends) expect(song.buses.some((bus) => bus.id === x.busId)).toBe(true);
       const fresh = new Person('fresh', server, net);
       expectAgreement(server, [fresh], seed);
       sizes.push(...server.bytes);
     }
+    expect(frozen).toBeGreaterThan(0);
     sizes.sort((x, y) => x - y);
     console.log(`random batches: ${sizes.length}, median ${sizes[sizes.length >> 1]} bytes, 95% under ${sizes[Math.floor(sizes.length * 0.95)]}`);
   }, 60_000);

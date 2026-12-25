@@ -111,6 +111,7 @@ describe('while it is being frozen', () => {
     // And then again.
     await freeze.freezeTrack(named('Keys').id);
     expect(ops.isFrozen(named('Keys'))).toBe(true);
+    expect(named('Keys').exact!.of).toBe(ops.fingerprint(before, named('Keys', before)));
   });
   it.each<[string, () => void]>([
     ['edited', () => studio().edit('Edit', (p) => ops.removeEffect(p, named('Keys').id, 'gain'))],
@@ -164,6 +165,7 @@ it('projects with and without frozen tracks are valid, and a lost original isn\'
   const p = song();
   expect(() => validateProject(structuredClone(p))).not.toThrow();
   const having = (exact: unknown) => structuredClone({ ...p, tracks: p.tracks.map((t, i) => (i ? t : { ...t, playback: 'exact', exact })) });
-  for (const exact of [{ assetId: 'tone' }, { assetId: 'tone', before: null }, { assetId: 'tone', before: 'tone' }]) expect(validateProject(having(exact)).tracks[0]!.exact).toEqual(exact);
+  for (const exact of [{ assetId: 'tone' }, { assetId: 'tone', before: null }, { assetId: 'tone', before: 'tone', of: 'x' }]) expect(validateProject(having(exact)).tracks[0]!.exact).toEqual(exact);
   for (const before of [5, 'gone']) expect(() => validateProject(having({ assetId: 'tone', before }))).toThrow('tracks[0].exact.before');
+  expect(() => validateProject(having({ assetId: 'tone', before: null, of: 5 }))).toThrow('tracks[0].exact.of');
 });

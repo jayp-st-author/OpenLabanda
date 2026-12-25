@@ -6,7 +6,7 @@
  * What is personal stays out: `loop`. Sounds never leave the list of `assets`, because someone else may
  * have used one in the meantime.
  */
-import { setTempo, soundSignature, usableMix } from '../model/ops.ts';
+import { findTrack, fingerprint, isFrozen, setTempo, soundSignature, thawed, usableMix } from '../model/ops.ts';
 import { lane, type AutomationPoint, type Id, type Note, type Project, type Region, type Track } from '../model/types.ts';
 
 type Key = string | number;
@@ -77,10 +77,18 @@ export function diff(before: Project, after: Project, rounded = false): Change[]
   // Buses and groups come before the tracks that use them.
   diffFields([], songA, songB, out, rounded);
   if (a !== b) diffTracks(a, b, out, rounded);
-  // A tempo undo can restore the original mix with slightly different last bits in its times.
-  if (out[0] && 'tempo' in out[0] && usableMix(after)) {
-    const signature = soundSignature(apply(before, out.slice(1)));
-    if (signature !== after.exactMix?.signature) out.push({ at: ['exactMix'], set: { signature } });
+  // A tempo undo can restore the original mix and frozen sounds with slightly different last bits in the times.
+  const tempo = !!out[0] && 'tempo' in out[0];
+  const mix = tempo && usableMix(after);
+  const frozen = rounded ? b.filter((t) => isFrozen(t) && t.exact!.of === fingerprint(after, t)) : [];
+  if (mix || frozen.length) {
+    const there = out.slice(tempo ? 1 : 0).reduce(applyOne, before);
+    const signature = mix && soundSignature(there);
+    if (mix && signature !== mix.signature) out.push({ at: ['exactMix'], set: { signature } });
+    for (const t of frozen) {
+      const of = fingerprint(there, findTrack(there, t.id)!);
+      if (of !== t.exact!.of) out.push({ at: ['tracks', t.id], set: { exact: { ...t.exact, of } } });
+    }
   }
   return out;
 }
@@ -228,9 +236,24 @@ function diffTimed(at: Key[], a: Timed[], b: Timed[], out: Change[], rounded: bo
 // --- Making changes -------------------------------------------------------------------------
 
 /** Shares whatever didn't change, and returns the same song when nothing did. */
-export const apply = (project: Project, changes: readonly Change[]): Project => changes.reduce(applyOne, project);
+export const apply = (project: Project, changes: readonly Change[]): Project => settle(changes.reduce(applyOne, project), project);
 
-function applyOne(p: Project, c: Change): Project {
+/**
+ * Unfreeze what a batch left with a frozen sound of something else, as when one person edits a track while another
+ * freezes it. Only once the whole batch is in, because halfway through nothing fits yet.
+ */
+export function settle(p: Project, old: Project): Project {
+  const tracks = p.tracks.map((t) => {
+    if (t.exact?.before === undefined || old.tracks.includes(t)) return t;
+    // Someone who only switched it to Editable didn't know it was frozen.
+    return t.playback === 'exact' && t.exact.of === fingerprint(p, t) ? t : thawed({ ...t, playback: 'exact' });
+  });
+  // The sounds stay in the list: someone else may just have copied the track.
+  return tracks.every((t, i) => t === p.tracks[i]) ? p : { ...p, tracks };
+}
+
+/** One change of a batch. `settle` comes after the last one. */
+export function applyOne(p: Project, c: Change): Project {
   if ('tempo' in c) {
     const next = setTempo(p, c.tempo, c.stretch);
     // It drops the sounds of frozen tracks, which someone else may just have copied.

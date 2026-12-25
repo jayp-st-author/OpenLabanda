@@ -1,8 +1,8 @@
 /** Freezing a track: its sound is rendered once and played as a finished recording, until it is unfrozen or edited. */
 import { neededAssets } from '../engine/audio-store.ts';
 import { projectEnd, renderProject } from '../engine/offline.ts';
-import { beforeFader, findTrack, newId, soundSignature, thaw, thawed, updateTrack } from '../model/ops.ts';
-import type { Id, Project, Track } from '../model/types.ts';
+import { alone, findTrack, fingerprint, newId, thaw, thawed, updateTrack } from '../model/ops.ts';
+import type { Id, Track } from '../model/types.ts';
 import { edit, song } from './actions.ts';
 import { audio, toast } from './session.ts';
 import { storeSound } from './sounds.ts';
@@ -25,11 +25,6 @@ export const canFreeze = (t: Track): boolean => (
   t.playback === 'editable' && t.regions.some((r) => !r.muted && (r.type === 'audio' || r.notes.length > 0))
 );
 
-/** Only this track, and only what reaches its fader. */
-const alone = (p: Project, t: Track): Project => (
-  { ...p, tracks: [beforeFader(t)], groups: [], buses: [], exactMix: null, mastering: null, masterVolume: 1 }
-);
-
 /** Without the silence at the end, but at least `least` frames long. */
 function withoutSilence(sound: AudioBuffer, least: number): AudioBuffer {
   const { numberOfChannels, sampleRate } = sound;
@@ -50,6 +45,7 @@ export async function freezeTrack(id: Id): Promise<void> {
   freezing = true;
   try {
     const part = alone(was, track);
+    const of = fingerprint(was, track);
     const sound = await inBackground(`Freezing ${track.name}`, async (signal, onProgress) => {
       // Held here, because the song lets go of the sounds of clips that are deleted meanwhile.
       const sounds = new Map<Id, AudioBuffer>();
@@ -69,13 +65,13 @@ export async function freezeTrack(id: Id): Promise<void> {
     if (!sound) return;
     const now = findTrack(song(), id);
     // Moving its fader meanwhile is fine.
-    if (song().id !== was.id || !now || soundSignature(alone(song(), now)) !== soundSignature(part)) {
+    if (song().id !== was.id || !now || fingerprint(song(), now) !== of) {
       toast({ text: `${track.name} changed while it was being frozen, so it stays as it is. Try it again.` });
       return;
     }
     const asset = await storeSound(newId(), track.name, sound);
     edit('Freeze track', (p) => updateTrack({ ...p, assets: { ...p.assets, [asset.id]: asset } }, id, (t) => (
-      { ...t, playback: 'exact', exact: { assetId: asset.id, before: t.exact?.assetId ?? null } }
+      { ...t, playback: 'exact', exact: { assetId: asset.id, before: t.exact?.assetId ?? null, of } }
     )));
   } finally { freezing = false; }
 }
