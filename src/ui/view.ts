@@ -47,6 +47,8 @@ export interface ViewState {
   sampler: { trackId: Id; pitch: number } | null;
   /** The dock stays on this track while a clip is dragged to it, although pressing the clip chose another one. */
   heldDock: Id | null;
+  /** On touch screens: tapping clips adds or removes them from the selection instead of replacing it. */
+  choosing: boolean;
 }
 
 export const sizeOf = (matches: (query: string) => boolean): Size => (
@@ -73,7 +75,7 @@ export const useView = create<ViewState>(() => ({
   pps: 40, scrollX: 0, scrollY: 0, width: 1000, height: 400, rowScale: 1, snap: 'auto', snapOn: true, tool: 'select',
   automation: false, armedAutomation: new Set(), automationLane: {}, follow: true, dockTab: sizeOf(matches) === 'phone' ? 'track' : 'clip', dockOpen: sizeOf(matches) !== 'phone' && screen.width >= 900,
   dockHeight: Math.round(Math.max(200, Math.min(300, screen.height * 0.36))), positionAs: 'bars',
-  velocityLane: true, typingNotes: false, stretchWithTempo: false, nudge: savedNudge(), sampler: null, heldDock: null,
+  velocityLane: true, typingNotes: false, stretchWithTempo: false, nudge: savedNudge(), sampler: null, heldDock: null, choosing: false,
 }));
 /** The same store under the name the dock uses. */
 export const view = useView;

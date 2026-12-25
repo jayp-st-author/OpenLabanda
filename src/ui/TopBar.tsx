@@ -206,7 +206,7 @@ export function ClickSettings() {
 
 /** What the bar has no room for: on small windows the finer points of the tempo, on phones also the master and the view. */
 function More({ phone }: { phone?: boolean }) {
-  const v = useView(useShallow(({ snapOn, follow, automation, stretchWithTempo }) => ({ snapOn, follow, automation, stretchWithTempo })));
+  const v = useView(useShallow(({ snapOn, snap, tool, follow, automation, stretchWithTempo }) => ({ snapOn, snap, tool, follow, automation, stretchWithTempo })));
   return (
     <Pop bare icon="more" label="More controls">
       <div className="more">
@@ -221,6 +221,8 @@ function More({ phone }: { phone?: boolean }) {
           <section aria-label="View">
             <h3>View</h3>
             <Switch label="Snap to grid" checked={v.snapOn} onChange={(snapOn) => useView.setState({ snapOn })} />
+            <Select label="Grid" value={v.snap} options={SNAP_DIVISIONS} onChange={(snap) => useView.setState({ snap, snapOn: true })} />
+            <Switch label="Stretch clips by their edges" checked={v.tool === 'stretch'} onChange={(on) => useView.setState({ tool: on ? 'stretch' : 'select' })} />
             <Switch label="Follow the playhead" checked={v.follow} onChange={(follow) => useView.setState({ follow })} />
             <Switch label="Automation" checked={v.automation} onChange={(automation) => useView.setState({ automation })} />
             <div className="dock-row">

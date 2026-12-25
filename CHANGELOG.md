@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Phone and touch editing: choose several clips at once to merge, move, copy or delete together; tap automation lines to add points, drag them with 44-pixel touch targets or tap a point to inspect and delete it; stretch clips and pick grid sizes in the phone controls; move tracks up or down from the track menu on any screen size; and loop MIDI and drum clips from the Clip tab.
 - Imported clips with another speed or pitch now have BandLab's own waves, not only its loudness and tone. Measured on 11 clips without effects in three real songs: 94 to 100 % similar to BandLab's sound, where it was 0 to 15 % before. Clips you make in the studio stretch as before. Songs imported before this need a new import.
 - Sampler pads can repeat while they are held, play backwards and be normalised, and each can have an attack, release, tone and colour of its own. One sound across the keys can do the same. Pads from older songs sound exactly as before. Pads from BandLab keep their attack and release.
 - Sampler kits: save all pads with their sounds as a kit of your own for all your songs, or start from one of six starter kits, made from OpenLabanda.Studio's own drums and instruments.

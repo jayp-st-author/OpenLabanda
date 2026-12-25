@@ -1,6 +1,8 @@
 /** The bar above the piano roll. Commands act on the chosen notes, or on all of them when none are chosen. */
 import type { Note } from '../../model/types.ts';
+import { mapRegions, regionEnd } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
+import { setLoop } from './audioEdits.ts';
 import { formatPercent } from '../format.ts';
 import { Button, IconButton, Knob, NumberField, Select, Switch } from '../controls.tsx';
 import { view } from '../session.ts';
@@ -10,7 +12,7 @@ import {
   transposeNotes, zoomRoll,
 } from './rollActions.ts';
 import { type RollState, activeScale, setScaleRows, useRoll } from './rollState.ts';
-import { Pop } from './shared.tsx';
+import { Pop, edit } from './shared.tsx';
 
 const set = useRoll.setState;
 
@@ -40,6 +42,8 @@ export function RollTools({ target, chosen, said, onSteps, onDone }: {
   const s = useRoll();
   const snapOn = view((v) => v.snapOn);
   const velocityLane = view((v) => v.velocityLane);
+  const track = useStudio((st) => st.project.tracks.find((t) => t.id === target.trackId));
+  const next = Math.min(Infinity, ...(track?.regions ?? []).filter((r) => r.id !== target.clip.id && r.start >= regionEnd(target.clip) - 1e-6).map((r) => r.start));
   const some = chosen.size > 0;
   const none = !target.clip.notes.length;
   const first = [...chosen][0];
@@ -66,6 +70,10 @@ export function RollTools({ target, chosen, said, onSteps, onDone }: {
         <Button disabled={none} onClick={() => arpeggiateNotes(target)}>Arpeggiate {some ? 'chosen notes' : 'all notes'}</Button>
       </Pop>
       <ScalePop s={s} />
+      <Switch
+        label="Loop" checked={target.clip.loopLength > 0}
+        onChange={(on) => edit(on ? 'Loop clip' : 'Stop looping clip', (p) => mapRegions(p, new Set([target.clip.id]), (r) => setLoop(r, on, next)))}
+      />
       <span className="dock-push" />
       {first && (
         <NumberField

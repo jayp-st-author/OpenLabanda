@@ -5,7 +5,7 @@ import { defaultInstrumentParams } from '../instruments/registry.ts';
 import { sampler } from '../instruments/sampler.ts';
 import type { Id, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { fitsTempo, isFrozen, playsClips, setPlayback } from '../model/ops.ts';
+import { fitsTempo, isFrozen, moveTrack, playsClips, setPlayback } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import {
   changeTrack, copyTrack, createDrums, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, run, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
@@ -93,10 +93,13 @@ export function LetterButton({ letter, label, on, onClick, midi }: { letter: str
 }
 
 export function trackMenu(t: Track): MenuItem[] {
-  const { groups } = song();
+  const { groups, tracks } = song();
+  const index = tracks.findIndex((x) => x.id === t.id);
   return [
     { label: 'Rename', icon: 'pencil', run: () => askText({ title: 'Rename track', label: 'Name', value: t.name, action: 'Rename', done: (name) => changeTrack('Rename track', t.id, { name }) }) },
     { label: 'Duplicate', icon: 'copy', shortcut: 'Shift+D', run: () => copyTrack(t.id) },
+    { label: 'Move up', disabled: index <= 0, run: () => edit('Move track', (p) => moveTrack(p, t.id, index - 1)) },
+    { label: 'Move down', disabled: index < 0 || index >= tracks.length - 1, run: () => edit('Move track', (p) => moveTrack(p, t.id, index + 1)) },
     { label: 'Delete', icon: 'trash', shortcut: 'Shift+Delete', run: () => deleteTrack(t.id) },
     isFrozen(t) ? { label: 'Unfreeze', icon: 'snowflake', run: () => unfreezeTrack(t.id) } : {
       label: 'Freeze', icon: 'snowflake', about: aboutFreezing(t),

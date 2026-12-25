@@ -22,7 +22,7 @@ export function resetClip(r: AudioRegion, contentLength: number): AudioRegion {
 }
 
 /** Loop on: the clip repeats what it holds and grows to twice its length, or up to the next clip. Loop off: one round is left. */
-export function setLoop(r: AudioRegion, on: boolean, limit = Infinity): AudioRegion {
+export function setLoop<R extends Region>(r: R, on: boolean, limit = Infinity): R {
   if (!on || r.duration < MIN_LOOP) return { ...r, duration: Math.min(r.duration, r.loopLength || r.duration), loopLength: 0 };
   const end = Math.max(regionEnd(r), Math.min(regionEnd(r) + r.duration, limit));
   return { ...r, loopLength: r.duration, duration: end - r.start };

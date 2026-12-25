@@ -8,6 +8,7 @@ import { formatPercent, plural } from '../format.ts';
 import { Button, IconButton, Knob, NumberField, Switch, openMenu } from '../controls.tsx';
 import { toast, transport, useTransportState } from '../session.ts';
 import { PadGrid } from './PadGrid.tsx';
+import { setLoop } from './audioEdits.ts';
 import { launch, liveNow, machine, playPattern, toggleLive, usePatternPlay, withPatterns } from './pattern-play.ts';
 import { type DrumPattern, drumNotes } from './drum-patterns.ts';
 import { changedSound, soundMenu } from './drumSounds.ts';
@@ -232,6 +233,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   openRow.current = (el, pad) => openMenu(el, rowMenu(pad, grid, project, velocity, changeNotes), pad.name);
   const openSound = useRef<(el: Element, pad: PadInfo) => void>(() => {});
   openSound.current = (el, pad) => openMenu(el, soundMenu(track, pad), `Sound of ${pad.name}`);
+  const next = Math.min(Infinity, ...track.regions.filter((r) => r.id !== clip.id && r.start >= regionEnd(clip) - 1e-6).map((r) => r.start));
   const start = !live && pads.length > 0 && begun !== clip.id && !track.regions.some((r) => r.type === 'midi' && r.notes.length > 0);
   return (
     <div ref={box} className="dock-steps">
@@ -245,6 +247,10 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
           <Button icon="keys" onClick={onRoll}>Piano roll</Button>
           <Choice label="Pattern length" value={BARS.includes(allBars as 1) ? String(allBars) : null} options={BARS.map((n) => ({ value: String(n), label: n === 1 ? '1 bar' : `${n} bars` }))} onChange={(v) => setBars(Number(v))} />
           <Choice label="Steps" value={kind} options={KINDS} onChange={(v) => setKind(v)} />
+          <Switch
+            label="Loop" checked={clip.loopLength > 0}
+            onChange={(on) => edit(on ? 'Loop clip' : 'Stop looping clip', (p) => mapRegions(p, new Set([clip.id]), (r) => setLoop(r, on, next)))}
+          />
           <Choice label="Level of new hits" value={level} options={LEVELS} onChange={(v) => setVelocity(LEVELS.find((l) => l.value === v)!.velocity)} />
           <NumberField label="Exact level" hideLabel width={56} unit="%" min={1} max={100} digits={0} value={velocity * 100} onChange={(v) => setVelocity(v / 100)} />
           <Knob

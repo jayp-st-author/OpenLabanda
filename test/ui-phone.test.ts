@@ -91,6 +91,28 @@ describe('screens', () => {
   });
 });
 
+it('moves tracks up and down from their menu at every size, with the ends disabled', async () => {
+  const { trackMenu } = await import('../src/ui/TrackHeads.tsx');
+  type Item = Extract<import('../src/ui/controls.tsx').MenuItem, { label: string }>;
+  const item = (trackIndex: number, label: string) => trackMenu(studio().project.tracks[trackIndex]!).find((i): i is Item => i !== 'line' && 'label' in i && i.label === label)!;
+  for (const screen of ['wide', 'narrow', 'phone'] as const) {
+    size(screen);
+    expect(item(0, 'Move up').disabled).toBe(true);
+    expect(item(0, 'Move down').disabled).toBe(false);
+    expect(item(2, 'Move up').disabled).toBe(false);
+    expect(item(2, 'Move down').disabled).toBe(true);
+  }
+  const before = studio().project;
+  item(0, 'Move down').run();
+  expect(studio().project.tracks.map((t) => t.name)).toEqual(['Guitar', 'Vocals', 'Keys']);
+  expect(studio().past.map((s) => s.label)).toEqual(['Move track']);
+  item(1, 'Move up').run();
+  expect(studio().project.tracks.map((t) => t.name)).toEqual(['Vocals', 'Guitar', 'Keys']);
+  studio().undo();
+  studio().undo();
+  expect(studio().project).toBe(before);
+});
+
 it('tells the keyboard from the browser\'s own bar and from zooming in', () => {
   const at = (height: number, offsetTop = 0, scale = 1) => covered(800, { height, offsetTop, scale });
   expect(at(800)).toEqual({ keyboard: 0, pan: 0 });

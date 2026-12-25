@@ -93,6 +93,7 @@ export function clipMenu(region: Region, time: number): MenuItem[] {
   return [
     { label: 'Open', icon: 'pencil', run: () => showDock('clip') },
     { label: 'Rename', run: () => askText({ title: 'Rename clip', label: 'Name', value: region.name, action: 'Rename', done: (name) => renameClip(region.id, name) }) },
+    ...(useView.getState().size === 'phone' ? [{ label: 'Choose several', run: () => useView.setState({ choosing: true }) }] : []),
     'line',
     { label: 'Split here', icon: 'split', run: () => splitAt(inside, new Set(chosen.map((r) => r.id))) },
     { label: 'Split at playhead', shortcut: 'S', run: () => splitAt(transport.position()) },
