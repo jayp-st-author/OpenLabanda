@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Effect, ParamValue, Project, Track } from '../../model/types.ts';
 import { lane } from '../../model/types.ts';
-import { changesPitch, isFrozen, isOn, layers, moveEffect, removeEffect, setAutomation, updateEffect } from '../../model/ops.ts';
+import { changesPitch, isFrozen, isOn, isRecorded, layers, moveEffect, removeEffect, setAutomation, updateEffect } from '../../model/ops.ts';
 import { effectById, resolveParams } from '../../effects/registry.ts';
 import { writeAutomation } from '../actions.ts';
 import { IconButton, openMenu, Tooltip } from '../controls.tsx';
@@ -65,6 +65,7 @@ export function EffectCard({ track, bus, effect, index, onGrab }: {
   const note = !isOn(effect) ? null : silent ? 'Not heard while this track plays BandLab\'s sound. Switch it to Editable to hear your effects.'
     : !layered || !track.exact!.fx!.includes(effect.id) ? null
     : layered.known && !changesPitch(effect) ? 'Already in BandLab\'s sound. If you change it, BandLab\'s sound stays and only takes on the change.'
+      + (isRecorded(track) ? ' With no effects on, the track plays its own clips.' : '')
     : 'Already in BandLab\'s sound. If you change it, this track plays with OpenLabanda.Studio\'s effects.';
 
   const idle = def ? idleParams(def, params) : null;

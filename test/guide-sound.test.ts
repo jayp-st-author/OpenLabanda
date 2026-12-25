@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fft, twiddles } from '../src/engine/fft.ts';
 import { renderProject, type RenderOptions } from '../src/engine/offline.ts';
+import { matches } from '../src/engine/match.ts';
 import * as ops from '../src/model/ops.ts';
 import { lane, type Effect, type Project, type Region, type Track } from '../src/model/types.ts';
 import { validateProject } from '../src/storage/validate.ts';
@@ -115,6 +116,19 @@ describe('a changed effect of an imported track', () => {
     const [truth, guided] = [level(await play(edit({ ...song(track(1)), assets }))), level(await play(edit(p), render))];
     expect(level(await plain)).toBeLessThan(truth - 6);
     expect(Math.abs(guided - truth)).toBeLessThan(6);
+  });
+
+  test('with its last effect turned off, it plays its clips and nothing else', async () => {
+    const render = await quickly, q = ['eq', 'comp', 'tone'].reduce((x, id) => ops.updateEffect(x, 't', id, { bypass: true }), quick);
+    const clean = await play({ ...song(track(0, { effects: [] })), assets });
+    // Also where the clips have been edited, and whatever the equaliser for our effects would do.
+    matches.set('render', { instrument: null, gains: [6, ...new Array<number>(9).fill(3)] });
+    expect(await play(q, render)).toEqual(clean);
+    matches.delete('render');
+    const moved = (p: Project) => ops.mapRegions(p, new Set(['two']), (r) => ({ ...r, start: 3.5 }) as Region);
+    expect(await play(moved(q), render)).toEqual(await play(moved({ ...song(track(0, { effects: [] })), assets })));
+    expect(apart(await play(ops.addEffect(q, 't', fx('new', 'gain', { gain: -6.0206 })), render), louder(clean, 0.5))).toBeLessThan(-80);
+    expect(await play(ops.updateEffect(ops.updateEffect(ops.updateEffect(q, 't', 'eq', { bypass: false }), 't', 'comp', { bypass: false }), 't', 'tone', { bypass: false }), render)).toEqual(await play(quick, render));
   });
 
   test('new effects at the end play on top of what the change made', async () => {

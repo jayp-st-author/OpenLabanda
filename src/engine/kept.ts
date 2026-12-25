@@ -7,7 +7,7 @@
  * clips the render was made from.
  */
 import type { AudioRegion, AutomationPoint, MidiRegion, Region, Track } from '../model/types.ts';
-import { addedTo, clipWork, digest, isFrozen, isGuided, isMoved, isOn, MOST_MADE, regionEnd } from '../model/ops.ts';
+import { addedTo, clipWork, digest, isFrozen, isGuided, isMoved, isOn, MOST_MADE, playsClips, regionEnd } from '../model/ops.ts';
 import { borrow, type Played } from './borrow.ts';
 import { envelope, regionNotes, repeats } from './regions.ts';
 
@@ -302,12 +302,15 @@ function plan(t: Track): Piece[] {
 }
 
 const plans = new WeakMap<Track, Piece[]>();
-/** What plays when, from 0 to the end of time without a gap. */
-export function piecesOf(t: Track): Piece[] {
+/** What the render still has of a track, from 0 to the end of time without a gap. */
+export function stillOf(t: Track): Piece[] {
   let known = plans.get(t);
   if (!known) plans.set(t, known = plan(t));
   return known;
 }
+const CLIPS: Piece[] = [{ from: 0, to: Infinity, shift: null }];
+/** What plays when: the same, but for a track that plays its clips by themselves. */
+export const piecesOf = (t: Track): Piece[] => (playsClips(t) ? CLIPS : stillOf(t));
 
 /** Whether the original app's render, or a frozen one, plays from beginning to end. */
 export function isUncut(t: Track): boolean {

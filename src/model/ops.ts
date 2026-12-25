@@ -83,14 +83,16 @@ function sound({ effects, fxMix, automation }: Chain, which?: (e: Effect) => boo
   const mix = automation[lane.fxMix]?.length ? automation[lane.fxMix] : fxMix;
   return JSON.stringify([on.map((e) => [e.id, e.type, e.params]), lanes.map((key) => [key, automation[key]]), which ? null : mix]);
 }
-
 export interface Layers {
   /** The effects that are in the original app's render of a track, or belong between those. */
   inside: Effect[];
   /** Those turned on since, which play on top of it. */
   added: Effect[];
-  /** Whether `inside` is still what the render was made with, or its difference to that is heard. Absent when nobody knows, or it isn't heard. */
-  known?: 'same' | 'guided';
+  /**
+   * Whether `inside` is still what the render was made with, its difference to that is heard, or nothing of it is on and
+   * the clips play by themselves. Absent when nobody knows, or it isn't heard.
+   */
+  known?: 'same' | 'guided' | 'clips';
 }
 const split = new WeakMap<Track, Layers | null>();
 /**
@@ -115,6 +117,7 @@ function splitUp(t: Track): Layers | null {
     const all = mixed || !on.slice(0, on.findLastIndex(isOld) + 1).every(isOld) ? { inside: t.effects, added: [] } : apart;
     const now = { ...t, effects: all.inside };
     if (sound(now) === sound(was)) return { ...all, known: 'same' };
+    if (!all.inside.some(isOn) && isRecorded(t)) return { ...all, known: 'clips' };
     if (sound(now, changesPitch) === sound(was, changesPitch)) return { ...all, known: 'guided' };
   }
   return ids.every((id, i) => on[i]?.id === id) && !mixed ? apart : null;
@@ -124,6 +127,11 @@ function splitUp(t: Track): Layers | null {
  * effects do now against what ours did as they were set then. See src/engine/guide.ts.
  */
 export const isGuided = (t: Track): boolean => layers(t)?.known === 'guided';
+/** Whether it plays its own clips instead, because no effect in the render is on any more. They are the original recordings, which no filter would come as near to. */
+export const playsClips = (t: Track): boolean => layers(t)?.known === 'clips';
+/** Whether its clips by themselves are what the original app plays too. Those at another speed or pitch aren't: no two programs stretch alike. */
+export const isRecorded = (t: Track): boolean => t.kind === 'audio' && (!t.autoPitch || t.autoPitch.bypass) && t.regions.length > 0
+  && t.regions.every((r) => r.muted || (r.type === 'audio' && r.playbackRate === 1 && !r.pitchShift && !r.pitchEdits?.length));
 /** Those that play on top of the render. */
 export const addedTo = (t: Track): Effect[] => layers(t)?.added ?? [];
 /** Whether the wet/dry mix of its effects is that of the added ones, because the render has none. */
@@ -240,8 +248,9 @@ const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) =
 /** Whether a render of the track as it was still goes with it, but for its clips: changed effects can be heard with it, or none that are in it has changed. */
 function fits(was: Track, now: Track): boolean {
   if (now.kind !== was.kind || now.instrument !== was.instrument || now.autoPitch !== was.autoPitch) return false;
-  if (now.effects === was.effects && now.fxMix === was.fxMix && now.automation === was.automation) return true;
   if (layers(now)?.known) return true;
+  // A clip that has just been stretched no longer plays by itself. If a pitch effect is off, the render doesn't fit either.
+  if (now.effects === was.effects && now.fxMix === was.fxMix && now.automation === was.automation) return !playsClips(was);
   const [before, after] = [layers(was), layers(now)];
   if (!before || !after) return false;
   const own = before.inside;

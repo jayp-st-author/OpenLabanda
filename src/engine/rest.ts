@@ -15,7 +15,7 @@ import type { AutomationPoint, Bus, Mastering, MixRest, Project, Region, RestTra
 import { lane } from '../model/types.ts';
 import { automationAt, digest, isAudible, newMastering, regionEnd, straightPoints, thawed } from '../model/ops.ts';
 import { leftOf } from './added.ts';
-import { changes, isPieced, piecesOf } from './kept.ts';
+import { changes, isPieced, stillOf } from './kept.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
 
 /**
@@ -79,7 +79,7 @@ function soundsOf(r: Region, after: string, rate: number): RestTrack['sounds'] {
 export function describeTrack(track: Track, { bpm, buses }: Pick<Project, 'bpm' | 'buses'>, rate: number): RestTrack {
   const t = thawed(track);
   const sent = sending(t, buses);
-  const pieces = piecesOf(t).map((p) => ({ ...p, to: Math.min(p.to, FOREVER) }));
+  const pieces = stillOf(t).map((p) => ({ ...p, to: Math.min(p.to, FOREVER) }));
   const ours = pieces.filter((p) => p.shift === null && p.gain !== 0);
   const after = (ours.length ? processing(t, bpm) : '') + sent;
   return {

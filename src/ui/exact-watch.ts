@@ -1,7 +1,7 @@
 /** Says so when an edit brings our effects into an Exact track or unfreezes it, and offers the ways back. */
 import type { Project } from '../model/types.ts';
 import { isWhole, playsOurs } from '../engine/kept.ts';
-import { findTrack, isFrozen, setPlayback } from '../model/ops.ts';
+import { findTrack, isFrozen, playsClips, setPlayback } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { undo as undoLast } from './actions.ts';
 import { restoreTrack, switchedTracks } from './edits.ts';
@@ -47,6 +47,12 @@ function tellMixed(before: Project, after: Project): (() => void)[] {
     return was && was !== t && was.playback === 'exact' && !playsOurs(was) && playsOurs(t);
   });
   if (!tracks.length) return [];
+  if (tracks.every(playsClips)) {
+    const one = tracks.length === 1;
+    return [toast({
+      text: `With no effects on, ${one ? `${tracks[0]!.name} plays its` : `${tracks.length} tracks play their`} own clips. BandLab's sound comes back when you turn them on again.`, actions: [undoTo(before)],
+    })];
+  }
   const [where, all] = tracks.length === 1 ? [tracks[0]!.name, 'the whole track'] : [`${tracks.length} tracks`, 'the whole tracks'];
   return [toast({
     text: tracks.every((t) => t.kind !== 'audio') ? `BandLab's recording of ${where} doesn't have all of these notes, so OpenLabanda.Studio's instrument plays them. The rest keeps BandLab's sound.`

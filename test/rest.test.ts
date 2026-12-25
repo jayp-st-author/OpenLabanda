@@ -8,7 +8,7 @@ import { createGraph } from '../src/engine/graph.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { describeTrack, keptParts, readShares } from '../src/engine/rest.ts';
 import { encodeWav } from '../src/export/wav.ts';
-import { beforeFader, isGuided, newMastering, splitRegions, thaw, updateEffect, updateTrack, usableMix, withOriginals } from '../src/model/ops.ts';
+import { beforeFader, isGuided, newMastering, playsClips, splitRegions, thaw, updateEffect, updateTrack, usableMix, withOriginals } from '../src/model/ops.ts';
 import type { Mastering, MixRest, Project, Track } from '../src/model/types.ts';
 import type { Shares } from '../src/engine/mastering.ts';
 import { validateProject } from '../src/storage/validate.ts';
@@ -184,6 +184,15 @@ test('a changed effect in a render takes as much of the rest along as of the tra
   // It is silent from the third second on.
   expect(left(out, s.mix, 3.2)).toBeLessThan(-75);
   expect(describeTrack(softer.tracks[2]!, softer, SR)).toEqual(describeTrack(s.p.tracks[2]!, s.p, SR));
+  // With the effect off its clips play, and the other tracks keep all of theirs.
+  const off = updateEffect(s.p, 'c', 'g', { bypass: true });
+  await s.store.loadProject(off);
+  const [all, clips] = [await s.play(off), await s.play(off, { onlyTracks: ['c'] })];
+  expect(playsClips(off.tracks[2]!)).toBe(true);
+  // They go on after the render has ended, so what is left without them is compared.
+  for (const c of [0, 1]) all.getChannelData(c).forEach((v, i, data) => { data[i] = v - (clips.getChannelData(c)[i] ?? 0); });
+  expect(left(all, s.mix, 3.2)).toBeLessThan(-75);
+  expect(describeTrack(off.tracks[2]!, off, SR)).toEqual(describeTrack(s.p.tracks[2]!, s.p, SR));
   const back = turn(3, softer);
   expect(usableMix(back)).toBeTruthy();
   expect(await s.play(back).then((x) => left(x, s.mix))).toBeLessThan(-190);

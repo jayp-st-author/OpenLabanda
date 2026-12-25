@@ -8,8 +8,8 @@
  */
 import type { Project, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { addedTo, digest, isGuided, isOn, mixesAdded } from '../model/ops.ts';
-import { piecesOf } from './kept.ts';
+import { addedTo, digest, isGuided, isOn, mixesAdded, playsClips } from '../model/ops.ts';
+import { stillOf } from './kept.ts';
 import type { Clip } from './regions.ts';
 
 /** For the left and the right side, 1 for all of it. */
@@ -24,12 +24,13 @@ const MOST = 4;
 export const measured = new Map<string, Left>();
 const MANY = 500;
 
+const isChanged = (t: Track): boolean => isGuided(t) || playsClips(t);
 /** Null when nothing was added or changed. */
 function keyOf(t: Track, bpm: number): string | null {
-  const guided = isGuided(t);
-  const effects = (guided ? t.effects : addedTo(t)).filter(isOn);
-  if (!guided && !effects.length) return null;
-  const lanes = guided ? Object.entries(t.automation).filter(([key, points]) => points.length && key.startsWith('fx')) : [];
+  const changed = isChanged(t);
+  const effects = (changed ? t.effects : addedTo(t)).filter(isOn);
+  if (!changed && !effects.length) return null;
+  const lanes = changed ? Object.entries(t.automation).filter(([key, points]) => points.length && key.startsWith('fx')) : [];
   return digest(JSON.stringify([t.exact!.assetId, bpm, effects.map((e) => [e.type, e.params]), t.fxMix, ...lanes]));
 }
 /** Whether automation moves what was added. ponytail: then it counts as if nothing were left; follow it moment by moment if that is ever heard. */
@@ -54,7 +55,7 @@ function loudest(t: Track, { channels, segments, length, sampleRate }: Clip, sec
     for (let i = 0; i < s.frames; i += 16) parts[Math.floor((s.at + i) / sampleRate)]! += data[s.from + i]! ** 2;
   }
   let best = 0, most = 0;
-  for (const { from, to, shift } of piecesOf(t)) {
+  for (const { from, to, shift } of stillOf(t)) {
     if (shift === null) continue;
     for (let i = Math.max(0, Math.round(from - shift)); i < Math.min(parts.length, to - shift); i++) {
       const sum = parts.subarray(i, Math.min(i + seconds, Math.max(i + 1, to - shift))).reduce((a, b) => a + b, 0);
@@ -84,7 +85,7 @@ export async function measureLeft(p: Project, t: Track, render: Clip, hear: Hear
 
 async function listenTo(p: Project, t: Track, render: Clip, hear: Hear): Promise<Left> {
   // Added effects only need the render.
-  const track = isGuided(t) ? t : { ...t, regions: [], exact: { ...t.exact!, made: undefined } };
+  const track = isChanged(t) ? t : { ...t, regions: [], exact: { ...t.exact!, made: undefined } };
   const from = Math.max(0, loudest(track, render, LISTEN) - LEAD_IN);
   const { was, now } = await hear(p, track, from, from + LEAD_IN + LISTEN);
   const partOf = (c: 0 | 1) => {

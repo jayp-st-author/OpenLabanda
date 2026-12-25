@@ -19,7 +19,7 @@ import { createAutoPitch } from '../effects/autopitch.ts';
 import { type Hear, isMeasured, measureLeft } from './added.ts';
 import { neededAssets } from './audio-store.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
-import { endOf, FADE, isPieced, isUncut, isWhole, levelAt, oursOfNote, ownLevel, piecesOf } from './kept.ts';
+import { endOf, FADE, isPieced, isUncut, isWhole, levelAt, oursOfNote, ownLevel, piecesOf, stillOf } from './kept.ts';
 import { createGuide, type GuideNode } from './guide.ts';
 import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type Kept, type MasteringNode, type Shares } from './mastering.ts';
@@ -317,9 +317,9 @@ class Strip {
       const inside = added.length ? track.effects.filter((e) => !added.includes(e)) : track.effects;
       const mixes = !mixesAdded(track);
       if (isGuided(track)) {
+        const was = track.exact!.was!;
         const [dry, before] = [last, this.latency];
-        const { was } = track.exact!;
-        through(was!.effects, true, was!);
+        through(was.effects, true, was);
         matched();
         const [then, thenAfter] = [last, this.latency];
         [last, this.latency] = [dry, before];
@@ -1161,7 +1161,7 @@ export class Graph {
   }
 
   /** What an edited track still plays of the original render. Our own sound of it joins in where that is silent, if given. */
-  kept(track: Track, from: number, to: number, own: Float32Array<ArrayBuffer>[] | null = null): Float32Array<ArrayBuffer>[] | null {
+  kept(track: Track, from: number, to: number, own: Float32Array<ArrayBuffer>[] | null = null, pieces = piecesOf(track)): Float32Array<ArrayBuffer>[] | null {
     const { sampleRate } = this.ctx;
     const frames = to - from;
     let out = own;
@@ -1171,7 +1171,7 @@ export class Graph {
     }
     const clip = this.clip(track.exact!.assetId);
     if (!clip) this.lack(track.id, 'exact');
-    for (const piece of clip ? piecesOf(track) : []) {
+    for (const piece of clip ? pieces : []) {
       if (piece.shift === null) continue;
       const a = Math.max(from, Math.floor((piece.from - FADE) * sampleRate));
       const b = Math.min(to, Math.ceil(endOf(piece) * sampleRate));
@@ -1663,7 +1663,7 @@ export const hearing = (audio: AudioSource, deps: GraphDeps): Hear => async (p, 
   const ctx = new OfflineAudioContext(2, Math.round((to - from + 1) * sampleRate), sampleRate);
   const graph = await createGraph(ctx, alone(p, t), audio, { deps, render: true, includeMaster: false });
   const [first, last] = [from, to].map((s) => Math.round(s * sampleRate)) as [number, number];
-  const was = graph.kept(t, first, last) ?? silence(1, last - first);
+  const was = graph.kept(t, first, last, null, stillOf(t)) ?? silence(1, last - first);
   graph.schedule(from, 0, to);
   const late = Math.round(graph.latency * sampleRate);
   const out = await ctx.startRendering();
