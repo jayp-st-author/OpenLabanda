@@ -150,7 +150,7 @@ it('has a menu for each song, also by right-click', async () => {
   await db.save(imported('Café'));
   const [host, list, s] = [show(DialogHost, {}), show(MenuHost, {}), await home()];
   const more = () => menu(s, 'More for Café');
-  expect(labels(more())).toEqual(['Open', 'Version history', 'Rename', 'Change picture', 'Duplicate', 'Save as project file', 'Download mix as WAV', 'Download mix as MP3', '-', 'Delete']);
+  expect(labels(more())).toEqual(['Open', 'Version history', 'Rename', 'Change picture', 'Duplicate', 'Save as project file', 'Download WAV', 'Download MP3', '-', 'Delete']);
   const click = fire(s.all('li')[0]!, 'onContextMenu', { clientX: 5, clientY: 6 });
   expect([click.prevented, !!list.get('Change picture')]).toEqual([true, true]);
   await db.setCover((await db.list())[0]!.id, 'data:image/png;base64,AA==');
@@ -241,7 +241,7 @@ it('offers the mix of every song that is here, shared or not, and gives each ent
     return labels(all);
   };
   const here = [{ id: 'a', name: 'Mine', savedAt: 1, about }];
-  const mix = ['Download mix as WAV', 'Download mix as MP3'];
+  const mix = ['Download WAV', 'Download MP3'];
   expect(items(here, [])).toEqual(['Open', 'Version history', 'Rename', 'Change picture', 'Remove picture', 'Duplicate', 'Save as project file', ...mix, '-', 'Delete']);
   expect(items(here, [online])).toEqual(['Open', 'Version history', 'Duplicate', 'Save as project file', ...mix, '-', 'Stop sharing']);
   expect(items([], [online])).toEqual(['Open', '-', 'Stop sharing']);
@@ -284,7 +284,7 @@ describe('downloading the mix', () => {
     await db.save(p, new Map([['x', tone(0.5)]]));
     const s = await home();
     const before = useStudio.getState();
-    choose(menu(s, 'More for One: two'), `Download mix as ${kind.toUpperCase()}`);
+    choose(menu(s, 'More for One: two'), `Download ${kind.toUpperCase()}`);
     await until(() => said()).toContain('Exporting One: two');
     await until(() => saved.length).toBe(1);
     expect(saved[0]!.name).toBe(`One_ two.${kind}`);
@@ -304,7 +304,7 @@ describe('downloading the mix', () => {
     const p = imported('Café');
     await db.save(p, new Map([['mix', tone(0.3)]]));
     const asset = vi.spyOn(db, 'asset');
-    choose(menu(await home(), 'More for Café'), 'Download mix as WAV');
+    choose(menu(await home(), 'More for Café'), 'Download WAV');
     await until(() => saved.length).toBe(1);
     expect(asset.mock.calls.map(([id]) => id)).toEqual(['mix']);
     const [got, mix] = await Promise.all([saved[0]!.file, tone(0.3)].map(async (b) => new OfflineAudioContext(2, 1, 44100).decodeAudioData(await b.arrayBuffer())));
@@ -320,12 +320,12 @@ describe('downloading the mix', () => {
     const measuring = vi.spyOn(await import('../src/import/rest.ts'), 'measureRest');
     const s = await home();
     measuring.mockRejectedValueOnce(new RangeError('Array buffer allocation failed'));
-    choose(menu(s, 'More for Café'), 'Download mix as WAV');
+    choose(menu(s, 'More for Café'), 'Download WAV');
     await until(() => said()).toEqual([expect.stringMatching(/^There isn't enough free memory to export this, so no file was made\./)]);
     expect(saved).toEqual([]);
     useToasts.setState({ toasts: [] });
     measuring.mockRejectedValueOnce(new Error('Something else'));
-    choose(menu(s, 'More for Café'), 'Download mix as WAV');
+    choose(menu(s, 'More for Café'), 'Download WAV');
     await until(() => said()).toEqual(['Café: Exported. The file has OpenLabanda.Studio\'s live mix, not BandLab\'s sound.']);
     expect([saved.length, measuring.mock.calls.length]).toEqual([1, 2]);
   });
@@ -335,13 +335,13 @@ describe('downloading the mix', () => {
     await db.save(broken);
     await db.save(newProject('Empty'));
     const s = await home();
-    choose(menu(s, 'More for Empty'), 'Download mix as MP3');
+    choose(menu(s, 'More for Empty'), 'Download MP3');
     await until(() => said()).toEqual(['There is nothing to export in "Empty" yet.']);
-    choose(menu(s, 'More for Broken'), 'Download mix as WAV');
+    choose(menu(s, 'More for Broken'), 'Download WAV');
     await until(() => said().at(-1)).toMatch(/^This audio is missing or damaged: "x"/);
     useToasts.setState({ toasts: [] });
     await db.save(broken, new Map([['x', tone(0.5)]]));
-    choose(menu(s, 'More for Broken'), 'Download mix as WAV');
+    choose(menu(s, 'More for Broken'), 'Download WAV');
     useToasts.getState().toasts[0]!.actions![0]!.run();
     await until(() => said()).toEqual([]);
     expect(saved).toEqual([]);

@@ -22,10 +22,10 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
-| [Sharing and working together](#sharing-and-working-together) | 5 | 8 | 0 | 0 | 13 |
+| [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 145 | 21 | 14 | 9 | 189 |
+| **All** | 146 | 20 | 14 | 9 | 189 |
 
 ## Milestones
 
@@ -52,7 +52,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Bring a whole BandLab project over with one press | 🟡 | Works on a computer with the bookmark or the extension. A phone can't run them, but it can open the finished file. Sign in to BandLab first. Tests; three songs of up to 19 tracks and 409 MB brought over by hand. |
-| Bring your whole BandLab library over in one go | ✅ | On a computer. Press the bookmark on BandLab's Library page and choose the songs; they keep their picture, date and people, and it goes on after a stop. Tests; three songs of up to 19 tracks brought over by hand in one go, each as close to BandLab's mix as when it came alone. A whole large library hasn't been tried yet. |
+| Bring your whole BandLab library over in one go | ✅ | On a computer. Press the bookmark on BandLab's Library page and choose the songs; songs of other people that you work on are in the list too. They keep their picture, date and people, and it goes on after a stop. Tests; three songs of up to 19 tracks brought over by hand, stopped twice on the way, each as close to BandLab's mix as when it came alone; a list of 121 songs read to its end. A whole large library hasn't been tried yet. |
 | Tempo, time signature, key, tracks, clips, fades and mixer settings come along | ✅ | Tests; checked by hand. |
 | Notes and drum patterns come along | ✅ | Tests; checked by hand. |
 | Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
@@ -259,7 +259,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| The Library: all your projects on the home page | 🟡 | With pictures, length, tempo, key and people, search, sorting, playing without opening, versions, copies and deleted songs. Your songs only, no feed. On computers and phones. You can't export a song's mix from here. Tests; tried by hand. |
+| The Library: all your projects on the home page | ✅ | With pictures, length, tempo, key and people, search, sorting, playing without opening, downloading the mix as WAV or MP3, versions, copies and deleted songs. Your songs only, no feed. Tests; tried by hand, also with 69 songs at phone size. |
 | Keep versions of a song and go back to them | ✅ | Tests; checked by hand. |
 | Saved by itself | ✅ | In your browser. Tests; checked by hand. |
 | Get a deleted song back for 30 days | ✅ | Tests; checked by hand. |

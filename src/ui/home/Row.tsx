@@ -47,8 +47,8 @@ function menuOf(e: Entry, then: (job: Promise<unknown>) => void): MenuItem[] {
   const both: MenuItem[] = [
     { label: 'Duplicate', icon: 'copy', run: () => then(db.duplicate(id)) },
     { label: 'Save as project file', icon: 'file', run: () => run(db.load(id).then(saveBundle)) },
-    { label: 'Download mix as WAV', icon: 'bring', run: () => run(downloadMix(e, id, 'wav')) },
-    { label: 'Download mix as MP3', icon: 'bring', run: () => run(downloadMix(e, id, 'mp3')) },
+    { label: 'Download WAV', icon: 'bring', run: () => run(downloadMix(e, id, 'wav')) },
+    { label: 'Download MP3', icon: 'bring', run: () => run(downloadMix(e, id, 'mp3')) },
     'line',
   ];
   // Going back, a name and a picture are edits there, which reach the others only from the open song.
