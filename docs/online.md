@@ -224,10 +224,12 @@ There is no screen yet for these two. Both are done in the [Firebase console](ht
 
 ## Tests
 
-`npm test` checks the doorman and the screens without a network. The rules and the whole story with two people need the Firebase emulators, which run on your computer and need Java 21 or newer:
+`npm test` checks the doorman and the screens without a network. The rules and the whole story with two people need the Firebase emulators, which run on your computer. The test script pins Firebase tools 16.0.1, which needs Java 21 or newer. Android Studio's bundled Java works; on this computer it is Java 25 at `C:\Program Files\Android\Android Studio\jbr`:
 
 ```sh
-JAVA_HOME="/path/to/java-21" npm run test:online
+JAVA_HOME="/path/to/java-21-or-newer" npm run test:online
+# Windows, Git Bash, with Android Studio installed:
+JAVA_HOME="C:\Program Files\Android\Android Studio\jbr" npm run test:online
 ```
 
 It starts the emulators, runs `test/online/*.emulator.ts` with the real doorman and a stand-in for the bucket that checks every signature, and prints how long an edit takes and how much was stored and downloaded. No account is needed, and nothing leaves the computer except the download of the emulators.

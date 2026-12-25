@@ -484,6 +484,41 @@ describe('sounds', () => {
     expect([bucket.bytes, (await ask(olga, { do: 'room' })).body.used, s.database.at('files')]).toEqual([0, 0, null]);
   });
 
+  test('only the owner releases a sound, and only when no version or later edit uses it', async () => {
+    const s = await people();
+    const { ask, song, database } = s;
+    await send(s, ed, song, 'frozen', bytes(100));
+    const save = (project: unknown) => s.net('http://database.test/.json', { method: 'PATCH', headers: { authorization: 'Bearer owner' }, body: JSON.stringify({
+      [`saves/${song}/base`]: { key: 'base', number: 0 }, [`saves/${song}/songs/base`]: JSON.stringify(project),
+    }) });
+    await save({ tracks: [] });
+    expect((await ask(ed, { do: 'drop', song, asset: 'frozen' })).status).toBe(403);
+    expect((await ask(olga, { do: 'drop', song, asset: 'frozen' })).body).toEqual({ dropped: true });
+    expect(database.at(`sounds/${song}/frozen`)).toBeNull();
+    expect(database.at(`files/${Object.keys(database.at('files') as object)[0]}`)).toMatchObject({ gone: true });
+
+    await send(s, ed, song, 'kept', bytes(200));
+    await save({ tracks: [{ regions: [{ type: 'audio', assetId: 'kept' }] }] });
+    expect((await ask(olga, { do: 'drop', song, asset: 'kept' })).body).toEqual({ dropped: false });
+    await save({ tracks: [] });
+    await s.net('http://database.test/.json', { method: 'PATCH', headers: { authorization: 'Bearer owner' }, body: JSON.stringify({
+      [`edits/${song}/list/1`]: { changes: JSON.stringify([{ at: ['regions'], put: { type: 'audio', assetId: 'kept' } }]) },
+    }) });
+    expect((await ask(olga, { do: 'drop', song, asset: 'kept' })).body).toEqual({ dropped: false });
+    expect(database.at(`sounds/${song}/kept`)).toMatchObject({ ready: true });
+
+    // Dropping one of two sounds that share a stored file leaves the file alive for the other.
+    const dup = bytes(120);
+    await send(s, olga, song, 'first', dup);
+    await send(s, olga, song, 'second', dup);
+    const sharedFile = (database.at(`sounds/${song}/first`) as { file: string }).file;
+    expect((database.at(`sounds/${song}/second`) as { file: string }).file).toBe(sharedFile);
+    await save({ tracks: [{ regions: [{ type: 'audio', assetId: 'first' }] }] });
+    expect((await ask(olga, { do: 'drop', song, asset: 'second' })).body).toEqual({ dropped: true });
+    expect(database.at(`sounds/${song}/second`)).toBeNull();
+    expect(database.at(`files/${sharedFile}`)).not.toMatchObject({ gone: true });
+  });
+
   test('a deleted song leaves nothing behind, also when deleting it breaks off', async () => {
     const s = await people();
     const { ask, song, bucket, database } = s;

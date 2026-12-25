@@ -434,6 +434,14 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     return { taken: Object.fromEntries(sent.filter(([, i]) => i.mail && i.mail === mail).map(([i]) => [`invites/${i}`, null])), links: sent.filter(([, i]) => !i.mail && i.until > now()).length };
   };
   const notAny = () => new Refusal(404, 'This invitation is no longer valid. Ask for a new one.');
+  /** The same references as usedAssets in the app. Asset metadata alone doesn't keep a file: shared edits never remove it. */
+  function uses(project: unknown, asset: string): boolean {
+    const p = project as any;
+    if (!p || typeof p !== 'object' || !Array.isArray(p.tracks)) return true;
+    if ([p.exactMix?.assetId, p.exactMix?.rest?.assetId].includes(asset)) return true;
+    if (p.exactMix?.untouched && uses(p.exactMix.untouched, asset)) return true;
+    return p.tracks.some((t: any) => [t.exact?.assetId, t.exact?.before, ...(t.regions ?? []).map((r: any) => r.type === 'audio' ? r.assetId : null), ...(t.instrument?.pads ?? []).map((x: any) => x.assetId)].includes(asset));
+  }
 
   const jobs: Record<string, (me: Person, ask: Json) => Promise<unknown>> = {
     /** Who I am here. With `name`, that is what others see from now on. */
@@ -498,6 +506,29 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       // The song is gone. What is left of its files goes now if it can, or when room is needed.
       await sweep(50).catch(tell('delete'));
       return {};
+    },
+    /** A frozen render can go when the current song and every saved version have let it go. */
+    async drop(me, ask) {
+      const song = await songOf(me, ask, ['owner']);
+      const name = text(ask.asset, /^[\w.-]{1,256}$/, 'sound');
+      const asset = keyOf(name);
+      const place = `sounds/${song}/${asset}`;
+      const [there, saves] = await Promise.all([read<Sound>(place), read<{ base?: { key: string; number: number }; songs?: Record<string, string> }>(`saves/${song}`)]);
+      if (!there || !saves?.base || !saves.songs?.[saves.base.key]) return { dropped: false };
+      try {
+        if (Object.values(saves.songs).some((p) => uses(JSON.parse(p), name))) return { dropped: false };
+      } catch { return { dropped: false }; }
+      const later = await read<Record<string, { changes: string } | null>>(`edits/${song}/list`, { orderBy: '"$key"', startAt: JSON.stringify(String(saves.base.number + 1)) });
+      // An id anywhere in a later change is enough to keep it. A false positive only leaves a file for later.
+      const needle = JSON.stringify(name);
+      if (Object.values(later ?? {}).some((b) => b?.changes.includes(needle))) return { dropped: false };
+      const dropped = await change<Sound>(place, (x) => (x?.file === there.file ? null : undefined));
+      if (dropped) {
+        // Another sound in this song may share the same stored file (deduplicated by content).
+        const left = await read<Record<string, Sound>>(`sounds/${song}`);
+        if (!Object.values(left ?? {}).some((x) => x.file === there.file)) await release([there.file], song);
+      }
+      return { dropped };
     },
 
     async invite(me, ask) {

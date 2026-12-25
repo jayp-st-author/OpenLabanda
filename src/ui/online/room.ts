@@ -4,8 +4,8 @@ import type { Id, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { type Message, post } from '../../online/chat.ts';
 import { goLive, type Live, MESSAGES } from '../../online/live.ts';
-import { deleteSong, newSong, openSong, removeMember, type Role, saveVersion, type SongPerson, songs, version } from '../../online/songs.ts';
-import { download, type OnlineSound, sounds, upload } from '../../online/sounds.ts';
+import { deleteSong, dropOldVersions, newSong, openSong, removeMember, type Role, saveVersion, type SongPerson, songs, version } from '../../online/songs.ts';
+import { download, dropSound, type OnlineSound, sounds, upload } from '../../online/sounds.ts';
 import { diff } from '../../share/changes.ts';
 import type { Kept } from '../../share/session.ts';
 import { usedAssets } from '../../storage/validate.ts';
@@ -31,6 +31,8 @@ interface Open {
   files: Map<Id, OnlineSound>;
   /** Sounds that are neither here nor there, so nothing should wait for them. */
   lost: Set<Id>;
+  /** Sounds the song let go of here, to release once the server has that edit too. */
+  gone: Set<Id>;
   /** Sounds that didn't get through: how often in a row, when it may be tried again, and how much of it was there. */
   tried: Map<Id, { times: number; next: number; there: number }>;
   over: AbortController;
@@ -131,7 +133,7 @@ function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): 
     room: { song: s, role, line: 'reconnecting', waiting: 0, people: [], others: new Map(), messages: old, outbox, seen, upload: null, starting: false, problem: '', stuck: [] },
   });
   const over = new AbortController();
-  const mine = { link, place, listening: false, heard: [], files: new Map(), lost: new Set(), tried: new Map(), over, off: [], sending: false, posting: '' } as unknown as Open;
+  const mine = { link, place, listening: false, heard: [], files: new Map(), lost: new Set(), gone: new Set(), tried: new Map(), over, off: [], sending: false, posting: '' } as unknown as Open;
   const here = () => now === mine;
   let givingUp: ReturnType<typeof setTimeout> | undefined;
   const lineDown = () => {
@@ -145,7 +147,7 @@ function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): 
     start: state,
     uploaded: (id) => !!mine.files.get(id)?.ready || mine.lost.has(id),
     listening: () => mine.listening,
-    onChange: (change) => useStudio.getState().receive(change),
+    onChange: (change) => { useStudio.getState().receive(change); if (mine.gone.size) syncSounds(); },
     onRefused: (reason, had) => refused.show(reason, had, useOnline.getState().room?.role === 'listener'),
     onPeople: (others) => setRoom({ others }),
     lastMessage: () => useOnline.getState().room?.messages.at(-1)?.at ?? 0,
@@ -172,7 +174,11 @@ function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): 
       if (n.project === o.project || !here() || n.project.id !== link.id) return;
       live.song.edit(n.project);
       keepSoon();
-      if (n.project.assets !== assets) { ({ assets } = n.project); syncSounds(); }
+      if (n.project.assets !== assets) {
+        for (const id of Object.keys(assets)) if (!Object.hasOwn(n.project.assets, id)) mine.gone.add(id);
+        ({ assets } = n.project);
+        syncSounds();
+      }
     }),
     () => clearTimeout(givingUp),
   );
@@ -416,8 +422,14 @@ async function exchange(o: Open): Promise<number> {
   await look(o);
   const project = song();
   const used = usedAssets(project);
+  // Used sounds, takes, and originals kept behind denoised clips. Dropped frozen renders stay in `assets` on other tabs, so don't send or fetch them.
+  const kept = new Set(used);
+  for (const [id, asset] of Object.entries(project.assets)) {
+    if (asset.takeAt !== undefined) kept.add(id);
+    if (used.has(id) && asset.cleaned) kept.add(asset.cleaned.assetId);
+  }
   // What the song plays goes first, unused takes after that.
-  const assets = Object.keys(project.assets).sort((a, b) => Number(used.has(b)) - Number(used.has(a)));
+  const assets = Object.keys(project.assets).filter((id) => kept.has(id)).sort((a, b) => Number(used.has(b)) - Number(used.has(a)));
   const { role } = useOnline.getState().room!;
   const missing: { id: Id; file?: Blob }[] = [];
   /** Neither here nor online, or not all of it. */
@@ -473,6 +485,23 @@ async function exchange(o: Open): Promise<number> {
   }
   if (now !== o) return Infinity;
   if (down.length) { void saveNow(); void syncPlayer(); }
+  if (role === 'owner' && o.gone.size && o.live.song.settled) {
+    const usedNow = usedAssets(song());
+    const gone = [...o.gone].filter((id) => !usedNow.has(id) && o.files.has(id));
+    for (const id of o.gone) if (!gone.includes(id)) o.gone.delete(id);
+    if (gone.length) {
+      // A fresh base is what lets the doorman know that no edit since it uses the sound again.
+      await saveVersion(o.link.song, o.live.song.confirmed);
+      if (now !== o) return Infinity;
+      await dropOldVersions(o.link.song);
+      for (const id of gone) {
+        if (now !== o) return Infinity;
+        const { dropped } = await dropSound(o.link.song, id);
+        o.gone.delete(id);
+        if (dropped) o.files.delete(id);
+      }
+    }
+  }
   const left = missing.filter((x) => (x.file ? !o.files.get(x.id)?.ready : !unsavedSounds().has(x.id)));
   if (!left.length) setRoom({ starting: false });
   // When the shared space is full, it won't have changed in a moment. What only the line stopped is tried when that is back.

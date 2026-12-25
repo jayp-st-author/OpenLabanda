@@ -6,6 +6,8 @@ export type Progress = (done: number, total: number, there: number) => void;
 
 /** In bytes, of everybody together. */
 export const room = () => ask<{ used: number; total: number }>('room');
+/** The owner's app asks after saving a state without this sound. The doorman checks every version first. */
+export const dropSound = (song: string, asset: string) => ask<{ dropped: boolean }>('drop', { song, asset });
 /** `ready`: all of it is there. */
 export interface OnlineSound { asset: string; bytes: number; ready: boolean }
 /** Names in the database can't have points, so there they are commas. */

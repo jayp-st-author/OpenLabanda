@@ -5,7 +5,8 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { doorman } from '../../doorman/api/index.ts';
 import { encodeWav } from '../../src/export/wav.ts';
-import { addRegion, addTrack, newAudioRegion, newMidiRegion, newProject, newTrack } from '../../src/model/ops.ts';
+import { addRegion, addTrack, fingerprint, newAudioRegion, newMidiRegion, newProject, newTrack, soundSignature, thaw, updateTrack, usableMix } from '../../src/model/ops.ts';
+import { restFits } from '../../src/engine/rest.ts';
 import type { Note, Project } from '../../src/model/types.ts';
 import { browser, Computer, type Studio, type Tab } from '../online-kit.ts';
 import { asker, Bucket, listen, network, PROJECT, settings } from './stand-ins.ts';
@@ -268,6 +269,59 @@ const arrives = async (t: Tab, name: string, file: Blob) => {
   expect((await bytes(await t.run((x) => x.sounds.soundFile(name)))).equals(await bytes(file))).toBe(true);
 };
 
+test('a frozen render reaches the other side, and unfreezing releases it when no version needs it', async () => {
+  const buffer = new AudioBuffer({ length: 44100, numberOfChannels: 2, sampleRate: 44100 });
+  for (let c = 0; c < 2; c++) buffer.copyToChannel(Float32Array.from({ length: buffer.length }, (_, i) => Math.sin(i / 20) / 4), c);
+  const file = encodeWav(buffer, 32);
+  await a.run(async (x) => {
+    const asset = await x.sounds.storeSound('frozen', 'Guitar (frozen)', buffer);
+    edit(a, 'Freeze track', (p) => updateTrack({ ...p, assets: { ...p.assets, [asset.id]: asset } }, names.Guitar!, (t) => (
+      { ...t, playback: 'exact', exact: { assetId: asset.id, before: t.exact?.assetId ?? null, of: fingerprint(p, t) } }
+    )));
+  });
+  await arrives(b, 'frozen', file);
+  await settled(a, b);
+  expect(shared(b).tracks[1]).toMatchObject({ playback: 'exact', exact: { assetId: 'frozen', before: null } });
+  expect(shared(b)).toEqual(shared(a));
+  const there = await a.run((x) => x.api.read<{ file: string }>(`sounds/${id}/frozen`));
+  expect(there?.file).toBeTruthy();
+
+  edit(a, 'Unfreeze track', (p) => thaw(p, (t) => t.id === names.Guitar));
+  await settled(a, b);
+  expect(shared(a).tracks[1]).toMatchObject({ playback: 'editable', exact: null });
+  expect(shared(b)).toEqual(shared(a));
+  await expect.poll(async () => a.run((x) => x.api.read(`sounds/${id}/frozen`)), wait).toBeNull();
+  expect(await (await fetch(`http://${DATABASE}/files/${there!.file}.json?ns=${PROJECT}-default-rtdb`, { headers: { authorization: 'Bearer owner' } })).json()).toMatchObject({ gone: true });
+}, 60_000);
+
+test('an imported song shares its untouched tracks and rest, so both sides choose the same sound after an edit', async () => {
+  const rest = noise(1);
+  await a.run(async (x) => {
+    x.sounds.keepFile('rest', rest);
+    edit(a, 'Keep the imported mix', (p) => ({
+      ...p, assets: { ...p.assets, rest: { id: 'rest', name: 'Imported rest', kind: 'audio', ext: 'wav', duration: 1 } },
+      exactMix: {
+        assetId: 'voice', delay: 0, signature: soundSignature(p), masterVolume: p.masterVolume,
+        rest: { assetId: 'rest', mixer: 1, gain: 1, mastered: false, tracks: [] }, untouched: { ...p, exactMix: null },
+      },
+    }));
+  });
+  await arrives(b, 'rest', rest);
+  await settled(a, b);
+  expect(shared(b).exactMix).toEqual(shared(a).exactMix);
+  expect(shared(b).exactMix?.untouched).toEqual(shared(a).exactMix?.untouched);
+  for (const t of [a, b]) expect(t.run((x) => usableMix(x.store.useStudio.getState().project))?.assetId).toBe('voice');
+
+  edit(b, 'Change the imported song', track('Voice', { volume: 1.23 }));
+  await settled(a, b);
+  expect(shared(b)).toEqual(shared(a));
+  // Neither plays the old whole mix now; both complete their own tracks with the same rest file.
+  for (const t of [a, b]) expect(t.run((x) => {
+    const p = x.store.useStudio.getState().project;
+    return [usableMix(p), restFits(p), p.exactMix?.rest?.assetId, p.exactMix?.untouched?.tracks.length];
+  })).toEqual([null, true, 'rest', 3]);
+}, 60_000);
+
 test('a new recording reaches the other side by itself, and goes on where it stopped when the line breaks', async () => {
   const [take, before] = [noise(8), bucket.stored];
   record(a, 'take-1', 12, take);
@@ -518,5 +572,5 @@ test('a link lets in someone who has a pass, someone leaves, and the owner takes
   expect(JSON.stringify(left)).not.toContain(id);
   // The files wait only for the last links to them to run out, and don't count any more.
   const waiting = Object.values(gone!).filter((x) => x.song === id);
-  expect([waiting.length, waiting.every((x) => x.gone), store!.used]).toEqual([6, true, 0]);
+  expect([waiting.length, waiting.every((x) => x.gone), store!.used]).toEqual([8, true, 0]);
 }, 60_000);

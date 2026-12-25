@@ -106,8 +106,9 @@ export class Database {
       const by = url.searchParams.get('orderBy');
       if (!by) return reply(value);
       if (by === '"$key"') {
-        const [from, to] = ['startAt', 'endAt'].map((x) => JSON.parse(url.searchParams.get(x)!) as string);
-        return reply(Object.fromEntries(Object.entries(value ?? {}).filter(([k]) => k >= from! && k <= to!)));
+        const [from, to] = ['startAt', 'endAt'].map((x) => (url.searchParams.has(x) ? JSON.parse(url.searchParams.get(x)!) as string : null));
+        const cmp = (a: string, b: string) => (/^\d+$/.test(a) && /^\d+$/.test(b) ? Number(a) - Number(b) : a < b ? -1 : a > b ? 1 : 0);
+        return reply(Object.fromEntries(Object.entries(value ?? {}).filter(([k]) => (from == null || cmp(k, from) >= 0) && (to == null || cmp(k, to) <= 0))));
       }
       const index = (RULES.rules[path.slice(1)] as { '.indexOn'?: string[] } | undefined)?.['.indexOn'];
       if (!index?.includes(JSON.parse(by) as string)) return Response.json({ error: 'Index not defined' }, { status: 400 });
