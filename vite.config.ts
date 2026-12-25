@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Plugin } from 'vite';
+import { minifySync, type Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { repository } from './package.json' with { type: 'json' };
@@ -37,6 +37,25 @@ function offline(): Plugin {
   };
 }
 
+/**
+ * Makes the exporter small enough for a bookmark, which Firefox cuts off at 65,536 characters. The file itself stays
+ * readable. OPENLAB_HOME is where src/ui/bookmarklet.tsx puts the studio's address.
+ */
+function smallExporter(): Plugin {
+  return {
+    name: 'small-exporter',
+    enforce: 'pre',
+    load(id) {
+      if (!id.endsWith('/exporter/openlabanda-exporter.js?raw')) return null;
+      const file = id.replace('?raw', '');
+      this.addWatchFile(file);
+      const { code, errors } = minifySync(file, readFileSync(file, 'utf8').replace(/^const OPENLAB = .*;$/m, 'const OPENLAB = OPENLAB_HOME;'));
+      if (errors.length || !code.includes('OPENLAB_HOME')) throw new Error(`The exporter can't be made small: ${errors[0]?.message ?? 'it no longer has an OPENLAB line'}`);
+      return `export default ${JSON.stringify(code)}`;
+    },
+  };
+}
+
 /** Writes progress-wiki/index.html next to the studio. It isn't in the bundle, so nobody downloads it along with the studio. */
 function progressWiki(): Plugin {
   return {
@@ -67,7 +86,7 @@ function progressWiki(): Plugin {
 export default defineConfig({
   // Relative URLs work at openlabanda.studio, in a folder of another site, and anywhere else.
   base: './',
-  plugins: [react(), offline(), progressWiki()],
+  plugins: [smallExporter(), react(), offline(), progressWiki()],
   build: { target: 'es2023' },
   test: {
     setupFiles: ['test/setup.ts'], include: ['test/**/*.test.ts'],

@@ -105,10 +105,11 @@ describe('the "Send to OpenLabanda.Studio" bookmark', () => {
     const home = 'https://studio.test/it\'s $& "mine"/';
     const link = ui.bookmark.bookmarklet(home);
     expect(link).toMatch(/^javascript:(?:[\w.!~*'()-]|%[0-9A-F]{2})+$/);
-    // Firefox keeps no bookmark longer than this.
-    expect(link.length).toBeLessThan(65_536);
+    // Firefox keeps no bookmark longer than 65,536. Listing a library still has to fit in.
+    expect(link.length).toBeLessThan(45_000);
     const code = decodeURIComponent(link.slice('javascript:'.length));
-    expect(code).toContain(`const OPENLAB = ${JSON.stringify(home)};`);
+    expect(code).toContain(JSON.stringify(home));
+    expect(code).not.toContain('OPENLAB_HOME');
     expect(code).not.toContain('https://openlabanda.studio');
     const said: string[] = [];
     // Anything but undefined would replace BandLab's page.

@@ -1,18 +1,15 @@
 /** "Send to OpenLabanda.Studio": the whole exporter as a bookmark, so there is nothing to install. */
 import { useState } from 'react';
+// Minified on the way in by vite.config.ts.
 import exporter from '../../exporter/openlabanda-exporter.js?raw';
 import { Button } from './controls.tsx';
 import { toast, toastError, useView } from './session.ts';
 
 const EXPORTER = 'https://github.com/jayp-st-author/OpenLabanda/tree/main/exporter#readme';
-const OPENLAB = /^const OPENLAB = .*;$/m;
 
 /** The bookmark's address. `home` is where this copy of the studio runs; the song is sent there. */
 export function bookmarklet(home: string): string {
-  if (!OPENLAB.test(exporter)) throw new Error('The exporter no longer has an OPENLAB line to put the address in.');
-  // Without its indentation and its notes on types: Firefox takes at most 65,536 characters.
-  const code = exporter.replace(/\/\*\*[^]*?\*\/ ?/g, '').replace(OPENLAB, () => `const OPENLAB = ${JSON.stringify(home)};`).replace(/^\s+/gm, '');
-  return `javascript:${encodeURIComponent(code)}`;
+  return `javascript:${encodeURIComponent(exporter.replaceAll('OPENLAB_HOME', () => JSON.stringify(home)))}`;
 }
 
 const ownLink = () => bookmarklet(location.origin + location.pathname);
