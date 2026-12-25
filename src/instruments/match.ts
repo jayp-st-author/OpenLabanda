@@ -72,7 +72,7 @@ const melodic = compile([
   ['nylon|classical guitar|spanish|flamenco|ukulele|uke|lute', 'nylon-guitar'],
   ['(electric|clean|jazz|surf|indie) .. guitar', 'clean-guitar'],
   ['steel guitar|(12|twelve) string|banjo|mandolin|acoustic|folk', 'steel-guitar'],
-  ['koto|sitar|zither|dulcimer|shamisen|guzheng|santoor|cimbalom', 'zither'],
+  ['koto|sitar|zither|kantele|psaltery|autoharp|dulcimer|shamisen|guzheng|santoor|cimbalom', 'zither'],
   ['guitars?', 'steel-guitar', 'vague'],
   ['strings?|orchestras?|orchestral|symphon(y|ic)', 'string-ensemble'],
 

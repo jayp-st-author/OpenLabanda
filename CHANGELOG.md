@@ -63,6 +63,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Changed
 
+- The Hybrid Reverb's Plate is quieter and narrower, its short tails no longer begin louder than long ones, and a little Spring Reverb is less than before. That is how BandLab's sound: measured on two voices with the Plate, loudness and tone were off by 2.5 and 3.3 dB on average and are now off by 1.0 and 2.2.
+- Boom Bass, Synth Bass, Detuned Bass, the Tine Electric Piano, Pizzicato Strings and the House, Dusty, Rock and Studio kits hold their notes and hits longer and keep more overtones. Songs that use them sound a little different. An imported kantele, psaltery or autoharp plays with the Zither. Measured on all 18 drum and instrument tracks of three imported songs against BandLab's sound: loudness is off by 3.7 dB on average, which was 4.7, and tone by 6.7, which was 9.9.
 - Working on a song together moved from Supabase to Firebase, with sounds on Backblaze B2 and a small Vercel function deciding access. It is tested against local emulators and ready to switch on once the accounts are set up.
 - Our effects sound closer to BandLab's when you switch an imported track to Editable. Compressors, levelers, the de-esser, gate, distortions, tape, delays, choruses and reverbs were measured against BandLab's own track files: on average the tone is off by 2.7 dB instead of 4.5, and the loudness by 0.7 dB instead of 2.1. Songs you made with these effects sound a little different as well.
 - The Natural and Modern Rap kinds of vocal tuning come over with what they add besides tuning, such as the low voice.

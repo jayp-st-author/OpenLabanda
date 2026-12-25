@@ -63,6 +63,26 @@ test('drums ring on under later hits, and through a fast roll', async () => {
   expect(await together('studio-kit', [0, 1, 2, 3, 4, 5].map((i) => [41, 0.25, 0.3 + i * 0.06]))).toBeLessThan(1e-4);
 });
 
+/** How much quieter a sound is later on, in dB: from its first 60 ms to 30 ms further along. */
+const fall = async (id: string, pitch: number, at: number, length = 2) => {
+  const s = await render(get(id), at + 0.2, (n) => n.play(pitch, 0.8, 0.01, length));
+  return db(rms(cut(s, 0.01, 0.07)) / rms(cut(s, 0.01 + at, 0.04 + at)));
+};
+
+// Bounds between what these sounds did when they died away too soon and what real recordings of their kind do.
+test.each([
+  ['house-kit kick', 'house-kit', 36, 0.12, 4], ['dusty-kit kick', 'dusty-kit', 36, 0.12, 10], ['dusty-kit low tom', 'dusty-kit', 41, 0.3, 18], ['dusty-kit closed hat', 'dusty-kit', 42, 0.06, 36], ['rock-kit closed hat', 'rock-kit', 42, 0.06, 33], ['studio-kit closed hat', 'studio-kit', 42, 0.06, 25],
+  ['808', 'boom-bass', 36, 1.2, 6], ['pizzicato', 'pizzicato', 60, 0.4, 20],
+])('%s keeps its body', async (_, id, pitch, at, most) => {
+  expect(await fall(id, pitch, at)).toBeLessThan(most);
+});
+
+test.each([['boom-bass', 36, 4, -36], ['synth-bass', 36, 8, -36], ['tine-piano', 60, 3, -20]])('%s keeps its overtones while a note is held', async (id, pitch, harmonic, least) => {
+  const s = await render(get(id), 1.2, (n) => n.play(pitch, 0.8, 0.01, 1.1));
+  const hz = 440 * 2 ** ((pitch - 69) / 12) * harmonic;
+  expect(db(probe(s[0], hz, 0.7 * RATE, 0.4 * RATE).level / rms(cut(s, 0.7, 1.1)))).toBeGreaterThan(least);
+});
+
 // --- Sampler ---
 
 const tone = (hz: number, seconds: number, rate = RATE) => {
@@ -262,7 +282,7 @@ test.each([
   ['808 Kit', 'creators-kit', 'boom-kit'], ['Lo-Fi Drums', '', 'dusty-kit'], ['Synth Bass 1', 'bass', 'synth-bass'], ['Upright Bass', 'bass', 'upright-bass'],
   ['Church Organ', 'synth-keys', 'pipe-organ'], ['Supersaw', 'synth-leads', 'stacked-lead'], ['Steel Drums', '', 'steel-pan'], ['Electric Piano', 'piano', 'tine-piano'],
   ['Garage Kit', '', 'house-kit'], ['UK Garage Drums', '', 'house-kit'], ['Organic Pad', '', 'warm-pad'], ['Warm Tones Pad', '', 'warm-pad'],
-  ['Growl Sax', '', 'reed-lead'], ['Growl Bass', '', 'detuned-bass'], ['Clav', '', 'funk-keys'], ['English Horn', '', 'clarinet'], ['Orchestral Harp', '', 'harp'],
+  ['Growl Sax', '', 'reed-lead'], ['Growl Bass', '', 'detuned-bass'], ['Clav', '', 'funk-keys'], ['English Horn', '', 'clarinet'], ['Orchestral Harp', '', 'harp'], ['Finnish Kantele', 'strings', 'zither'],
   ['Alto Sax', '', 'reed-lead'], ['Pizzicato Strings', 'strings', 'pizzicato'], ['StringEnsemble', '', 'string-ensemble'], ['Distortion Guitar', 'guitars', 'drive-guitar'],
 ])('matches %s (%s) to %s', (name, type, id) => {
   expect(matchImported(name, type)).toEqual({ id, confident: true });

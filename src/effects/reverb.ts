@@ -167,7 +167,8 @@ const SPACES: Record<string, { label: string; room: Room }> = {
   // Measured on its tails after two clips: they start 7 dB lower.
   roomShort: { label: 'Short Room', room: { decay: 0.12, bright: 14000, gap: 0.008, swell: 0.015, early: 0.2, mono: true, level: -7, seed: 11 } },
   chamberShort: { label: 'Short Chamber', room: { decay: 0.2, bright: 12000, gap: 0.015, swell: 0.03, early: 0.1, mono: true, seed: 12 } },
-  longPlateShort: { label: 'Plate', room: { decay: 0.2, bright: 18000, swell: 0.008, mono: true, seed: 13 } },
+  // Measured on two voices: a little later, longer and 7 dB lower than the dry sound.
+  longPlateShort: { label: 'Plate', room: { decay: 0.25, bright: 18000, gap: 0.01, swell: 0.008, mono: true, level: -7, seed: 13 } },
   // Measured: hardly anything for 25 ms, loudest after 65.
   basic: { label: 'Neutral', room: { decay: 0.26, bright: 16000, gap: 0.03, swell: 0.045, mono: true, seed: 14 } },
   // Measured on one bass: how much of it is in the sides while playing, and what is left a second after the last note.
@@ -201,7 +202,8 @@ const hybridReverb = effect({
       input: mix.input, output: mix.output,
       on: {
         irType: (at) => space.load(g.convolver(roomResponse(g.ctx, SPACES[g.s('irType')]!.room)), at),
-        roomSize: (at) => t.decay(g.n('roomSize'), at),
+        // Measured on nine tracks: the tail begins equally loud at any length, as in the studio reverb.
+        roomSize: (at) => t.decay(g.n('roomSize'), at, 0.22),
         // Each round trip loses a little more treble.
         dampening: (at) => t.damp(g.n('dampening') * 0.9, at),
         spread: (at) => { w.set(g.n('spread') / 12, at); glide(late.delayTime, (g.n('spread') * 1.5) / 44100, at); },
@@ -248,7 +250,8 @@ const springReverb = effect({
       input: mix.input, output: mix.output,
       on: {
         mode: (at) => space.load(g.convolver(springResponse(g.ctx, g.s('mode') === 'long' ? 3.2 : 1.8)), at),
-        intensity: (at) => { glide(mix.dry, 1 - g.n('intensity') / 250, at); glide(mix.wet, g.n('intensity') / 100, at); },
+        // Measured at 14, 15, 36 and 100 %: low settings are quieter than their number says.
+        intensity: (at) => { glide(mix.dry, 1 - g.n('intensity') / 250, at); glide(mix.wet, (g.n('intensity') / 100) ** 1.3, at); },
       },
     };
   },
