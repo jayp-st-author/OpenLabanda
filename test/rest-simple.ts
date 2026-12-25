@@ -1,6 +1,6 @@
 /** The rest measured the simple way: whole renders one after the other, on one thread. The real one in src/import/rest.ts has to come to the same. */
 import type { Id, Mastering, MixRest, Project } from '../src/model/types.ts';
-import { digest } from '../src/model/ops.ts';
+import { digest, isAudible } from '../src/model/ops.ts';
 import { fft, twiddles } from '../src/engine/fft.ts';
 import type { GraphDeps } from '../src/engine/graph.ts';
 import { BANDS, binBands, createMastering, type Shares } from '../src/engine/mastering.ts';
@@ -140,8 +140,7 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
   if (product / Math.sqrt(mineSquared * theirsSquared) < SAME_SONG) return null;
   left.forEach((out, c) => file.copyToChannel(out.map((v) => v / peak), c));
 
-  const solo = project.tracks.some((t) => t.solo);
-  const heard = project.tracks.filter((t) => (t.solo || (!solo && !t.muted)) && (t.playback === 'exact' || t.regions.length));
+  const heard = project.tracks.filter((t) => isAudible(project, t) && (t.playback === 'exact' || t.regions.length));
   const blocks = Math.ceil(length / BLOCK);
   const stride = BANDS * 2;
   const { spectrum, read, common } = analyser(sampleRate);

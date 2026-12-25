@@ -12,7 +12,7 @@ import type { EffectEnv, EffectNode } from '../effects/types.ts';
 import type { InstrumentDef, InstrumentNode } from '../instruments/types.ts';
 import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { addedTo, automationAt, isOn, mixesAdded, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
+import { addedTo, automationAt, isAudible, isOn, mixesAdded, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch } from '../effects/autopitch.ts';
 import { isMeasured, measureLeft } from './added.ts';
@@ -849,7 +849,7 @@ export class Graph {
   }
 
   audible(track: Track): boolean {
-    return !track.muted && (track.solo || !this.project.tracks.some((t) => t.solo));
+    return isAudible(this.project, track);
   }
 
   /**

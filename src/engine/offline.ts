@@ -1,6 +1,6 @@
 /** Rendering a project to audio, through the same mixer that plays it. */
 import type { Id, Project, Track } from '../model/types.ts';
-import { addedTo, isOn, soundSignature } from '../model/ops.ts';
+import { addedTo, isAudible, isOn, soundSignature } from '../model/ops.ts';
 import { measureLeft } from './added.ts';
 import type { EffectCategory } from '../effects/types.ts';
 import { effectById } from '../effects/registry.ts';
@@ -222,8 +222,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
   );
 
   const work = async (): Promise<AudioBuffer> => {
-    const solo = project.tracks.some((t) => t.solo);
-    const heavy = tracks.filter((t) => !t.muted && (t.solo || !solo) && workOf(t) > 0);
+    const heavy = tracks.filter((t) => isAudible(project, t) && workOf(t) > 0);
     const busesOf = (some: Track[]) => heardBuses(project, some).map((b) => b.id);
     const channels = 2 + 2 * busesOf(heavy).length;
     const pays = heavy.reduce((sum, t) => sum + workOf(t), 0) * (total / sampleRate) > WORTH;
@@ -232,7 +231,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
     if (heavy.length && (options.workers ?? (pays && !most && !deps && !options.allAtOnce && typeof Worker !== 'undefined'))) {
       try {
         const { renderInWorkers } = await import('./soft/pool.ts');
-        const heard = tracks.filter((t) => !t.muted && (t.solo || !solo));
+        const heard = tracks.filter((t) => isAudible(project, t));
         const out = await renderInWorkers({
           project: heardProject, audio, heavy: heard.filter((t) => !isPlain(t)).toSorted((a, b) => workOf(b) - workOf(a)), plain: heard.filter(isPlain), buses: busesOf(heard),
           sampleRate, start, end, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: room(), signal: stopping.signal,

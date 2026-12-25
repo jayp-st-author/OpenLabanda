@@ -83,6 +83,16 @@ describe('mastering', () => {
     expect(await gain(0.25, 1)).toBeCloseTo(0.7 ** 4, 3);
   });
 
+  test('is as loud from the first sample on as later, also with every band turned', async () => {
+    const [table, delays] = [Array.from({ length: 320 }, (_, i) => (i % 40 < 20 ? 0.3 : 0.7)), Array.from({ length: 16 }, (_, b) => (b % 2 ? 1 : -1) * 2e-5 * (16 - b))];
+    const m: Mastering = { ...newMastering('learned'), learned: { name: '', intensity: 0.5, ceiling: 1, table, delays } };
+    const sound = audio(noise(SR, 1).map((v) => v * 0.5), noise(SR, 2).map((v) => v * 0.5));
+    const silence = new Float32Array(SR / 2);
+    const later = audio(...[0, 1].map((c) => Float32Array.from([...silence, ...sound.getChannelData(c)])));
+    const [first, second] = [await master(sound, m), await master(later, m)].map((x) => x.getChannelData(0));
+    expect(rms(first!, 0, 2048) / rms(second!, SR / 2, SR / 2 + 2048)).toBeCloseTo(1, 1);
+  });
+
   test('recovers from a broken sample', async () => {
     const sound = pulses(1);
     sound.getChannelData(0)[5000] = NaN;

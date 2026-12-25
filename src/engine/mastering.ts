@@ -225,6 +225,8 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
     this.song = 0;
     this.last = 0;
     // How much of the windows each frame has got, because a jump leaves some places with more and some with less.
+    // Never less than half, though: only the edge of the very first window has that, and dividing by it would make
+    // a huge peak of nothing, which the limiter then takes most of a second to recover from.
     this.sum = new Float64Array(SIZE * 2);
     this.ringing = 0;
     this.port.onmessage = ({ data }) => {
@@ -323,7 +325,7 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
     for (let c = 0; c < 2; c++) {
       for (let i = 0; i < LIMIT; i++) {
         const p = (from + i) & MASK;
-        v = Math.max(v, Math.abs(this.out[c][p] + this.add[c][p]) / (this.sum[p] || 1));
+        v = Math.max(v, Math.abs(this.out[c][p] + this.add[c][p]) / Math.max(0.5, this.sum[p]));
       }
     }
     return v;
@@ -364,7 +366,7 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
     const wet = plan.bypass ? 0 : 1, was = this.wet;
     for (let i = 0; i < n; i++) {
       const p = (from + i) & MASK, k = (i + 1) / n;
-      const g = start + (stop - start) * k, w = was + (wet - was) * k, full = this.sum[p] || 1;
+      const g = start + (stop - start) * k, w = was + (wet - was) * k, full = Math.max(0.5, this.sum[p]);
       for (let c = 0; c < 2; c++) {
         const add = this.add[c][p] / full;
         output[c][i] = w === 0 ? this.in[c][p] + add : this.in[c][p] * (1 - w) + this.out[c][p] / full * g * w + add * (1 - w + g * w);

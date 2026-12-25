@@ -13,7 +13,7 @@
  */
 import type { AutomationPoint, Bus, Mastering, MixRest, Project, Region, RestTrack, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { automationAt, digest, newMastering, regionEnd, straightPoints, thawed } from '../model/ops.ts';
+import { automationAt, digest, isAudible, newMastering, regionEnd, straightPoints, thawed } from '../model/ops.ts';
 import { leftOf } from './added.ts';
 import { changes, isPieced, piecesOf } from './kept.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
@@ -143,10 +143,9 @@ export const UNMASTERED: Mastering = { ...newMastering('balanced'), bypass: true
 export function keptParts(p: Project, rest: MixRest, shares: Shares, rate: number): Kept | null {
   if (!sameMastering(p.mastering, rest) || shares.tracks !== rest.tracks.length) return null;
   const blocks = shares.data.length / (shares.tracks * BANDS * 2);
-  const solo = p.tracks.some((t) => t.solo);
   return rest.tracks.map((was) => {
     const t = p.tracks.find((x) => x.id === was.id);
-    if (!t || t.muted || (solo && !t.solo)) return [0, 0];
+    if (!t || !isAudible(p, t)) return [0, 0];
     let known = described.get(t);
     if (known?.bpm !== p.bpm || known.buses !== p.buses) described.set(t, known = { bpm: p.bpm, buses: p.buses, as: describeTrack(t, p, rate) });
     let result = results.get(known.as);

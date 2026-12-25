@@ -121,6 +121,13 @@ describe.each([['with mastering', newMastering('punchy', 0.6)], ['without master
     expect(left(await s.play(without), truth, 0, 3)).toBeLessThan(-20);
   });
 
+  test('a soloed track that is muted as well counts as silent, as in the mixer', async () => {
+    const muted = { ...s.p, tracks: s.p.tracks.map((t) => ({ ...t, solo: true, muted: t.id === 'b' })) };
+    const { rest, file } = (await measureRest(muted, s.store, await s.mixOf(muted)))!;
+    expect(rest.tracks.map((t) => t.id)).toEqual(['a', 'c']);
+    expect(keptParts(muted, rest, readShares(await file.arrayBuffer())!, SR)).toEqual([[1, 1], [1, 1]]);
+  });
+
   test('muting while it plays goes over from the finished mix without a trace', async () => {
     const ctx = new OfflineAudioContext(2, (SECONDS + 1) * SR, SR);
     const graph = await createGraph(ctx, s.p, s.store);

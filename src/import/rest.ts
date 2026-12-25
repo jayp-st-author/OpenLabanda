@@ -1,6 +1,6 @@
 /** Measure the rest of an imported song and whose it is; see src/engine/rest.ts for what that means. */
 import type { Id, MixRest, Project, Track } from '../model/types.ts';
-import { digest } from '../model/ops.ts';
+import { digest, isAudible } from '../model/ops.ts';
 import { createGraph, isPlain, openSends, type GraphDeps } from '../engine/graph.ts';
 import type { Shares } from '../engine/mastering.ts';
 import { renderProject } from '../engine/offline.ts';
@@ -50,8 +50,7 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
   const length = mix.length - shift;
   const blocks = Math.ceil(length / BLOCK);
   const parts = Math.ceil(blocks / PART);
-  const solo = project.tracks.some((t) => t.solo);
-  const heard = project.tracks.filter((t) => (t.solo || (!solo && !t.muted)) && (t.playback === 'exact' || t.regions.length));
+  const heard = project.tracks.filter((t) => isAudible(project, t) && (t.playback === 'exact' || t.regions.length));
 
   // Whatever happens, nothing goes on in the background afterwards.
   const control = new AbortController();

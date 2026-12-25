@@ -76,6 +76,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- After a change to an imported song, playing no longer begins too quietly. Wherever playback began in the middle of sound, the first half second was turned down by up to 6 dB. Measured with a made-up song of 24 tracks that is at full volume from its first sample: the first second now differs from BandLab's mix by -51 dB, before by -23.
+- An imported track that is soloed and muted at once is silent, and no longer costs the whole song a part of BandLab's sound after a change.
 - A Ping-Pong Delay with an offset between left and right answers on the right as loudly as on the left, like in BandLab. Imported songs learn BandLab's sound again when you open them.
 - A clip nudged by a few milliseconds on a track with BandLab's own sound no longer begins twice, and a note cut short there is let go instead of fading away.
 - A song sent from BandLab's tab is always brought over by the newest version. A browser that had kept an older studio used that one's importer, and offered the update only afterwards.

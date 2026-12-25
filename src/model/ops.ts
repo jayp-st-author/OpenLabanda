@@ -221,6 +221,8 @@ export function beforeFader(t: Track): Track {
 export const alone = (p: Project, t: Track): Project => (
   { ...p, tracks: [beforeFader(t)], groups: [], buses: [], exactMix: null, mastering: null, masterVolume: 1 }
 );
+/** Muted tracks are silent, soloed ones too. */
+export const isAudible = (p: Project, t: Track): boolean => !t.muted && (t.solo || !p.tracks.some((x) => x.solo));
 /** Stands for everything a frozen sound of this track is made from, the tempo too. */
 export const fingerprint = (p: Project, t: Track): string => soundSignature(alone(p, t));
 
