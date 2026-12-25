@@ -93,11 +93,10 @@ describe('a song sent from BandLab\'s tab', () => {
   });
 });
 
-it('says nothing about whole libraries yet', () => {
-  localStorage.setItem('openlab:library', '["made-up-1"]');
-  expect(LIBRARY_READY).toBe(false);
-  expect(renderToString(createElement(ui.start.StartScreen, { openFiles: () => {} }))).not.toMatch(/songs? (is|are) here/);
-  localStorage.removeItem('openlab:library');
+it('has room for a whole library', () => {
+  expect(LIBRARY_READY).toBe(true);
+  const dialog = renderToString(createElement(ui.bring.BandlabDialog));
+  expect(dialog).toContain('open a song in the studio to bring just that one, or open your Library to choose from all your songs');
 });
 
 describe('the "Send to OpenLabanda.Studio" bookmark', () => {
@@ -105,8 +104,8 @@ describe('the "Send to OpenLabanda.Studio" bookmark', () => {
     const home = 'https://studio.test/it\'s $& "mine"/';
     const link = ui.bookmark.bookmarklet(home);
     expect(link).toMatch(/^javascript:(?:[\w.!~*'()-]|%[0-9A-F]{2})+$/);
-    // Firefox keeps no bookmark longer than 65,536. Listing a library still has to fit in.
-    expect(link.length).toBeLessThan(45_000);
+    // Firefox keeps no bookmark longer than 65,536. It can list a whole library.
+    expect(link.length).toBeLessThan(50_000);
     const code = decodeURIComponent(link.slice('javascript:'.length));
     expect(code).toContain(JSON.stringify(home));
     expect(code).not.toContain('OPENLAB_HOME');

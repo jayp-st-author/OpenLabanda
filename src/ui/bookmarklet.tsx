@@ -19,7 +19,7 @@ const setLink = (a: HTMLAnchorElement | null) => { if (a) a.href = ownLink(); };
 export function SendToOpenLabanda() {
   // Phones have no bookmarks bar to drag it to.
   return useView((v) => v.size) === 'phone' ? (
-    <p className="send">This way needs a computer. Bring the song over there, choose Export project file in its song menu, and open that file on this device.</p>
+    <p className="send">This way needs a computer. Bring your songs over there, choose Export project file in a song's menu, and open that file on this device.</p>
   ) : <Bookmark />;
 }
 
@@ -44,7 +44,7 @@ function Bookmark() {
             )}
           </div>
         </li>
-        <li>Open your song on bandlab.com.</li>
+        <li>On bandlab.com, open a song in the studio to bring just that one, or open your Library to choose from all your songs.</li>
         <li>Click <b>Send to OpenLabanda.Studio</b> in the bookmarks bar there.</li>
       </ol>
       <p className="dim send-terms">

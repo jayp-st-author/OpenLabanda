@@ -5,7 +5,7 @@ chrome.action.onClicked.addListener(async (tab) => {
   const onBandLab = tab.url?.startsWith('https://www.bandlab.com/');
   if (!onBandLab) {
     await chrome.action.setBadgeText({ tabId: tab.id, text: '?' });
-    await chrome.action.setTitle({ tabId: tab.id, title: 'Open your project on www.bandlab.com first, then click here' });
+    await chrome.action.setTitle({ tabId: tab.id, title: 'Open your project or your Library on www.bandlab.com first, then click here' });
     return;
   }
   // MAIN: the panel must share the page's window to see the sign-in header the page itself sends.

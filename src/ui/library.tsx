@@ -11,8 +11,8 @@ import { db, toastError } from './session.ts';
 import { useApp } from './song.ts';
 import './library.css';
 
-/** Off until the exporter can list the songs of a library; see LIST_SONGS in exporter/panel.js. */
-export const LIBRARY_READY: boolean = false;
+/** Whether songs of a whole library can come over. The exporter lists them on BandLab's Library page. */
+export const LIBRARY_READY: boolean = true;
 
 /** The songs of a transfer that hasn't got to its end, for the start screen. */
 const UNFINISHED = 'openlab:library';
@@ -47,7 +47,7 @@ export function LibraryScreen() {
   if (!library) return null;
   const { songs, at, fraction, isEnding, stop } = library;
   const ready = songs.filter((s) => s.state === 'ready').length;
-  const now = !songs.length ? 'Waiting for BandLab\'s tab' : isEnding ? 'Finishing the songs that came over'
+  const now = !songs.length ? 'Waiting for BandLab\'s tab, which looks up your songs first' : isEnding ? 'Finishing the songs that came over'
     : at < 0 ? 'Looking at what is already here' : `Song ${at + 1} of ${songs.length}: ${songs[at]!.title}`;
   return (
     <main className="library" aria-labelledby="library-title">
