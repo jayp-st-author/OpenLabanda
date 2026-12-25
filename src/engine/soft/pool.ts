@@ -10,6 +10,7 @@ import { measured } from '../added.ts';
 import { matches } from '../match.ts';
 import { createGraph, heardBuses, realDeps } from '../graph.ts';
 import { clipOf, needsStretch, type AudioSource, type Clip } from '../regions.ts';
+import { importedSpans } from '../stretch.ts';
 import { BLOCK } from './core.ts';
 import type { Job, Reply, Sent, Sound } from './worker.ts';
 
@@ -63,10 +64,11 @@ function soundsOf(audio: AudioSource, t: Track): Sound[] {
   const pads = t.kind === 'audio' ? [] : t.instrument?.pads ?? [];
   const play = new Set([...pads.map((p) => p.assetId), ...regions.filter((r) => !needsStretch(r)).map((r) => r.assetId), ...(t.playback === 'exact' && t.exact ? [t.exact.assetId] : [])]);
   const shapes = new Set(regions.map((r) => r.assetId).filter((id) => !play.has(id)));
+  const other = new Set(regions.filter(needsStretch).map((r) => r.assetId));
   return [
     ...[...play].flatMap((id) => soundOf(audio, id, true, pads.some((p) => p.assetId === id))),
     ...[...shapes].flatMap((id) => soundOf(audio, id, false)),
-  ];
+  ].map((s) => (other.has(s.id) ? { ...s, spans: importedSpans(audio.get(s.id)!) } : s));
 }
 
 const bytesOf = ({ channels }: Clip): number => channels.reduce((n, c) => n + c.byteLength, 0);

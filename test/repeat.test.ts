@@ -2,7 +2,7 @@
  * The same song has to sound the same each time: whenever playing starts, and whatever other tracks do. What a finished
  * mix has besides our tracks was measured against one render of ours, and only fits a sound that is the same again.
  */
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { createGraph } from '../src/engine/graph.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { prepareWorklets } from '../src/engine/worklet.ts';
@@ -10,6 +10,9 @@ import { instrumentById } from '../src/instruments/registry.ts';
 import type { Project } from '../src/model/types.ts';
 import { audio, audioTrack, midiTrack, noise, song, SR } from './engine-kit.ts';
 import { apart, soft } from './soft-kit.ts';
+import { NodeWorker } from './workers.ts';
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 const sounds = new Map([['a', audio(noise(2 * SR, 1).map((v) => v * 0.3))]]);
 const sides = (b: AudioBuffer, from = 0, frames = b.length - from) => [0, 1].map((c) => b.getChannelData(c).slice(from, from + frames));
@@ -70,3 +73,16 @@ test('a render begins like playing does, where the compressor has heard silence 
   // Ours, because it does what the one of the browsers does.
   await soft(async () => expect(apart(sides(await renderProject(p, sounds, { tail: 0 })), await after(p, 690 * 128)).off).toBeLessThan(-90));
 });
+
+test('what is left of a tuned clip in an imported song keeps its phases, in workers too', () => soft(async () => {
+  // Another one each time, as if the song had been opened again.
+  const long = () => new Map([['a', audio(noise(8 * SR, 5).map((v) => v * 0.3))]]);
+  const t = audioTrack('t', [{ id: 'x', duration: 3, pitchShift: 2 }, { id: 'y', start: 3, offset: 3, duration: 3, pitchShift: 2 }], { effects: [fx('gain')] });
+  const untouched = { ...song(t), mastering: null };
+  const p: Project = { ...untouched, exactMix: { assetId: 'none', delay: 0, signature: '', masterVolume: 1, untouched } };
+  const play = async (q: Project, workers: boolean) => sides(await renderProject(q, long(), { start: 0, end: 6, tail: 0, includeMaster: false, workers }), 3.1 * SR);
+  const whole = await play(p, false);
+  vi.stubGlobal('Worker', NodeWorker);
+  const left = { ...p, tracks: [{ ...t, regions: t.regions.slice(1) }] };
+  for (const workers of [false, true]) expect(apart(await play(left, workers), whole).off, `${workers}`).toBeLessThan(-60);
+}));

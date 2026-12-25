@@ -22,7 +22,7 @@ import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type MasteringNode, type Shares } from './mastering.ts';
 import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
-import { covers, forgetStretched, joinSpans, spanOf, stretched, type Span } from './stretch.ts';
+import { covers, forgetStretched, joinSpans, keepSpans, spanOf, spansFor, stretched, type Span } from './stretch.ts';
 import { prepareWorklets } from './worklet.ts';
 
 export interface EffectChain {
@@ -1019,6 +1019,7 @@ export class Graph {
    */
   async prepare(): Promise<void> {
     const project = this.project;
+    keepCopies(project, this.audio);
     const regions = this.stretchedRegions();
     const wanted = new Map<AudioBuffer, Span[]>();
     for (const { r } of regions) {
@@ -1090,12 +1091,12 @@ export class Graph {
   }
 
   private stretchedRegions(): { id: Id; r: AudioRegion }[] {
-    return this.tracks().flatMap((t) => (isWhole(t) ? [] : t.regions.flatMap((r) => (r.type === 'audio' && needsStretch(r) ? [{ id: t.id, r }] : []))));
+    return stretchedIn(this.tracks());
   }
 
   /** The parts of a recording to stretch. Clips that share or adjoin sound get one copy, or a split would be heard. */
   private spans(asset: Id, source: AudioBuffer): Span[] {
-    return joinSpans(this.stretchedRegions().flatMap(({ r }) => (r.assetId === asset ? spanOf(r, source) ?? [] : [])));
+    return spansFor(source, this.stretchedRegions().flatMap(({ r }) => (r.assetId === asset ? spanOf(r, source) ?? [] : [])));
   }
 
   private lack(id: Id, what: AudioRegion | 'exact'): void {
@@ -1601,6 +1602,21 @@ export class Run {
     this.dropRest(at + this.graph.restWait);
     this.graph.runs.delete(this);
   }
+}
+
+const stretchedIn = (tracks: Track[]): { id: Id; r: AudioRegion }[] => (
+  tracks.flatMap((t) => (isWhole(t) ? [] : t.regions.flatMap((r) => (r.type === 'audio' && needsStretch(r) ? [{ id: t.id, r }] : []))))
+);
+
+/** Let the stretched copies of an imported song begin where they did when it was untouched; see `spansFor`. */
+export function keepCopies({ exactMix }: Project, audio: AudioSource): void {
+  const spans = new Map<AudioBuffer, Span[]>();
+  for (const { r } of stretchedIn(exactMix?.untouched?.tracks ?? [])) {
+    const source = audio.get(r.assetId);
+    const span = source && spanOf(r, source);
+    if (span) spans.set(source, [...spans.get(source) ?? [], span]);
+  }
+  for (const [source, list] of spans) keepSpans(source, joinSpans(list));
 }
 
 /** Load the audio processors, build the graph and stretch what needs stretching. */

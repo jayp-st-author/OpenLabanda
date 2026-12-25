@@ -4,7 +4,7 @@ import { addedTo, isAudible, isOn, soundSignature } from '../model/ops.ts';
 import { measureLeft } from './added.ts';
 import type { EffectCategory } from '../effects/types.ts';
 import { effectById } from '../effects/registry.ts';
-import { createGraph, heardBuses, heardMix, isPlain, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
+import { createGraph, heardBuses, heardMix, isPlain, keepCopies, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
 import { isWhole } from './kept.ts';
 import { type AudioSource, clipOf } from './regions.ts';
@@ -152,6 +152,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
     options.onProgress?.(1);
     return out;
   }
+  keepCopies(project, audio);
   const tracks = finished ? [] : project.tracks.filter((t) => !onlyTracks || onlyTracks.includes(t.id));
   const heard = tracks.filter((t) => !t.muted);
   for (const t of heard) {
