@@ -1,9 +1,10 @@
 /** Puts the studio together, and listens to the whole window: keys, dropped files, leaving. */
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { song } from './actions.ts';
 import { snap } from '../model/ops.ts';
-import { Button, Dialog, MenuHost, openMenu, Progress } from './controls.tsx';
+import { Button, Dialog, MenuHost, OnTop, openMenu, Progress, topDialog } from './controls.tsx';
 import { DialogHost, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
@@ -24,7 +25,7 @@ import { reopenLast, useApp, watchLeaving } from './song.ts';
 import { StartScreen } from './StartScreen.tsx';
 import { Timeline, viewRows } from './timeline/Timeline.tsx';
 import { rowAt } from './timeline/layout.ts';
-import { dismissToast, messageOf, useToasts } from './toast.ts';
+import { dismissToast, messageOf, type ShownToast, useToasts } from './toast.ts';
 import { nameVersion, TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
 import { addTrackMenu, TrackHeads } from './TrackHeads.tsx';
 import { newerCameIn, watchUpdates } from './updates.ts';
@@ -161,18 +162,20 @@ function Interrupted() {
 export function Busy() {
   const busy = useApp((s) => s.busy);
   return busy && (
-    <div className={`app-busy${busy.cancel ? ' receiving' : ''}`}>
-      <div>
-        <p role="status">{busy.text}</p>
-        <Progress value={busy.fraction} label={busy.text} />
-        {busy.cancel && (
-          <>
-            <p className="dim">This can take several minutes. Keep BandLab's tab open until your song is here.</p>
-            <Button onClick={busy.cancel}>Cancel</Button>
-          </>
-        )}
+    <OnTop>
+      <div className={`app-busy${busy.cancel ? ' receiving' : ''}`}>
+        <div>
+          <p role="status">{busy.text}</p>
+          <Progress value={busy.fraction} label={busy.text} />
+          {busy.cancel && (
+            <>
+              <p className="dim">This can take several minutes. Keep BandLab's tab open until your song is here.</p>
+              <Button onClick={busy.cancel}>Cancel</Button>
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </OnTop>
   );
 }
 
@@ -183,16 +186,42 @@ function Working({ read, label }: { read(): number; label: string }) {
   return <Progress value={done} label={label} />;
 }
 
-function Toasts() {
+/** Reads each message out once, however often the messages move into a dialog and back. */
+function Announcer({ toasts }: { toasts: ShownToast[] }) {
+  const home = useRef<HTMLDivElement>(null);
+  const last = useRef(0);
+  const [said, setSaid] = useState<{ id: number; text: string; place: Element }[]>([]);
+  useEffect(() => {
+    for (const { id, text, actions = [] } of toasts) {
+      if (id <= last.current) continue;
+      last.current = id;
+      // Only what is added to a place that was already there is read out, and a dialog may open or close along with the message.
+      setTimeout(() => setSaid((s) => [...s, { id, text: [text, ...actions.map((a) => a.label)].join(' '), place: topDialog()?.querySelector('[data-said]') ?? home.current! }]), 100);
+      setTimeout(() => setSaid((s) => s.filter((x) => x.id !== id)), 3000);
+    }
+  }, [toasts]);
+  return (
+    <>
+      <div ref={home} className="sr-only" aria-live="polite" data-said="" />
+      {said.map((s) => createPortal(<p>{s.text}</p>, s.place, String(s.id)))}
+    </>
+  );
+}
+
+export function Toasts() {
   const toasts = useToasts((s) => s.toasts);
+  return <><Announcer toasts={toasts} /><OnTop><ToastList toasts={toasts} /></OnTop></>;
+}
+
+function ToastList({ toasts }: { toasts: ShownToast[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  // Shown anew for each message, which puts it above a dialog that opened in between.
+  // Shown anew for each message, which puts it above a panel that opened in between.
   useEffect(() => {
     ref.current!.hidePopover();
     if (toasts.length) ref.current!.showPopover();
   }, [toasts]);
   return (
-    <div ref={ref} popover="manual" className="toasts" role="status" aria-live="polite">
+    <div ref={ref} popover="manual" className="toasts">
       {toasts.map((t) => (
         <div key={t.id} className={`toast ${t.tone ?? 'plain'}`}>
           <span>{t.text}</span>

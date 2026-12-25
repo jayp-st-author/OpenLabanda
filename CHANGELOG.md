@@ -77,6 +77,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Messages at the bottom of the screen, such as the one about a new version, can be pressed, reached with Tab and read out while a dialog is open, for example the import report. Until now they lay behind it, or on top of it without reacting. "Reload to update" waits for an import from BandLab's downloads, an export, freezing and noise removal, which a reload would have stopped.
 - Tuned and stretched clips of an imported song keep their sound when another part of the same recording is cut or deleted. The stretcher began somewhere else, so what BandLab's mix has besides no longer fitted the clips you hadn't touched, after opening the song again and in exports.
 - Stretching a clip and putting it back by hand brings back BandLab's sound, and a recording at its own speed is no longer sent through the stretcher. The speed came back as 0.9999999999, so OpenLabanda.Studio's effects played the clip instead. Moving a clip with a fade away from the start of the song and back no longer changes it either.
 - Held notes on an imported track are no longer struck twice when two places close together were changed. OpenLabanda.Studio's instrument began a held note again in its middle, in a made-up song 5.1 dB too loud. Now it begins where nobody hears it.

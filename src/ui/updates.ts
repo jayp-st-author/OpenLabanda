@@ -3,14 +3,23 @@ import { useStudio } from '../model/store.ts';
 import { isRecording } from './recording.ts';
 import { toast, toastError, useTransportState } from './session.ts';
 import { settled, useApp } from './song.ts';
+import { useWork } from './toast.ts';
 
 const HOUR = 3_600_000;
 
-/** A message now would come at a bad time: something isn't saved, is being recorded, or is still coming in. */
+/** A message now would come at a bad time: something isn't saved, is being recorded, or is still being worked on. */
 const inTheMiddle = (): boolean => {
   const { screen, save, busy } = useApp.getState();
-  return !!busy || isRecording() || (screen === 'studio' && (useStudio.getState().dirty || save !== 'saved'));
+  return !!busy || useWork.getState().running > 0 || isRecording() || (screen === 'studio' && (useStudio.getState().dirty || save !== 'saved'));
 };
+
+/** Whether a reload loses nothing. The song may have changed since the message appeared, so it is saved first. */
+async function canReload(): Promise<boolean> {
+  if (!await settled()) return false;
+  const working = !!useApp.getState().busy || useWork.getState().running > 0;
+  if (working) toast({ text: 'Something is still being worked on, and a reload would stop it. The new version is offered again when that is done.' });
+  return !working;
+}
 
 /**
  * Tell it at the first quiet moment, and again when the reload wasn't possible, or an hour after somebody closed the
@@ -19,8 +28,7 @@ const inTheMiddle = (): boolean => {
 export function offerUpdate(bring: () => Promise<void>, reload: () => void): void {
   const again = () => offerUpdate(bring, reload);
   const update = async (): Promise<boolean> => {
-    // The song may have changed since the message appeared, so it is saved first, or stays open.
-    if (useApp.getState().busy || !await settled()) return false;
+    if (!await canReload()) return false;
     const busy = { text: 'Getting the newest version', fraction: 0 };
     useApp.setState({ busy });
     try {
@@ -29,7 +37,7 @@ export function offerUpdate(bring: () => Promise<void>, reload: () => void): voi
       if (useApp.getState().busy === busy) useApp.setState({ busy: null });
     }
     // That can take half a minute, in which the studio could be used: something may be recording or coming in by now.
-    if (useApp.getState().busy || !await settled()) return false;
+    if (!await canReload()) return false;
     reload();
     return true;
   };
@@ -43,7 +51,7 @@ export function offerUpdate(bring: () => Promise<void>, reload: () => void): voi
       actions: [{ label: 'Reload to update', run: () => { update().catch((e) => { toastError(e); return false; }).then((ok) => { if (!ok) again(); }); } }],
     });
   };
-  off.push(useStudio.subscribe(tell), useApp.subscribe(tell), useTransportState.subscribe(tell));
+  off.push(useStudio.subscribe(tell), useApp.subscribe(tell), useWork.subscribe(tell), useTransportState.subscribe(tell));
   tell();
 }
 
