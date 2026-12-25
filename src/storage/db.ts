@@ -8,6 +8,7 @@
  *   pieces    their sound, a few seconds each, under `<take>/<number>`
  *   kits      the user's own sampler kits, each with its sounds, so that they don't depend on any song
  *   originals BandLab's own version of songs that came with a whole library, under its revision id
+ *   sounds    audio files the user added to the Sounds panel, for all songs
  */
 import type { Asset, Id, InstrumentRef, Project, SamplerPad } from '../model/types.ts';
 import { isAsImported } from '../model/ops.ts';
@@ -92,6 +93,24 @@ export interface MyKit {
   sounds: { asset: Asset; file: Blob }[];
 }
 
+/** An audio file of the user's own in the Sounds panel. */
+export interface MySound {
+  id: Id;
+  name: string;
+  tags: string[];
+  /** Quarter notes a minute; null when it has none, or nobody knows. */
+  bpm: number | null;
+  /** Such as "F#m". */
+  key: string | null;
+  /** Seconds. */
+  duration: number;
+  /** File extension without the dot. */
+  ext: string;
+  /** Milliseconds since 1970. */
+  addedAt: number;
+  file: Blob;
+}
+
 /** A piece of a recording, in whatever form the recorder hands it out. */
 type Piece = object;
 
@@ -106,13 +125,14 @@ export interface TakeCopy {
   drop(): void;
 }
 
-type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces' | 'kits' | 'originals';
+type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces' | 'kits' | 'originals' | 'sounds';
 type Stores = (name: StoreName) => IDBObjectStore;
 const SONGS: StoreName[] = ['info', 'projects', 'assets', 'originals'];
 const TAKES: StoreName[] = ['takes', 'pieces'];
 const KITS: StoreName[] = ['kits'];
+const SOUNDS: StoreName[] = ['sounds'];
 /** What each version of the storage added. */
-const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, KITS, ['originals']];
+const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, KITS, ['originals'], SOUNDS];
 const DAY = 86_400_000;
 
 const newId = (): Id => crypto.randomUUID();
@@ -164,7 +184,7 @@ export class ProjectDb {
   private asked = false;
   /** Copies of recordings made in this tab that aren't saved in a song yet. */
   private readonly copies = new Map<Id, TakeCopy>();
-  /** Tells other tabs that the stored songs or kits changed. */
+  /** Tells other tabs that the stored songs, kits or sounds changed. */
   private readonly channel: BroadcastChannel | null;
 
   constructor(name = 'openlab-studio') {
@@ -172,7 +192,7 @@ export class ProjectDb {
     this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(name);
   }
 
-  /** Calls `changed` when another tab changed the stored songs or kits. Returns a function that stops it. */
+  /** Calls `changed` when another tab changed the stored songs, kits or sounds. Returns a function that stops it. */
   watch(changed: () => void): () => void {
     this.channel?.addEventListener('message', changed);
     return () => this.channel?.removeEventListener('message', changed);
@@ -530,6 +550,26 @@ export class ProjectDb {
 
   /** Songs that use it have copies of its sounds. */
   deleteKit = (id: Id): Promise<void> => this.transact('readwrite', async (s) => { s('kits').delete(id); }, KITS);
+
+  // --- The user's own sounds ------------------------------------------------------------------
+
+  /** The last added first. The files stay on the disk until they are read. */
+  async sounds(): Promise<MySound[]> {
+    const all = await this.transact('readonly', (s) => result(s('sounds').getAll()), SOUNDS) as MySound[];
+    return all.sort((a, b) => b.addedAt - a.addedAt);
+  }
+
+  /** Add it, or change what is written about it. */
+  async saveSound(sound: MySound): Promise<void> {
+    this.askToStay();
+    await this.transact('readwrite', async (s) => { s('sounds').put(sound, sound.id); }, SOUNDS).catch((e: Error) => {
+      if (!isFull(e)) throw e;
+      throw new Error(`There is no room left for “${sound.name}”, so it was not saved. Your songs and your other sounds are as they were. Delete sounds or songs you don't need, then add it again.`, { cause: e.cause });
+    });
+  }
+
+  /** Songs that use it have a copy of their own. */
+  deleteSound = (id: Id): Promise<void> => this.transact('readwrite', async (s) => { s('sounds').delete(id); }, SOUNDS);
 
   // --- Recordings that aren't safe yet --------------------------------------------------------
 

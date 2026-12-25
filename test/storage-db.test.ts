@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Project } from '../src/model/types.ts';
 import { newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
-import { ProjectDb, songLock, type MyKit, type TakeInfo } from '../src/storage/db.ts';
+import { ProjectDb, songLock, type MyKit, type MySound, type TakeInfo } from '../src/storage/db.ts';
 import { FakeDb, openFake } from './fake-db.ts';
 
 let fake: FakeDb;
@@ -277,6 +277,35 @@ describe('sampler kits', () => {
     fake.stores.get('takes')!.set('t', 1);
     await db.saveKit(kit('1', 'Zinc'));
     expect([await names(), stored(), fake.stores.get('takes')!.size]).toEqual([['Zinc'], ['x'], 1]);
+  });
+});
+
+describe('the user\'s own sounds', () => {
+  const own = (id: string, addedAt: number): MySound => ({ id, name: `Sound ${id}`, tags: ['rain'], bpm: 90, key: 'Am', duration: 2, ext: 'wav', addedAt, file: new Blob([id]) });
+  const ids = async () => (await new ProjectDb().sounds()).map((x) => x.id);
+  test('are there after a reload, the newest first, and stay when songs are tidied up', async () => {
+    await db.saveSound(own('1', 1));
+    await db.saveSound(own('2', 2));
+    await db.saveSound({ ...own('1', 1), name: 'Tin roof', bpm: null });
+    await db.collect();
+    const [, first] = await new ProjectDb().sounds();
+    expect([await ids(), first!.name, first!.bpm, await first!.file.text()]).toEqual([['2', '1'], 'Tin roof', null, '1']);
+    await db.deleteSound('2');
+    expect(await ids()).toEqual(['1']);
+  });
+  test('one that finds no room is not saved, and costs no other', async () => {
+    await db.saveSound(own('1', 1));
+    fake.full = true;
+    await expect(db.saveSound(own('2', 2))).rejects.toThrow('no room left for “Sound 2”, so it was not saved');
+    fake.full = false;
+    expect(await ids()).toEqual(['1']);
+  });
+  test('a storage from before there were any gets a place for them and keeps the rest', async () => {
+    for (const name of ['info', 'projects', 'assets', 'takes', 'pieces', 'kits', 'originals']) fake.createObjectStore(name);
+    fake.version = 4;
+    fake.stores.get('assets')!.set('x', new Blob(['x']));
+    await db.saveSound(own('1', 1));
+    expect([await ids(), stored(), fake.version]).toEqual([['1'], ['x'], 5]);
   });
 });
 
