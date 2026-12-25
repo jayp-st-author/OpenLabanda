@@ -33,6 +33,7 @@ import { isLearning, useRestFailed, useRestProgress } from './rest-watch.ts';
 import { db, onFrame, player, transport, useTransportState, useView } from './session.ts';
 import { playOrStop, toStart } from './shortcuts.ts';
 import { closeSong, duplicateSong, keepVersion, newSong, openSaved, saveBundle, saveNow, useApp } from './song.ts';
+import { toggleSounds } from './sounds/state.ts';
 import { addTrackMenu } from './TrackHeads.tsx';
 import { zoomTo } from './view.ts';
 import './topbar.css';
@@ -63,6 +64,7 @@ function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuI
     { label: 'Version history', icon: 'history', run: () => showDialog(<VersionsDialog />) },
     { label: 'Duplicate', icon: 'copy', run: () => run(duplicateSong()) },
     { label: 'Lyrics and notes', icon: 'file', shortcut: 'Shift+N', ...(hasNewText(song(), useNotes.getState().seen) && { swatch: 'var(--lamp)' }), run: toggleNotes },
+    { label: 'Sounds', icon: 'wave', shortcut: 'L', run: toggleSounds },
     'line',
     { label: 'Add files to this song', icon: 'bring', run: () => void chooseFiles().then(openFiles) },
     { label: 'Add marker at playhead', icon: 'marker', run: () => { createMarker(); } },

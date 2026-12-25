@@ -23,6 +23,7 @@ import { watchOnline } from './online/session.ts';
 import { gridSeconds, onFrame, toastError, useView } from './session.ts';
 import { handleKey, openers, saveKey } from './shortcuts.ts';
 import { reopenLast, useApp, watchLeaving } from './song.ts';
+import { useSounds } from './sounds/state.ts';
 import { StartScreen } from './StartScreen.tsx';
 import { Timeline, viewRows } from './timeline/Timeline.tsx';
 import { rowAt } from './timeline/layout.ts';
@@ -40,11 +41,12 @@ import './dialogs/dialogs.css';
 import './phone/phone.css';
 
 const MidiMapping = lazy(() => import('./MidiMapping.tsx'));
+const SoundsPanel = lazy(() => import('./sounds/SoundsPanel.tsx'));
 
 const openFiles = (files: File[], place?: DropPlace): void => void takeFiles(files, askStems, openReport, place);
 
 /** Where on the timeline a drop landed, or nothing when it was elsewhere. */
-function dropPlace(e: DragEvent): DropPlace | undefined {
+function dropPlace(e: { target: EventTarget | null; clientX: number; clientY: number }): DropPlace | undefined {
   const el = (e.target as Element).closest('.tl-scroll');
   if (!el) return undefined;
   const box = el.getBoundingClientRect();
@@ -67,6 +69,7 @@ export function App() {
   const receiving = useApp((s) => !!s.busy?.cancel || !!s.library);
   const phone = useView((s) => s.size === 'phone');
   const mapping = useMapping((s) => s.on);
+  const sounds = useSounds((s) => s.open);
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
@@ -118,6 +121,7 @@ export function App() {
           <DockFrame />
           <NotesPanel />
           <ChatPanel />
+          {sounds && <Suspense fallback={null}><SoundsPanel placeOf={dropPlace} /></Suspense>}
           {mapping && <Suspense fallback={null}><MidiMapping /></Suspense>}
           {phone && <TransportBar />}
         </div>

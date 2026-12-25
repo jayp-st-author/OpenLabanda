@@ -13,11 +13,29 @@ export function NotesPanel() {
   return open ? <Panel key={id} width={width} size={size} /> : null;
 }
 
+/** The left edge of a panel beside the song, which sets its width. */
+export function SideEdge({ label, width, limits, onWidth }: { label: string; width: number; limits: { min: number; max: number }; onWidth(width: number): void }) {
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  return (
+    <div
+      className="notes-resize" role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0}
+      aria-valuenow={width} aria-valuemin={limits.min} aria-valuemax={limits.max}
+      onPointerDown={(e: PointerEvent<HTMLElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, width }; }}
+      onPointerMove={(e) => { if (drag.current) onWidth(drag.current.width + drag.current.x - e.clientX); }}
+      onPointerUp={() => { drag.current = null; }}
+      onPointerCancel={() => { drag.current = null; }}
+      onKeyDown={(e) => {
+        const by = e.key === 'ArrowLeft' ? 20 : e.key === 'ArrowRight' ? -20 : 0;
+        if (by) { e.preventDefault(); e.stopPropagation(); onWidth(width + by); }
+      }}
+    />
+  );
+}
+
 function Panel({ width, size }: { width: number; size: number }) {
   const notes = useStudio((s) => s.project.notes);
   const phone = useView((v) => v.size === 'phone');
   const field = useRef<HTMLTextAreaElement>(null);
-  const drag = useRef<{ x: number; width: number } | null>(null);
   const composing = useRef(false);
   /** Given once: React would put a later one into the field over what is being typed. */
   const first = useRef(notes);
@@ -46,20 +64,7 @@ function Panel({ width, size }: { width: number; size: number }) {
   };
   return (
     <aside className="notes" aria-label="Lyrics and notes" style={phone ? undefined : { width }}>
-      {!phone && (
-        <div
-          className="notes-resize" role="separator" aria-orientation="vertical" aria-label="Width of lyrics and notes" tabIndex={0}
-          aria-valuenow={width} aria-valuemin={WIDTH.min} aria-valuemax={WIDTH.max}
-          onPointerDown={(e: PointerEvent<HTMLElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, width }; }}
-          onPointerMove={(e) => { if (drag.current) setNotesWidth(drag.current.width + drag.current.x - e.clientX); }}
-          onPointerUp={() => { drag.current = null; }}
-          onPointerCancel={() => { drag.current = null; }}
-          onKeyDown={(e) => {
-            const by = e.key === 'ArrowLeft' ? 20 : e.key === 'ArrowRight' ? -20 : 0;
-            if (by) { e.preventDefault(); e.stopPropagation(); setNotesWidth(width + by); }
-          }}
-        />
-      )}
+      {!phone && <SideEdge label="Width of lyrics and notes" width={width} limits={WIDTH} onWidth={setNotesWidth} />}
       <header>
         <h2>Lyrics and notes</h2>
         <IconButton icon="minus" label="Smaller letters" disabled={size <= SIZE.min} onClick={() => setNotesSize(size - 2)} />

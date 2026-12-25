@@ -83,7 +83,7 @@ export const starterKits: StarterKit[] = [
 /** Seconds a sound may ring on after its keys are let go. */
 const RING = 2.4;
 
-export async function renderPad({ on, keys, hold }: StarterPad): Promise<AudioBuffer> {
+export async function renderPad({ on, keys, hold }: Partial<StarterPad> & Pick<StarterPad, 'on' | 'keys' | 'hold'>): Promise<AudioBuffer> {
   const def = instrumentById(on)!;
   const all = await render(hold + RING, (ctx) => def.create(ctx, defaultInstrumentParams(def), { bpm: 120, pads: [], getAudio: () => undefined }), keys.map((key) => [key, 0, hold, 1]));
   const sound = dropTwin(all);

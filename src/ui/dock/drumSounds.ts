@@ -18,7 +18,7 @@ export function changedSound(track: Track, pitch: number): string | null {
 }
 
 /** A sound of a kit, one from a file, or null for the kit's own. */
-function setSound(trackId: Id, pad: PadInfo, name: string, to: string | SamplerPad | null, asset?: Asset): void {
+export function setSound(trackId: Id, pad: PadInfo, name: string, to: string | SamplerPad | null, asset?: Asset): void {
   edit(`${pad.name}: ${name}`, (p) => {
     if (!findTrack(p, trackId)) return p;
     const next = editTrack(p, trackId, (t) => {

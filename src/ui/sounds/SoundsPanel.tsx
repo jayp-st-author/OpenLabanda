@@ -1,0 +1,173 @@
+/** Loops, single sounds and the user's own files beside the song: find one, hear it in the song's key and tempo, put it in. */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useStudio } from '../../model/store.ts';
+import { genres, instrumentName, ours, packs, singles } from '../../sounds/catalogue.ts';
+import { ANY, type Filter, filtersOn, search, TEMPO } from '../../sounds/search.ts';
+import { type Kind, KINDS, type Sound } from '../../sounds/types.ts';
+import { Button, Fader, IconButton, NumberField, openMenu, Select, Switch } from '../controls.tsx';
+import { askText } from '../dialogs/ask.tsx';
+import { keyName } from '../dock/music.ts';
+import { formatPercent, formatSize, plural } from '../format.ts';
+import { SideEdge } from '../NotesPanel.tsx';
+import { db, toast, toastError, useView } from '../session.ts';
+import { type Ghost, type PlaceOf, watchDrops } from './drag.ts';
+import { stopListening } from './listen.ts';
+import { addFiles, chooseSounds, readMine, useMine } from './mine.ts';
+import { SoundList } from './SoundList.tsx';
+import {
+  addCollection, closeSounds, type Collection, deleteCollection, renameCollection, setListening, setSoundsWidth, setVolume, useSounds, WIDTH,
+} from './state.ts';
+import '../notes.css';
+import './sounds.css';
+
+const VIEWS = ['Packs', 'Loops', 'Single sounds', 'Favourites', 'Collections', 'Your sounds', 'Recently used'] as const;
+type View = (typeof VIEWS)[number];
+const loops = packs.flatMap((p) => p.sounds);
+const instruments = [...new Set(ours.map(instrumentName))].sort();
+const any = (label: string, values: readonly string[]) => [{ value: '', label }, ...values.map((value) => ({ value, label: value }))];
+
+const EMPTY: Record<View, string> = {
+  Packs: '', Loops: '', 'Single sounds': '',
+  Favourites: 'Sounds you give a heart are here.',
+  Collections: 'This collection is empty. Add sounds with the three dots beside them.',
+  'Your sounds': 'Add sound files of your own. They stay in this browser, for all your songs.',
+  'Recently used': 'Sounds you put into a song are here, the last one first.',
+};
+
+export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
+  const { width, volume, listening, favourites, collections, recent } = useSounds();
+  const { sounds: mine, stored } = useMine();
+  const phone = useView((v) => v.size === 'phone');
+  const songKey = useStudio((s) => s.project.key);
+  const bpm = useStudio((s) => s.project.bpm);
+  const [view, setView] = useState<View>('Packs');
+  /** The pack or collection that is open. */
+  const [inside, setInside] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>(ANY);
+  const [filtering, setFiltering] = useState(false);
+  const [ghost, setGhost] = useState<Ghost | null>(null);
+  const box = useRef<HTMLElement>(null);
+  const place = useRef(placeOf);
+  place.current = placeOf;
+
+  // The panel and not its search field: there L would be typed and Space wouldn't play. Tab goes on to the field.
+  useEffect(() => { box.current?.focus(); return stopListening; }, []);
+  useEffect(() => { readMine().catch(toastError); return db.watch(() => { readMine().catch(toastError); }); }, []);
+  useEffect(() => watchDrops((e) => place.current(e), setGhost), []);
+
+  const everything = useMemo(() => [...mine, ...ours], [mine]);
+  const byId = useMemo(() => new Map(everything.map((s) => [s.id, s])), [everything]);
+  const known = (ids: readonly string[]): Sound[] => ids.flatMap((id) => byId.get(id) ?? []);
+  const pack = view === 'Packs' ? packs.find((p) => p.id === inside) : undefined;
+  const collection = view === 'Collections' ? collections.find((c) => c.id === inside) : undefined;
+  const on = filtersOn(filter), looking = on > 0 || filter.words.trim() !== '';
+  // Packs and collections are searched through together until one of them is open.
+  const from: readonly Sound[] = pack ? pack.sounds : collection ? known(collection.sounds) : {
+    Packs: everything, Loops: loops, 'Single sounds': singles, Favourites: known(favourites),
+    Collections: known([...new Set(collections.flatMap((c) => c.sounds))]), 'Your sounds': mine, 'Recently used': known(recent),
+  }[view];
+  const found = useMemo(() => search(from, filter), [view, inside, filter, everything, favourites, collections, recent]);
+  const change = (to: Partial<Filter>) => setFilter((f) => ({ ...f, ...to }));
+  const go = (to: View, into: string | null = null) => { setView(to); setInside(into); };
+  const shelves = !looking && !pack && !collection && (view === 'Packs' || view === 'Collections');
+
+  return (
+    <aside
+      ref={box} tabIndex={-1} className="notes sounds" aria-label="Sounds" style={phone ? undefined : { width }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDrop={(e) => {
+        const files = [...e.dataTransfer.files];
+        if (!files.length) return;
+        // The window sees the drop too, and leaves it alone because it is handled.
+        e.preventDefault();
+        go('Your sounds');
+        addFiles(files).catch(toastError);
+      }}
+    >
+      {!phone && <SideEdge label="Width of the sounds panel" width={width} limits={WIDTH} onWidth={setSoundsWidth} />}
+      <header>
+        <h2>Sounds</h2>
+        <IconButton icon="close" label="Close sounds" shortcut="L" onClick={closeSounds} />
+      </header>
+      <div className="sounds-find">
+        <input
+          type="search" className="ctl-input" aria-label="Search sounds" placeholder="Search by name, genre, instrument or mood" value={filter.words}
+          onChange={(e) => change({ words: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); } }}
+        />
+        <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>{on ? `Filters (${on})` : 'Filters'}</Button>
+      </div>
+      {filtering && (
+        <div className="sounds-filters" role="group" aria-label="Filters">
+          <Select label="Kind" value={filter.kind} options={any('Any kind', KINDS)} onChange={(kind) => change({ kind: kind as Kind | '' })} />
+          <Select label="Genre" value={filter.genre} options={any('Any genre', genres)} onChange={(genre) => change({ genre })} />
+          <Select label="Instrument" value={filter.instrument} options={any('Any instrument', instruments)} onChange={(instrument) => change({ instrument })} />
+          <Select label="Key" value={filter.scale} options={[{ value: '', label: 'Major or minor' }, { value: 'major', label: 'Major' }, { value: 'minor', label: 'Minor' }]} onChange={(scale) => change({ scale })} />
+          <NumberField label="Slowest" unit="bpm" digits={0} value={filter.from} min={TEMPO.min} max={TEMPO.max} onChange={(v) => change({ from: v, to: Math.max(v, filter.to) })} />
+          <NumberField label="Fastest" unit="bpm" digits={0} value={filter.to} min={TEMPO.min} max={TEMPO.max} onChange={(v) => change({ to: v, from: Math.min(v, filter.from) })} />
+          <Button disabled={!on} onClick={() => setFilter({ ...ANY, words: filter.words })}>Clear filters</Button>
+        </div>
+      )}
+      <nav className="sounds-views" aria-label="Kinds of sounds">
+        {VIEWS.map((v) => <button key={v} type="button" aria-current={v === view ? 'page' : undefined} onClick={() => go(v)}>{v}</button>)}
+      </nav>
+      <div className="sounds-body">
+        {pack && (
+          <div className="sounds-head">
+            <Button onClick={() => go('Packs')}>All packs</Button>
+            <h3>{pack.name}</h3>
+            <p className="dim">{[pack.genre, `${pack.bpm} bpm`, ...(pack.key ? [keyName(pack.key)] : [])].join(', ')}. {pack.about}</p>
+          </div>
+        )}
+        {collection && (
+          <div className="sounds-head">
+            <Button onClick={() => go('Collections')}>All collections</Button>
+            <h3>{collection.name}</h3>
+            <IconButton icon="more" label={`More for ${collection.name}`} onClick={(e) => openMenu(e.currentTarget, collectionMenu(collection, () => go('Collections')), collection.name)} />
+          </div>
+        )}
+        {view === 'Your sounds' && (
+          <div className="sounds-head">
+            <Button icon="folder" onClick={() => { chooseSounds().catch(toastError); }}>Add your sounds</Button>
+            {stored.length > 0 && <p className="dim">{plural(stored.length, 'sound')} in this browser, {formatSize(stored.reduce((sum, s) => sum + s.file.size, 0))}.</p>}
+          </div>
+        )}
+        {view === 'Collections' && !collection && (
+          <div className="sounds-head">
+            <Button icon="plus" onClick={() => askText({ title: 'New collection', label: 'Name', value: '', action: 'Create', done: (name) => go('Collections', addCollection(name)) })}>New collection</Button>
+          </div>
+        )}
+        {looking && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
+        {!shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? 'Nothing fits. Try fewer words or clear the filters.' : EMPTY[view]} /> : view === 'Packs' ? (
+          <ul className="sounds-shelf">
+            {packs.map((p) => (
+              <li key={p.id}><button type="button" onClick={() => go('Packs', p.id)}><b>{p.name}</b><small>{[p.genre, `${p.bpm} bpm`, ...(p.key ? [keyName(p.key)] : [])].join(', ')}</small></button></li>
+            ))}
+          </ul>
+        ) : collections.length ? (
+          <ul className="sounds-shelf">
+            {collections.map((c) => (
+              <li key={c.id}><button type="button" onClick={() => go('Collections', c.id)}><b>{c.name}</b><small>{plural(known(c.sounds).length, 'sound')}</small></button></li>
+            ))}
+          </ul>
+        ) : <p className="sounds-empty dim">Collections keep sounds together that you want to find again, such as all for one song.</p>}
+      </div>
+      <footer>
+        <p className="dim">{songKey ? `You hear them in ${keyName(songKey)} at ${Math.round(bpm)} bpm, like the song.` : `You hear them at ${Math.round(bpm)} bpm, like the song. It has no key yet, so each keeps its own.`}</p>
+        <div>
+          <Switch label="Play while moving through the list" checked={listening} onChange={setListening} />
+          <Fader label="Volume of what you hear here" value={volume} min={0} max={1} defaultValue={0.8} format={formatPercent} onChange={setVolume} />
+        </div>
+      </footer>
+      {ghost && <div className="sounds-ghost" style={ghost} />}
+    </aside>
+  );
+}
+
+const collectionMenu = (c: Collection, leave: () => void) => [
+  { label: 'Rename', icon: 'pencil' as const, run: () => askText({ title: 'Rename collection', label: 'Name', value: c.name, action: 'Rename', done: (name) => renameCollection(c.id, name) }) },
+  { label: 'Delete', icon: 'trash' as const, run: () => {
+    leave();
+    const back = deleteCollection(c.id);
+    toast({ text: `Collection “${c.name}” deleted. Its sounds are still here.`, actions: [{ label: 'Undo', run: back }] });
+  } },
+];

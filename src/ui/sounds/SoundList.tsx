@@ -1,0 +1,93 @@
+/** The sounds of a view, one row each. A row is a grid row and not a button, because buttons can't be dragged here (see keepFocus in App.tsx). */
+import { useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { instrumentName } from '../../sounds/catalogue.ts';
+import type { Sound } from '../../sounds/types.ts';
+import { song } from '../actions.ts';
+import { IconButton, type MenuItem, openMenu } from '../controls.tsx';
+import { askText, showDialog } from '../dialogs/ask.tsx';
+import { keyName } from '../dock/music.ts';
+import { formatTime, plural } from '../format.ts';
+import { Icon } from '../icons.tsx';
+import { toast, toastError, useView } from '../session.ts';
+import { barLength } from '../../model/ops.ts';
+import { startDrag } from './drag.ts';
+import { listen, listenOrStop, useListening } from './listen.ts';
+import { deleteSound, useMine } from './mine.ts';
+import { MySoundDialog } from './MySoundDialog.tsx';
+import { addSound } from './put.ts';
+import { addCollection, toggleFavourite, toggleInCollection, useSounds } from './state.ts';
+
+export function facts(s: Sound): string {
+  return [
+    ...(s.type === 'audio' ? [s.pack, formatTime(s.seconds)] : [instrumentName(s) === s.name ? s.kind : instrumentName(s)]),
+    ...(s.type === 'loop' ? [plural(s.bars, 'bar')] : []),
+    ...(s.bpm ? [`${Math.round(s.bpm)} bpm`] : []), ...(s.key ? [keyName(s.key)] : []), ...(s.type === 'audio' ? s.moods : []),
+  ].join(', ');
+}
+
+async function add(sound: Sound): Promise<void> {
+  const { start } = await addSound(sound);
+  // On a phone the panel covers the song.
+  if (useView.getState().size === 'phone') toast({ text: `“${sound.name}” added at bar ${Math.floor(start / barLength(song()) + 1e-6) + 1}` });
+}
+const newCollection = (sound: Sound) => askText({ title: 'New collection', label: 'Name', value: '', action: 'Create', done: (name) => { addCollection(name, [sound.id]); } });
+
+function menuOf(sound: Sound): MenuItem[] {
+  const { collections } = useSounds.getState();
+  const mine = useMine.getState().stored.find((m) => m.id === sound.id);
+  return [
+    { label: 'Add at the playhead', icon: 'plus', run: () => { add(sound).catch(toastError); } },
+    'line', { heading: 'Collections' },
+    ...collections.map((c) => ({ label: c.name, checked: c.sounds.includes(sound.id), run: () => toggleInCollection(c.id, sound.id) })),
+    { label: 'New collection', run: () => newCollection(sound) },
+    ...(mine ? ['line' as const, { label: 'Name, tempo and key', icon: 'pencil' as const, run: () => showDialog(<MySoundDialog sound={mine} />) },
+      { label: 'Delete', icon: 'trash' as const, run: () => { deleteSound(mine.id).catch(toastError); } }] : []),
+  ];
+}
+
+export function SoundList({ sounds, empty }: { sounds: readonly Sound[]; empty: string }) {
+  const grid = useRef<HTMLDivElement>(null);
+  const [chosen, setChosen] = useState('');
+  const playing = useListening((s) => s.id);
+  const favourites = useSounds((s) => s.favourites);
+  if (!sounds.length) return <p className="sounds-empty dim">{empty}</p>;
+  const at = Math.max(0, sounds.findIndex((s) => s.id === chosen));
+
+  const go = (to: number) => {
+    const sound = sounds[to];
+    if (!sound) return;
+    setChosen(sound.id);
+    grid.current?.querySelector<HTMLElement>(`[data-row="${to}"]`)?.focus();
+    if (useSounds.getState().listening) listen(sound).catch(toastError);
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: sounds.length - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); go(to); return; }
+    // The buttons in a row answer Enter themselves.
+    if (e.key === 'Enter' && !(e.target as Element).closest('button')) { e.preventDefault(); listenOrStop(sounds[at]!).catch(toastError); }
+  };
+  return (
+    <div ref={grid} className="sounds-list" role="grid" aria-label="Sounds. Arrow keys move, Enter plays or stops, Tab goes to the buttons of a sound." onKeyDown={onKeyDown}>
+      {sounds.map((s, i) => {
+        const on = playing === s.id, liked = favourites.includes(s.id), tab = i === at ? 0 : -1;
+        return (
+          <div
+            key={s.id} role="row" data-row={i} tabIndex={tab} className={on ? 'on' : ''} aria-selected={i === at} aria-label={`${s.name}, ${facts(s)}${on ? ', playing' : ''}`}
+            draggable onDragStart={(e) => startDrag(e, s)}
+            onClick={(e) => { if ((e.target as Element).closest('button')) return; setChosen(s.id); listenOrStop(s).catch(toastError); }}
+            onDoubleClick={(e) => { if (!(e.target as Element).closest('button')) add(s).catch(toastError); }}
+          >
+            <div role="gridcell" className="sounds-name"><Icon name={on ? 'stop' : 'play'} /><span><b>{s.name}</b><small>{facts(s)}</small></span></div>
+            <div role="gridcell">
+              <IconButton icon="heart" label={`Favourite: ${s.name}`} on={liked} tabIndex={tab} onClick={() => toggleFavourite(s.id)} />
+              <IconButton icon="more" label={`More for ${s.name}`} tabIndex={tab} onClick={(e) => openMenu(e.currentTarget, menuOf(s), s.name)} />
+              <IconButton icon="plus" label={`Add ${s.name} at the playhead`} tabIndex={tab} onClick={() => { add(s).catch(toastError); }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
