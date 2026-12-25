@@ -75,14 +75,14 @@ function unpack(clip: Clip): AudioBuffer {
   return buffer;
 }
 
-function part(buffer: AudioBuffer, channels: number, from: number, length: number): AudioBuffer {
+export function part(buffer: AudioBuffer, channels: number, from: number, length: number): AudioBuffer {
   const out = new AudioBuffer({ length, numberOfChannels: channels, sampleRate: buffer.sampleRate });
   for (let c = 0; c < channels; c++) out.copyToChannel(buffer.getChannelData(c).slice(from, from + length), c);
   return out;
 }
 
 /** Many mono recordings are saved as stereo; one side is enough. */
-function dropTwin(buffer: AudioBuffer): AudioBuffer {
+export function dropTwin(buffer: AudioBuffer): AudioBuffer {
   if (buffer.numberOfChannels !== 2) return buffer;
   const left = buffer.getChannelData(0);
   const right = buffer.getChannelData(1);

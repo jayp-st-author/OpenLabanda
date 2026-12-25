@@ -18,14 +18,14 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Recording](#recording) | 10 | 2 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 21 | 7 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 17 | 6 | 1 | 3 | 27 |
-| [Instruments and sounds](#instruments-and-sounds) | 4 | 6 | 9 | 4 | 23 |
+| [Instruments and sounds](#instruments-and-sounds) | 11 | 2 | 6 | 4 | 23 |
 | [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 7 | 3 | 4 | 0 | 14 |
 | [Exporting](#exporting) | 3 | 3 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 102 | 46 | 30 | 9 | 187 |
+| **All** | 109 | 42 | 27 | 9 | 187 |
 
 ## Milestones
 
@@ -151,16 +151,16 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Drum kits | ✅ | Nine kits of 16 sounds. Tests; checked by hand. |
 | Shape the sound of an instrument ◆ | 🟡 | Four to eight knobs on every instrument. Not each one has attack and glide. |
 | Sampler with 16 pads | ✅ | Sounds can be longer than a minute. Tests; checked by hand. |
-| Save your own kits | ⬜ | A kit stays in its song. Duplicate the track to use it again there. |
-| Fill a pad from a recording, a file or a clip | 🟡 | Recording and files work. You can't drag a clip onto a pad. |
-| Settings for each pad | 🟡 | Volume, pan, tuning, start, end, copy and paste. No normalise or reverse, and attack, release and tone are shared by all pads. |
-| Play a pad to the end, while held, or in a loop | 🟡 | No loop. |
+| Save your own kits | ✅ | Kept in this browser with their sounds, for all your songs. Tests. |
+| Fill a pad from a recording, a file or a clip | ✅ | Drag an audio clip onto a pad, or use its menu. On a phone, use the menu. Tests; recordings and files checked by hand. |
+| Settings for each pad | ✅ | Volume, pan, tuning, start, end, reverse, normalise, copy and paste. Attack, release and tone are shared by all pads until you give a pad its own. Tests. |
+| Play a pad to the end, while held, or in a loop | ✅ | A loop crossfades for 5 ms where it starts over. Tests. |
 | Let one pad cut off another | ✅ | Tests; checked by hand. |
-| Colours for pads | ⬜ |  |
+| Colours for pads | ✅ | The colours that tracks have. Tests. |
 | Slice a sound across the pads ◆ | ✅ | At each hit, or in equal parts. Tests; checked by hand. |
-| Starter kits for the sampler | ⬜ |  |
+| Starter kits for the sampler | ✅ | Six kits of 16 pads in different styles, made from our own drums and instruments when you choose one. Tests. |
 | Make a drum kit with AI | ➖ | We don't make music or sounds with AI. |
-| Play one sound across the keyboard | 🟡 | It takes your own files, which BandLab's doesn't. No loop, normalise or reverse. |
+| Play one sound across the keyboard | ✅ | With loop, normalise and reverse. It takes your own files, which BandLab's doesn't. Tests. |
 | Library of free loops and single sounds | ⬜ | Planned, from public sources with clear licences. BandLab's own library stays with BandLab. |
 | Packs, favourites and collections | ⬜ | Comes with the library. |
 | Find sounds by genre, instrument, tempo and key | ⬜ | Comes with the library. |

@@ -184,6 +184,107 @@ describe('recording a pad', () => {
   });
 });
 
+describe('settings of a sampler pad', () => {
+  const plain = () => [newPad(36, 'a', 'Kick'), newPad(37, 'b', 'Snare')];
+  const panel = (params: Track['instrument'] extends null ? never : Record<string, string | number> = {}, pads = plain(), more: Partial<Track> = {}) => {
+    open({ ...newTrack('drums', 'Pads'), instrument: { id: 'sampler', params, pads }, ...more });
+    return live((t) => SamplerPanel({ track: t, onParam() {} } as never));
+  };
+  const pads = () => track().instrument!.pads!;
+  const steps = () => studio().past.map((s) => s.label);
+
+  test('reverse and normalise are one step each, and undo leaves the pad as it was', () => {
+    const ui = panel();
+    const before = studio().project;
+    fire(ui.get('Reverse'), 'onClick');
+    fire(ui.get('Normalise'), 'onClick');
+    expect(pads()).toEqual([{ ...plain()[0], reversed: true, normalised: true }, plain()[1]]);
+    expect(steps()).toEqual(['Reverse pad', 'Normalise pad']);
+    fire(ui.get('Reverse'), 'onClick');
+    expect(pads()[0]).toEqual({ ...plain()[0], normalised: true });
+    for (let i = 0; i < 3; i++) studio().undo();
+    expect(studio().project).toBe(before);
+  });
+  test('sound of its own begins as the shared one is, and goes away again', () => {
+    const ui = panel({ tone: 900, release: 0.2 });
+    expect(ui.find('Sound of Kick')).toBeUndefined();
+    fire(ui.get('Own attack, release and tone'), 'onClick');
+    expect(pads()[0]).toMatchObject({ attack: 0.001, release: 0.2, tone: 900 });
+    expect(ui.find('Sound of Kick')).toBeDefined();
+    fire(ui.get('Own attack, release and tone'), 'onClick');
+    expect(pads()).toEqual(plain());
+  });
+  test('plays it all, while held or in a loop; across the keys there is no playing it all', () => {
+    const ui = panel();
+    fire(ui.get('Loop'), 'onClick');
+    expect(pads()[0]).toEqual({ ...plain()[0], oneShot: false, loop: true });
+    expect(attribute(ui.get('Loop'), 'aria-pressed')).toBe(true);
+    fire(ui.get('Play it all'), 'onClick');
+    expect(pads()).toEqual(plain());
+    ui.close();
+    const keys = panel({ mode: 'keys' });
+    expect(keys.find('Play it all')).toBeUndefined();
+    fire(keys.get('Loop'), 'onClick');
+    // By itself the pad still plays to the end.
+    expect(pads()[0]).toEqual({ ...plain()[0], loop: true });
+  });
+  test('a colour is chosen by name, is no sign on its own, and keeps BandLab\'s sound playing', () => {
+    const ui = panel({}, plain(), { playback: 'exact', exact: { assetId: 'a' } });
+    fire(ui.get('Pad colour'), 'onClick');
+    const [none, first] = now.menu;
+    first!.run();
+    refresh();
+    expect(pads()[0]!.color).toMatch(/^#/);
+    expect(attribute(ui.get(`Pad colour: ${first!.label}`), 'aria-haspopup')).toBe('menu');
+    expect([track().playback, steps()]).toEqual(['exact', ['Change pad colour']]);
+    none!.run();
+    expect(pads()).toEqual(plain());
+    // A change of the sound makes it our own, as everywhere.
+    refresh();
+    fire(ui.get('Reverse'), 'onClick');
+    expect(track().playback).not.toBe('exact');
+  });
+  test('backwards, the start on the screen is the end of the part', () => {
+    const ui = panel({}, [{ ...plain()[0]!, reversed: true, offset: 0.5, length: 1 }]);
+    const at = (name: string) => Number(attribute(ui.get(name), 'aria-valuenow'));
+    // The sound lasts two seconds: 0.5 to 1.5 is in the middle both ways, so move one edge.
+    press(ui.get('Start'), 'ArrowRight');
+    const [pad] = pads();
+    expect(pad!.offset).toBe(0.5);
+    expect(pad!.length).toBeLessThan(1);
+    expect(at('Start')).toBeCloseTo(2 - pad!.offset - pad!.length);
+    expect(at('End')).toBeCloseTo(1.5);
+  });
+  test('Save as my kit needs a sound to save', () => {
+    const ui = panel({}, []);
+    expect(attribute(ui.get('Save as my kit'), 'disabled')).toBe(true);
+    ui.close();
+    expect(attribute(panel().get('Save as my kit'), 'disabled')).toBe(false);
+  });
+});
+
+test('kits are chosen in the list of sounds; deleting one of my own asks first', async () => {
+  const { db } = await import('../src/ui/session.ts');
+  const { SoundTab } = await import('../src/ui/dock/SoundTab.tsx');
+  const { DialogHost } = await import('../src/ui/dialogs/ask.tsx');
+  const { starterKits } = await import('../src/ui/dock/starterKits.ts');
+  let mine = [{ id: 'k', name: 'Mine', params: {}, pads: [newPad(36, 'a', 'Kick')], sounds: [] }];
+  Object.assign(db, { kits: async () => mine, deleteKit: async (id: string) => { mine = mine.filter((k) => k.id !== id); } });
+  open(newTrack('instrument', 'Keys'));
+  const [ui, dialog] = [live((t) => SoundTab({ track: t })), show(DialogHost, {})];
+  await settle();
+  for (const k of starterKits) expect(ui.text()).toContain(k.style);
+  fire(ui.get('Mine'), 'onClick');
+  expect(track().instrument).toEqual({ id: 'sampler', params: {}, pads: mine[0]!.pads });
+  expect(ui.find('Rename Mine')).toBeDefined();
+  fire(ui.get('Delete Mine'), 'onClick');
+  expect([mine.length, dialog.text().includes('Songs that use it keep their pads and sounds')]).toEqual([1, true]);
+  fire(dialog.all('button').at(-1)!, 'onClick');
+  await settle();
+  expect([mine.length, ui.find('Delete Mine')]).toEqual([0, undefined]);
+  expect(track().instrument!.pads).toHaveLength(1);
+});
+
 describe('step grid', () => {
   const grid = (i = () => 0) => live((t) => StepGrid({ track: t, clip: t.regions[i()] as MidiRegion, onRoll() {} } as never));
   test('a spare drum pattern only enters the song when placed, and undo keeps the spare', () => {

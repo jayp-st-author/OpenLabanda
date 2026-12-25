@@ -16,7 +16,7 @@ const phrases: Partial<Record<InstrumentCategory, Phrase>> = {
 };
 const LENGTH = 2.4;
 
-async function render(seconds: number, create: (ctx: BaseAudioContext) => InstrumentNode, notes: Phrase): Promise<AudioBuffer> {
+export async function render(seconds: number, create: (ctx: BaseAudioContext) => InstrumentNode, notes: Phrase): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(2, Math.round(seconds * 44100), 44100);
   await prepareWorklets(ctx);
   const node = create(ctx);

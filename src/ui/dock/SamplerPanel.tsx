@@ -1,18 +1,21 @@
 /** The sampler: sixteen pads, and the chosen pad's sound. */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Asset, ParamValue, SamplerPad, Track } from '../../model/types.ts';
 import type { TakeCopy } from '../../storage/db.ts';
-import { editTrack, findTrack } from '../../model/ops.ts';
+import { editTrack, findTrack, updateTrack } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
-import { sampler } from '../../instruments/sampler.ts';
+import { padLevel, sampler } from '../../instruments/sampler.ts';
+import { colorItems, colorName } from '../colors.ts';
+import { askText } from '../dialogs/ask.tsx';
 import { formatDb, formatPan, plural } from '../format.ts';
-import { Button, IconButton, Knob, Select } from '../controls.tsx';
+import { Button, IconButton, Knob, openMenu, Select, Switch } from '../controls.tsx';
 import { keepPadAsTrack, openInput, recorder, useInput } from '../recording.ts';
-import { audio, db, toast, toastError, useTransportState } from '../session.ts';
+import { audio, db, toast, toastError, useTransportState, useView } from '../session.ts';
 import { readSound, storeSound } from '../sounds.ts';
 import { holdMicrophone } from '../wake.ts';
-import { PADS, clearPad, newPad, padPart, setPad, setPadEdge, slicePads } from './padEdits.ts';
+import { PADS, changePad, clearPad, fillPad, padPart, setPad, setPadEdge, slicePads } from './padEdits.ts';
 import { PadGrid } from './PadGrid.tsx';
+import { saveKit } from './samplerKits.ts';
 import { Params } from './Params.tsx';
 import { evenSlices, findHits } from './sound.ts';
 import { Choice, Pop, edit, endGesture } from './shared.tsx';
@@ -23,12 +26,16 @@ import { noteName } from './music.ts';
 let copied: SamplerPad | null = null;
 /** An armed audio track keeps the input open for itself. */
 const audioArmed = () => useInput.getState().armed.some((id) => findTrack(useStudio.getState().project, id)?.kind === 'audio');
+/** What a pad can have of its own instead of what all pads share. */
+const SHAPE = sampler.params.filter((d) => ['attack', 'release', 'tone'].includes(d.key));
 const CHOKE = Array.from({ length: 9 }, (_, i) => ({ value: String(i), label: i ? `Group ${i}` : 'Off' }));
 
 export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: string, value: ParamValue): void }) {
   const pads = track.instrument?.pads ?? [];
   const assets = useStudio((s) => s.project.assets);
-  const [chosen, setChosen] = useState(pads[0]?.pitch ?? PADS[0]!);
+  const chosen = useView((v) => (v.sampler?.trackId === track.id ? v.sampler.pitch : null)) ?? pads[0]?.pitch ?? PADS[0]!;
+  const setChosen = (pitch: number) => useView.setState({ sampler: { trackId: track.id, pitch } });
+  useEffect(() => setChosen(chosen), [track.id]);
   const [recording, setRecording] = useState(false);
   const [cuts, setCuts] = useState<number[] | null>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -36,21 +43,17 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
   const sound = pad && audio.clip(pad.assetId);
   const duration = sound ? sound.length / sound.sampleRate : pad ? assets[pad.assetId]?.duration ?? 1 : 1;
   const [start, end] = pad ? padPart(pad, duration) : [0, 1];
+  const level = useMemo(() => (pad && sound ? padLevel(pad, { rate: sound.sampleRate, channels: sound.channels }) : 1), [pad, sound]);
 
-  const change = (label: string, run: (list: SamplerPad[]) => SamplerPad[], drag?: string, asset?: Asset) => edit(label, (p) => {
-    const next = editTrack(p, track.id, (t) => (t.instrument ? { ...t, instrument: { ...t.instrument, pads: run(t.instrument.pads ?? []) } } : t));
-    return asset ? { ...next, assets: { ...next.assets, [asset.id]: asset } } : next;
-  }, drag && `pad-${drag}-${chosen}-${track.id}`);
-  const update = (label: string, to: Partial<SamplerPad>, drag?: string) => (
-    change(label, (list) => list.map((p) => (p.pitch === chosen ? { ...p, ...to } : p)), drag)
+  const change = (label: string, run: (list: SamplerPad[]) => SamplerPad[], drag?: string, how = editTrack) => edit(label, (p) => (
+    how(p, track.id, (t) => (t.instrument ? { ...t, instrument: { ...t.instrument, pads: run(t.instrument.pads ?? []) } } : t))
+  ), drag && `pad-${drag}-${chosen}-${track.id}`);
+  const update = (label: string, to: Parameters<typeof changePad>[2], drag?: string) => (
+    change(label, (list) => changePad(list, chosen, to), drag)
   );
-  /** A new sound keeps the pad's level, place and group. */
   const fill = (pitch: number, asset: Asset) => {
     setChosen(pitch);
-    change('Load pad', (list) => {
-      const old = list.find((p) => p.pitch === pitch);
-      return setPad(list, old ? { ...old, assetId: asset.id, name: asset.name, offset: 0, length: 0 } : newPad(pitch, asset.id, asset.name));
-    }, undefined, asset);
+    edit('Load pad', (p) => fillPad(p, track.id, pitch, asset));
   };
   const load = async (pitch: number, chosenFile: File | undefined) => {
     if (!chosenFile) return;
@@ -161,13 +164,22 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
   const rows = Array.from({ length: Math.ceil(pitches.length / 4) }, (_, i) => pitches.slice(i * 4, i * 4 + 4)).reverse().flat();
   const shown = rows.map((pitch) => {
     const p = pads.find((x) => x.pitch === pitch);
-    return { pitch, name: p?.name ?? '', empty: !p };
+    return { pitch, name: p?.name ?? '', empty: !p, color: p?.color };
   });
   const params = track.instrument?.params ?? {};
   const keys = params.mode === 'keys';
+  // Backwards, the picture is turned round, so that it is played from left to right like any other.
+  const turned = (at: number) => (pad?.reversed ? duration - at : at);
+  const own = !!pad && SHAPE.some((d) => pad[d.key as 'tone'] !== undefined);
+  // A colour changes nothing you hear, so a track that plays BandLab's sound goes on doing that.
+  const paint = (color?: string) => change('Change pad colour', (list) => changePad(list, chosen, { color }), undefined, updateTrack);
+  const keep = () => askText({
+    title: 'Save as my kit', label: 'Name', value: track.name, action: 'Save kit',
+    done: (name) => { saveKit(track.id, name).then((as) => toast({ text: `“${as}” is saved under My kits, for all your songs` }), toastError); },
+  });
 
   return (
-    <div className="dock-sampler">
+    <div className="dock-sampler" data-track={track.id}>
       <PadGrid track={track} pads={shown} selected={chosen} onSelect={(p) => { setChosen(p); setCuts(null); }} onFile={(pitch, f) => void load(pitch, f)} />
       <div className="dock-pad-editor">
         <div className="dock-tools">
@@ -181,7 +193,9 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
                 <Slicer
                   pad={pad} duration={duration} onCuts={setCuts}
                   onSlice={(at) => {
-                    change('Slice across pads', (list) => slicePads(list, pad, at, duration));
+                    // Raised one by one, the quiet slices would come out as loud as the loud ones.
+                    const { normalised: _, ...flat } = pad;
+                    change('Slice across pads', (list) => slicePads(list, { ...flat, gain: pad.gain * level }, at, duration));
                     toast({ text: `${pad.name} is spread over ${plural(Math.min(at.length, PADS.length), 'pad')}` });
                     setChosen(PADS[0]!);
                     close();
@@ -191,6 +205,14 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
             </Pop>
           )}
           <span className="dock-push" />
+          {pad && (
+            <Button
+              aria-haspopup="menu" aria-label={pad.color ? `Pad colour: ${colorName(pad.color)}` : 'Pad colour'}
+              onClick={(e) => openMenu(e.currentTarget, [{ label: 'None', checked: !pad.color, run: () => paint() }, ...colorItems(pad.color, paint)], 'Pad colour')}
+            >
+              {pad.color && <span className="ctl-swatch" style={{ background: pad.color }} />}{pad.color ? colorName(pad.color) : 'Colour'}
+            </Button>
+          )}
           <IconButton icon="copy" label="Copy pad" disabled={!pad} onClick={() => { copied = pad ?? null; toast({ text: 'Pad copied' }); }} />
           <IconButton
             icon="bring" label="Paste pad" onClick={() => {
@@ -203,9 +225,11 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
         {pad ? (
           <>
             <Waveform
-              key={pad.assetId} assetId={pad.assetId} length={duration} color={track.color} gain={pad.gain} label={pad.name} start={start} end={end}
-              marks={cuts ?? undefined} onCommit={endGesture}
-              onEdge={(edge, to) => change('Trim pad', (list) => list.map((p) => (p.pitch === chosen ? setPadEdge(p, edge, to, duration) : p)), 'trim')}
+              key={pad.assetId} assetId={pad.assetId} length={duration} color={pad.color ?? track.color} gain={pad.gain * level} reversed={pad.reversed} label={pad.name}
+              start={pad.reversed ? turned(end) : start} end={pad.reversed ? turned(start) : end} marks={cuts?.map(turned)} onCommit={endGesture}
+              onEdge={(edge, to) => change('Trim pad', (list) => list.map((p) => (
+                p.pitch === chosen ? setPadEdge(p, pad.reversed ? (edge === 'start' ? 'end' : 'start') : edge, turned(to), duration) : p
+              )), 'trim')}
             />
             <div className="dock-audio-controls">
               <Knob label="Gain" value={pad.gain} min={0} max={4} defaultValue={1} curve="gain" format={formatDb} onChange={(gain) => update('Change pad gain', { gain }, 'gain')} onCommit={endGesture} />
@@ -220,13 +244,31 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
               <div className="dock-stack">
                 <span className="dim">When pressed</span>
                 <Choice
-                  label="When pressed" value={pad.oneShot ? 'shot' : 'hold'} options={[{ value: 'shot', label: 'Play it all' }, { value: 'hold', label: 'While held' }]}
-                  onChange={(v) => update('Change pad mode', { oneShot: v === 'shot' })}
+                  label="When pressed" value={pad.oneShot && !keys ? 'shot' : pad.loop ? 'loop' : 'hold'}
+                  options={[...(keys ? [] : [{ value: 'shot' as const, label: 'Play it all' }]), { value: 'hold', label: 'While held' }, { value: 'loop', label: 'Loop' }]}
+                  // Across the keys, no sound plays on after its key. What the pad does by itself stays as it is.
+                  onChange={(v) => update('Change pad mode', { loop: v === 'loop' || undefined, ...(!keys && { oneShot: v === 'shot' }) })}
                 />
               </div>
+              <div className="dock-stack">
+                <Switch label="Reverse" checked={pad.reversed === true} onChange={(on) => update('Reverse pad', { reversed: on || undefined })} />
+                <Switch label="Normalise" checked={pad.normalised === true} onChange={(on) => update('Normalise pad', { normalised: on || undefined })} />
+                <Switch
+                  label="Own attack, release and tone" checked={own}
+                  onChange={(on) => update('Change pad sound', Object.fromEntries(SHAPE.map((d) => [d.key, on ? Number(params[d.key] ?? d.default) : undefined])))}
+                />
+              </div>
+              {own && (
+                <div role="group" aria-label={`Sound of ${pad.name}`}>
+                  <Params
+                    defs={SHAPE} values={{ ...params, ...Object.fromEntries(SHAPE.flatMap((d) => { const v = pad[d.key as 'tone']; return v === undefined ? [] : [[d.key, v]]; })) }}
+                    onChange={(d, v) => update('Change pad sound', { [d.key]: v }, d.key)} onCommit={endGesture}
+                  />
+                </div>
+              )}
             </div>
           </>
-        ) : <p className="dock-pad dim">This pad is empty. Drop a sound on it, load one, or record one.</p>}
+        ) : <p className="dock-pad dim">This pad is empty. Drop a sound or an audio clip on it, load one, or record one.{!pads.length && ' Or take a ready kit from the list of sounds.'}</p>}
         <div className="dock-row dock-sampler-all">
           <Params defs={sampler.params.filter((d) => d.key !== 'pad')} values={params} onChange={(d, v) => onParam(d.key, v)} onCommit={endGesture} midi="sound" />
           {keys && pads.length > 0 && (
@@ -235,6 +277,7 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
               options={pads.map((p) => ({ value: String(p.pitch), label: `${p.name} (${noteName(p.pitch)})` }))} onChange={(v) => { onParam('pad', Number(v)); endGesture(); }}
             />
           )}
+          <Button disabled={!pads.length} onClick={keep}>Save as my kit</Button>
         </div>
       </div>
     </div>

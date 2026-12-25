@@ -5,12 +5,15 @@ import { SOUND } from '../../instruments/kits.ts';
 import { defaultInstrumentParams, instruments } from '../../instruments/registry.ts';
 import type { InstrumentCategory, InstrumentDef } from '../../instruments/types.ts';
 import { IconButton, Select } from '../controls.tsx';
-import { toastError } from '../session.ts';
+import { askSure, askText } from '../dialogs/ask.tsx';
+import { db, toastError } from '../session.ts';
 import { hearInstrument, stopPreview } from './preview.ts';
 import { Keyboard } from './Keyboard.tsx';
 import { PadGrid } from './PadGrid.tsx';
 import { Params } from './Params.tsx';
 import { SamplerPanel } from './SamplerPanel.tsx';
+import { deleteKit, loadMyKit, loadStarterKit, readKits, renameKit, useMyKits } from './samplerKits.ts';
+import { starterKits } from './starterKits.ts';
 import { VocalTuning } from './VocalTuning.tsx';
 import { changeTrack, endGesture, instrumentOf } from './shared.tsx';
 
@@ -18,6 +21,8 @@ const CATEGORIES: Record<InstrumentCategory, string> = {
   keys: 'Keys', synth: 'Leads', bass: 'Bass', pad: 'Pads', pluck: 'Plucks and bells', strings: 'Strings', brass: 'Brass and wind', guitar: 'Guitar',
   drums: 'Drum kits', sampler: 'Sampler',
 };
+/** Kits for the sampler, which are no instruments of their own. */
+const KITS = { mine: 'My kits', starter: 'Starter kits' };
 
 export function SoundTab({ track }: { track: Track }) {
   return track.kind === 'audio' ? <VocalTuning track={track} /> : <InstrumentPanel track={track} />;
@@ -80,7 +85,7 @@ function Picker({ track, current, onChoose }: { track: Track; current: Instrumen
       <div className="dock-row">
         <input className="ctl-input" type="search" aria-label="Search instruments" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
         <Select
-          label="Category" hideLabel value={category} options={[{ value: 'all', label: 'All' }, ...categories.map(([value, label]) => ({ value, label }))]}
+          label="Category" hideLabel value={category} options={[{ value: 'all', label: 'All' }, ...[...categories, ...Object.entries(KITS)].map(([value, label]) => ({ value, label }))]}
           onChange={setCategory}
         />
       </div>
@@ -99,8 +104,60 @@ function Picker({ track, current, onChoose }: { track: Track; current: Instrumen
             </section>
           );
         })}
-        {!found.length && <p className="dim dock-pad">Nothing matches “{search}”.</p>}
+        <KitList track={track} category={category} words={words} />
+        {!found.length && !(category in KITS) && !starterKits.some((k) => fitsWords(words, k.name, KITS.starter, k.style)) && <p className="dim dock-pad">Nothing matches “{search}”.</p>}
       </div>
     </div>
+  );
+}
+
+const fitsWords = (words: readonly string[], ...text: string[]): boolean => words.every((w) => text.join(' ').toLowerCase().includes(w));
+
+/** Whole kits for the sampler. Choosing one gives the track the sampler, if it had another instrument. */
+function KitList({ track, category, words }: { track: Track; category: string; words: readonly string[] }) {
+  const all = useMyKits((s) => s.kits);
+  useEffect(() => {
+    const read = () => { readKits().catch(toastError); };
+    read();
+    return db.watch(read);
+  }, []);
+  const shown = (id: string) => category === 'all' || category === id;
+  const mine = all.filter((k) => fitsWords(words, k.name, KITS.mine));
+  const starters = starterKits.filter((k) => fitsWords(words, k.name, KITS.starter, k.style));
+  return (
+    <>
+      {shown('mine') && (mine.length > 0 || !words.length) && (
+        <section aria-label={KITS.mine}>
+          <h3>{KITS.mine}</h3>
+          {!all.length && <p className="dim dock-picker-hint">Nothing saved yet. Fill pads of the sampler, then press Save as my kit.</p>}
+          {mine.map((k) => (
+            <div key={k.id} className="dock-picker-row">
+              <button type="button" onClick={() => { stopPreview(); loadMyKit(track.id, k); }}>{k.name}</button>
+              <IconButton
+                small icon="pencil" label={`Rename ${k.name}`}
+                onClick={() => askText({ title: 'Rename kit', label: 'Name', value: k.name, action: 'Rename', done: (name) => { renameKit(k, name).catch(toastError); } })}
+              />
+              <IconButton
+                small icon="trash" label={`Delete ${k.name}`}
+                onClick={() => askSure({
+                  title: 'Delete kit', text: `“${k.name}” is removed from this computer. Songs that use it keep their pads and sounds.`, action: 'Delete kit',
+                  done: () => { deleteKit(k).catch(toastError); },
+                })}
+              />
+            </div>
+          ))}
+        </section>
+      )}
+      {shown('starter') && starters.length > 0 && (
+        <section aria-label={KITS.starter}>
+          <h3>{KITS.starter}</h3>
+          {starters.map((k) => (
+            <div key={k.id} className="dock-picker-row">
+              <button type="button" onClick={() => { stopPreview(); loadStarterKit(track.id, k).catch(toastError); }}>{k.name} <span className="dim">{k.style}</span></button>
+            </div>
+          ))}
+        </section>
+      )}
+    </>
   );
 }

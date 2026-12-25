@@ -5,12 +5,13 @@ import { defaultInstrumentParams } from '../instruments/registry.ts';
 import { sampler } from '../instruments/sampler.ts';
 import type { Id, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { fitsTempo, isFrozen, playsClips, setPlayback, TRACK_COLORS } from '../model/ops.ts';
+import { fitsTempo, isFrozen, playsClips, setPlayback } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import {
   changeTrack, copyTrack, createDrums, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, run, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
 } from './actions.ts';
 import { exportTrackMidi } from './clip-work.ts';
+import { colorItems } from './colors.ts';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
 import { InputDialog, openInputMenu } from './dialogs/InputDialog.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
@@ -50,8 +51,6 @@ export function levelOf(id: Id, listening: boolean): { peak: number; rms: number
   return { peak: Math.max(out.peak, into.peak), rms: Math.max(out.rms, into.rms) };
 }
 
-const COLOR_NAMES = ['Amber', 'Teal', 'Orange', 'Green', 'Pink', 'Blue', 'Tan', 'Purple'];
-
 /** To record on. A phone opens its sheet, where its input and volume are. */
 function addAudio(name?: string, rig?: Chain): void {
   createTrack('audio', name, rig && { effects: rig.effects.map(toEffect), fxMix: rig.fxMix });
@@ -90,10 +89,6 @@ export function LetterButton({ letter, label, on, onClick, midi }: { letter: str
     </Tooltip>
   );
 }
-
-const colorItems = (current: string, choose: (color: string) => void): MenuItem[] => (
-  TRACK_COLORS.map((color, i) => ({ label: COLOR_NAMES[i]!, swatch: color, checked: color === current, run: () => choose(color) }))
-);
 
 export function trackMenu(t: Track): MenuItem[] {
   const { groups } = song();

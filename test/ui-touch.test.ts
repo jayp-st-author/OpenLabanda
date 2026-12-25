@@ -1,6 +1,6 @@
 /** The timeline under a finger, and controls under the keyboard: real components, with a stand-in page. */
 import { createElement as h } from 'react';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire, closeAll, press, show } from './dock-kit.ts';
 import { addRegion, addTrack, newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
@@ -9,7 +9,8 @@ Object.assign(document, { fonts: { ready: Promise.resolve() } });
 const { Timeline } = await import('../src/ui/timeline/Timeline.tsx');
 const { TrackHeads } = await import('../src/ui/TrackHeads.tsx');
 const { Fader } = await import('../src/ui/controls.tsx');
-const { useView, transport } = await import('../src/ui/session.ts');
+const { audio, useView, transport } = await import('../src/ui/session.ts');
+const { newPad } = await import('../src/ui/dock/padEdits.ts');
 const { NAME_HEIGHT } = await import('../src/ui/timeline/layout.ts');
 const { showBus, useFxBus } = await import('../src/ui/dock/fxBus.ts');
 
@@ -75,6 +76,55 @@ it('leaves the mouse as it was: one press moves a clip', () => {
   fire(el, 'onPointerMove', { pointerType: 'mouse', clientX: 400, clientY: 40 });
   fire(el, 'onPointerUp', { pointerType: 'mouse', clientX: 400, clientY: 40 });
   expect(start()).toBe(2);
+});
+
+describe('an audio clip dragged to an open sampler', () => {
+  const mouse = (x: number, y: number) => ({ pointerType: 'mouse', clientX: x, clientY: y });
+  const lit = new Set<string>();
+  /** The sampler's panel begins 500 pixels down, and its pads 600 pixels down. */
+  const pad = { dataset: { pad: '38' }, closest: () => pad as unknown, classList: { add: (c: string) => lit.add(c), remove: (c: string) => lit.delete(c) } };
+  const between = { closest: () => null };
+  let sampler = '';
+  const pads = () => studio().project.tracks[2]!.instrument!.pads!.map((p) => [p.pitch, p.name]);
+  beforeEach(() => {
+    lit.clear();
+    audio.put('a', new AudioBuffer({ length: 44100 * 6, numberOfChannels: 1, sampleRate: 44100 }));
+    const p = addTrack(studio().project, { ...newTrack('drums', 'Pads'), instrument: { id: 'sampler', params: {}, pads: [newPad(36, 'a', 'Kick')] } });
+    studio().open(p);
+    sampler = p.tracks[2]!.id;
+    useView.setState({ size: 'wide' });
+    Object.assign(document, {
+      querySelector: (s: string) => (s === '.dock-sampler' ? { dataset: { track: sampler }, contains: () => true } : null),
+      elementFromPoint: (_: number, y: number) => (y > 600 ? pad : y > 500 ? between : null),
+    });
+    return () => Object.assign(document, { querySelector: () => null, elementFromPoint: () => null });
+  });
+  const drag = (...to: [number, number][]) => {
+    const el = canvas();
+    fire(el, 'onPointerDown', mouse(300, 40));
+    for (const [x, y] of to) fire(el, 'onPointerMove', mouse(x, y));
+    return el;
+  };
+
+  it('lands on the pad and stays where it was in the song, in one step', async () => {
+    const el = drag([400, 40]);
+    // The panel stays, although the clip's track is chosen now.
+    expect([start(), useView.getState().heldDock]).toEqual([2, sampler]);
+    fire(el, 'onPointerMove', mouse(400, 650));
+    expect([start(), [...lit]]).toEqual([1, ['over']]);
+    fire(el, 'onPointerUp', mouse(400, 650));
+    expect([[...lit], useView.getState().heldDock, studio().selection.trackId]).toEqual([[], null, sampler]);
+    await vi.waitFor(() => expect(pads()).toEqual([[36, 'Kick'], [38, 'Verse']]), 5000);
+    expect([start(), studio().past.map((s) => s.label)]).toEqual([1, ['Put clip on pad']]);
+  });
+  it.each([['between the pads', 550, 'onPointerUp'], ['by the browser, over a pad', 650, 'onPointerCancel']])('changes nothing when it ends %s', (_, y, how) => {
+    fire(drag([400, 40], [400, y]), how, mouse(400, y));
+    expect([start(), pads(), studio().past.length, useView.getState().heldDock, lit.size]).toEqual([1, [[36, 'Kick']], 0, null, 0]);
+  });
+  it('moves in the song as ever when it comes back', () => {
+    fire(drag([400, 650], [500, 40]), 'onPointerUp', mouse(500, 40));
+    expect([start(), pads(), studio().past.length]).toEqual([3, [[36, 'Kick']], 1]);
+  });
 });
 
 it('goes back from a bus to the track that was chosen all along', () => {
