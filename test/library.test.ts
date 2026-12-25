@@ -66,8 +66,8 @@ beforeEach(() => {
 });
 afterAll(() => vi.unstubAllGlobals());
 
-/** Both tabs at work. `skipped` weren't ticked. */
-function transfer(site: ReturnType<typeof bandlab>, { songs = SONGS, skipped = [] as string[], db = newTab(), estimate = undefined as StorageEstimate | undefined } = {}) {
+/** Both tabs at work. */
+function transfer(site: ReturnType<typeof bandlab>, { songs = SONGS, db = newTab(), estimate = undefined as StorageEstimate | undefined } = {}) {
   const t = twoTabs();
   const job = new AbortController();
   const stop = new AbortController();
@@ -77,7 +77,7 @@ function transfer(site: ReturnType<typeof bandlab>, { songs = SONGS, skipped = [
   const sink = tabSink(t.bandlab.self, t.openlabHandle, `${OPENLAB}/studio/`, job, undefined, () => 0);
   if (estimate) Object.assign(t.openlab.self, { navigator: { storage: { estimate: async () => estimate } } });
   const received = receiveLibrary(t.openlab.self as unknown as Window, db, deps, (s) => states.push(s), stop.signal);
-  const sent = exportLibrary({ songs, skipped, sink, signal: job.signal, onHave: (h) => have.push(h), onProgress: (p) => steps.push(p), ...site.settings });
+  const sent = exportLibrary({ songs, sink, signal: job.signal, onHave: (h) => have.push(h), onProgress: (p) => steps.push(p), ...site.settings });
   sent.catch(() => {});
   return {
     t, job, stop, states, have, steps, received, sent, last: () => states.at(-1)!,
@@ -137,14 +137,14 @@ const expectAll = async (db: ProjectDb) => {
 
 test('three songs come over in two rounds, slowly, and equal the import of each alone', async () => {
   const site = bandlab();
-  const run = transfer(site, { estimate: { quota: 5e9, usage: 1e9 }, skipped: ['made-up-9'] });
+  const run = transfer(site, { estimate: { quota: 5e9, usage: 1e9 } });
   run.t.onPost((data) => {
     // Written before it is confirmed.
     if (data.type === 'got') expect([...fake.stores.get('assets')!.keys()].join()).toContain((data.path as string).replace(/[/.]/g, '-'));
   });
   expect(await run.sent).toEqual({ came: 3, stopped: null, failed: [] });
   expect(await run.received).toBeNull();
-  expect(run.have).toMatchObject([{ songs: {}, free: 4e9 }]);
+  expect(run.have).toMatchObject([{ songs: {}, free: 3.75e9 }]);
 
   const begins = run.t.log.flatMap(({ data }) => (data.type === 'begin' ? [`${data.part} ${data.revisionId}`] : []));
   expect(begins).toEqual(['project', 'renders'].flatMap((part) => SONGS.map((s) => `${part} ${s.revisionId}`)));
@@ -268,7 +268,7 @@ test('short pauses count across songs, and a refused sign-in ends the queue', as
 
 test('one song that the sign-in isn\'t good for is left out, also when it is the last', async () => {
   const one = bandlab((path) => (path.endsWith('/revisions/made-up-2') ? { status: 401 } : undefined));
-  expect(await transfer(one).sent).toEqual({ came: 2, stopped: null, failed: [{ title: 'Tune 2', reason: expect.stringContaining('did not accept your sign-in') }] });
+  expect(await transfer(one).sent).toEqual({ came: 2, stopped: null, failed: [{ revisionId: 'made-up-2', title: 'Tune 2', reason: expect.stringContaining('did not accept your sign-in') }] });
   fake = new FakeDb();
   vi.stubGlobal('indexedDB', fake.factory());
   const alone = bandlab(() => ({ status: 401 }));
@@ -346,7 +346,7 @@ test('a computer that slept isn\'t taken for a tab that doesn\'t answer, or a tr
 test('a song that can\'t be read is named and left out, and three in a row end the queue', async () => {
   const site = bandlab((path) => (path.includes('/revisions/made-up-2') ? { status: 404 } : undefined));
   const run = transfer(site);
-  const failed = [{ title: 'Tune 2', reason: 'BandLab didn\'t find this project, or your account can\'t open it.' }];
+  const failed = [{ revisionId: 'made-up-2', title: 'Tune 2', reason: 'BandLab didn\'t find this project, or your account can\'t open it.' }];
   expect(await run.sent).toEqual({ came: 2, stopped: null, failed });
   expect(await run.received).toBeNull();
   expect(run.last().songs.map((s) => [s.state, s.reason])).toEqual([['ready', ''], ['failed', failed[0]!.reason], ['ready', '']]);
@@ -383,8 +383,8 @@ test('a full storage ends it on both sides with what to do, and it goes on when 
   const site = bandlab();
   const run = transfer(site);
   run.t.onPost((data) => { if (data.type === 'file' && data.path === 'samples/take-2.wav') fake.full = true; });
-  await expect(run.sent).rejects.toThrow('no room left for songs in this browser. Free up disk space');
-  expect(await run.received).toContain('no room left');
+  await expect(run.sent).rejects.toThrow('too little room left in this browser for more songs. Free up disk space');
+  expect(await run.received).toContain('too little room left');
   expect(run.types()).toContain('full');
   fake.full = false;
   const db = newTab();
@@ -392,6 +392,66 @@ test('a full storage ends it on both sides with what to do, and it goes on when 
   await again.sent;
   expect(await again.received).toBeNull();
   await expectAll(db);
+});
+
+test('it stops before the storage is full, so there is room left for people\'s own work', async () => {
+  const estimate = { quota: 100e9, usage: 99.38e9 };
+  const site = bandlab();
+  const db = newTab();
+  const run = transfer(site, { db, estimate });
+  // One song of the usual size leaves 500 MB, two don't.
+  run.t.onPost((data) => { if (data.type === 'saved') estimate.usage += 50e6; });
+  await expect(run.sent).rejects.toThrow('too little room');
+  expect(await run.received).toMatch(/too little room left.*Up to 500 MB stay free.*What came over is kept/);
+  expect((await db.originals()).map((o) => o.revisionId)).toEqual(['made-up-1']);
+  // On a small device 5 % is enough.
+  const small = transfer(site, { db, estimate: { quota: 1e9, usage: 0.8e9 } });
+  expect(await small.sent).toMatchObject({ came: 3, stopped: null });
+  await small.received;
+  await expectAll(db);
+});
+
+test('a file that is far larger than usual is not stored when it would take the last room', async () => {
+  const t = twoTabs();
+  Object.assign(t.openlab.self, { navigator: { storage: { estimate: async () => ({ quota: 100e9, usage: 98e9 }) } } });
+  const db = newTab();
+  const over = receiveLibrary(t.openlab.self as unknown as Window, db, deps, () => {}, new AbortController().signal);
+  const blob = Object.defineProperty(new Blob(['x']), 'size', { value: 1.6e9 });
+  for (const m of [library, begin, { ...file, path: 'samples/small.wav' }, { ...file, blob }]) t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...m });
+  expect(await over).toContain('too little room left');
+  expect(t.log.at(-1)!.data.type).toBe('full');
+  expect((await db.originals()).map((o) => Object.keys(o.files))).toEqual([['samples/small.wav']]);
+});
+
+test('what came of a song that isn\'t one yet can be deleted, and comes over again', async () => {
+  const site = bandlab((path) => (path.endsWith('/made-up-2/notes.mid') ? { status: 429, headers: { 'Retry-After': '3600' } } : undefined));
+  const db = newTab();
+  await transfer(site, { db }).received;
+  const left = await db.songless();
+  const files = [...fake.stores.get('assets')!].filter(([id]) => (id as string).includes('made-up-2'));
+  expect(left.map((o) => [o.title, o.size])).toEqual([['Tune 2', files.reduce((sum, [, b]) => sum + (b as Blob).size, 0)]]);
+  expect(left[0]!.size).toBeGreaterThan(10_000);
+  // The first is ready by now, so it stays also when it is asked for.
+  await db.dropOriginals(['made-up-1', 'made-up-2']);
+  expect((await db.originals()).map((o) => o.revisionId)).toEqual(['made-up-1']);
+  expect([...fake.stores.get('assets')!.keys()].map((id) => /made-up-\d/.exec(id as string)![0])).toEqual(['made-up-1', 'made-up-1', 'made-up-1']);
+  site.answer = () => undefined;
+  await transfer(site, { db }).received;
+  await expectAll(db);
+});
+
+test('a song that broke off after its start is marked, and each reason goes to its own song', async () => {
+  const t = twoTabs();
+  const states: LibraryState[] = [];
+  const over = receiveLibrary(t.openlab.self as unknown as Window, newTab(), deps, (s) => states.push(s), new AbortController().signal);
+  const songs = [...SONGS, { revisionId: 'made-up-4', title: 'Tune 1' }, { revisionId: 'made-up-5', title: 'Old' }];
+  const failed = [{ revisionId: 'made-up-1', title: 'Tune 1', reason: 'Broken.' }, { revisionId: 'made-up-4', title: 'Tune 1', reason: 'Gone.' }, { title: 'Old', reason: 'No id.' }];
+  const say = (m: object) => t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...m });
+  for (const m of [{ ...library, songs }, begin, { ...begin, revisionId: 'made-up-2' }]) say(m);
+  expect(states.at(-1)!.songs.map((s) => s.state)).toEqual(['failed', 'coming', 'waiting', 'waiting', 'waiting']);
+  say({ type: 'library-end', stopped: null, failed });
+  expect(await over).toBeNull();
+  expect(states.at(-1)!.songs.map((s) => [s.state, s.reason])).toEqual([['failed', 'Broken.'], ['failed', ''], ['failed', ''], ['failed', 'Gone.'], ['failed', 'No id.']]);
 });
 
 test('round two leaves a changed, deleted or open song alone, and keeps the name of a renamed one', async () => {
@@ -599,19 +659,19 @@ test('a database of version 2 gets a place for originals and loses nothing', asy
   expect((await db.list()).length).toBe(4);
 });
 
-const library = { type: 'library', songs: SONGS, skipped: [] };
+const library = { type: 'library', songs: SONGS };
 const begin = { type: 'begin', revisionId: 'made-up-1', part: 'project', manifest: {}, revision: {}, total: 3 };
 const file = { type: 'file', path: 'samples/a.wav', blob: new Blob(['x']) };
 test.each<[string, object[]]>([
   ['songs that are no list', [{ ...library, songs: {} }]], ['no songs', [{ ...library, songs: [] }]], ['a song without a title', [{ ...library, songs: [{ revisionId: 'made-up-1' }] }]],
-  ['an odd id', [{ ...library, songs: [{ revisionId: '../../me', title: 'x' }] }]], ['a song twice', [{ ...library, songs: [SONGS[0]!, SONGS[0]!] }]], ['odd skipped ones', [{ ...library, skipped: [5] }]],
+  ['an odd id', [{ ...library, songs: [{ revisionId: '../../me', title: 'x' }] }]], ['a song twice', [{ ...library, songs: [SONGS[0]!, SONGS[0]!] }]],
   ['the list twice', [library, library]], ['a start before the list', [begin]], ['a song that isn\'t in the list', [library, { ...begin, revisionId: 'made-up-7' }]],
   ['an unknown part', [library, { ...begin, part: 'all' }]], ['a start without a project', [library, { ...begin, revision: null }]],
   ['a file before a start', [library, file]], ['an odd path', [library, begin, { ...file, path: 'samples/../a.wav' }]], ['a render in the first round', [library, begin, { ...file, path: 'renders/a.wav' }]],
-  ['a clip in the second', [library, { ...begin, part: 'renders' }, file]], ['a file that is none', [library, begin, { ...file, blob: 'x' }]], ['a file twice', [library, begin, file, file]],
+  ['a clip in the second', [library, { ...begin, part: 'renders' }, file]], ['a file that is none', [library, begin, { ...file, blob: 'x' }]],
   ['an end before a start', [library, { type: 'end', problems: [], files: {} }]], ['an end without files', [library, begin, { type: 'end', problems: [], files: null }]],
   ['an end of everything before the list', [{ type: 'library-end', stopped: null, failed: [] }]], ['an odd end of everything', [library, { type: 'library-end', stopped: 5, failed: [] }]],
-  ['odd failures', [library, { type: 'library-end', stopped: null, failed: ['x'] }]],
+  ['odd failures', [library, { type: 'library-end', stopped: null, failed: ['x'] }]], ['a failure with an odd id', [library, { type: 'library-end', stopped: null, failed: [{ revisionId: 5, title: 'x', reason: 'x' }] }]],
 ])('OpenLabanda.Studio refuses %s', async (_, messages) => {
   const t = twoTabs();
   const over = receiveLibrary(t.openlab.self as unknown as Window, newTab(), deps, () => {}, new AbortController().signal);

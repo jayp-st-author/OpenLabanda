@@ -602,6 +602,7 @@ class Element {
   listeners: Record<string, ((e: unknown) => unknown)[]> = {};
   constructor(public tag: string) {}
   append(...children: Element[]) { this.children.push(...children); }
+  prepend(...children: Element[]) { this.children = [...children, ...this.children.filter((c) => !children.includes(c))]; }
   replaceChildren(...children: Element[]) { this.children = children; }
   setAttribute(name: string, value: string) { this.attributes[name] = value; }
   attachShadow() { const root = new Element('shadow'); this.children.push(root); return root; }
@@ -818,14 +819,14 @@ async function libraryPanel(titles: string[], site?: Awaited<ReturnType<typeof m
   await new Promise((r) => setTimeout(r));
   const boxes = () => all().filter((e) => e.type === 'checkbox');
   const words = () => all().filter((e) => !e.hidden).map((e) => e.textContent).join(' ');
-  return { ...p, boxes, words, all, main: () => p.find('Bring these songs over') as Element & { disabled?: boolean } };
+  return { ...p, boxes, words, all, main: () => p.body.all().find((e) => /^Bring .*over$/.test(e.textContent)) as Element & { disabled?: boolean } };
 }
 
 test('while nobody knows how to list a library, the panel doesn\'t mention one', async () => {
   const p = await panel(await mock(), LIBRARY);
   const words = p.body.all().map((e) => e.textContent).join(' ');
   expect(words).toContain('Bring this song to OpenLabanda.Studio');
-  expect(words).not.toMatch(/your songs|These songs|chosen/i);
+  expect(words).not.toMatch(/your songs|songs over|Choose the songs/i);
   expect(bundle()).toMatch(/^const LIST_SONGS = null;$/m);
 });
 
@@ -841,7 +842,8 @@ test('lists the songs of a library, all ticked, and says how much room they need
   const p = await libraryPanel(Array.from({ length: 21 }, (_, i) => (i % 2 ? `Waltz ${i}` : `March ${i}`)));
   expect(p.words()).toContain('Bring your songs to OpenLabanda.Studio');
   expect(p.words()).toContain('terms restrict automated tools');
-  expect(p.words()).toContain('21 of 21 songs chosen. They need about 2.3 GB of space to play, and about 5.3 GB in total');
+  expect(p.words()).toContain('They need about 2.3 GB of space to play, and about 5.3 GB in total');
+  expect(p.main().textContent).toBe('Bring 21 songs over');
   expect(p.boxes().every((b) => b.checked)).toBe(true);
   // With a word in the filter, All and None mean the songs that are shown.
   const find = p.all().find((e) => e.id === 'find')!;
@@ -849,24 +851,40 @@ test('lists the songs of a library, all ticked, and says how much room they need
   find.listeners.input![0]!({});
   await p.find('None').click();
   expect(p.boxes().filter((b) => b.checked)).toHaveLength(11);
-  expect(p.words()).toContain('11 of 21 songs chosen');
+  expect(p.main().textContent).toBe('Bring 11 songs over');
   find.value = '';
   find.listeners.input![0]!({});
   await p.find('None').click();
   expect(p.main().disabled).toBe(true);
+  expect(p.words()).toContain('Choose the songs to bring over.');
   await p.find('All').click();
   expect(p.main().disabled).toBe(false);
   expect(p.opened).toEqual([]);
 
   const few = await libraryPanel(['One']);
-  expect(few.all().find((e) => e.children.some((c) => c.id === 'find'))!.hidden).toBe(true);
+  expect(few.all().find((e) => e.id === 'find')!.hidden).toBe(true);
+  expect(few.main().textContent).toBe('Bring 1 song over');
+});
+
+test('five hundred songs, also with long names or none, are listed and sent with a name', async () => {
+  const titles = Array.from({ length: 500 }, (_, i) => (i === 3 ? 'Endless'.repeat(60) : i === 7 ? '  ' : `Tune ${i}`));
+  const p = await libraryPanel(titles);
+  expect(p.main().textContent).toBe('Bring 500 songs over');
+  const names = p.all().filter((e) => e.tag === 'span' && 'title' in e);
+  expect([names.length, names[7]!.textContent, names[3]!.textContent, (names[3] as Element & { title: string }).title]).toEqual([500, 'Untitled song', titles[3], titles[3]]);
+  void p.main().click();
+  p.openlab.self.opener = p.bandlabHandle;
+  p.bandlab.hear(p.openlabHandle, OPENLAB, { openlab: 1, type: 'ready' });
+  await expect.poll(() => p.log.find(({ data }) => data.type === 'library')?.data.songs as { title: string }[] | undefined).toHaveLength(500);
+  expect((p.log.find(({ data }) => data.type === 'library')!.data.songs as { title: string }[])[7]!.title).toBe('Untitled song');
+  await p.find('Stop').click();
 });
 
 test('brings a library over, shows where it is, and says what is missing', async () => {
   vi.stubGlobal('indexedDB', new FakeDb().factory());
   try {
     const db = new ProjectDb();
-    const estimate = async () => ({ quota: 200e6, usage: 100e6 });
+    const estimate = async () => ({ quota: 600e6, usage: 300e6 });
     const receive = (p: Awaited<ReturnType<typeof libraryPanel>>) => receiveLibrary(Object.assign(p.openlab.self, { navigator: { storage: { estimate } } }) as unknown as Window, db, deps, () => {}, new AbortController().signal);
     const p = await libraryPanel(['Tune', 'Gone', 'Unticked']);
     p.boxes()[2]!.checked = false;
@@ -878,10 +896,15 @@ test('brings a library over, shows where it is, and says what is missing', async
     expect(await receive(p)).toBeNull();
     await sending;
     const during = [...seen].join(' ');
-    for (const part of ['Song 1 of 2: Tune', 'Track 1 of 2: \'Vox\'', 'Stop', 'Everything that came over is kept', 'about 0.1 GB free', 'may be too little, because about 0.5 GB']) expect(during).toContain(part);
-    expect(p.log.find(({ data }) => data.type === 'library')!.data).toMatchObject({ songs: [{ revisionId: 'rev-000001', title: 'Tune' }, { title: 'Gone' }], skipped: ['rev-000003'] });
-    expect(p.status()).toBe('1 of 2 songs are in OpenLabanda.Studio. Something is missing. The button tries that again.');
-    expect(p.words()).toContain('\'Gone\': BandLab didn\'t find this project');
+    for (const part of ['Song 1 of 2: Tune', 'Track 1 of 2: \'Vox\'', 'Stop', 'Everything that came over is kept', 'about 0.3 GB free', 'may be too little, because about 0.5 GB']) expect(during).toContain(part);
+    expect(p.log.find(({ data }) => data.type === 'library')!.data).toMatchObject({ songs: [{ revisionId: 'rev-000001', title: 'Tune' }, { title: 'Gone' }] });
+    expect(p.status()).toBe('1 of 2 songs are in OpenLabanda.Studio. Something is missing. The songs at the top of the list say what. The button tries that again.');
+    const row = p.boxes()[0]!;
+    const rows = p.all().find((e) => e.attributes['aria-label'] === 'Your songs')!.children;
+    expect(rows.map((r) => r.all().filter((e) => !e.hidden && !e.children.length).map((e) => e.textContent).filter(Boolean).join(': ')))
+      .toEqual([expect.stringMatching(/^Gone: BandLab didn't find this project/), 'Tune: Already there', 'Unticked']);
+    const about = p.all().find((e) => e.children.some((c) => c.children.some((x) => x.textContent.includes('terms restrict'))))!;
+    expect([row.checked, about.hidden]).toEqual([true, true]);
     expect(p.main().hidden).toBe(false);
     expect([p.frames.length, p.isUntouched()], 'signed in once').toEqual([1, true]);
 
@@ -903,7 +926,7 @@ test('a list that can\'t be read, or a blocked tab, is explained', async () => {
   const listSongs = async () => { throw new Error('BandLab answered with error 500.'); };
   const p = await panel({ ...site, settings: { ...site.settings, listSongs } as typeof site.settings }, LIBRARY);
   await expect.poll(p.status).toBe('The list of your songs could not be read. BandLab answered with error 500.');
-  expect((p.find('Bring these songs over') as Element & { disabled?: boolean }).disabled).toBe(true);
+  expect((p.find('Bring songs over') as Element & { disabled?: boolean }).disabled).toBe(true);
 });
 
 test('without a sign-in it says so, tells OpenLabanda.Studio\'s tab, and can be tried again', async () => {

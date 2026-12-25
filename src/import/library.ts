@@ -33,7 +33,11 @@ type Part = 'project' | 'renders';
 const PATHS: Record<Part, RegExp> = { project: /^(samples|mixdown)/, renders: /^renders/ };
 /** How often BandLab's tab hears that this one is only busy, in ms. */
 const BUSY = 10_000;
-export const FULL = 'There is no room left for songs in this browser. What came over is kept. Free up disk space, or delete songs you don\'t need for good.';
+/** What a round of a song takes, roughly, in bytes. The panel in exporter/panel.js says the same. */
+const EXPECTED: Record<Part, number> = { project: 110e6, renders: 140e6 };
+export const FULL = 'There is too little room left in this browser for more songs. Up to 500 MB stay free so that you can still save your own work. What came over is kept. Free up disk space, or delete songs you don\'t need for good.';
+/** Held by the tab that receives a library. */
+export const LIBRARY_LOCK = 'openlab-library';
 const TEXT: Record<End, string> = {
   unreachable: 'BandLab\'s tab can\'t be reached. Press the bookmark there again.',
   cancelled: 'It was stopped in BandLab\'s tab.',
@@ -45,10 +49,20 @@ const TAKEN = 'Your songs are already coming over in another tab. Go on there, o
 
 const isRevision = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{6,64}$/.test(v);
 const isSong = (v: unknown): v is { revisionId: string; title: string } => isObject(v) && isRevision(v.revisionId) && typeof v.title === 'string';
-const isFailed = (v: unknown): v is { title: string; reason: string } => isObject(v) && typeof v.title === 'string' && typeof v.reason === 'string';
+/** An older exporter gives no `revisionId`. */
+const isFailed = (v: unknown): v is { revisionId?: string; title: string; reason: string } => (
+  isObject(v) && (v.revisionId === undefined || isRevision(v.revisionId)) && typeof v.title === 'string' && typeof v.reason === 'string'
+);
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 /** All paths in a manifest's `files`. */
 const listed = (files: Json): unknown[] => Object.values(files).flatMap((v) => (isObject(v) ? Object.values(v) : v ?? []));
+
+class TooFull extends Error {}
+/** Bytes that songs may still take, or null when the browser doesn't say. Some are left for people's own work. */
+async function freeSpace(win: Window): Promise<number | null> {
+  const { quota, usage = 0 }: StorageEstimate = await win.navigator?.storage?.estimate?.().catch(() => ({})) ?? {};
+  return quota === undefined ? null : quota - usage - Math.min(500e6, quota * 0.05);
+}
 
 /** Runs `work` when no tab makes a song any more, so they don't need the memory for two. */
 const inTurn = (work: () => Promise<void>): Promise<void> => globalThis.navigator?.locks?.request('openlab-make', work) ?? work();
@@ -89,6 +103,11 @@ function ended(now: Original, part: Part, files: Json, problems: string[]): Orig
   };
 }
 
+/** Whether a library is coming over, in any tab. */
+export const isReceiving = async (): Promise<boolean> => (
+  !!(await globalThis.navigator?.locks?.query())?.held?.some((l) => l.name === LIBRARY_LOCK)
+);
+
 /**
  * Call once, when the address ends in #receive-library. Resolves when it is over and all songs that came are
  * made: with null when BandLab's tab got to the end, otherwise with what stopped it. That is empty when
@@ -97,7 +116,7 @@ function ended(now: Original, part: Part, files: Json, problems: string[]): Orig
 export function receiveLibrary(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal): Promise<string | null> {
   const start = () => receive(win, db, deps, tell, signal);
   // Two at once would ask BandLab for everything twice.
-  return globalThis.navigator?.locks?.request('openlab-library', { ifAvailable: true }, (lock) => {
+  return globalThis.navigator?.locks?.request(LIBRARY_LOCK, { ifAvailable: true }, (lock) => {
     if (lock) return start();
     (win.opener as Window | null)?.postMessage({ openlab: 1, type: 'taken' }, BANDLAB);
     return TAKEN;
@@ -117,14 +136,16 @@ function receive(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: Lib
       if (isOver) return;
       isOver = true;
       line?.stop();
+      cutOff();
       change({ isEnding: true });
       void work.then(() => making).then(() => resolve(why));
     };
     const stopFor = (e: unknown) => {
       if (isOver) return;
       console.error(e);
-      line?.post({ type: isFull(e) ? 'full' : 'cancel' });
-      over(isFull(e) ? FULL : 'A part of a song could not be stored. This device may be out of memory. What came over is kept. Close other tabs, then press the bookmark on bandlab.com again.');
+      const isTooFull = isFull(e) || e instanceof TooFull;
+      line?.post({ type: isTooFull ? 'full' : 'cancel' });
+      over(isTooFull ? FULL : 'A part of a song could not be stored. This device may be out of memory. What came over is kept. Close other tabs, then press the bookmark on bandlab.com again.');
     };
 
     // Messages are dealt with one after the other, because storing takes longer than the next one takes to come.
@@ -159,10 +180,10 @@ function receive(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: Lib
     async function answer(): Promise<void> {
       const originals = await db.originals();
       const chosen = new Set(state.songs.map((s) => s.revisionId));
-      const { quota, usage = 0 }: StorageEstimate = await win.navigator?.storage?.estimate?.().catch(() => ({})) ?? {};
+      const free = await freeSpace(win);
       for (const o of originals) stored.set(o.revisionId, new Set(Object.keys(o.files)));
       line!.post({
-        type: 'have', free: quota === undefined ? null : Math.max(0, quota - usage),
+        type: 'have', free: free && Math.max(0, free),
         songs: Object.fromEntries(originals.filter((o) => chosen.has(o.revisionId)).map((o) => [o.revisionId, { files: Object.keys(o.files), done: o.done }])),
       });
       // A tab that closed at the wrong moment, or an error, may have left some that aren't made yet.
@@ -176,7 +197,14 @@ function receive(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: Lib
       for (const o of left) void make(o.revisionId);
     }
 
+    async function needRoom(bytes: number): Promise<void> {
+      const free = await freeSpace(win);
+      if (free !== null && free < bytes) throw new TooFull(`${bytes} bytes are needed, ${free} are free`);
+    }
+
     async function store(id: string, path: string, blob: Blob, fraction: number): Promise<void> {
+      // Now its size is known, and some songs are far larger than most.
+      await needRoom(blob.size);
       const file = { id: `bandlab-${id}-${path.replace(/[/.]/g, '-')}`, blob: await ownCopy(blob) };
       // If it was deleted for good in the meantime, nobody wants the rest of it either.
       await db.changeOriginal(id, (now) => now && { ...now, files: { ...now.files, [path]: file.id } }, file);
@@ -191,10 +219,16 @@ function receive(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: Lib
       line!.post({ type: 'saved', revisionId: id });
     }
 
+    /** A song that got no `end` before something else came couldn't be read to its end. */
+    const cutOff = () => {
+      if (coming && state.songs[coming.at]!.state === 'coming') changeSong(coming.revisionId, { state: 'failed' });
+      coming = null;
+    };
+
     const hear = (data: Json): boolean => {
       if (data.type === 'library') {
-        const { songs, skipped } = data;
-        if (state.songs.length || !Array.isArray(songs) || !songs.length || !songs.every(isSong) || !Array.isArray(skipped) || !skipped.every(isRevision)) return false;
+        const { songs } = data;
+        if (state.songs.length || !Array.isArray(songs) || !songs.length || !songs.every(isSong)) return false;
         if (new Set(songs.map((s) => s.revisionId)).size < songs.length) return false;
         change({ songs: songs.map(({ revisionId, title }) => ({ revisionId, title, state: 'waiting', reason: '' })) });
         next(answer);
@@ -202,11 +236,15 @@ function receive(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: Lib
         const { revisionId, part, manifest, revision, total } = data;
         const at = state.songs.findIndex((s) => s.revisionId === revisionId);
         if (at < 0 || !isRevision(revisionId) || (part !== 'project' && part !== 'renders') || !isObject(manifest) || !isObject(revision)) return false;
-        coming = { revisionId, at, part, total: typeof total === 'number' && total > 0 ? total : 1, got: 0 };
+        cutOff();
+        const all = typeof total === 'number' && total > 0 ? total : 1;
+        coming = { revisionId, at, part, total: all, got: 0 };
         const { title } = state.songs[at]!;
         change({ at });
         // They come in this order, so one that was passed over couldn't be read.
         if (part === 'project') changeSongs((s, i) => (i === at && s.state !== 'ready' ? { state: 'coming' } : i < at && s.state === 'waiting' && { state: 'failed' }));
+        const here = [...stored.get(revisionId) ?? []].filter((path) => PATHS[part].test(path)).length;
+        next(() => needRoom(EXPECTED[part] * Math.max(0, 1 - here / all)));
         if (part === 'project') {
           next(() => db.changeOriginal(revisionId, (now) => (now ? undefined : {
             revisionId, title, revision: new Blob([JSON.stringify(revision)]), manifest, files: {}, received: new Date().toISOString(), done: 'no', due: false, project: null, madeAt: null,
@@ -216,9 +254,8 @@ function receive(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: Lib
         const { path, blob } = data;
         if (!coming || typeof path !== 'string' || !filePath.test(path) || !PATHS[coming.part].test(path) || !(blob instanceof Blob)) return false;
         const { revisionId, at, part, total } = coming;
-        const paths = stored.get(revisionId) ?? new Set();
-        if (paths.has(path)) return false;
-        stored.set(revisionId, paths.add(path));
+        // One that comes twice takes the place of the first, as in receive.ts.
+        stored.set(revisionId, (stored.get(revisionId) ?? new Set()).add(path));
         const within = Math.min(1, ++coming.got / total);
         const count = state.songs.length;
         next(() => store(revisionId, path, blob, ((part === 'renders' ? count : 0) + at + within) / (2 * count)));
@@ -234,7 +271,7 @@ function receive(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: Lib
         next(async () => {
           changeSongs((s) => ({
             state: s.state === 'waiting' && stopped === null ? 'failed' : s.state,
-            reason: failed.filter((f) => f.title === s.title).map((f) => f.reason).join(' ') || s.reason,
+            reason: failed.filter((f) => (f.revisionId ? f.revisionId === s.revisionId : f.title === s.title)).map((f) => f.reason).join(' ') || s.reason,
           }));
           over(stopped);
         });

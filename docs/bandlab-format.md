@@ -165,15 +165,17 @@ The exporter then opens OpenLabanda.Studio at `#receive-library` and sends many 
 
 | From | `type` | Also holds | |
 |---|---|---|---|
-| Exporter | `library` | `songs`, `skipped` | Once, after `ready`. The chosen songs as `{ revisionId, title }`, and the revision ids of the others |
-| OpenLabanda.Studio | `have` | `songs`, `free` | By revision id, `files` (whole paths) and `done`: `no`, `project` or `all`. None of these files is sent again. `free` is the bytes the browser says are left, or null |
+| Exporter | `library` | `songs` | Once, after `ready`. The chosen songs as `{ revisionId, title }` |
+| OpenLabanda.Studio | `have` | `songs`, `free` | By revision id, `files` (whole paths) and `done`: `no`, `project` or `all`. None of these files is sent again. `free` is the bytes songs may still take, or null when the browser doesn't say |
 | Exporter | `begin` | `revisionId`, `part`, `manifest`, `revision`, `total` | A song that can't be read has none. If BandLab wants no more requests in the middle of a song, its `end` is left out, so it doesn't count as complete |
 | Exporter | `end` | `problems`, `files` | `files` also lists what was there before |
 | OpenLabanda.Studio | `saved` | `revisionId` | The next song begins only after this. It is held back while more than one song is waiting to be made |
 | OpenLabanda.Studio | `busy` | | Every ten seconds while `saved` is held back, so the exporter doesn't take the tab for dead |
-| OpenLabanda.Studio | `full` | | There is no room left. The exporter stops |
+| OpenLabanda.Studio | `full` | | There is too little room left. The exporter stops |
 | OpenLabanda.Studio | `taken` | | Instead of `ready`: another tab is already receiving a library. The exporter stops |
-| Exporter | `library-end` | `stopped`, `failed` | `stopped` is what ended it early, or null. `failed` lists `{ title, reason }` for songs that couldn't be read or have parts missing |
+| Exporter | `library-end` | `stopped`, `failed` | `stopped` is what ended it early, or null. `failed` lists `{ revisionId, title, reason }` for songs that couldn't be read or have parts missing. Without a `revisionId` the title counts |
+
+OpenLabanda.Studio leaves room for people's own work: 500 MB, or 5 % of what the browser allows if that is less. It stops the transfer before a round of a song that would usually take more than the rest (110 MB for the first, 140 MB for the second), and before any file that does.
 
 A song is `done` only if nothing failed in it. Otherwise the next time asks for the missing parts again. Either side passes over a `type` it doesn't know.
 

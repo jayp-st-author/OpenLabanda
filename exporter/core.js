@@ -192,14 +192,14 @@ export function createZip(write, at = 0) {
  *
  * Many songs over one line. `library` answers with what is already there, `song` is the sink of one of them.
  * @typedef {{
- *   library: (songs: Song[], skipped: string[]) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' }>, free: number | null }>,
+ *   library: (songs: Song[]) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' }>, free: number | null }>,
  *   song: (revisionId: string, part: Part) => Sink,
  *   finish: (stopped: string | null, failed: Failed[]) => void,
  * }} LibrarySink
  *
- * @typedef {{ revisionId: string, title: string, changedAt?: string }} Song
+ * @typedef {{ revisionId: string, title: string }} Song
  * @typedef {'project' | 'renders'} Part
- * @typedef {{ title: string, reason: string }} Failed
+ * @typedef {{ revisionId: string, title: string, reason: string }} Failed
  */
 
 /** @param {(bytes: Uint8Array) => unknown} write @returns {Sink} */
@@ -252,7 +252,7 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
     else if (data.type === 'saved') answered(`saved ${data.revisionId}`);
     else if (data.type === 'busy' && waiting) waiting.since = now();
     else if (data.type === 'taken') fail('Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.');
-    else if (data.type === 'full') fail('There is no room left for songs in this browser. Free up disk space, or delete songs you don\'t need for good in OpenLabanda.Studio.');
+    else if (data.type === 'full') fail('There is too little room left in this browser for more songs. Free up disk space, or delete songs you don\'t need for good in OpenLabanda.Studio.');
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.
       if (begun && data.again) return;
@@ -304,9 +304,9 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
       post({ type: 'end', problems, files });
       close();
     },
-    async library(songs, skipped) {
+    async library(songs) {
       await start();
-      return ask('have', { type: 'library', songs: songs.map(({ revisionId, title }) => ({ revisionId, title })), skipped });
+      return ask('have', { type: 'library', songs: songs.map(({ revisionId, title }) => ({ revisionId, title })) });
     },
     song: (revisionId, part) => ({
       begin: (manifest, revision, total) => post({ type: 'begin', revisionId, part, manifest, revision, total }),
@@ -628,18 +628,18 @@ export async function exportSong({
  *
  * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'pace' | 'getHeaders'> & {
  *   getHeaders: (signal: AbortSignal, again: boolean, revisionId: string) => Promise<Record<string, string>>,
- *   songs: Song[], skipped?: string[], sink: LibrarySink,
+ *   songs: Song[], sink: LibrarySink,
  *   onHave?: (have: Awaited<ReturnType<LibrarySink['library']>>) => void,
  *   onProgress?: (p: { fraction: number, song: string, text: string }) => void,
- * }} options `onHave` hears what is there already. `skipped` are the songs that weren't chosen.
+ * }} options `onHave` hears what is there already.
  * @returns {Promise<{ came: number, stopped: string | null, failed: Failed[] }>} `came` counts the songs
  * that are there now, `failed` says what is missing of which
  */
 export async function exportLibrary({
-  songs, skipped = [], sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, ...options
+  songs, sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, ...options
 }) {
   const clock = awake(options.now);
-  const there = await sink.library(songs, skipped);
+  const there = await sink.library(songs);
   onHave(there);
   const pace = { ...newPace(), answered: new Set() };
   const queue = songs.map((song) => {
@@ -670,7 +670,7 @@ export async function exportLibrary({
         if (result.stopped) throw result.stopped;
         refused = null;
         here.add(song);
-        if (result.problems.length) failed.push({ title, reason: result.problems.join(' ') });
+        if (result.problems.length) failed.push({ revisionId, title, reason: result.problems.join(' ') });
         lostInARow = result.isStuck ? lostInARow + 1 : 0;
       } catch (error) {
         signal.throwIfAborted();
@@ -680,7 +680,7 @@ export async function exportLibrary({
         refused = error instanceof Refused ? message : null;
         if (error instanceof Stopped && (wasRefused || !refused)) { stopped = message; break; }
         song.isLost = true;
-        failed.push({ title, reason: message });
+        failed.push({ revisionId, title, reason: message });
         lostInARow++;
       }
       if (lostInARow === 3) stopped = 'Three songs in a row could not be read, so the others were not asked for. Try again later, or untick those three to go on with the others.';

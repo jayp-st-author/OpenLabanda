@@ -42,7 +42,7 @@ const answers = (url, init) => {
 };
 get('bookmark').onclick = () => openPanel(window, {
   openlab: '${STUDIO}', base: '${BANDLAB}/api', fetch: answers, getHeaders: async () => ({}),
-  listSongs: () => Array.from({ length: Number(get('count').value) }, (_, i) => ({ revisionId: 'made-up-' + (i + 1), title: 'Tune ' + (i + 1) })),
+  listSongs: () => Array.from({ length: Number(get('count').value) }, (_, i) => ({ revisionId: 'made-up-' + (i + 1), title: i % 10 === 4 ? 'A tune with a very long name '.repeat(8) + (i + 1) : i % 10 === 7 ? '' : 'Tune ' + (i + 1) })),
 });
 </script>`;
 

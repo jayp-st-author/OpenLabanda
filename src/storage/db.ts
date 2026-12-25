@@ -430,6 +430,30 @@ export class ProjectDb {
     }, ['assets', 'originals']);
   }
 
+  /** Originals without a song, because not all of it came or none could be made, and the bytes of audio only they use. */
+  async songless(): Promise<(Original & { size: number })[]> {
+    return this.transact('readonly', async (s) => {
+      const all = await result(s('originals').getAll()) as Original[];
+      const kept = new Set((await this.infos(s)).flatMap((i) => i.assets));
+      return Promise.all(all.filter((o) => !o.project).map(async (o) => {
+        const files = await Promise.all(Object.values(o.files).filter((id) => !kept.has(id)).map((id) => result(s('assets').get(id)))) as (Blob | undefined)[];
+        return { ...o, size: files.reduce((sum, f) => sum + (f?.size ?? 0), 0) };
+      }));
+    });
+  }
+
+  /** Forget originals and the audio only they use. One that became a song in the meantime stays. */
+  async dropOriginals(revisionIds: string[]): Promise<void> {
+    const open = await openElsewhere();
+    await this.transact('readwrite', async (s) => {
+      for (const id of revisionIds) {
+        const now = await result(s('originals').get(id)) as Original | undefined;
+        if (now && !now.project) s('originals').delete(id);
+      }
+      if (!open.size) await this.sweep(s);
+    });
+  }
+
   /** Originals whose song can be made now, or made anew. */
   async unmade(): Promise<Original[]> {
     const due = (await this.originals()).filter((o) => o.due);
