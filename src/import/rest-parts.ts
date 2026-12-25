@@ -129,7 +129,7 @@ function master(sampleRate: number, mastering: Mastering) {
 export type Fader = Pick<RestTrack, 'volume' | 'pan' | 'volumes' | 'pans'>;
 
 /** Put a recording through its fader, from a frame of the song on. Writes over it. */
-function faded(sound: Sound, from: number, { volume, pan, volumes, pans }: Fader, sampleRate: number): Sound {
+export function faded(sound: Sound, from: number, { volume, pan, volumes, pans }: Fader, sampleRate: number): Sound {
   const values = (points: Fader['volumes']) => (points.length ? laneValues(points, from, sound[0]!.length, sampleRate) : null);
   const [level, place] = [values(straightPoints(lane.volume, volumes)), values(pans)];
   const sides = [sound[0]!, sound[1] ?? new Float32Array(sound[0]!.length)] as const;

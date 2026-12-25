@@ -61,9 +61,9 @@ BandLab's own WAV of a track includes its instrument, tuning and effects, and is
 - On three mastered songs the finished mix ran 44 samples (1 ms) behind the tracks. `src/import/finish.ts` measures this delay for each song. Whole-song export includes the leading samples. Playback from zero uses the time available before the first beat to play them. Seeks and loops follow the aligned timeline.
 - Renders are 16-bit and clip where clips are boosted. If a track has only audio clips at normal speed and pitch, no active effects and no active tuning, playing its clips matches the render to -68 dB without the clipping. Such tracks arrive as Editable, all others with a render as Exact.
 - A track's file isn't always what the finished mix has of that track. In four of six songs our mixer alone leaves -13 to -22 dB, and in the other two only -2 and -4 dB, with every fader, pan and automation point where the mix has them. Two things account for nearly all of that:
-  - Files of loud tracks are cut off at full scale, and the mix has them whole. In two of three such drum tracks the mix has 2 to 3.4 on average where the file reads 1. The third also has a kick in the mix that rings 0.6 s longer than in its file.
+  - Files of loud tracks are cut off at full scale. In two of three such drum tracks the mix has them whole: 2 to 3.4 on average where the file reads 1. The third isn't louder there, because that mix is cut off at full scale itself, but it has another waveform, and a kick that rings 0.6 s longer than in its file.
   - Tracks with vocal tuning on can have the same loudness in both, within 0.4 dB in each band of a track without effects, but another waveform: shifted against each other by an amount that jumps. That goes for all nine such tracks in the three songs of 2023 to August 2025, and for none of the six in the two songs of August and October 2026. A newer tuning on BandLab's side would explain it. *Assumed.*
-- `measureRest` looks for both kinds (`unlike`), and the import report names those tracks.
+- `measureRest` looks for both kinds (`unlike`; a file that is cut off only counts when the mix has something else at those moments), and the import report names those tracks.
 - M4A files begin with 2048 samples of silence that only their `iTunSMPB` tag reveals. We leave it out.
 
 ## Regions

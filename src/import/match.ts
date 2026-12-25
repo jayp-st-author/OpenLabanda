@@ -8,6 +8,7 @@ import { restFits } from '../engine/rest.ts';
 import { coefficients } from '../engine/soft/nodes.ts';
 import { alone, clamp, isOn, regionEnd, renderOf } from '../model/ops.ts';
 import type { Project, Track } from '../model/types.ts';
+import { isCut } from './rest.ts';
 
 const SIZE = 4096;
 const HOP = 2048;
@@ -170,12 +171,6 @@ export function leftBetween(ours: Float32Array, theirs: Float32Array, gains: rea
 
 /** Seconds of a song that are listened to. A render of them takes 85 MB. */
 const LISTEN = 240;
-/** Files can't hold anything above full scale, so tracks that are louder have their peaks cut off there. */
-function isCut(render: AudioBuffer): boolean {
-  let top = 0;
-  for (const v of render.getChannelData(0)) if (Math.abs(v) > 0.98) top++;
-  return top > render.length / 100;
-}
 
 /**
  * What makes our own sound of a track as it was imported come closest to the original app's render of it.

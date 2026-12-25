@@ -357,6 +357,37 @@ test('says which files have something else than the finished mix, and which are 
   expect(() => validateProject({ ...p, exactMix: { ...p.exactMix!, rest }, assets: { ...p.assets, [rest.assetId]: { id: rest.assetId, name: '', kind: 'audio', ext: 'wav' } } })).not.toThrow();
 });
 
+test('a file that is cut off is only named when the finished mix has something else there, on either side', async () => {
+  const frames = 6 * 44100;
+  const wave = (hz: number, by: number, top = Infinity) => Float32Array.from({ length: frames }, (_, i) => Math.max(-top, Math.min(top, by * Math.sin((2 * Math.PI * hz * i) / 44100))));
+  const quiet = wave(90, 0.3);
+  const other = bursts(5, 5).getChannelData(0).slice(0, frames);
+  const another = bursts(8, 5).getChannelData(0).slice(0, frames);
+  const named = async (file: Float32Array<ArrayBuffer>[], inMix: Float32Array<ArrayBuffer>[], voice = other) => {
+    const store = new AudioStore();
+    store.put('drums', audio(...file));
+    store.put('other', audio(other));
+    const mix = audio(...inMix.map((x) => x.map((v, i) => 0.3 * v + 0.3 * voice[i]!)));
+    store.put('mix', mix);
+    const p: Project = {
+      ...song(...['drums', 'other'].map((id) => audioTrack(id, [], { volume: 0.3, playback: 'exact', exact: { assetId: id } }))),
+      assets: Object.fromEntries(['mix', 'drums', 'other'].map((id) => [id, { id, name: id, kind: 'audio', ext: 'wav' }])), mastering: null, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1 },
+    };
+    return (await measureRest(p, store, mix))!.rest.unlike;
+  };
+  const [clipped, whole] = [wave(90, 2, 1), wave(90, 2)];
+  const square = wave(90, 1000, 1);
+  expect(await named([clipped, clipped], [clipped, clipped])).toBeUndefined();
+  expect(await named([square, square], [square, square])).toBeUndefined();
+  expect(await named([clipped, clipped], [whole, whole])).toEqual([{ id: 'drums', why: 'cut' }]);
+  // The mix is cut off at the same level, but has another sound.
+  const later = wave(90, 2, 1).map((_, i) => clipped[i + 60] ?? 0);
+  expect(await named([clipped, clipped], [later, later])).toEqual([{ id: 'drums', why: 'cut' }]);
+  // Another track that differs doesn't make this one differ.
+  expect(await named([clipped, clipped], [clipped, clipped], another)).toEqual([{ id: 'other', why: 'other' }]);
+  expect(await named([quiet, clipped], [quiet, whole])).toEqual([{ id: 'drums', why: 'cut' }]);
+});
+
 test('the file is an ordinary WAV that says whose it is', async () => {
   const { file, rest, mix } = await imported(null);
   const bytes = await file.arrayBuffer();

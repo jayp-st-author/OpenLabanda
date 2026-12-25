@@ -9,7 +9,7 @@ import type { AudioSource } from '../engine/regions.ts';
 import { addShares, describeTrack, MIXER } from '../engine/rest.ts';
 import { dryMixes } from './finish.ts';
 import { type Lane, openLanes } from './lanes.ts';
-import { BLOCK, CHECK, type Fader, PART, type Sound, STRIDE } from './rest-parts.ts';
+import { BLOCK, CHECK, faded, type Fader, PART, type Sound, STRIDE } from './rest-parts.ts';
 
 /** What even a track that sounds the same adds to the rest, because mastering and compression aren't exact. */
 const ALWAYS = 0.02;
@@ -39,26 +39,51 @@ function held({ power, both }: Measured, gains: Float32Array, masterVolume: numb
   return { there, meant };
 }
 
+/** From here on a sample counts as cut off. */
+const FULL = 0.98;
 /** Files can't hold anything above full scale, so tracks that are louder have their peaks cut off there. */
-function isCut(render: AudioBuffer): boolean {
-  let top = 0;
-  for (const v of render.getChannelData(0)) if (Math.abs(v) > 0.98) top++;
-  return top > render.length / 100;
+export function isCut(render: AudioBuffer): boolean {
+  return Array.from({ length: render.numberOfChannels }, (_, c) => render.getChannelData(c)).some((side) => {
+    let top = 0;
+    for (const v of side) if (Math.abs(v) > FULL) top++;
+    return top > side.length / 100;
+  });
 }
 /** What counts as unlike has to be this much of all tracks together: 20 dB below them, which is what the compression of the finished mix leaves anyway. */
 const MATTERS = 0.01;
-/** Tracks of which the finished mix has something else than their files. Nothing our mixer does could bring those closer. */
-function unlikeTracks(tracks: { track: Track; there: number; meant: number }[], audio: AudioSource): UnlikeTrack[] {
+/**
+ * How much more than the file the finished mix has to have where the file is cut off, or how much power of something else.
+ * Below both, the sound was cut off before it got into the mix, and is the same there.
+ */
+const [MORE, ELSE] = [0.1, 0.25];
+/**
+ * Tracks of which the finished mix has something else than their files. Nothing our mixer does could bring those closer.
+ * `atPeaks` looks at the rest where a file is cut off, against the track itself there: how much `more` of the same the
+ * finished mix has (1 for twice as loud), and the power of all that is `left`.
+ */
+async function unlikeTracks(tracks: { track: Track; there: number; meant: number }[], audio: AudioSource, atPeaks: (track: Track, file: AudioBuffer) => Promise<{ more: number; left: number }>): Promise<UnlikeTrack[]> {
   const all = tracks.reduce((sum, t) => sum + t.meant, 0);
-  return tracks.flatMap(({ track, there, meant }) => {
+  /** What a track leaves in the rest: theirs and ours. */
+  const leaves = ({ there, meant }: { there: number; meant: number }) => 2 * Math.min(meant, Math.max(0, meant - there));
+  const allLeave = tracks.reduce((sum, t) => sum + leaves(t), 0);
+  const differs = async (t: typeof tracks[number], file: AudioBuffer) => {
+    const { more, left } = await atPeaks(t.track, file);
+    // Other tracks that sound different leave something at the same moments.
+    return more > MORE || left - (allLeave - leaves(t)) / t.meant > ELSE;
+  };
+  const found: (UnlikeTrack & { size: number })[] = [];
+  for (const t of tracks) {
+    const { track, there, meant } = t;
     const file = track.playback === 'exact' ? audio.get(renderOf(track)!) : undefined;
-    if (!file || !meant) return [];
+    if (!file || !meant) continue;
     const like = there / meant;
-    // Different sound leaves theirs and ours. Of a file that is cut off, only what it has itself is known.
+    // Of a file that is cut off, only what it has itself is known.
     const other = like < 0.5;
-    const size = other ? 2 * meant * (1 - Math.max(0, like)) : meant;
-    return size >= all * MATTERS && (other || isCut(file)) ? [{ id: track.id, why: other ? 'other' as const : 'cut' as const, size }] : [];
-  }).sort((a, b) => b.size - a.size).map(({ id, why }) => ({ id, why }));
+    const size = other ? leaves(t) : meant;
+    if (size < all * MATTERS) continue;
+    if (other || (isCut(file) && await differs(t, file))) found.push({ id: track.id, why: other ? 'other' : 'cut', size });
+  }
+  return found.sort((a, b) => b.size - a.size).map(({ id, why }) => ({ id, why }));
 }
 
 /** How loud a track is in each block and band, times how little of that is in the finished mix. Writes over `level`. */
@@ -206,7 +231,27 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
 
     const inMix = heard.map((t) => held(measured.get(t)!, gains, masterVolume));
     const total = (bands: Float64Array) => bands.reduce((sum, v) => sum + v, 0);
-    const unlike = unlikeTracks(heard.map((track, i) => ({ track, there: total(inMix[i]!.there), meant: total(inMix[i]!.meant) })), audio);
+    const unlike = await unlikeTracks(heard.map((track, i) => ({ track, there: total(inMix[i]!.there), meant: total(inMix[i]!.meant) })), audio, async (track, file) => {
+      const fader = describeTrack(track, project, sampleRate);
+      const sides = sidesOf(file);
+      let [more, power, all] = [0, 0, 0];
+      for (const [part, wav] of files.entries()) {
+        await rest();
+        const from = part * PART * BLOCK;
+        const theirs = cut(sides, from, from + PART * BLOCK);
+        if (!theirs[0]!.length) break;
+        const left = new Int16Array(await wav.slice(44).arrayBuffer());
+        const ours = faded(cut(sides, from, from + PART * BLOCK), from, fader, sampleRate);
+        ours.forEach((data, c) => (theirs[c] ?? theirs[0]!).forEach((v, i) => {
+          if (Math.abs(v) <= FULL) return;
+          const l = ((left[i * 2 + c] ?? 0) / 32767) * peak;
+          more += l * data[i]!;
+          power += l * l;
+          all += data[i]! ** 2;
+        }));
+      }
+      return { more: more / Math.max(1e-12, all), left: power / Math.max(1e-12, all) };
+    });
     const levels = heard.map((t, i) => weighed(measured.get(t)!.level, inMix[i]!));
     const tracks = levels.length;
     const data = new Uint8Array(blocks * STRIDE * tracks);
