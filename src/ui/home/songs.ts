@@ -6,7 +6,7 @@ import type { SongAbout } from '../../storage/about.ts';
 import type { DeletedInfo, ProjectInfo } from '../../storage/db.ts';
 import { formatTime, formatWhen, plural } from '../format.ts';
 import type { Link } from '../online/keep.ts';
-import { db, toastError } from '../session.ts';
+import { db } from '../session.ts';
 
 export interface Entry {
   key: string;
@@ -76,13 +76,15 @@ const PAUSE = 500;
 export function useSongs() {
   const [songs, setSongs] = useState<ProjectInfo[] | null>(null);
   const [bin, setBin] = useState<{ songs: DeletedInfo[]; size: number }>({ songs: [], size: 0 });
+  /** Why the songs can't be shown. They are not gone then, so this must not look like an empty Library. */
+  const [problem, setProblem] = useState('');
   const newest = useRef(0);
   const refresh = useCallback(() => {
     // An older look must not come in after a newer one.
     const mine = ++newest.current;
     const show = <T,>(set: (value: T) => void) => (value: T) => { if (mine === newest.current) set(value); };
     db.deleted().then(show(setBin), console.error);
-    return db.list().then(show(setSongs), (e) => { show(setSongs)([]); toastError(e); });
+    return db.list().then(show((list) => { setSongs(list); setProblem(''); }), show((e: Error) => { console.error(e); setProblem(e.message); }));
   }, []);
   useEffect(() => {
     const gone = new AbortController();
@@ -97,5 +99,5 @@ export function useSongs() {
     document.addEventListener('visibilitychange', look);
     return () => { gone.abort(); stop(); document.removeEventListener('visibilitychange', look); };
   }, [refresh]);
-  return { songs, bin, refresh };
+  return { songs, problem, bin, refresh };
 }

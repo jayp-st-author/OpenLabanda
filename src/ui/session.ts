@@ -50,15 +50,18 @@ export function holdTracks(): () => void {
     held = false;
   };
 }
-/** What is played instead of the song as it is: one take by itself, for example. */
-export const instead = { play: (p: Project): Project => p };
+/** What is played instead of the song as it is: one take by itself, for example. Without `loops` the song's own loop rests. */
+export const instead = { play: (p: Project): Project => p, loops: true };
+/** Filled in by the Looper: what is being recorded there goes into the song before the song is left or recorded itself. */
+export const leaving = { finish: (): void => {} };
 /** Hand the player the newest song now. Resolves when its sounds are ready. With `anew`, it looks at a song it already has again. */
 export async function syncPlayer(anew = false): Promise<void> {
   clearTimeout(timer);
   timer = 0;
   const mine = ++request;
   useTransportState.setState({ loading: true });
-  const now = instead.play(useStudio.getState().project);
+  const played = instead.play(useStudio.getState().project);
+  const now = instead.loops || !played.loop.enabled ? played : { ...played, loop: { ...played.loop, enabled: false } };
   const project = anew ? { ...now } : now;
   await player.setProject(holds ? tracksOnly(project) : project);
   if (mine === request) useTransportState.setState({ loading: false });

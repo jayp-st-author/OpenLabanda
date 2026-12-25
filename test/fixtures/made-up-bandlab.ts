@@ -51,7 +51,7 @@ export function madeUpSong(n: number, me = 'made-up-me') {
     id: `song-made-up-${n}`, name: n % 10 === 5 ? `${'A tune with a very long name '.repeat(8)}${n}` : n % 10 === 8 ? '' : `Tune ${n}`,
     author: n % 6 ? { id: me, name: 'Me' } : { id: 'somebody', name: '', username: 'somebody' },
     collaborators: n % 3 ? null : [{ id: me, name: 'Me', role: 'Owner' }, { id: 'other-one', name: 'Other One' }],
-    canEdit: true, modifiedOn: new Date(Date.UTC(2026, 10, 30) - n * 86_400_000).toISOString(), picture: { isDefault: true, url: '' },
+    canEdit: n % 6 > 0, isCollaborator: n % 6 === 0, modifiedOn: new Date(Date.UTC(2026, 10, 30) - n * 86_400_000).toISOString(), picture: { isDefault: true, url: '' },
   };
 }
 
@@ -62,5 +62,5 @@ export function madeUpSongs(path: string, query: URLSearchParams, count: number)
   const from = Number(query.get('after') ?? 0);
   const limit = Number(query.get('limit') ?? 30);
   const data = Array.from({ length: Math.max(0, Math.min(limit, count - from)) }, (_, i) => madeUpSong(from + i + 1));
-  return { data, paging: { cursors: { after: String(from + data.length) }, itemsCount: count, limit } };
+  return { data, paging: { cursors: from + data.length < count ? { after: String(from + data.length) } : {}, itemsCount: data.length, limit } };
 }

@@ -13,7 +13,7 @@ import { plural } from './format.ts';
 import { arm, armedTracks, closeInputs, inputLevel, openInput, recorder, recorders, setArmed, sourceOf, useInput } from './inputs.ts';
 import { useMetronome } from './metronome.ts';
 import { type Arrangement, arrange, NoteTaker, type Pass, passesOf } from './passes.ts';
-import { db, onFrame, onLiveNote, player, toast, toastError, transport, useTransportState } from './session.ts';
+import { db, leaving, onFrame, onLiveNote, player, toast, toastError, transport, useTransportState } from './session.ts';
 import { storeSound } from './sounds.ts';
 import { type CompKey, findComp, putTake, SHORTEST, SPARE, underneath } from './takes.ts';
 import type { LiveTake } from './timeline/paint.ts';
@@ -88,6 +88,8 @@ async function start(): Promise<void> {
   const tracks = await tracksToRecord();
   if (!tracks.length) return;
   if (useTransportState.getState().playing) transport.stop();
+  // Its first loop may bring another tempo, which moves the playhead.
+  leaving.finish();
 
   const from = transport.position();
   const parts = tracks.map((track): Part => (

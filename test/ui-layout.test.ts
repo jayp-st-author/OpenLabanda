@@ -118,6 +118,15 @@ describe('the bar at the bottom', () => {
     for (let i = 0; i < 2; i++) { fire(bar.get('Sounds'), 'onClick'); refresh(); seen.push(pressed()); }
     expect(seen).toEqual([false, true, false]);
   });
+  it('has a button for the Looper, which takes turns with the panels', () => {
+    open('audio');
+    studio().selectTrack('audio');
+    const bar = show(BottomBar, {});
+    const pressed = () => attribute(bar.get('Looper'), 'aria-pressed');
+    const seen = [pressed()];
+    for (const name of ['Looper', 'Tuning', 'Looper', 'Looper']) { fire(bar.get(name), 'onClick'); refresh(); seen.push(pressed()); }
+    expect(seen).toEqual([false, true, false, true, false]);
+  });
   it('opens a panel above itself, and closes it with a second press', () => {
     open('audio');
     studio().selectTrack('audio');

@@ -22,10 +22,10 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
-| [Sharing and working together](#sharing-and-working-together) | 5 | 8 | 0 | 0 | 13 |
-| [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
+| [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
+| [Phones](#phones) | 2 | 2 | 2 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 145 | 21 | 14 | 9 | 189 |
+| **All** | 147 | 20 | 13 | 9 | 189 |
 
 ## Milestones
 
@@ -52,12 +52,12 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Bring a whole BandLab project over with one press | 🟡 | Works on a computer with the bookmark or the extension. A phone can't run them, but it can open the finished file. Sign in to BandLab first. Tests; three songs of up to 19 tracks and 409 MB brought over by hand. |
-| Bring your whole BandLab library over in one go | ✅ | On a computer. Press the bookmark on BandLab's Library page and choose the songs; they keep their picture, date and people, and it goes on after a stop. Tests; three songs of up to 19 tracks brought over by hand in one go, each as close to BandLab's mix as when it came alone. A whole large library hasn't been tried yet. |
+| Bring your whole BandLab library over in one go | ✅ | On a computer. Press the bookmark on BandLab's Library page and choose the songs; songs of other people that you work on are in the list too. They keep their picture, date and people, and it goes on after a stop. Tests; three songs of up to 19 tracks brought over by hand, stopped twice on the way, each as close to BandLab's mix as when it came alone; a list of 121 songs read to its end. A whole large library hasn't been tried yet. |
 | Tempo, time signature, key, tracks, clips, fades and mixer settings come along | ✅ | Tests; checked by hand. |
 | Notes and drum patterns come along | ✅ | Tests; checked by hand. |
 | Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
 | Sounds exactly as on BandLab until you change it | ✅ | Plays BandLab's finished mix, and BandLab's version of each track you leave alone. Tests; checked by hand, by recording what the studio plays. |
-| A report that compares the song with BandLab's mix | ✅ | Tests; checked by hand. |
+| A report that compares the song with BandLab's mix | ✅ | It also lists how close our own instruments and effects come to BandLab's, track by track. Tests; the report itself checked by hand. |
 | Start from BandLab's own downloads: separate tracks, MIDI and the mix | ✅ | You type in the tempo. Clips, effects and mixer settings aren't in those files. Tests. |
 | Import MP3, WAV, M4A, AAC and OGG | ✅ | Your browser has to know the format. Tests; WAV and M4A checked by hand. |
 | Import a video and use its sound | ✅ | The pictures are left out. Tests; checked by hand. |
@@ -259,7 +259,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| The Library: all your projects on the home page | 🟡 | With pictures, length, tempo, key and people, search, sorting, playing without opening, versions, copies and deleted songs. Your songs only, no feed. Works on a computer. On a phone, once the songs fill more than the screen, the newest ones, the search and the Import button can't be reached. You can't export a song's mix from here. Tests; tried by hand. |
+| The Library: all your projects on the home page | ✅ | With pictures, length, tempo, key and people, search, sorting, playing without opening, downloading the mix as WAV or MP3, versions, copies and deleted songs. Your songs only, no feed. Tests; tried by hand, also with 69 songs at phone size. |
 | Keep versions of a song and go back to them | ✅ | Tests; checked by hand. |
 | Saved by itself | ✅ | In your browser. Tests; checked by hand. |
 | Get a deleted song back for 30 days | ✅ | Tests; checked by hand. |
@@ -280,7 +280,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Listen, record and make small edits on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
 | The full editor on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
 | Automation on a phone | ✅ | Arm a track while playing, or tap the line to add points, drag to move and tap a point to see its value or delete it. Tests. |
-| Looper | ⬜ |  |
+| Looper | ✅ | On computers and phones. 16 pads: the 8 loops of a pack and 8 of your own. They start and stop on the bar, and what you play goes into the song as clips. Tests; tried by hand in the browser, nobody has judged it by ear yet. |
 | Performance effects for the looper: filter and gate pads, stutter, tape stop | ⬜ |  |
 | A safe sound mode for Android phones with trouble | ⬜ |  |
 

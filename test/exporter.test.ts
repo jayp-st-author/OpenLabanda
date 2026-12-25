@@ -874,9 +874,9 @@ test('says who is on a song, and leaves out other people\'s songs that can\'t be
   const other = { id: 'user-000002', name: 'Ana' };
   const [songs] = await listed(await mock(songsOf([
     { name: 'Mine', modifiedOn: '2026-11-02T10:00:00Z' }, { name: 'Ours', collaborators: [{ id: ME, name: 'Me' }, other, { id: 'user-000003', username: 'bo' }, null] },
-    { name: 'Theirs', author: other, collaborators: [{ id: ME, name: 'Me' }] }, { name: 'Closed', author: other, canEdit: false }, { name: 'Mine, but closed', canEdit: false },
+    { name: 'Theirs', author: other, collaborators: [{ id: ME, name: 'Me' }] }, { name: 'Theirs, shared', author: other, isCollaborator: true, canEdit: false }, { name: 'Closed', author: other, canEdit: false }, { name: 'Mine, but closed', canEdit: false },
   ])));
-  expect(songs!.map((x) => [x.title, x.isMine, x.others])).toEqual([['Mine', true, []], ['Ours', true, ['Ana', 'bo']], ['Theirs', false, ['Ana']], ['Mine, but closed', true, []]]);
+  expect(songs!.map((x) => [x.title, x.isMine, x.others])).toEqual([['Mine', true, []], ['Ours', true, ['Ana', 'bo']], ['Theirs', false, ['Ana']], ['Theirs, shared', false, ['Ana']], ['Mine, but closed', true, []]]);
   expect(songs![0]!.modifiedOn).toBe('2026-11-02T10:00:00Z');
 });
 

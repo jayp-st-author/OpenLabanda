@@ -209,8 +209,9 @@ export class ProjectDb {
   private open(): Promise<IDBDatabase> {
     return this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(this.name, ADDED.length);
-      request.onupgradeneeded = ({ oldVersion }) => {
-        for (const store of ADDED.slice(oldVersion).flat()) request.result.createObjectStore(store);
+      // Whatever is missing: two versions were called 3 for a while, one with kits and one with originals.
+      request.onupgradeneeded = () => {
+        for (const store of ADDED.flat()) if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
       };
       request.onsuccess = () => {
         // Let another tab with a newer version of the app upgrade the storage.

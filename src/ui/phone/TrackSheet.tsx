@@ -1,4 +1,6 @@
 /** The chosen track on a phone: what its head shows on a computer, and what recording needs. */
+import { isFarOff } from '../../engine/match.ts';
+import { isFrozen } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { lane } from '../../model/types.ts';
 import { currentTrack, endGesture, setPan, setVolume, toggleMute, toggleSolo } from '../actions.ts';
@@ -10,16 +12,19 @@ import { formatDb, formatPan } from '../format.ts';
 import { Icon } from '../icons.tsx';
 import { keyboardLabel, useKeyboards } from '../keyboards.ts';
 import { useLongPress } from '../long-press.ts';
+import { useMeasured } from '../match-watch.ts';
 import { openNewTrack } from '../NewTrack.tsx';
 import { arm, useInput } from '../recording.ts';
 import { useView } from '../session.ts';
 import { ClickSettings } from '../TopBar.tsx';
-import { KIND_ICON, levelOf, PlaybackSwitch, trackMenu } from '../TrackHeads.tsx';
+import { FAR_OFF, KIND_ICON, levelOf, PlaybackSwitch, trackMenu } from '../TrackHeads.tsx';
 
 export function TrackSheet() {
   useStudio((s) => s.project);
   useStudio((s) => s.selection);
   useKeyboards();
+  // Whether the track is far off may turn out while this is open.
+  useMeasured();
   const armedIds = useInput((s) => s.armed);
   const armedLanes = useView((s) => s.armedAutomation);
   const t = currentTrack();
@@ -43,6 +48,8 @@ export function TrackSheet() {
         <PlaybackSwitch track={t} />
         <Menu label={`More for ${t.name}`} items={() => trackMenu(t)}><Icon name="more" /></Menu>
       </div>
+      {/* A finger gets no tooltips. A frozen track has no switch. */}
+      {!isFrozen(t) && isFarOff(t) && <p className="dim">{FAR_OFF}.</p>}
       <div className="track-sheet-row toggles">
         <Button data-midi={`track/${t.id}/mute`} aria-pressed={t.muted} onClick={() => toggleMute(t.id)}>Mute</Button>
         <Button data-midi={`track/${t.id}/solo`} aria-pressed={t.solo} onClick={() => toggleSolo(t.id)}>Solo</Button>

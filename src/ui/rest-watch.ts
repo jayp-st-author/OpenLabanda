@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import type { ExactMix, Id, MixRest, Project } from '../model/types.ts';
 import { AudioStore } from '../engine/audio-store.ts';
+import { isNoMemory } from '../engine/memory.ts';
 import { isCurrent } from '../engine/rest.ts';
 import { isFrozen, thaw, usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
@@ -28,45 +29,64 @@ const isDue = ({ rest }: ExactMix): boolean => rest === undefined || (!!rest && 
 /** Resolves when the song has all of BandLab's sound that it can get. */
 export const restMeasured = (): Promise<void> => working?.done ?? Promise.resolve();
 
-function attach(signature: string, untouched: Project, rest: MixRest | null): void {
-  const add = (p: Project): Project => {
-    if (p.exactMix?.signature !== signature || !isDue(p.exactMix)) return p;
-    const { [p.exactMix.rest?.assetId ?? '']: _old, ...assets } = p.assets;
-    return {
-      ...p, exactMix: { ...p.exactMix, untouched, rest },
-      assets: rest ? { ...assets, [rest.assetId]: { id: rest.assetId, name: 'What BandLab\'s mix adds', kind: 'audio', ext: 'wav' } } : assets,
-    };
+const attach = (signature: string, untouched: Project, rest: MixRest | null) => (p: Project): Project => {
+  if (p.exactMix?.signature !== signature || !isDue(p.exactMix)) return p;
+  const { [p.exactMix.rest?.assetId ?? '']: _old, ...assets } = p.assets;
+  return {
+    ...p, exactMix: { ...p.exactMix, untouched, rest },
+    assets: rest ? { ...assets, [rest.assetId]: { id: rest.assetId, name: 'What BandLab\'s mix adds', kind: 'audio', ext: 'wav' } } : assets,
   };
-  // Into every undo step as well, and not as something to undo.
-  useStudio.getState().receive(add);
-}
+};
 
-async function measure(project: Project, signal: AbortSignal): Promise<void> {
+/** `loaded` has the sounds of the song as it is now. Returns what adds the rest to a song, and the file with its sound. */
+async function restOf(project: Project, loaded: AudioStore, signal: AbortSignal, onProgress: (fraction: number) => void) {
   const { assetId, signature } = project.exactMix!;
   const { exactMix: _, cover: __, ...plain } = project;
   const untouched = project.exactMix!.untouched ?? thaw(plain);
+  let song = project;
+  // Before anything else, because the next edit may let go of sounds.
+  let sounds = loaded.hold();
+  if (!usableMix(project) || project.tracks.some(isFrozen)) {
+    // Edited and closed before this was done, or frozen: go back to the song as it was, which needs its own sounds.
+    song = { ...untouched, exactMix: project.exactMix };
+    const own = new AudioStore(soundFile);
+    await own.loadProject(song);
+    sounds = own;
+  }
+  const mix = await loaded.load(assetId);
+  const { measureRest } = await import('../import/rest.ts');
+  const result = await measureRest(song, sounds, mix, { signal, onProgress });
+  signal.throwIfAborted();
+  return { add: attach(signature, untouched, result?.rest ?? null), result };
+}
+
+/** A song that isn't open, with the rest that opening it would measure. `sounds` gets the file; nothing is saved. */
+export async function withRest(project: Project, sounds: AudioStore, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Project> {
+  if (usableMix(project) || !isLearning(project)) return project;
+  try {
+    const { add, result } = await restOf(project, sounds, signal, onProgress);
+    if (result) sounds.put(result.rest.assetId, result.file);
+    return add(project);
+  } catch (e) {
+    signal.throwIfAborted();
+    if (isNoMemory(e)) throw e;
+    // As in the open song, which then plays without it. `mixClosed` tells.
+    console.error(e);
+    return project;
+  }
+}
+
+async function measure(project: Project, signal: AbortSignal): Promise<void> {
   useRestProgress.setState({ percent: 0 });
   const onProgress = (fraction: number) => {
     const percent = Math.floor(fraction * 100);
     if (percent !== useRestProgress.getState().percent) useRestProgress.setState({ percent });
   };
   try {
-    let song = project;
-    // Before anything else, because the next edit may let go of sounds.
-    let sounds = audio.hold();
-    if (!usableMix(project) || project.tracks.some(isFrozen)) {
-      // Edited and closed before this was done, or frozen: go back to the song as it was, which needs its own sounds.
-      song = { ...untouched, exactMix: project.exactMix };
-      const own = new AudioStore(soundFile);
-      await own.loadProject(song);
-      sounds = own;
-    }
-    const mix = await audio.load(assetId);
-    const { measureRest } = await import('../import/rest.ts');
-    const result = await measureRest(song, sounds, mix, { signal, onProgress });
-    signal.throwIfAborted();
+    const { add, result } = await restOf(project, audio, signal, onProgress);
     if (result) keepFile(result.rest.assetId, result.file);
-    attach(signature, untouched, result?.rest ?? null);
+    // Into every undo step as well, and not as something to undo.
+    useStudio.getState().receive(add);
   } catch (e) {
     if (signal.aborted) return;
     console.error(e);

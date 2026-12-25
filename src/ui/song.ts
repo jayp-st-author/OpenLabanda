@@ -10,7 +10,7 @@ import { askSure } from './dialogs/ask.tsx';
 import { writeBundle } from '../storage/bundle.ts';
 import { songLock } from '../storage/db.ts';
 import { isRecording, type LostRecording, lostRecordings, releaseInput } from './recording.ts';
-import { audio, db, player, syncPlayer, toast, toastError, transport, useView } from './session.ts';
+import { audio, db, leaving, player, syncPlayer, toast, toastError, transport, useView } from './session.ts';
 import { keepFile, soundFile, soundsSaved, unsavedSounds } from './sounds.ts';
 import { choosePoints } from './timeline/points.ts';
 import { during } from './toast.ts';
@@ -121,6 +121,7 @@ export const KEEP_DAYS = 30;
 export function watchLeaving(): () => void {
   const onHide = () => { if (document.visibilityState === 'hidden') void saveNow(); };
   const onLeave = (e: BeforeUnloadEvent) => {
+    leaving.finish();
     const unsaved = useStudio.getState().dirty || saving || isRecording();
     if (useApp.getState().screen !== 'studio' || !unsaved) return;
     void saveNow();
@@ -163,6 +164,7 @@ export async function settled(): Promise<boolean> {
     return isRecording();
   };
   if (recording()) return false;
+  leaving.finish();
   await saveNow();
   // Saving can take a while, and R works all the time.
   return !recording() && useApp.getState().save !== 'failed';
