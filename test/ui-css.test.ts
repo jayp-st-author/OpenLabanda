@@ -58,11 +58,8 @@ const elements = (rules: Rule[]) => [...new Set(rules.map((r) => apart(r.selecto
 const cutOff = (rules: Rule[]) => elements(rules).filter((e) => situations(rules, e).some(({ style: s }) => (
   /flex$/.test(s.display ?? '') && /^column/.test(s['flex-direction'] ?? '') && /auto|scroll/.test(s['overflow-y'] ?? '') && /^(center|end|flex-end)$/.test(s['justify-content'] ?? '')
 )));
-/** Rows of buttons of which one is chosen, that hide their scrollbar where there is a mouse: nobody sees that there are more. */
-const hidden = (rules: Rule[]) => {
-  const rows = elements(rules).flatMap((e) => /^(.+) (?:button\[aria-(?:current|pressed|selected)\b.*|\[role='tab'\])$/.exec(e)?.[1] ?? []);
-  return [...new Set(rows)].filter((e) => situations(rules, e).some(({ page, style }) => style['scrollbar-width'] === 'none' && !page.startsWith('html[data-size=\'phone\']')));
-};
+/** What scrolls but hides its scrollbar where there may be a mouse: nobody sees that there is more. */
+const hidden = (rules: Rule[]) => rules.filter((r) => !r.selector.startsWith('html[data-size=\'phone\']') && r.set.some(([name, value]) => name === 'scrollbar-width' && value === 'none')).map((r) => r.selector);
 
 const folder = join(import.meta.dirname, '../src/ui');
 const read = (file: string) => readFileSync(join(folder, file), 'utf8');
@@ -89,8 +86,7 @@ it('no column that scrolls puts its content in the middle', () => {
   expect(cutOff(every)).toEqual([]);
 });
 
-it('no row of tabs hides that there are more, except on phones', () => {
-  expect(hidden(rulesOf(`${read('sounds/sounds.css')} .sounds-views { overflow-x: auto; scrollbar-width: none; }`))).toEqual(['.sounds-views']);
-  // Known, and still to be mended: the instrument families in a window below 900 pixels.
-  expect(hidden(every)).toEqual(['.dock-families']);
+it('nothing that scrolls hides that there is more, except on phones', () => {
+  expect(hidden(rulesOf('.a { scrollbar-width: none; } html[data-size=\'phone\'] .b { scrollbar-width: none; }'))).toEqual(['.a']);
+  expect(hidden(every)).toEqual([]);
 });
