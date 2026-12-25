@@ -208,6 +208,9 @@ describe('imported tracks', () => {
     const many = Array.from({ length: ops.MOST_MADE }, (_, i) => ({ time: i, value: 1 }));
     expect(ops.withOriginals(ops.updateTrack(plain, s.track, { automation: { [at]: many } })).tracks[0]!.exact).toMatchObject({ made: {}, fx: ['one', 'tune', 'two'] });
     expect(known(ops.updateTrack(plain, s.track, { automation: { [at]: many } }))).toBe(false);
+    // Nor when its clips only come to it later: together with its effects they would be too much to open the song again.
+    const half = ops.updateTrack(p, s.track, (t) => ({ ...t, exact: { ...t.exact!, made: undefined, was: { ...t.exact!.was!, automation: { [at]: many.slice(1 + ops.chainWork({ ...t.exact!.was!, automation: {} })) } } } }));
+    expect(ops.withOriginals(half).tracks[0]!.exact!.made).toBeUndefined();
   });
 
   test('turning the render into clips covers all of it, seamlessly', () => {

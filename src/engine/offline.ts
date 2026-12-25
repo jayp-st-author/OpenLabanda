@@ -166,7 +166,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
   }
 
   const editable = tracks.filter((t) => !isWhole(t) || !isPlain(t));
-  const processed = !finished && (project.buses.some((b) => b.effects.length) || editable.some((t) => t.effects.length || t.autoPitch));
+  const processed = !finished && (project.buses.some((b) => b.effects.length) || editable.some((t) => t.effects.length || t.autoPitch || isGuided(t)));
   // What the finished mix has besides the tracks plays along with them, unless only the tracks are wanted.
   const rest = !finished && !onlyTracks && includeMaster ? project.exactMix?.rest : null;
   const delayed = processed || (!finished && includeMaster && project.mastering !== null) || !!rest;

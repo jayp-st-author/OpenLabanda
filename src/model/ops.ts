@@ -205,7 +205,7 @@ function remembering(p: Project, t: Track): Track {
   let next = exact.fx || !whose ? t : { ...t, exact: { ...exact, fx: whose.effects.filter(isOn).map((e) => e.id) } };
   // Before renders knew their clips, a track could be edited and set back to Exact. It then plays all of the render, and the next edit makes it editable.
   const recut = plays && old && JSON.stringify(old.regions) !== JSON.stringify(t.regions);
-  if (!exact.made && !recut && whose && clipWork(whose.regions) < MOST_MADE) {
+  if (!exact.made && !recut && whose && clipWork(whose.regions) + (exact.was ? chainWork(exact.was) : 0) < MOST_MADE) {
     next = { ...next, exact: { ...next.exact!, made: { bpm: plays ? p.bpm : untouched!.bpm, regions: whose.regions } } };
   }
   // A track that has known its effects for longer may have been changed since, and only the untouched song could tell.

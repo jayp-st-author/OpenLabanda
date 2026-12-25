@@ -144,6 +144,11 @@ describe('a changed effect of an imported track', () => {
     const edit = (x: Project) => knob('eq', { highGain: -20, midGain: -9 }, x);
     const truth = await play(edit({ ...song(keys(1)), assets }));
     expect(unlike(await play(edit(q), render), truth)).toBeLessThan(unlike(await play(editable(edit(q))), truth) / 2);
+    // Without any effects left, comparing still takes time, which an export has to cut off.
+    const bare = await play(['eq', 'comp', 'tone'].reduce((x, id) => ops.removeEffect(x, 't', id), q), render, { includeMaster: false });
+    const begins = (x: Sides) => x[0]!.findIndex((v) => Math.abs(v) > 0.01) / SR;
+    expect(begins(bare)).toBeGreaterThan(0.45);
+    expect(begins(bare)).toBeLessThan(0.52);
   });
 
   test('at another tempo it goes on with what the render has of its clips', async () => {
