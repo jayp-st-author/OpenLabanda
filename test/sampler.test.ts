@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioRegion, Project, SamplerPad } from '../src/model/types.ts';
 import { newMidiRegion, newProject, newTrack, soundSignature, TRACK_COLORS } from '../src/model/ops.ts';
 import { readBundle, writeBundle } from '../src/storage/bundle.ts';
+import { encodeWav } from '../src/export/wav.ts';
 import { ProjectDb } from '../src/storage/db.ts';
 import { validateProject } from '../src/storage/validate.ts';
 import type { MenuItem } from '../src/ui/controls.tsx';
@@ -221,6 +222,23 @@ describe('a clip on a pad', () => {
     expect(loud(cut!, 0.1, 0.45)).toBeCloseTo(0.025, 2);
     expect(loud(cut!, 0.55, 0.9)).toBeCloseTo(0.25, 2);
     expect(pitch(fast!) / pitch(tone(1, 0.5))).toBeCloseTo(2, 1);
+  });
+  it('gives the pad the same from a sound that is kept as whole numbers without its long silence', async () => {
+    const { clipToPad } = await work();
+    const { audio } = ui.session;
+    const gap = tone(4, 0.5);
+    gap.getChannelData(0).fill(0, 44100, 3 * 44100);
+    audio.put('packed', encodeWav(gap, 16));
+    await audio.duration('packed');
+    expect(audio.clip('packed')!.channels[0]).toBeInstanceOf(Int16Array);
+    studio().open({ ...song(), assets: { ...song().assets, packed: { id: 'packed', name: 'packed', kind: 'audio', ext: 'wav', duration: 4 } } });
+    const id = addSampler();
+    ui.session.useView.setState({ sampler: { trackId: id, pitch: 36 } });
+    await clipToPad(clip({ assetId: 'packed', offset: 2.5, duration: 1, gain: 1 }));
+    const got = (await soundOf(padsOf(id)[0]!)).getChannelData(0), want = gap.getChannelData(0).subarray(2.5 * 44100, 3.5 * 44100);
+    // The edges have a clip's short fades.
+    expect(Math.max(...[0.2, 0.499, 0.501, 0.7, 0.9].map((s) => Math.round(s * 44100)).map((i) => Math.abs(got[i]! - want[i]!)))).toBeLessThan(1e-3);
+    expect(peak(await soundOf(padsOf(id)[0]!))).toBeCloseTo(0.5, 2);
   });
   it('says so when all pads have a sound, and changes nothing', async () => {
     const { clipToPad } = await work();

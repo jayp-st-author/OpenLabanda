@@ -5,6 +5,7 @@ import type { MidiRegion, Note, Track } from '../src/model/types.ts';
 import { lane } from '../src/model/types.ts';
 import { newAudioRegion, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
+import { encodeWav } from '../src/export/wav.ts';
 import { effectById } from '../src/effects/registry.ts';
 
 const now = vi.hoisted(() => ({
@@ -254,6 +255,20 @@ describe('settings of a sampler pad', () => {
     expect(pad!.length).toBeLessThan(1);
     expect(at('Start')).toBeCloseTo(2 - pad!.offset - pad!.length);
     expect(at('End')).toBeCloseTo(1.5);
+  });
+  test('normalise finds the part in a sound kept as whole numbers without its long silence', async () => {
+    const sound = new AudioBuffer({ length: 44100 * 4, numberOfChannels: 1, sampleRate: 44100 });
+    // Loud for half a second, long silence, then quiet from three seconds on.
+    sound.getChannelData(0).forEach((_, i, data) => { data[i] = i < 22050 ? 0.5 : i < 44100 * 3 ? 0 : 0.1; });
+    audio.put('packed', encodeWav(sound, 16));
+    await audio.duration('packed');
+    expect(audio.clip('packed')!.channels[0]).toBeInstanceOf(Int16Array);
+    expect(audio.clip('packed')!.segments).toHaveLength(2);
+    const ui = panel({}, [{ ...newPad(36, 'packed', 'Late'), normalised: true, offset: 3, length: 0.5 }]);
+    const pop = ui.get('Slice across pads');
+    fire(pop, 'onToggle', { newState: 'open' });
+    fire(pop.children.at(-1)!, 'onClick');
+    expect(pads()[0]!.gain).toBeCloseTo(8, 1);
   });
   test('Save as my kit needs a sound to save', () => {
     const ui = panel({}, []);

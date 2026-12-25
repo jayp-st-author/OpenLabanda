@@ -4,6 +4,7 @@ import type { Asset, ParamValue, SamplerPad, Track } from '../../model/types.ts'
 import type { TakeCopy } from '../../storage/db.ts';
 import { editTrack, findTrack, updateTrack } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
+import { clipOf, stored } from '../../engine/regions.ts';
 import { padLevel, sampler } from '../../instruments/sampler.ts';
 import { colorItems, colorName } from '../colors.ts';
 import { askText } from '../dialogs/ask.tsx';
@@ -43,7 +44,13 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
   const sound = pad && audio.clip(pad.assetId);
   const duration = sound ? sound.length / sound.sampleRate : pad ? assets[pad.assetId]?.duration ?? 1 : 1;
   const [start, end] = pad ? padPart(pad, duration) : [0, 1];
-  const level = useMemo(() => (pad && sound ? padLevel(pad, { rate: sound.sampleRate, channels: sound.channels }) : 1), [pad, sound]);
+  const level = useMemo(() => {
+    // Not from `sound`, which can have its long silences left out: the part would be somewhere else in it.
+    const buffer = pad?.normalised && audio.get(pad.assetId);
+    if (!buffer) return 1;
+    const whole = clipOf(buffer);
+    return padLevel(pad, { rate: whole.sampleRate, channels: whole.channels.map((_, c) => stored(whole, c)) });
+  }, [pad, sound]);
 
   const change = (label: string, run: (list: SamplerPad[]) => SamplerPad[], drag?: string, how = editTrack) => edit(label, (p) => (
     how(p, track.id, (t) => (t.instrument ? { ...t, instrument: { ...t.instrument, pads: run(t.instrument.pads ?? []) } } : t))
