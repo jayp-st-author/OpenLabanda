@@ -18,7 +18,7 @@
 .bar-title:hover { border-color: var(--line); }
 .bar-title:focus { background: var(--bg); border-color: var(--lamp); }
 /* It fits; should a long preset name or large letters say otherwise, it scrolls instead of being cut off. */
-.bar-play-row { overflow-x: auto; scrollbar-width: none; }
+.bar-play-row { overflow: auto hidden; }
 .bar-play-row > * { flex: none; }
 .bar-mastering { display: flex; align-items: center; gap: 6px; }
 .bar-mastering .dock-pop-button { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

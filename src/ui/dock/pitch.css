@@ -16,7 +16,7 @@
 }
 /* On a phone the tools stay on one line that scrolls, so the notes keep their room. */
 @media (width < 700px) {
-  .dock-pitch .dock-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .dock-pitch .dock-tools { flex-wrap: nowrap; overflow-x: auto; }
   .dock-audio-head { flex-wrap: wrap; }
   .dock-audio-head > .dock-choice { margin: 4px 4px 0; }
 }

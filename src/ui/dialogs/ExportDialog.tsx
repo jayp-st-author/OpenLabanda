@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { M4aBitrate } from '../../export/m4a.ts';
-import { usableMix } from '../../model/ops.ts';
 import { song } from '../actions.ts';
 import { Button, Dialog, Progress, Select, Switch } from '../controls.tsx';
-import { type ExportOptions, exportSong, type Kind, wasCancelled } from '../exporting.ts';
-import { formatDb, formatTime } from '../format.ts';
+import { bestQuality, exportedText, type ExportOptions, exportSong, type Kind, wasCancelled } from '../exporting.ts';
+import { formatTime } from '../format.ts';
 import { download, fileName, saveBundle } from '../song.ts';
 import { during, messageOf } from '../toast.ts';
 import { closeDialog } from './ask.tsx';
@@ -22,7 +21,7 @@ export function ExportDialog({ trackId }: { trackId?: string }) {
   const project = song();
   const [kind, setKind] = useState<Kind | 'olab'>(trackId ? 'stems' : 'wav');
   const [options, setOptions] = useState<Omit<ExportOptions, 'kind'>>(() => ({
-    bits: usableMix(project) ? 32 : 24, kbps: 320, m4aKbps: 256, range: 'song', normalise: false, fader: 'post',
+    ...bestQuality(project), m4aKbps: 256, range: 'song', normalise: false, fader: 'post',
     trackIds: trackId ? [trackId] : project.tracks.filter((t) => t.regions.length || t.exact).map((t) => t.id), trackFormat: 'wav',
   }));
   const [progress, setProgress] = useState<number | null>(null);
@@ -52,9 +51,9 @@ export function ExportDialog({ trackId }: { trackId?: string }) {
         await saveBundle();
         setMessage({ text: 'Exported.' });
       } else {
-        const { blob, ext, name, lowered = 1 } = await during(() => exportSong(song(), { ...options, kind }, control.signal, setProgress));
+        const { blob, ext, name, lowered } = await during(() => exportSong(song(), { ...options, kind }, control.signal, setProgress));
         download(blob, fileName(kind === 'stems' ? name ? `${project.name} ${name}` : `${project.name} tracks` : project.name, ext));
-        setMessage({ text: lowered > 1.0005 ? `Exported, ${formatDb(lowered)} quieter than here so that no loud moment is cut off.` : 'Exported.' });
+        setMessage({ text: exportedText(lowered) });
       }
     } catch (e) {
       if (!wasCancelled(e)) { console.error(e); setMessage({ text: messageOf(e), bad: true }); }
