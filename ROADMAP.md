@@ -19,13 +19,13 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Arranging](#arranging) | 21 | 7 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 23 | 1 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 11 | 2 | 6 | 4 | 23 |
-| [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
+| [Effects](#effects) | 31 | 7 | 3 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 7 | 3 | 4 | 0 | 14 |
 | [Exporting](#exporting) | 3 | 3 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 115 | 37 | 26 | 9 | 187 |
+| **All** | 120 | 33 | 25 | 9 | 187 |
 
 ## Milestones
 
@@ -178,10 +178,10 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Up to 20 effects on a track ◆ | ✅ | We set no limit. Tests. |
-| Visual EQ ◆ | 🟡 | Eight points, each with every filter type and its own switch. No live picture of the sound behind the curve. |
-| Eight effects with one knob ◆ | 🟡 | Only the room so far. |
+| Visual EQ ◆ | ✅ | Eight points, each with every filter type and its own switch, plus a live frequency picture behind the curve while playing. Tests. |
+| Eight effects with one knob ◆ | ✅ | Room, Warmth, Air, Punch, Echo, Width, Crush and Glue. Tests. |
 | Vocal reverb that steps aside while you sing ◆ | ✅ | Tests. |
-| Shimmer reverb ◆ | ⬜ |  |
+| Shimmer reverb ◆ | ✅ | Octave-up reverb tail. Tests. |
 | Bit crusher with bit depth and sample rate | ✅ | Called Digital Wreck. Tests. |
 | Clean limiter ◆ | ✅ | Tests. |
 | Rhythmic gate ◆ | ✅ | Called Chopper. Tests. |
@@ -204,8 +204,8 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Chorus | ✅ | Three kinds. Tests. |
 | Noise gate | ✅ | Tests. |
 | Warm overdrive and vibrato pedals | ✅ | Tests. |
-| Wah, distortion, fuzz, phaser, flanger and tremolo | 🟡 | No flanger, and the wah follows your playing instead of a pedal. |
-| Guitar and bass amps with speaker cabinets | 🟡 | Two amps, and cabinets for guitar and bass. No single effect that holds several amps. |
+| Wah, distortion, fuzz, phaser, flanger and tremolo | ✅ | Flanger, pedal mode on Auto Wah, plus distortion, fuzz, phaser and tremolo. Tests. |
+| Guitar and bass amps with speaker cabinets | ✅ | Eight guitar and bass amp characters in one effect with matched or chosen cabinets, plus standalone amp heads and cabinets. Tests. |
 | Presets for voice, guitar and bass | 🟡 | 14 for voice, 8 for guitar and 5 for bass. BandLab has more than 110. |
 | Save your own presets and share them | 🟡 | Saving works. You share them as a file, not with a link. |
 | Describe a sound and get a preset ◆ | ⬜ |  |

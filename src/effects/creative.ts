@@ -53,8 +53,9 @@ const autoFilter = effect({
 
 const autoWah = effect({
   id: 'auto-wah', name: 'Auto Wah', category: 'creative', bandlab: ['autoWah'],
-  about: 'A wah that follows your playing instead of your foot.',
+  about: 'A wah that follows your playing, or a Pedal knob you can move yourself.',
   params: [
+    pick('control', 'Mode', { envelope: 'Follow Playing', pedal: 'Pedal' }), num('pedal', 'Pedal', 0, 1, 0.5),
     num('filter', 'Range', 0, 100, 25, '%'), num('sensitivity', 'Sensitivity', 0, 100, 30, '%'), num('release', 'Release', 0, 100, 30, '%'),
     pick('polarity', 'Direction', { positive: 'Up', negative: 'Down' }), pick('mode', 'Type', WAH_TYPES), num('depth', 'Sway Depth', 0, 100, 0, '%'),
     num('speed', 'Sway Rate', 0.02, 20, 2, 'Hz', 'log'), num('outLevel', 'Output', -24, 24, 0, 'dB'),
@@ -65,15 +66,21 @@ const autoWah = effect({
     const out = g.gain();
     input.connect(m.filter.input);
     m.filter.output.connect(out);
-    const now = () => [200 * 30 ** (g.n('filter') / 100), g.s('mode') === 'bpf' ? 2.5 : 9, 0] as const;
+    const now = () => [200 * 30 ** (g.s('control') === 'pedal' ? g.n('pedal') : g.n('filter') / 100), g.s('mode') === 'bpf' ? 2.5 : 9, 0] as const;
+    const move = (at: number) => {
+      const foot = g.s('control') === 'pedal';
+      m.filter.set(...now(), at);
+      glide(m.env.gain, foot ? 0 : (g.s('polarity') === 'negative' ? -1 : 1) * g.n('sensitivity') * 240, at);
+      glide(m.swing.gain, foot ? 0 : g.n('depth') * 24, at);
+    };
     return {
       input, output: out,
       on: {
         mode: (at) => m.filter.load(NATIVE[g.s('mode')]!, ...now(), at),
-        filter: (at) => m.filter.set(...now(), at),
-        'sensitivity polarity': (at) => glide(m.env.gain, (g.s('polarity') === 'negative' ? -1 : 1) * g.n('sensitivity') * 240, at),
+        'control pedal filter': move,
+        'sensitivity polarity': (at) => glide(m.env.gain, g.s('control') === 'pedal' ? 0 : (g.s('polarity') === 'negative' ? -1 : 1) * g.n('sensitivity') * 240, at),
         release: (at) => glide(m.level.frequency, 0.35 / lerp(0.03, 0.6, g.n('release') / 100), at),
-        depth: (at) => glide(m.swing.gain, g.n('depth') * 24, at),
+        depth: (at) => glide(m.swing.gain, g.s('control') === 'pedal' ? 0 : g.n('depth') * 24, at),
         speed: (at) => m.tempo(g.n('speed'), at, true),
         outLevel: (at) => glide(out.gain, db(g.n('outLevel')), at),
       },

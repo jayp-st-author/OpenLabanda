@@ -1,7 +1,7 @@
 /** Live playback: transport, looping, metronome, live keys and meters. */
 import type { Id, Project } from '../model/types.ts';
 import { barLength } from '../model/ops.ts';
-import { Graph, QUANTUM, SILENT_END, realDeps, type GraphDeps, type Level, type Run } from './graph.ts';
+import { Graph, QUANTUM, SILENT_END, realDeps, type GraphDeps, type Level, type Run, type SpectrumReading } from './graph.ts';
 import type { AudioStore } from './audio-store.ts';
 import { type ClickSound, makeClicks } from './clicks.ts';
 import { inWords, isNoMemory } from './memory.ts';
@@ -69,6 +69,7 @@ export class Player {
   private previewing: AudioBufferSourceNode | null = null;
   private releasedAt = -Infinity;
   private returning: ReturnType<typeof setTimeout> | undefined;
+  private readonly spectra = new Set<{ ownerId: Id; effectId: Id; active: { read(): SpectrumReading | null; stop(): void } | null }>();
 
   constructor(audio: AudioStore, options: PlayerOptions = {}) {
     this.audio = audio;
@@ -122,6 +123,7 @@ export class Player {
       this.graph = new Graph(this.ctx, this.project!, this.audio, { deps: this.deps });
       this.graph.onMixHeard = () => this.onHeardMix?.(this.heardMix);
       if (this.heardMix) this.onHeardMix?.(true);
+      for (const s of this.spectra) s.active ??= this.graph.watchSpectrum(s.ownerId, s.effectId);
     });
     if (this.graph) {
       const { latency } = this.graph;
@@ -418,10 +420,22 @@ export class Player {
     return this.graph?.level(id) ?? { peak: 0, rms: 0 };
   }
 
+  /** Watch one effect's live spectrum until `stop()` is called; creates no analyser otherwise. */
+  watchSpectrum(ownerId: Id, effectId: Id): { read(): SpectrumReading | null; stop(): void } {
+    const entry = { ownerId, effectId, active: this.graph ? this.graph.watchSpectrum(ownerId, effectId) : null };
+    this.spectra.add(entry);
+    return {
+      read: () => entry.active?.read() ?? null,
+      stop: () => { this.spectra.delete(entry); entry.active?.stop(); entry.active = null; },
+    };
+  }
+
   async dispose(): Promise<void> {
     this.stop();
     clearTimeout(this.returning);
     this.preview(null);
+    for (const s of this.spectra) { s.active?.stop(); s.active = null; }
+    this.spectra.clear();
     this.graph?.dispose();
     await this.ctx.close();
   }

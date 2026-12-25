@@ -69,6 +69,9 @@ export function idleParams(def: EffectDef, params: Record<string, ParamValue>): 
     if (x.type !== 'choice' || !x.options.every((o) => keys.has(o.value))) continue;
     for (const o of x.options) if (o.value !== params[x.key]) idle.add(o.value);
   }
+  if (def.id === 'auto-wah') {
+    for (const key of params.control === 'pedal' ? ['filter', 'sensitivity', 'release', 'polarity', 'depth', 'speed'] : ['pedal']) idle.add(key);
+  }
   return idle;
 }
 

@@ -4,7 +4,7 @@ import { shiftFrames } from './processors.ts';
 const inputType = pick('inputType', 'Made For', { vocal: 'Voice and Melody', percussion: 'Drums' });
 
 /** One shifted copy of the input. */
-function shifter(g: Graph, semitones = 0) {
+export function shifter(g: Graph, semitones = 0) {
   // Shifting up would fold the top octave back down, so take it out first.
   const guard = g.biquad('lowpass', g.ctx.sampleRate / 2, -3);
   const node = g.worklet('ol-shift');

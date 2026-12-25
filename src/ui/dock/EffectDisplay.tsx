@@ -1,9 +1,10 @@
 /** Pictures for effects that have one: equaliser curves with points to drag, and compressor curves. */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import type { ParamValue } from '../../model/types.ts';
+import type { Id, ParamValue } from '../../model/types.ts';
 import { clamp } from '../../model/ops.ts';
 import type { EffectDef, NumberParam } from '../../effects/types.ts';
+import { onFrame, player, useTransportState } from '../session.ts';
 import { type Handle, eqPicture, freqToX, levelCurve, response, xToFreq } from './curves.ts';
 import { isClipKey } from './shared.tsx';
 
@@ -14,12 +15,64 @@ const H = 132;
 const FREQS = [50, 100, 200, 500, 1000, 2000, 5000, 10000];
 const hz = (f: number) => (f >= 1000 ? `${Number((f / 1000).toFixed(f < 10000 ? 2 : 1))} kHz` : `${Math.round(f)} Hz`);
 
-export function EqDisplay({ def, params, selected, onSelect, onChange, onCommit }: {
+/** Closed SVG path under the live frequency spectrum, or empty when silent. */
+export function spectrumPath(bins: Float32Array, sampleRate: number): string {
+  if (!bins.length || !(sampleRate > 0)) return '';
+  const nyquist = sampleRate / 2;
+  const floor = -84, ceil = -6;
+  let any = false;
+  let d = `M0 ${H}`;
+  for (let px = 0; px <= W; px += 4) {
+    const at = (xToFreq(px / W) / nyquist) * bins.length;
+    const i = Math.min(bins.length - 1, Math.max(0, Math.floor(at)));
+    const next = Math.min(bins.length - 1, i + 1);
+    const a = bins[i]!, b = bins[next]!;
+    const db = Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * (at - i) : floor;
+    if (db > floor + 1) any = true;
+    const py = H - clamp((db - floor) / (ceil - floor), 0, 1) * (H - 6);
+    d += `L${px} ${py.toFixed(1)}`;
+  }
+  return any ? `${d}L${W} ${H}Z` : '';
+}
+
+export function EqDisplay({ def, params, selected, onSelect, onChange, onCommit, trackId, effectId }: {
   def: EffectDef; params: Record<string, ParamValue>; selected: number; onSelect(i: number): void; onChange: SetParams; onCommit(): void;
+  trackId?: Id; effectId?: Id;
 }) {
   const svg = useRef<SVGSVGElement>(null);
+  const spec = useRef<SVGPathElement>(null);
   const [dragging, setDragging] = useState(false);
+  const playing = useTransportState((s) => s.playing);
   const picture = eqPicture(def.id, params);
+  const live = !!picture && playing && !!trackId && !!effectId;
+
+  useEffect(() => {
+    const path = spec.current;
+    if (!live || !path) return;
+    let tap: ReturnType<typeof player.watchSpectrum> | null = null;
+    let cancel: (() => void) | null = null;
+    const start = () => {
+      if (tap || (typeof document !== 'undefined' && document.hidden)) return;
+      tap = player.watchSpectrum(trackId!, effectId!);
+      cancel = onFrame(() => {
+        const data = tap?.read();
+        path.setAttribute('d', data ? spectrumPath(data.bins, data.sampleRate) : '');
+      });
+    };
+    const stop = () => {
+      cancel?.(); cancel = null;
+      tap?.stop(); tap = null;
+      path.setAttribute('d', '');
+    };
+    const onVis = () => { if (document.hidden) stop(); else start(); };
+    start();
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    return () => {
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+      stop();
+    };
+  }, [live, trackId, effectId]);
+
   if (!picture) return null;
   const { sections, handles, range, level } = picture;
   const x = (f: number) => clamp(freqToX(f), 0, 1) * W;
@@ -67,6 +120,7 @@ export function EqDisplay({ def, params, selected, onSelect, onChange, onCommit 
       {[-range / 2, 0, range / 2].map((db) => <line key={db} x1={0} x2={W} y1={y(db)} y2={y(db)} className={db ? 'grid' : 'zero'} />)}
       {[100, 1000, 10000].map((f) => <text key={f} x={x(f) + 3} y={H - 4}>{hz(f)}</text>)}
       <text x={3} y={y(range / 2) - 3}>{range / 2} dB</text>
+      <path ref={spec} className="spectrum" />
       <path d={line} className="curve" />
       {handles.map((h, i) => (
         <g

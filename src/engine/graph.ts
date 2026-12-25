@@ -74,6 +74,7 @@ export interface GraphOptions {
 }
 
 export interface Level { peak: number; rms: number }
+export interface SpectrumReading { bins: Float32Array; sampleRate: number }
 
 /** Seconds a fader takes to reach a new value, and a restarted track to fade over. */
 const GLIDE = 0.015;
@@ -207,6 +208,47 @@ class Meter {
       level.rms = Math.max(level.rms, Math.sqrt(sum / this.data.length));
     }
     return level;
+  }
+}
+
+/** Live frequency picture for one effect's output. Held only while a visible EQ card asks for it. */
+class SpectrumTap {
+  readonly ownerId: Id;
+  readonly effectId: Id;
+  private source: AudioNode | null = null;
+  private tap: AnalyserNode | null = null;
+  private readonly bins = new Float32Array(1024);
+
+  constructor(ownerId: Id, effectId: Id) {
+    this.ownerId = ownerId;
+    this.effectId = effectId;
+  }
+
+  attach(source: AudioNode | null): void {
+    if (source === this.source) return;
+    if (this.source && this.tap) try { this.source.disconnect(this.tap); } catch {}
+    this.source = source;
+    if (!source) return;
+    if (!this.tap) {
+      this.tap = source.context.createAnalyser();
+      this.tap.fftSize = this.bins.length * 2;
+      this.tap.smoothingTimeConstant = 0.8;
+      this.tap.minDecibels = -90;
+      this.tap.maxDecibels = 0;
+    }
+    source.connect(this.tap);
+  }
+
+  read(): SpectrumReading | null {
+    if (!this.tap || !this.source) return null;
+    this.tap.getFloatFrequencyData(this.bins);
+    return { bins: this.bins, sampleRate: this.tap.context.sampleRate };
+  }
+
+  drop(): void {
+    if (this.source && this.tap) try { this.source.disconnect(this.tap); } catch {}
+    this.source = null;
+    this.tap = null;
   }
 }
 
@@ -703,6 +745,7 @@ export class Graph {
   /** How the direct sound and each bus reach `sum`: held back by `wait` seconds. */
   private readonly routes = new Map<AudioNode, { wait: number; delay: DelayNode | null }>();
   private masterMeter: Meter | null = null;
+  private readonly spectra = new Set<SpectrumTap>();
   private copies = new Map<AudioBuffer, { span: Span; clip: Clip }[]>();
   private tracksFirst = false;
   private held = new Map<string, (at: number) => void>();
@@ -1027,6 +1070,7 @@ export class Graph {
       for (const run of this.runs) run.syncBus(bus, now + LEAD);
     }
     this.refresh(restart, relane);
+    if (rebuilt) for (const tap of this.spectra) tap.attach(this.effectOutput(tap.ownerId, tap.effectId));
     this.joinRest();
     this.chooseMix();
   }
@@ -1315,9 +1359,30 @@ export class Graph {
     for (const strip of this.strips.values()) strip.restMeter();
   }
 
+  private effectOutput(ownerId: Id, effectId: Id): AudioNode | null {
+    const strip = this.strips.get(ownerId);
+    if (strip) return strip.effect(effectId)?.output ?? strip.fader;
+    const bus = this.buses.get(ownerId);
+    if (bus) return bus.chain?.node(effectId)?.output ?? bus.output;
+    return null;
+  }
+
+  /** Creates an analyser on one effect's output until `stop()` is called. Zero cost when not watched. */
+  watchSpectrum(ownerId: Id, effectId: Id): { read(): SpectrumReading | null; stop(): void } {
+    const tap = new SpectrumTap(ownerId, effectId);
+    tap.attach(this.effectOutput(ownerId, effectId));
+    this.spectra.add(tap);
+    return {
+      read: () => tap.read(),
+      stop: () => { this.spectra.delete(tap); tap.drop(); },
+    };
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    for (const tap of this.spectra) tap.drop();
+    this.spectra.clear();
     for (const s of this.strips.values()) s.dispose();
     for (const b of this.buses.values()) b.dispose();
     this.route.mastering?.dispose();

@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- New effects: Flanger, Shimmer Reverb, seven One-Knob effects (Warmth, Air, Punch, Echo, Width, Crush, Glue), a Pedal mode for Auto Wah, Guitar & Bass Amps with eight amp characters and matched speaker cabinets, and a live frequency spectrum behind EQ curves while playing.
 - Imported clips with another speed or pitch now have BandLab's own waves, not only its loudness and tone. Measured on 11 clips without effects in three real songs: 94 to 100 % similar to BandLab's sound, where it was 0 to 15 % before. Clips you make in the studio stretch as before. Songs imported before this need a new import.
 - Sampler pads can repeat while they are held, play backwards and be normalised, and each can have an attack, release, tone and colour of its own. One sound across the keys can do the same. Pads from older songs sound exactly as before. Pads from BandLab keep their attack and release.
 - Sampler kits: save all pads with their sounds as a kit of your own for all your songs, or start from one of six starter kits, made from OpenLabanda.Studio's own drums and instruments.
