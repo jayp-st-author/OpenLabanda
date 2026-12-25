@@ -34,6 +34,7 @@ interface Place { view: View; name: string; icon: ReactNode }
 /** The links on the left. More kinds of songs, or other pages, go in here. */
 const PLACES: Place[] = [{ view: 'all', name: 'All songs', icon: <Icon name="wave" /> }, { view: 'bandlab', name: 'From BandLab', icon: <Icon name="bring" /> }];
 const ONLINE_PLACES: Place[] = [{ view: 'shared', name: 'Shared with me', icon: <Glyph name="person" /> }, { view: 'together', name: 'Collaborations', icon: <Glyph name="share" /> }];
+const WHOLE = 'Bring my whole library';
 const NONE: Record<View, string> = {
   all: 'No songs yet.', bandlab: 'No songs from BandLab yet. Import brings them here.', shared: 'Nobody has shared a song with you yet.',
   together: 'Nothing yet. Open a song, press Share, and it shows here on every device you sign in on.', deleted: '',
@@ -76,6 +77,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   }, []);
 
   const importItems = (): MenuItem[] => [
+    ...(LIBRARY_READY ? [{ label: WHOLE, icon: 'bring', run: openBandlabDialog } satisfies MenuItem] : []),
     { label: 'Bring songs from BandLab', icon: 'bring', run: openBandlabDialog },
     { label: 'Open a file', icon: 'folder', ...(!phone && { about: 'Or drop it anywhere: songs, BandLab exports, audio and MIDI' }), run: () => void chooseFiles().then(openFiles) },
     { label: 'Master finished files', icon: 'effects', run: () => showDialog(<MasterFilesDialog />) },
@@ -88,6 +90,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
     </button>
   );
   const isEmpty = !entries?.length;
+  const whole = LIBRARY_READY && !!songs && isEmpty && <Button icon="bring" className="home-new" onClick={openBandlabDialog}>{WHOLE}</Button>;
 
   return (
     <div className="home">
@@ -118,6 +121,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
                 {!isEmpty && <Menu className="ctl-button" label={`Sort by: ${SORTS[sort]}`} items={sortItems}><span>{SORTS[sort]}</span><Icon name="chevron" size={12} /></Menu>}
                 <span className="home-tools-gap" />
                 <Menu className="ctl-button" label="Import" items={importItems}><Icon name="bring" /><span>Import</span></Menu>
+                {!phone && whole}
                 {!phone && create}
               </div>
               {!isEmpty && (
@@ -135,7 +139,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           )}
         </main>
       </div>
-      <footer className="home-foot"><PlayerBar />{phone && create}</footer>
+      <footer className="home-foot"><PlayerBar />{phone && whole}{phone && create}</footer>
     </div>
   );
 }

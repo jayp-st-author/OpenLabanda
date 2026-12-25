@@ -36,6 +36,7 @@
 .home-open { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; min-height: 56px; padding: 0; background: none; border: 0; text-align: left; }
 .home-open > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-open .dim { font-size: 13px; }
+.home-from { color: var(--text); font-weight: 500; }
 .home-name { overflow: hidden; font-size: 16px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .home-deleted-actions { display: flex; flex: none; gap: 8px; }
 

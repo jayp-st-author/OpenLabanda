@@ -71,7 +71,7 @@ export const Row = memo(function Row({ song, then }: { song: Entry; then(job: Pr
   return (
     <li className="home-song" onContextMenu={onContextMenu}>
       <div className="home-picture"><Picture about={about} />{id && <PlayButton song={{ ...song, id }} />}</div>
-      <button type="button" className="home-open" onClick={() => open(song)}><span className="home-name">{name}</span><span className="dim">{lineOf(song)}</span></button>
+      <button type="button" className="home-open" onClick={() => open(song)}><span className="home-name">{name}</span><span className="dim">{about?.isImport && <><span className="home-from"><span className="sr-only">From </span>BandLab</span> · </>}{lineOf(song)}</span></button>
       <Menu label={label} items={items}><Icon name="more" /></Menu>
     </li>
   );

@@ -5,6 +5,7 @@ import { FakeDb, openFake } from './fake-db.ts';
 import { addRegion, addTrack, newAudioRegion, newProject, newTrack, soundSignature } from '../src/model/ops.ts';
 import type { Project } from '../src/model/types.ts';
 import { encodeWav } from '../src/export/wav.ts';
+import { madeUpSong } from './fill-library.ts';
 import type { MenuItem } from '../src/ui/controls.tsx';
 
 Object.assign(globalThis, { location: { origin: '', pathname: '' } });
@@ -44,7 +45,7 @@ function song(name: string, change: Partial<Project> = {}): Project {
 const imported = (name: string): Project => {
   const p = song(name, { origin: { app: 'bandlab', revisionId: 'r', importedAt: '2026-01-01', mixdownAssetId: 'mix', notes: [], modifiedAt: '2020-02-03T00:00:00Z', people: ['Zoé Ray', 'Ben', 'Cleo'] } });
   p.assets.mix = { id: 'mix', name: 'mix', kind: 'audio', ext: 'm4a', duration: 1 };
-  return { ...p, exactMix: { assetId: 'mix', delay: 0, signature: soundSignature(p), masterVolume: 1 } };
+  return { ...p, exactMix: { assetId: 'mix', delay: 0, signature: soundSignature(p), masterVolume: 1, untouched: p } };
 };
 const blobs = new Map<string, Blob>();
 beforeEach(() => {
@@ -73,6 +74,9 @@ it('searches names and people without accents, and sorts, an unchanged import by
   for (const p of [song('Song 10'), imported('Café'), song('Song 9')]) { await db.save(p); await wait(); }
   const s = await home();
   expect(names(s)).toEqual(['Song 9', 'Song 10', 'Café']);
+  // Only what came from BandLab says so, also to a screen reader.
+  const marks = s.all('span').filter((el) => attribute(el, 'className') === 'home-from');
+  expect(marks.map((el) => [attribute(el.children[0]!, 'children'), (attribute(el, 'children') as unknown[])[1]])).toEqual([['From ', 'BandLab']]);
   expect(s.text()).toMatch(/Zoé Ray \+ 2 others · .*2020 · 0:01 · 120 BPM/);
   const type = (value: string) => fire(s.get('Search songs and people'), 'onChange', { target: { value } });
   type('cafe'); expect(names(s)).toEqual(['Café']);
@@ -95,6 +99,35 @@ it('puts songs that are here and online in one row', () => {
   expect([seen('shared'), seen('together')]).toEqual([[['Theirs', null]], [['Ours', 'a']]]);
   expect(arrange(all, 'all', 'changed', 'ben').map((e) => e.name)).toEqual(['Theirs']);
   expect(lineOf(all.find((e) => e.name === 'Theirs')!)).toMatch(/^Ben · .* · Online, listen only$/);
+});
+
+it('has the song worked on last on top, also when nobody hears the change, and one click opens it', async () => {
+  const [mine, heard] = [song('Mine'), imported('Heard only')];
+  for (const p of [heard, song('Older'), mine]) { await db.save(p); await wait(); }
+  const s = await home();
+  expect(names(s)).toEqual(['Mine', 'Older', 'Heard only']);
+  s.close();
+  // It was opened and changed where nobody hears it.
+  const silent = newTrack('audio', 'Silent');
+  await db.save(addTrack(heard, silent));
+  const next = await home();
+  expect(names(next)).toEqual(['Heard only', 'Mine', 'Older']);
+  const load = vi.spyOn(db, 'load').mockRejectedValue(new Error('enough'));
+  fire(next.all('button').find((b) => attribute(b, 'className') === 'home-open')!, 'onClick');
+  await until(() => load.mock.calls).toEqual([[heard.id]]);
+});
+
+it('draws 300 stored songs soon after asking for them', async () => {
+  await Promise.all(Array.from({ length: 300 }, (_, i) => db.save(madeUpSong(i))));
+  const list = vi.spyOn(db, 'list');
+  const from = performance.now();
+  const s = show(Home, { openFiles() {} });
+  while (names(s).length < 300) { await new Promise((r) => { setTimeout(r); }); await settle(); }
+  const took = performance.now() - from;
+  console.info(`300 songs from the storage to their rows: ${Math.round(took)} ms`);
+  expect(list).toHaveBeenCalledOnce();
+  // Far above what it takes, for slow and busy computers.
+  expect(took).toBeLessThan(5000);
 });
 
 it('is quick with 300 songs', () => {

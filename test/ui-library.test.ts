@@ -1,6 +1,7 @@
 /** The studio's side of a whole library, as people see it once it is switched on. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { attribute, closeAll, fire, focused, settle, show, Stand } from './dock-kit.ts';
+import { newProject } from '../src/model/ops.ts';
 import type { Original } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { twoTabs } from './fixtures/two-tabs.ts';
@@ -207,4 +208,21 @@ it('while another tab brings songs over, it says only that', async () => {
   done();
   await expect.poll(async () => { await later(); return start.text(); }).toContain('1 of 2 songs is here. Press the bookmark');
   expect(start.text()).not.toContain('in another tab');
+});
+
+it('offers the whole library first in the Import menu, and beside New song while there are no songs', async () => {
+  const dialog = show(DialogHost, {});
+  const start = show(Home, { openFiles: () => {} });
+  await expect.poll(async () => { await later(); return start.find('Bring my whole library'); }).toBeTruthy();
+  const all = start.all('button');
+  expect(all.indexOf(start.get('New song')) - all.indexOf(start.get('Bring my whole library'))).toBe(1);
+  fire(start.get('Bring my whole library'), 'onClick');
+  expect(dialog.all('[role=dialog]').length + dialog.all('dialog').length).toBe(1);
+  await db.save(newProject('One'));
+  start.close();
+  const next = show(Home, { openFiles: () => {} });
+  await expect.poll(async () => { await later(); return next.text(); }).toContain('One');
+  expect(next.find('Bring my whole library')).toBeUndefined();
+  const items = (next.get('Import').fiber.parent!.props.items as () => { label: string }[])();
+  expect(items.map((i) => i.label)).toEqual(['Bring my whole library', 'Bring songs from BandLab', 'Open a file', 'Master finished files']);
 });

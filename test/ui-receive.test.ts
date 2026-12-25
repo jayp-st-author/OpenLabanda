@@ -96,7 +96,9 @@ describe('a song sent from BandLab\'s tab', () => {
 it('says nothing about whole libraries yet', () => {
   localStorage.setItem('openlab:library', '["made-up-1"]');
   expect(LIBRARY_READY).toBe(false);
-  expect(renderToString(createElement(ui.home.Home, { openFiles: () => {} }))).not.toMatch(/songs? (is|are) here/);
+  const start = renderToString(createElement(ui.home.Home, { openFiles: () => {} }));
+  expect(start).not.toMatch(/songs? (is|are) here/);
+  expect(start).not.toContain('Bring my whole library');
   localStorage.removeItem('openlab:library');
 });
 
