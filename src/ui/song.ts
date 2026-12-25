@@ -22,7 +22,7 @@ interface App {
   save: SaveState;
   /** Something long is going on: what, and how far (0..1). With `cancel` it takes the whole screen. */
   busy: { text: string; fraction: number; cancel?(): void } | null;
-  /** Shown on the start screen until a song opens: why the one on its way isn't here. */
+  /** Shown in the Library until a song opens: why the one on its way isn't here. */
   notice: string;
   /** Many songs are coming from BandLab, or just have. It takes the whole screen until it is closed. */
   library: (LibraryState & { isOver: boolean; stop(): void }) | null;
@@ -39,7 +39,6 @@ export const sharing = {
   goBack: (_project: Project): boolean => false,
 };
 
-const LAST = 'openlab:last';
 const AUTOSAVE_MS = 1000;
 
 // --- Saving ---------------------------------------------------------------------------------
@@ -181,7 +180,6 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
   useView.setState({ scrollX: 0, scrollY: 0, automation: false, armedAutomation: new Set(), automationLane: {} });
   useApp.setState({ screen: 'studio', interrupted: [], save: 'saved', busy: null, notice: '' });
   useStudio.getState().selectTrack(project.tracks[0]?.id ?? null);
-  localStorage.setItem(LAST, project.id);
   lock(project.id);
   if (sounds) useStudio.setState({ dirty: true });
   // Side by side, because saving a big song takes seconds, and nothing that comes next needs it.
@@ -205,22 +203,11 @@ export async function closeSong(): Promise<void> {
   player.preview(null);
   const released = held?.release();
   held = null;
-  localStorage.removeItem(LAST);
   useApp.setState({ screen: 'start', interrupted: [] });
   useStudio.getState().open(newProject());
   // Only now is it certain that undo can't bring back a sound the saved songs no longer use.
   await released;
   await db.collect().catch(console.error);
-}
-
-/** Back to the song that was open last time. */
-export async function reopenLast(): Promise<void> {
-  await db.expireDeleted(KEEP_DAYS * 86_400_000).catch(console.error);
-  const id = localStorage.getItem(LAST);
-  if (!id) return;
-  const known = (await db.list()).some((s) => s.id === id);
-  if (known) await openSaved(id);
-  else localStorage.removeItem(LAST);
 }
 
 // --- Files ----------------------------------------------------------------------------------
@@ -237,8 +224,8 @@ export function download(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 
-export async function saveBundle(): Promise<void> {
-  const { project } = useStudio.getState();
+/** The open song as a project file, or another one from the storage. */
+export async function saveBundle(project = useStudio.getState().project): Promise<void> {
   download(await during(() => writeBundle(project, soundFile)), fileName(project.name, 'olab'));
 }
 
@@ -267,6 +254,6 @@ export async function restoreVersion(versionId: Id): Promise<void> {
 export async function duplicateSong(): Promise<void> {
   if (!await settled()) return;
   await openProject(await db.duplicate(useStudio.getState().project.id));
-  toast({ text: 'This is the copy. The original is on the start screen.' });
+  toast({ text: 'This is the copy. The original is in your Library.' });
 }
 

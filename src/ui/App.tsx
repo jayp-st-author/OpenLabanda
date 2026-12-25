@@ -9,6 +9,8 @@ import { DialogHost, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
 import { DockFrame } from './DockFrame.tsx';
+import { openAddress, watchAddress } from './home/address.ts';
+import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
 import { type DropPlace, receiveSong, takeFiles } from './files.ts';
 import { LIBRARY_READY, LibraryScreen, receiveSongs } from './library.tsx';
@@ -22,8 +24,7 @@ import { Others } from './online/Others.tsx';
 import { watchOnline } from './online/session.ts';
 import { gridSeconds, onFrame, toastError, useView } from './session.ts';
 import { handleKey, openers, saveKey } from './shortcuts.ts';
-import { reopenLast, useApp, watchLeaving } from './song.ts';
-import { StartScreen } from './StartScreen.tsx';
+import { useApp, watchLeaving } from './song.ts';
 import { Timeline, viewRows } from './timeline/Timeline.tsx';
 import { rowAt } from './timeline/layout.ts';
 import { dismissToast, messageOf, type ShownToast, useToasts } from './toast.ts';
@@ -78,8 +79,8 @@ export function App() {
     // Before dialogs keep their keys to themselves.
     window.addEventListener('keydown', saveKey, true);
     document.addEventListener('mousedown', keepFocus);
-    // Before the last song opens: it may be one that is also online.
-    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
+    // Before a song opens: it may be one that is also online.
+    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
     void watchController().catch(toastError);
     const many = LIBRARY_READY && location.hash === '#receive-library';
     if (many || location.hash === '#receive') {
@@ -90,7 +91,7 @@ export function App() {
         void (many ? receiveSongs() : receiveSong(openReport));
         setReady(true);
       });
-    } else reopenLast().catch(toastError).finally(() => setReady(true));
+    } else openAddress().catch(toastError).finally(() => setReady(true));
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keydown', saveKey, true);
@@ -106,7 +107,7 @@ export function App() {
       onDragLeave={(e) => { if (!e.relatedTarget) setDragging(false); }}
       onDrop={(e) => { setDragging(false); if (e.defaultPrevented || !hasFiles(e)) return; e.preventDefault(); if (!receiving) openFiles([...e.dataTransfer.files], dropPlace(e)); }}
     >
-      {ready && !receiving && (screen === 'start' ? <StartScreen openFiles={openFiles} /> : (
+      {ready && !receiving && (screen === 'start' ? <Home openFiles={openFiles} /> : (
         <div className="studio">
           <TopBar openFiles={openFiles} />
           <main className="studio-main">

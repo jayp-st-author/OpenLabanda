@@ -345,7 +345,7 @@ export function openPanel(win = globalThis, settings = {}) {
       const isCancelled = signal.aborted && name === 'AbortError';
       job.abort(error);
       show(`${isCancelled ? 'Stopped.' : message} ${kept} The button goes on from there.${
-        signal.aborted && !isCancelled && !hasAnswered ? ' If that tab shows its start screen, it is an older version. Reload it first.' : ''}`, !isCancelled);
+        signal.aborted && !isCancelled && !hasAnswered ? ' If that tab shows its Library, it is an older version. Reload it first.' : ''}`, !isCancelled);
     } finally {
       running = null;
       timers.end();

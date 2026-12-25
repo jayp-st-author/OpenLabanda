@@ -1,6 +1,7 @@
 /** The studio's side of a whole library, as people see it once it is switched on. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { attribute, closeAll, fire, focused, settle, show, Stand } from './dock-kit.ts';
+import { newProject } from '../src/model/ops.ts';
 import type { Original } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { twoTabs } from './fixtures/two-tabs.ts';
@@ -10,7 +11,7 @@ Object.assign(globalThis, { location: { origin: '', pathname: '' } });
 Object.assign(Stand.prototype, { showModal() {}, close() {} });
 const { db } = await import('../src/ui/session.ts');
 const { DialogHost } = await import('../src/ui/dialogs/ask.tsx');
-const { StartScreen } = await import('../src/ui/StartScreen.tsx');
+const { Home } = await import('../src/ui/home/Home.tsx');
 const { LibraryScreen, receiveSongs } = await import('../src/ui/library.tsx');
 const { useApp } = await import('../src/ui/song.ts');
 
@@ -78,12 +79,12 @@ it('shows each song\'s state, speaks once for a song, and ends with what is here
   expect(focused.el).toBe(screen.get('2 of 3 songs are here'));
   fire(screen.get('Show my songs'), 'onClick');
   expect(screen.text()).toBe('');
-  const start = show(StartScreen, { openFiles: () => {} });
+  const start = show(Home, { openFiles: () => {} });
   await later();
   expect([start.find('One') && start.find('Three') && true, start.text().includes('go on')]).toEqual([true, false]);
 });
 
-it('stops, and the start screen says how far it came until that is dismissed', async () => {
+it('stops, and the Library says how far it came until that is dismissed', async () => {
   const p = open();
   const screen = show(LibraryScreen, {});
   p.say({ type: 'library', songs });
@@ -97,12 +98,12 @@ it('stops, and the start screen says how far it came until that is dismissed', a
   expect(p.t.log.at(-1)!.data.type).toBe('cancel');
   expect(useApp.getState()).toMatchObject({ library: null, notice: '' });
   const line = '1 of 3 songs is here. Press the bookmark on bandlab.com again to go on.';
-  const start = show(StartScreen, { openFiles: () => {} });
+  const start = show(Home, { openFiles: () => {} });
   await expect.poll(async () => { await later(); return start.text(); }).toContain(line);
   fire(start.get('Dismiss'), 'onClick');
   expect(start.text()).not.toContain('go on');
   start.close();
-  const next = show(StartScreen, { openFiles: () => {} });
+  const next = show(Home, { openFiles: () => {} });
   await later();
   expect(next.text()).not.toContain('go on');
 });
@@ -111,7 +112,7 @@ it('after a stop in the second round it says that only BandLab\'s sound is missi
   localStorage.setItem('openlab:library', JSON.stringify(songs.map((s) => s.revisionId)));
   const original = { revision: new Blob(['{}']), manifest: {}, files: {}, received: 'x', madeAt: 1, due: false };
   vi.spyOn(db, 'originals').mockImplementation(async () => songs.map((s, i) => ({ ...original, ...s, project: `p${i}`, done: i ? 'project' : 'all' }) as Original));
-  const start = show(StartScreen, { openFiles: () => {} });
+  const start = show(Home, { openFiles: () => {} });
   await later();
   expect(start.text()).toContain('All songs are here, but 2 of 3 still lack BandLab\'s sound of their tracks. Press the bookmark');
 });
@@ -129,7 +130,7 @@ async function waiting(titles: string[], broken = '') {
 it('makes the songs that came over but weren\'t made, and says which it can\'t', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await waiting(['One', 'Two', 'Three'], 'Two');
-  const start = show(StartScreen, { openFiles: () => {} });
+  const start = show(Home, { openFiles: () => {} });
   const seen = new Set<string>();
   await expect.poll(async () => { await later(); seen.add(start.text()); return start.text(); }, { interval: 1 }).toContain('1 song from BandLab could not be opened: Two. It is kept');
   expect((await db.list()).map((s) => s.name).sort()).toEqual(['One', 'Three']);
@@ -145,7 +146,7 @@ it('makes them one at a time, and pauses until somebody goes on', async () => {
   const begun: string[] = [];
   db.saveMade = async (project, original) => { begun.push(original.title); await gate; return save(project, original); };
   try {
-    const start = show(StartScreen, { openFiles: () => {} });
+    const start = show(Home, { openFiles: () => {} });
     await expect.poll(async () => { await later(); return start.text(); }).toContain('Getting your songs from BandLab ready, 1 of 3: One');
     await expect.poll(() => begun).toEqual(['One']);
     fire(start.get('Pause'), 'onClick');
@@ -156,7 +157,7 @@ it('makes them one at a time, and pauses until somebody goes on', async () => {
     expect(start.text()).toMatch(/songs from BandLab are here but not ready yet/);
     // Also after a look at a song.
     start.close();
-    const next = show(StartScreen, { openFiles: () => {} });
+    const next = show(Home, { openFiles: () => {} });
     await expect.poll(async () => { await later(); return next.text(); }).toContain('2 songs from BandLab are here but not ready yet.');
     fire(next.get('Go on'), 'onClick');
     await expect.poll(async () => (await db.list()).length).toBe(3);
@@ -171,7 +172,7 @@ it('says which songs aren\'t ready, and deletes what came of one, but never offe
   await db.changeOriginal('made-up-2', (now) => ({ ...now!, due: false, done: 'no', files: { 'samples/a.wav': 'a' } }), { id: 'a', blob: new Blob([new Uint8Array(3e6)]) });
   localStorage.setItem('openlab:library', '["made-up-0","made-up-1","made-up-2"]');
   const dialog = show(DialogHost, {});
-  const start = show(StartScreen, { openFiles: () => {} });
+  const start = show(Home, { openFiles: () => {} });
   await expect.poll(async () => { await later(); return start.text(); }).toMatch(/could not be opened: Two\.[^]*1 of 3 songs is here\.[^]*2 songs from BandLab aren't ready/);
   const offers = () => start.all('button').map((b) => String(attribute(b, 'aria-label'))).filter((l) => l.startsWith('Delete what'));
   expect(offers()).toEqual(['Delete what came over of Two', 'Delete what came over of Three']);
@@ -199,7 +200,7 @@ it('while another tab brings songs over, it says only that', async () => {
   vi.stubGlobal('navigator', { locks: { request, query: async () => ({ held, pending: [] }) } });
   await waiting(['One']);
   localStorage.setItem('openlab:library', '["made-up-0","made-up-1"]');
-  const start = show(StartScreen, { openFiles: () => {} });
+  const start = show(Home, { openFiles: () => {} });
   await expect.poll(async () => { await later(); return start.text(); }).toContain('Your songs from BandLab are coming over in another tab.');
   expect(start.text()).not.toMatch(/Press the bookmark|ready/);
   expect(await db.list()).toEqual([]);
@@ -207,4 +208,21 @@ it('while another tab brings songs over, it says only that', async () => {
   done();
   await expect.poll(async () => { await later(); return start.text(); }).toContain('1 of 2 songs is here. Press the bookmark');
   expect(start.text()).not.toContain('in another tab');
+});
+
+it('offers the whole library first in the Import menu, and beside New song while there are no songs', async () => {
+  const dialog = show(DialogHost, {});
+  const start = show(Home, { openFiles: () => {} });
+  await expect.poll(async () => { await later(); return start.find('Bring my whole library'); }).toBeTruthy();
+  const all = start.all('button');
+  expect(all.indexOf(start.get('New song')) - all.indexOf(start.get('Bring my whole library'))).toBe(1);
+  fire(start.get('Bring my whole library'), 'onClick');
+  expect(dialog.all('[role=dialog]').length + dialog.all('dialog').length).toBe(1);
+  await db.save(newProject('One'));
+  start.close();
+  const next = show(Home, { openFiles: () => {} });
+  await expect.poll(async () => { await later(); return next.text(); }).toContain('One');
+  expect(next.find('Bring my whole library')).toBeUndefined();
+  const items = (next.get('Import').fiber.parent!.props.items as () => { label: string }[])();
+  expect(items.map((i) => i.label)).toEqual(['Bring my whole library', 'Bring songs from BandLab', 'Open a file', 'Master finished files']);
 });
