@@ -6,11 +6,16 @@ import { addRegion, addTrack, newMidiRegion, newProject, newTrack } from '../src
 import type { Room } from '../src/ui/online/state.ts';
 
 const auth = vi.hoisted(() => ({ signIn: vi.fn(async (..._: unknown[]) => {}), register: vi.fn(async (..._: unknown[]) => {}), verifyMail: vi.fn(async () => {}) }));
-const answers = vi.hoisted(() => ({ asked: [] as [string, unknown][], of: {} as Record<string, unknown> }));
+const answers = vi.hoisted(() => ({ asked: [] as [string, unknown][], of: {} as Record<string, unknown>, at: {} as Record<string, unknown> }));
+/** The line to the database: what listens where, for a test to say something. */
+const line = vi.hoisted(() => {
+  const on = new Map<string, { tell(value: unknown): void; refuse(): void }>();
+  return { on, fb: { ref: (_: unknown, path: string) => path, query: (path: string) => path, orderByChild() {}, limitToLast() {}, serverTimestamp: () => 'now', onValue: (path: string, tell: (x: { val(): unknown }) => void, refuse: () => void) => { on.set(path, { tell: (value) => tell({ val: () => value }), refuse }); return () => { on.delete(path); }; } } };
+});
 vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), forgotPassword: vi.fn(), signOut: vi.fn(), watchPerson: vi.fn(async () => () => {}) }));
 vi.mock('../src/online/client.ts', () => ({
-  ask: async (what: string, about: unknown) => { answers.asked.push([what, about]); return answers.of[what] ?? []; }, read: async () => null, write: vi.fn(), client: vi.fn(), person: async () => ({ uid: 'a0', reload: async () => {}, getIdToken: async () => 'token' }),
-  Refused: class extends Error {}, DENIED: 'private',
+  ask: async (what: string, about: unknown) => { answers.asked.push([what, about]); const it = answers.of[what] ?? []; if (it instanceof Error) throw it; return it; }, read: async (path: string) => answers.at[path] ?? null, write: async (values: unknown) => { answers.asked.push(['write', values]); }, client: async () => ({ fb: line.fb, db: {} }), holdLine: () => () => {}, person: async () => ({ uid: 'a0', reload: async () => {}, getIdToken: async () => 'token' }),
+  Refused: class extends Error { constructor(message: string, readonly status: number) { super(message); } }, DENIED: 'private',
 }));
 const SETTINGS = { VITE_FIREBASE_API_KEY: 'key', VITE_FIREBASE_AUTH_DOMAIN: 'studio.test', VITE_FIREBASE_DATABASE_URL: 'http://database.test', VITE_FIREBASE_PROJECT_ID: 'demo', VITE_DOORMAN_URL: 'http://door.test' };
 for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
@@ -45,8 +50,9 @@ const submit = async (s: Shown) => { fire(s.all('form')[0]!, 'onSubmit'); await 
 beforeEach(() => {
   answers.asked = [];
   answers.of = {};
+  answers.at = {};
   useStudio.getState().open(newProject('Our song'));
-  useOnline.setState({ me: { ...ANNA, email: 'anna@example.test', verified: true, invited: true, admin: false }, room: null, chat: false, songs: [], invites: [] });
+  useOnline.setState({ me: { ...ANNA, email: 'anna@example.test', verified: true, invited: true, admin: false }, room: null, chat: false, songs: [], bands: [], invites: [] });
 });
 afterEach(() => { closeAll(); vi.clearAllMocks(); vi.useRealTimers(); });
 
@@ -192,6 +198,175 @@ it('says how the connection is, and draws everyone in a colour of their own', ()
   refresh();
   expect([!!s.find('Share'), !!s.find('Chat'), !!s.find('Export')]).toEqual([true, true, false]);
   useView.setState({ size: 'wide' });
+});
+
+const button = (s: Shown, name: string | RegExp) => fire(s.get(name), 'onClick');
+const SONG = { id: 's', name: 'Our song', owner: 'Anna Ray', role: 'owner' as const, at };
+
+it('invites by username without a link to send, and shows it under that name', async () => {
+  answers.of.invite = { code: 'c0de' };
+  answers.of.sent = [{ id: 'i', mail: null, handle: 'ben_oh', role: 'editor', until: Date.now() + 86_400_000 }];
+  useOnline.setState({ room: online() });
+  const s = show(ShareDialog, {});
+  type(s.all('input').find((el) => attribute(el, 'autoComplete') === 'off')!, ' @ben_oh ');
+  await submit(s);
+  expect(answers.asked).toContainEqual(['invite', { song: 's', role: 'editor', handle: 'ben_oh' }]);
+  await vi.waitFor(() => { refresh(); expect(s.text()).toContain('waiting for @ben_oh in this studio'); expect(s.find('Take back the invitation: @ben_oh')).toBeDefined(); });
+  expect(s.find('Invitation link')).toBeUndefined();
+});
+
+it('shows a band with its people, songs and chat, and closes it at once for whoever is out', async () => {
+  const { BandLinks, BandPage } = await import('../src/ui/online/Bands.tsx');
+  expect(show(BandLinks, {}).all('li')).toEqual([]);
+  answers.at = { 'mybands/a0': { b: 'member', c: 'owner' }, 'bands/b': { name: 'The Band' }, 'bands/c': { name: 'Another' }, 'mine/a0': { s: 'owner', t: 'editor' }, 'songs/s': { title: 'Our song', by: 'Anna Ray' }, 'songs/t': { title: 'Theirs', by: 'Ben Oh', band: 'b' } };
+  const opened: string[] = [];
+  const page = show(BandPage, { id: 'b' });
+  await vi.waitFor(() => { refresh(); expect(page.text()).toContain('Theirs'); });
+  const links = show(BandLinks, { open: (id: string) => opened.push(id) });
+  expect(links.all('li')).toHaveLength(2);
+  fire(links.all('button')[1]!, 'onClick');
+  expect(opened).toEqual(['b']);
+  expect([page.text().includes('Our song'), page.find('Invite'), page.find('Delete band')]).toEqual([false, undefined, undefined]);
+
+  line.on.get('crew/b')!.tell({ b0: { role: 'owner', name: 'Ben Oh' }, a0: { role: 'member', name: 'Anna Ray' } });
+  line.on.get('talk/b')!.tell({ m: { by: 'b0', name: 'Ben Oh', text: 'At 1:23', at } });
+  refresh();
+  expect(page.text()).toMatch(/2 people[\s\S]*At 1:23/);
+  // Times belong to one song, and a band has many.
+  expect([page.find('Go to 1:23'), page.find('Remove Ben Oh from the band')]).toEqual([undefined, undefined]);
+  type(page.all('textarea')[0]!, ' Hello ');
+  fire(page.all('form')[0]!, 'onSubmit');
+  await vi.waitFor(() => { expect(answers.asked.map(([what]) => what)).toContain('write'); });
+  const [, sent] = answers.asked.find(([what]) => what === 'write')! as [string, Record<string, unknown>];
+  expect([Object.keys(sent)[0]!.replace(/[0-9a-f-]{36}$/, 'key'), Object.values(sent)[0]]).toEqual(['talk/b/key', { by: 'a0', name: 'Anna Ray', text: 'Hello', at: 'now' }]);
+  useOnline.setState({ room: online(), songs: [{ ...SONG }] });
+  refresh();
+  button(page, 'Move "Our song" into the band');
+  await settle();
+  expect(answers.asked).toContainEqual(['bandSong', { song: 's', band: 'b' }]);
+
+  line.on.get('crew/b')!.tell({ b0: { role: 'owner', name: 'Ben Oh' } });
+  await vi.waitFor(() => { refresh(); expect(page.text()).toContain('You are no longer in this band'); });
+  expect([page.text().includes('At 1:23'), line.on.size]).toEqual([false, 0]);
+});
+
+it('makes a band, and the share window moves a song in and out', async () => {
+  const { EditBandDialog } = await import('../src/ui/online/Bands.tsx');
+  answers.of.bandNew = { band: 'b' };
+  const s = show(EditBandDialog, {});
+  expect(attribute(s.get('Create band'), 'disabled')).toBe(true);
+  type(s.all('input')[0]!, 'The Band');
+  await submit(s);
+  expect(answers.asked).toContainEqual(['bandNew', { name: 'The Band', picture: null }]);
+  s.close();
+
+  useOnline.setState({ bands: [{ id: 'b', name: 'The Band', role: 'owner' }], songs: [{ ...SONG, band: 'b' }], room: online({ people: [{ ...ANNA, role: 'owner' }, { ...BEN, role: 'editor', band: true }] }) });
+  const share = show(ShareDialog, {});
+  expect([share.text().includes('through the band'), share.find('Remove Ben Oh')]).toEqual([true, undefined]);
+  const select = share.all('select').find((el) => attribute(el, 'value') === 'b')!;
+  fire(select, 'onChange', { target: { value: '', blur() {}, matches: () => true } });
+  await settle();
+  expect(answers.asked).toContainEqual(['bandSong', { song: 's', band: null }]);
+});
+
+it('the Library lists my bands and shows one in its main area, only for whoever is signed in', async () => {
+  const { showBand } = await import('../src/ui/home/address.ts');
+  vi.stubGlobal('history', { state: null, pushState: (_: unknown, __: string, to: string) => { location.hash = to; }, replaceState: (_: unknown, __: string, to: string) => { location.hash = /#.*$/.exec(to)?.[0] ?? ''; } });
+  const id = crypto.randomUUID();
+  const s = show(Home, { openFiles() {} });
+  await settle();
+  expect(s.text()).not.toContain('Bands');
+  answers.at = { 'mybands/a0': { [id]: 'owner' }, [`bands/${id}`]: { name: 'The Band' } };
+  useOnline.setState({ bands: [{ id, name: 'The Band', role: 'owner' }] });
+  const all = () => s.all('nav')[0]!.children[0]!;
+  const link = () => s.all('button').find((el) => el.children.length === 2 && attribute(el.children[1]!, 'children') === 'The Band');
+  await vi.waitFor(() => { refresh(); expect(link()).toBeDefined(); });
+  expect(s.text()).toContain('Bands');
+  fire(link()!, 'onClick');
+  await vi.waitFor(() => { refresh(); expect(s.find('Delete band')).toBeDefined(); });
+  expect([location.hash, attribute(link()!, 'aria-current'), attribute(all(), 'aria-current'), s.find('Import')]).toEqual([`#band/${id}`, 'page', undefined, undefined]);
+  button(s, 'All songs'); refresh();
+  expect([location.hash, s.find('Delete band'), attribute(all(), 'aria-current'), !!s.find('Import')]).toEqual(['', undefined, 'page', true]);
+  showBand(id);
+  useOnline.setState({ me: null, bands: [] });
+  refresh();
+  expect([s.find('Delete band'), s.text().includes('Bands')]).toEqual([undefined, false]);
+  showBand(null);
+});
+
+it('edits a profile, and says when a username is taken without losing what was typed', async () => {
+  const { ProfileDialog, EditProfileDialog } = await import('../src/ui/online/Profile.tsx');
+  const old = { id: 'a0', name: 'Anna Ray', handle: null, about: '', picture: null, songs: [{ id: 'p', name: 'Out', at, seconds: 61, copy: false }] };
+  answers.of.profile = old;
+  const s = show(ProfileDialog, {});
+  await vi.waitFor(() => { refresh(); expect(s.find('Listen to Out')).toBeDefined(); });
+  expect([s.find('Edit') !== undefined, s.find('Take down Out') !== undefined]).toEqual([true, true]);
+  answers.of.profile = { ...old, id: 'b0', name: 'Ben Oh', handle: 'ben' };
+  const his = show(ProfileDialog, { handle: 'ben' });
+  await vi.waitFor(() => { refresh(); expect(his.text()).toContain('@ben'); });
+  expect([his.find('Edit'), his.find('Take down Out')]).toEqual([undefined, undefined]);
+
+  const form = show(EditProfileDialog, { old });
+  type(form.all('input')[1]!, '@Anna_R');
+  answers.of.describe = new Error('Someone else has this username. Choose another one.');
+  await submit(form);
+  expect(answers.asked).toContainEqual(['describe', { handle: 'anna_r', about: '' }]);
+  expect([form.text().includes('Someone else has this username'), attribute(form.all('input')[1]!, 'value')]).toEqual([true, 'anna_r']);
+});
+
+it('a published song says who made it, is fetched only to be played, and offers a copy only where it is allowed', async () => {
+  const { ListenDialog } = await import('../src/ui/online/Listen.tsx');
+  const { PublishDialog } = await import('../src/ui/online/Publish.tsx');
+  const it = { id: 'p', name: 'Out', text: 'Loud', picture: null, people: ['Ben Oh', 'Cleo'], seconds: 61, at, copy: false, mine: false, by: { name: 'Ben Oh', handle: 'ben' } };
+  answers.of.listen = it;
+  const s = show(ListenDialog, { id: 'p' });
+  await vi.waitFor(() => { refresh(); expect(s.text()).toContain('with Cleo'); });
+  expect([s.find('Open my own copy'), s.find(/^Play/) !== undefined, answers.asked.map(([what]) => what)]).toEqual([undefined, true, ['listen']]);
+  answers.of.listen = { ...it, copy: true };
+  const open = show(ListenDialog, { id: 'q' });
+  await vi.waitFor(() => { refresh(); expect(open.find('Open my own copy')).toBeDefined(); });
+
+  // Only the words of what is out already: no new mix is made or sent.
+  answers.of.listen = { ...it, mine: true };
+  answers.of.publish = { id: 'p' };
+  const mine = show(PublishDialog, { online: 's', id: 'p' });
+  await vi.waitFor(() => { refresh(); expect(mine.find('Save without a new mix')).toBeDefined(); });
+  expect(mine.all('input').map((el) => attribute(el, 'value'))).toContain('http://studio.test/app/#listen/p');
+  type(mine.all('textarea')[0]!, 'Louder');
+  answers.asked = [];
+  button(mine, 'Save without a new mix');
+  await vi.waitFor(() => { expect(answers.asked).toContainEqual(['publish', { song: 's', name: 'Out', text: 'Louder', copy: false, asset: undefined, seconds: undefined }]); });
+  expect(answers.asked.some(([what]) => what === 'reserve')).toBe(false);
+
+  // What a copy of an imported song holds besides is said only where it matters.
+  const says = () => { refresh(); return mine.text().includes('This song came from BandLab.'); };
+  const allow = () => { button(mine, 'Others may open their own copy'); };
+  await vi.waitFor(() => { refresh(); expect(attribute(mine.get('Others may open their own copy'), 'disabled')).toBe(false); });
+  allow();
+  const seen = [says()];
+  const p = useStudio.getState().project;
+  useStudio.getState().open({ ...p, exactMix: { assetId: 'x', delay: 0, signature: '', masterVolume: 1, untouched: p } });
+  seen.push(says());
+  allow();
+  expect([...seen, says()]).toEqual([false, true, false]);
+});
+
+it('a link to a published song asks a stranger to sign in, and then opens', async () => {
+  const { screens, watchOnline, proceed } = await import('../src/ui/online/session.ts');
+  const seen: string[] = [];
+  const spy = [vi.spyOn(screens, 'signIn').mockImplementation((about) => { seen.push(about); }), vi.spyOn(screens, 'listen').mockImplementation((id) => { seen.push(id); })];
+  const id = crypto.randomUUID();
+  const { me } = useOnline.getState();
+  useOnline.setState({ me: null });
+  location.hash = `#listen/${id}`;
+  const off = watchOnline();
+  expect(seen).toEqual(['Sign in to listen to this song.']);
+  useOnline.setState({ me });
+  proceed();
+  expect(seen[1]).toBe(id);
+  off();
+  location.hash = '';
+  for (const x of spy) x.mockRestore();
 });
 
 it('outlines what someone else has chosen, with their name once', () => {
