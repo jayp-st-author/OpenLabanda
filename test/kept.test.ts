@@ -14,10 +14,12 @@ import { validateProject } from '../src/storage/validate.ts';
 import { audio, audioTrack, midiTrack, noise, song, SR, standIns } from './engine-kit.ts';
 
 const gain = (value = 1): Track['effects'] => [{ id: 'g', type: 'gain', bypass: false, params: { gain: value } }];
+/** An effect that rings on; in the mixer of these tests it is a gain as well. */
+const rings = (): Track['effects'] => [{ ...gain()[0]!, type: 'studio-reverb' }];
 const exact: Partial<Track> = { playback: 'exact', exact: { assetId: 'render' } };
 const three = (extra: Partial<Track> = {}) => audioTrack('t', [
   { id: 'a', start: 1, duration: 2, offset: 0 }, { id: 'b', start: 5, duration: 3, offset: 2 }, { id: 'c', start: 15, duration: 3, offset: 5 },
-], { effects: gain(), ...exact, ...extra });
+], { effects: rings(), ...exact, ...extra });
 const assets = { render: { id: 'render', name: 'R', kind: 'audio' as const, ext: 'wav', duration: 20 }, a: { id: 'a', name: 'A', kind: 'audio' as const, ext: 'wav', duration: 20 } };
 const open = (t: Track): Project => ops.withOriginals({ ...song(t), assets });
 const edited = (t: Track, change: (p: Project) => Project): Track => change(open(t)).tracks[0]!;
@@ -52,8 +54,10 @@ describe('which sound plays when', () => {
     const close = audioTrack('t', [{ id: 'a', start: 0, duration: 4 }, { id: 'b', start: 4, duration: 4, offset: 4 }], exact);
     // The render has the old clip right before the next one, so it takes over just after that has begun.
     expect(pieces(edited(close, clip('a', { gain: 0.5 })))).toEqual([[0, 4.01, null], [4.01, end, 0]]);
-    // With them, what rings on into the next clip is ours for a while.
-    expect(pieces(edited({ ...close, effects: gain() }, clip('a', { gain: 0.5 })))).toEqual([[0, 7.01, null], [7.01, end, 0]]);
+    // Nor with those that are over at once.
+    expect(pieces(edited({ ...close, effects: [{ id: 'c', type: 'chorus', bypass: false, params: {} }] }, clip('a', { gain: 0.5 })))).toEqual([[0, 4.01, null], [4.01, end, 0]]);
+    // With others, what rings on into the next clip is ours for a while.
+    expect(pieces(edited({ ...close, effects: rings() }, clip('a', { gain: 0.5 })))).toEqual([[0, 7.01, null], [7.01, end, 0]]);
   });
 
   test('a moved or copied clip takes the render along', () => {
@@ -74,7 +78,7 @@ describe('which sound plays when', () => {
   });
 
   test('clips moved together stay together', () => {
-    const rows = audioTrack('t', [0, 1, 2, 3].map((i) => ({ id: `r${i}`, start: 4 + i, duration: 1, offset: i * 3 })), { effects: gain(), ...exact });
+    const rows = audioTrack('t', [0, 1, 2, 3].map((i) => ({ id: `r${i}`, start: 4 + i, duration: 1, offset: i * 3 })), { effects: rings(), ...exact });
     expect(pieces(edited(rows, (p) => ops.moveRegions(p, new Set(['r0', 'r1', 'r2', 'r3']), 8)))).toEqual([[0, 4, 0], [4, 12, null], [12, end, 8]]);
     // One alone still has the end of the clip before it in the render.
     expect(pieces(edited(rows, clip('r2', { start: 20 })))).toEqual([[0, 6, 0], [6, 10, null], [10, 20, 0], [20, end, null]]);

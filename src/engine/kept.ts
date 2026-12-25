@@ -6,8 +6,9 @@
  * really different, our instrument and effects play, for as long as the change can be heard. `exact.made` has the
  * clips the render was made from.
  */
-import type { AudioRegion, AutomationPoint, MidiRegion, Region, Track } from '../model/types.ts';
+import type { AudioRegion, AutomationPoint, Effect, MidiRegion, Region, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
+import { effectById } from '../effects/registry.ts';
 import { addedTo, clipWork, digest, isFrozen, isOn, MOST_MADE, regionEnd } from '../model/ops.ts';
 import { borrow, type Played } from './borrow.ts';
 import { envelope, regionNotes, repeats } from './regions.ts';
@@ -29,8 +30,12 @@ export interface Piece {
 export const FADE = 0.01;
 /** Seconds that effects and instruments may go on sounding after what set them off. */
 const RING = 3;
-/** The same for a track that is only tuned. */
+/** The same for a track that is only tuned, or has nothing but effects of these kinds. */
 const SHORT = 0.1;
+const BRIEF = new Set<string | undefined>(['eq', 'drive', 'modulation', 'utility']);
+export const ringOf = (t: Track, effects: Effect[]): number => (
+  t.kind !== 'audio' || effects.some((e) => !BRIEF.has(effectById(e.type)?.category)) ? RING : SHORT
+);
 /** With this much silence before it, a clip has little left in it of what rang before. */
 const QUIET = 1;
 /** How many seconds before and after a change to look for a better moment to switch. */
@@ -57,7 +62,7 @@ const contentOf = (r: AudioRegion): string => {
 /** Timeline position of the first moment of its content, which may lie outside the clip. */
 const anchorOf = (r: AudioRegion): number => r.start - r.offset / r.playbackRate;
 
-function audioSounds(r: AudioRegion): Sound[] {
+export function audioSounds(r: AudioRegion): Sound[] {
   const { start, fadeIn, fadeOut } = r;
   const end = regionEnd(r);
   const content = contentOf(r);
@@ -81,7 +86,7 @@ function audioSounds(r: AudioRegion): Sound[] {
 
 type NoteSound = Sound & Played;
 const noted = { true: new WeakMap<Region, NoteSound[]>(), false: new WeakMap<Region, NoteSound[]>() };
-function noteSounds(r: MidiRegion, drums: boolean): NoteSound[] {
+export function noteSounds(r: MidiRegion, drums: boolean): NoteSound[] {
   const known = noted[`${drums}`];
   // While clips are dragged, the ones they are compared with stay the same.
   let sounds = known.get(r);
@@ -246,7 +251,7 @@ function plan(t: Track): Piece[] {
   if (!spans.length) return original;
 
   const inside = t.effects.filter((e) => isOn(e) && !addedTo(t).includes(e));
-  const ring = t.kind !== 'audio' || inside.length ? RING : SHORT;
+  const ring = ringOf(t, inside);
   const all = [...old, ...mine];
   const starts = all.map((s) => s.from).sort((a, b) => a - b);
   /** Another instrument shouldn't take over in the middle of a note, if there is a moment close by where none is held. */
