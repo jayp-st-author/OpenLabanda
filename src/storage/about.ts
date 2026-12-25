@@ -1,6 +1,6 @@
 /** What the Library shows of a song. Kept beside its name, so that nobody has to load whole songs for a list. */
 import type { Project } from '../model/types.ts';
-import { isAsImported, regionEnd, usableMix } from '../model/ops.ts';
+import { isAsImported, regionEnd } from '../model/ops.ts';
 
 export interface SongAbout {
   /** Seconds up to the end of the last clip; 0 without any. */
@@ -19,14 +19,8 @@ export interface SongAbout {
 
 const MOST_LINES = 12;
 
-/**
- * Whether an imported song is still as it came. What isn't heard only counts once BandLab's sound was measured,
- * because the song as it was is kept from then on.
- * ponytail: a song that came without its finished mix has nothing to compare it with, so it counts as changed.
- */
-const isUnchanged = (p: Project): boolean => !!usableMix(p) && (!p.exactMix!.untouched || isAsImported(p));
-
-export function aboutOf(p: Project): SongAbout {
+/** A song that came without its finished mix has nothing to compare it with. So whoever knows says whether it is `asCame`. */
+export function aboutOf(p: Project, asCame?: boolean): SongAbout {
   const tracks = p.tracks.map((t) => {
     const clips = t.regions.filter((r) => !r.muted).map((r) => [r.start, regionEnd(r)] as [number, number]).sort((a, b) => a[0] - b[0]);
     const whole = !t.regions.length && t.playback === 'exact' && t.exact ? p.assets[t.exact.assetId]?.duration : 0;
@@ -47,6 +41,6 @@ export function aboutOf(p: Project): SongAbout {
   const { origin, cover } = p;
   return {
     length, bpm: p.bpm, key: p.key, people: origin?.people ?? [], isImport: !!origin, lines, ...(cover && { cover }),
-    ...(origin?.modifiedAt && isUnchanged(p) && { cameAt: Date.parse(origin.modifiedAt) }),
+    ...(origin?.modifiedAt && (asCame ?? isAsImported(p)) && { cameAt: Date.parse(origin.modifiedAt) }),
   };
 }

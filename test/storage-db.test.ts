@@ -351,7 +351,7 @@ describe('what the Library shows', () => {
       ...song('Import', 'x', 'mix'), tracks: [t], bpm: 90, key: 'Am', cover: 'data:image/png;base64,AA==',
       origin: { app: 'bandlab', revisionId: 'r', importedAt: '2026-05-01T00:00:00Z', mixdownAssetId: 'mix', notes: [], modifiedAt: '2025-03-04T05:06:07Z', people: ['Anna', 'Ben'] },
     };
-    return { ...p, exactMix: { assetId: 'mix', delay: 0, signature: soundSignature(p), masterVolume: 1 }, ...change };
+    return { ...p, exactMix: { assetId: 'mix', delay: 0, signature: soundSignature(p), masterVolume: 1, untouched: p }, ...change };
   };
 
   test('comes with every save, and versions have none of it', async () => {
@@ -380,6 +380,21 @@ describe('what the Library shows', () => {
     expect([after!.savedAt, after!.about!.cameAt, after!.about!.cover, 'cover' in await db.load(p.id)]).toEqual([before!.savedAt, before!.about!.cameAt, undefined, false]);
     await db.setCover(p.id, 'data:image/png;base64,BB==');
     expect([(await db.list())[0]!.about!.cover, (await db.load(p.id)).cover]).toEqual(['data:image/png;base64,BB==', 'data:image/png;base64,BB==']);
+  });
+
+  test('a song made without a finished mix keeps BandLab\'s date until somebody changes it, not just its picture', async () => {
+    const { exactMix: _, ...p } = imported();
+    await db.changeOriginal('r', () => ({ revisionId: 'r', title: 'x', revision: new Blob(['{}']), manifest: {}, files: {}, received: 'x', done: 'project', due: true, project: null, madeAt: null }));
+    await db.saveMade(p, (await db.original('r'))!);
+    const date = async () => (await db.list())[0]!.about!.cameAt;
+    const theirs = Date.parse('2025-03-04T05:06:07Z');
+    expect(await date()).toBe(theirs);
+    await db.setCover(p.id, undefined);
+    expect(await date()).toBe(theirs);
+    await db.save({ ...p, bpm: 91 });
+    expect(await date()).toBeUndefined();
+    await db.setCover(p.id, p.cover);
+    expect(await date()).toBeUndefined();
   });
 
   test('a picture given here stays when the song is made anew from what BandLab had', async () => {

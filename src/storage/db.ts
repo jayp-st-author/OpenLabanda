@@ -290,13 +290,13 @@ export class ProjectDb {
   }
 
   /** Returns when it was saved, as the lists show it. */
-  private async write(s: Stores, project: Project, of: Id | null, label: string, id = project.id): Promise<number> {
+  private async write(s: Stores, project: Project, of: Id | null, label: string, id = project.id, asCame?: boolean): Promise<number> {
     const savedAt = Date.now();
     const info: Info = { id, name: project.name, savedAt, of, label, assets: Object.keys(project.assets) };
     if (of === null) {
       const old = await result(s('info').get(id)) as Info | undefined;
       // Of a song from before that was noted, when it was saved last is the oldest that is known here.
-      Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project) } satisfies Partial<Info>);
+      Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project, asCame) } satisfies Partial<Info>);
     }
     s('info').put(info, id);
     s('projects').put(project, id);
@@ -319,7 +319,7 @@ export class ProjectDb {
       if (!info || !old) throw gone();
       const { cover: _, ...bare } = old;
       const project: Project = cover ? { ...bare, cover } : bare;
-      s('info').put({ ...info, about: aboutOf(project) }, id);
+      s('info').put({ ...info, about: aboutOf(project, info.about && info.about.cameAt !== undefined) }, id);
       s('projects').put(project, id);
     });
   }
@@ -548,7 +548,7 @@ export class ProjectDb {
       if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return;
       // Giving it another name or picture in the Library doesn't count as a change.
       const cover = info?.about?.cover ?? project.cover;
-      const madeAt = await this.write(s, { ...project, name: info?.name ?? project.name, ...(cover && { cover }) }, null, '');
+      const madeAt = await this.write(s, { ...project, name: info?.name ?? project.name, ...(cover && { cover }) }, null, '', project.id, true);
       s('originals').put({ ...now, project: project.id, madeAt, due: now.received !== original.received }, now.revisionId);
     });
   }
