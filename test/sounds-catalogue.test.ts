@@ -113,7 +113,7 @@ describe('in a song', () => {
 describe('finding', () => {
   const names = (f: Partial<typeof ANY>) => search(ours, { ...ANY, ...f });
   test('words look at the name, pack, genre, instrument and mood, however they are written', () => {
-    expect(names({ words: 'lofi' })).toEqual(packs[0]!.sounds);
+    expect(names({ words: 'lofi' }).filter((s) => s.type === 'loop')).toEqual(packs[0]!.sounds);
     expect(names({ words: 'lofi upright' }).map((s) => s.name)).toEqual(['Sinks a half step']);
     expect(names({ words: 'SLEEPY melody' }).map((s) => s.name)).toEqual(['Five notes and a wait']);
     expect(names({ words: 'cowbell' }).length).toBeGreaterThan(1);

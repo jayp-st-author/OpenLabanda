@@ -11,7 +11,7 @@ import type { Kind, Pack, Single, Sound } from './types.ts';
 export const packs: Pack[] = [...beatPacks, ...clubPacks, ...bandPacks].map(readPack);
 
 const KIND_OF: Partial<Record<InstrumentCategory, Kind>> = {
-  keys: 'Keys', synth: 'Synth', pluck: 'Synth', bass: 'Bass', pad: 'Pad', strings: 'Strings', brass: 'Brass', guitar: 'Guitar',
+  keys: 'Keys', organ: 'Keys', mallet: 'Keys', synth: 'Synth', pluck: 'Synth', bass: 'Bass', pad: 'Pad', strings: 'Strings', brass: 'Brass', guitar: 'Guitar',
 };
 /** The drums of a kit that nobody hits with a stick or a foot pedal. */
 const SMALL = [54, 56, 60, 61, 62, 63, 64, 67, 68, 70, 75, 76];
