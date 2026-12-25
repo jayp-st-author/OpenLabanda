@@ -667,6 +667,14 @@ test('a database of version 3 with kits gets a place for originals and loses not
   expect([await db.originals(), (await db.kits()).map((k) => k.name), fake.version]).toEqual([[], ['Mine'], 5]);
 });
 
+test('a database of the other version 3, with originals, gets a place for kits and loses nothing', async () => {
+  for (const name of ['info', 'projects', 'assets', 'takes', 'pieces', 'originals']) fake.createObjectStore(name);
+  fake.version = 3;
+  fake.stores.get('info')!.set('a', { id: 'a', name: 'Old', savedAt: 5, of: null, label: '', assets: [] });
+  const db = newTab();
+  expect([(await db.list()).map((s) => s.name), await db.kits(), fake.version]).toEqual([['Old'], [], 5]);
+});
+
 const library = { type: 'library', songs: SONGS };
 const begin = { type: 'begin', revisionId: 'made-up-1', part: 'project', manifest: {}, revision: {}, total: 3 };
 const file = { type: 'file', path: 'samples/a.wav', blob: new Blob(['x']) };

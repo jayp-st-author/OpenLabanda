@@ -20,6 +20,7 @@ export function indexedDb() {
     all.set(name, db);
     const result = {
       close() {},
+      objectStoreNames: { contains: (n: string) => db.tables.has(n) },
       createObjectStore: (n: string) => { db.tables.set(n, new Map()); },
       transaction(names: string[]) {
         const before = names.map((n) => [n, new Map(db.tables.get(n))] as const);

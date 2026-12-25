@@ -1,6 +1,6 @@
 /** The studio's side of a whole library, as people see it. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { attribute, closeAll, fire, focused, settle, show, Stand } from './dock-kit.ts';
+import { attribute, closeAll, fire, focused, refresh, settle, show, Stand } from './dock-kit.ts';
 import { newProject } from '../src/model/ops.ts';
 import type { Original } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
@@ -9,7 +9,7 @@ import { twoTabs } from './fixtures/two-tabs.ts';
 Object.assign(globalThis, { location: { origin: '', pathname: '' } });
 Object.assign(Stand.prototype, { showModal() {}, close() {} });
 const { db } = await import('../src/ui/session.ts');
-const { DialogHost } = await import('../src/ui/dialogs/ask.tsx');
+const { closeDialog, DialogHost } = await import('../src/ui/dialogs/ask.tsx');
 const { Home } = await import('../src/ui/home/Home.tsx');
 const { LibraryScreen, receiveSongs } = await import('../src/ui/library.tsx');
 const { useApp } = await import('../src/ui/song.ts');
@@ -209,19 +209,27 @@ it('while another tab brings songs over, it says only that', async () => {
   expect(start.text()).not.toContain('in another tab');
 });
 
-it('offers the whole library first in the Import menu, and beside New song while there are no songs', async () => {
+it('offers to bring BandLab songs under one name: in the list, in the Import menu, and beside New song while there are no songs', async () => {
+  const BRING = 'Bring my BandLab songs';
   const dialog = show(DialogHost, {});
   const start = show(Home, { openFiles: () => {} });
-  await expect.poll(async () => { await later(); return start.find('Bring my whole library'); }).toBeTruthy();
+  const called = (s: typeof start) => s.all('button').filter((b) => b.words === BRING);
+  const inList = (s: typeof start) => s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words).slice(-2);
+  await expect.poll(async () => { await later(); return called(start).length; }).toBe(2);
+  expect(inList(start)).toEqual(['Deleted songs', BRING]);
   const all = start.all('button');
-  expect(all.indexOf(start.get('New song')) - all.indexOf(start.get('Bring my whole library'))).toBe(1);
-  fire(start.get('Bring my whole library'), 'onClick');
-  expect(dialog.all('[role=dialog]').length + dialog.all('dialog').length).toBe(1);
+  expect(all.indexOf(start.get('New song')) - all.indexOf(called(start)[1]!)).toBe(1);
+  for (const button of called(start)) {
+    fire(button, 'onClick');
+    expect(dialog.all('dialog').length).toBe(1);
+    expect(dialog.text()).toContain(BRING);
+    closeDialog(); refresh();
+  }
   await db.save(newProject('One'));
   start.close();
   const next = show(Home, { openFiles: () => {} });
   await expect.poll(async () => { await later(); return next.text(); }).toContain('One');
-  expect(next.find('Bring my whole library')).toBeUndefined();
+  expect([called(next).length, inList(next)]).toEqual([1, ['Deleted songs', BRING]]);
   const items = (next.get('Import').fiber.parent!.props.items as () => { label: string }[])();
-  expect(items.map((i) => i.label)).toEqual(['Bring my whole library', 'Bring songs from BandLab', 'Open a file', 'Master finished files']);
+  expect(items.map((i) => i.label)).toEqual([BRING, 'Open a file', 'Master finished files']);
 });

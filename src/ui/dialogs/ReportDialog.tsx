@@ -1,15 +1,17 @@
 /** The import report: how close the song is, listening to both, and what could not be carried over. */
 import { useEffect, useRef } from 'react';
 import type { Comparison } from '../../engine/compare.ts';
+import { closeness } from '../../engine/match.ts';
 import type { Id, ImportNote, Project, UnlikeTrack } from '../../model/types.ts';
 import { thawed } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, isCurrent, stopComparing, uncompared, useComparison, verdict } from '../comparison.ts';
 import { run } from '../actions.ts';
 import { Button, Dialog, Progress } from '../controls.tsx';
-import { formatTime, signed } from '../format.ts';
+import { formatTime, plural, signed } from '../format.ts';
 import { Icon } from '../icons.tsx';
 import { heardMix } from '../live-mix.tsx';
+import { type Measured, measuredOf, useMeasured } from '../match-watch.ts';
 import { useRestFailed } from '../rest-watch.ts';
 import { holdTracks, onFrame, toast } from '../session.ts';
 import { closeDialog } from './ask.tsx';
@@ -27,7 +29,29 @@ function groupNotes(p: Project): { groups: { name: string; notes: ImportNote[] }
   return { groups: groups.filter((g) => g.notes.length), later: all.filter(isLater) };
 }
 const laterTitle = (later: ImportNote[]) => `If you switch tracks to Editable (${later.length})`;
-const LATER = 'These tracks play BandLab\'s own sound now. These things may sound a little different when OpenLabanda.Studio\'s effects take over.';
+const LATER = 'These tracks play BandLab\'s own sound now. When OpenLabanda.Studio\'s instruments and effects take over, these things can sound different.';
+
+const OURS = 'Your tracks on OpenLabanda.Studio\'s own instruments and effects';
+/** Why it may not matter, how far measuring is, each track that isn't close, and the others together. */
+function oursText({ all, waiting, editable, known, unknown }: Measured) {
+  const levels = known.map((k) => ({ ...k, level: closeness(k.left) }));
+  const close = levels.filter((k) => k.level === 'close').length;
+  // Those that couldn't be measured are done as well.
+  const done = all - waiting;
+  return {
+    done,
+    about: editable
+      ? 'Tracks set to Exact play BandLab\'s own sound, so this only matters for tracks set to Editable and for new notes.'
+      : 'These tracks play BandLab\'s own sound now, so this only matters for tracks you switch to Editable and for new notes.',
+    progress: waiting ? `Measured ${done} of ${plural(all, 'track')}` : '',
+    tracks: levels.filter((k) => k.level !== 'close').map(({ name, level, left }) => ({
+      far: level === 'far', title: `${name}: ${level === 'far' ? 'far off' : 'a little different'}.`,
+      text: `${left.loud.toFixed(1)} dB louder or softer, ${left.tone.toFixed(1)} dB in tone, on average`,
+    })),
+    close: close ? `${plural(close, 'track')} ${close === 1 ? 'is' : 'are'} close` : '',
+    unknown: unknown.length ? `Couldn't be measured: ${unknown.join(', ')}` : '',
+  };
+}
 
 const worstOf = (c: Comparison) => c.worst.slice(0, 5);
 
@@ -77,9 +101,12 @@ const listed = (names: string[]): string => (names.length > 1 ? `${names.slice(0
 /** The report as text, for the Copy button. */
 export function reportText(p: Project, result: Comparison | null, kept: Comparison | null = null, edited = false): string {
   const { groups, later } = groupNotes(p);
+  const measured = measuredOf(p);
+  const ours = oursText(measured);
   return [
     `${p.name}: import report`, hearing(p), kept ? keptText(p, kept) : '', result ? `${aloneTitle(result, edited)}. ${numbersOf(p, result)}. ${edited ? `${EDITED} ` : ''}${[unlikeText(p), MEANING].filter(Boolean).join(' ')}` : '',
     ...(result ? worstOf(result).map((w) => `${formatTime(w.time, 0)}: ${w.residualDb.toFixed(1)} dB`) : []),
+    ...(measured.all ? ['', OURS, ours.about, ...[ours.progress, ...ours.tracks.map((t) => `${t.title} ${t.text}`), ours.close, ours.unknown].filter(Boolean).map((line) => `- ${line}`)] : []),
     ...groups.flatMap((g) => ['', g.name, ...g.notes.map((n) => `- ${LEVELS[n.level]}: ${n.text}`)]),
     ...(later.length ? ['', laterTitle(later), LATER, ...later.map((n) => `- ${n.text}`)] : []),
   ].filter((line, i) => line || i > 3).join('\n');
@@ -90,6 +117,8 @@ export function ReportDialog() {
   const state = useComparison();
   // Changes what `hearing` says.
   useRestFailed();
+  // Another track has been measured.
+  useMeasured();
   const known = isCurrent(project);
   const result = known ? state.result : null;
   const kept = known ? state.kept : null;
@@ -109,6 +138,8 @@ export function ReportDialog() {
   useEffect(() => { if (pending) void compareWithMixdown(); }, [pending]);
 
   const { groups, later } = groupNotes(project);
+  const measured = measuredOf(project);
+  const ours = oursText(measured);
   const worst = result ? worstOf(result) : [];
   const copy = () => {
     navigator.clipboard.writeText(reportText(project, result, kept, state.edited)).then(() => toast({ text: 'Copied.' }), () => toast({ text: 'The browser didn\'t allow copying.', tone: 'error' }));
@@ -154,6 +185,18 @@ export function ReportDialog() {
           </Button>
           <span role="status">You hear {state.side === 'openlab' ? 'our mixer alone' : 'BandLab\'s mix'}</span>
         </div>
+      )}
+      {measured.all > 0 && (
+        <section className="report-notes">
+          <h3>{OURS}</h3>
+          <p>{ours.about}</p>
+          {ours.progress && <><p className="num">{ours.progress}</p><Progress value={ours.done / measured.all} label={ours.progress} /></>}
+          <ul className="num">
+            {ours.tracks.map((t, i) => <li key={i}><Icon name={t.far ? 'warning' : 'info'} /><span><b>{t.title}</b> {t.text}</span></li>)}
+            {ours.close && <li>{ours.close}</li>}
+            {ours.unknown && <li>{ours.unknown}</li>}
+          </ul>
+        </section>
       )}
       {groups.map((g) => (
         <section key={g.name} className="report-notes">

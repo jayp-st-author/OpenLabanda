@@ -30,7 +30,7 @@
 .dock-instrument-body { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 6px 12px; overflow: auto; }
 .dock-instrument .dock-params, .dock-sampler .dock-params { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; }
 
-.dock-play { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--line); border-bottom: 0; }
+.dock-play { flex-wrap: nowrap; min-width: 0; overflow-x: auto; border-top: 1px solid var(--line); border-bottom: 0; }
 .dock-play .ctl-field { flex-direction: row; align-items: center; }
 .dock-last { min-width: 72px; padding: 0 6px; text-align: right; }
 .dock-keyboard { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; }
@@ -80,7 +80,7 @@
   /* No room for a second column: the families become one row that moves sideways. */
   .dock-picker { width: 220px; }
   .dock-picker-body { flex-direction: column; }
-  .dock-families { width: auto; flex-direction: row; padding: 0 8px 6px; overflow: auto hidden; scrollbar-width: none; }
+  .dock-families { width: auto; flex-direction: row; padding: 0 8px 6px; overflow: auto hidden; }
   .dock-sampler { flex-direction: column; overflow: auto; }
 }
 
@@ -101,6 +101,6 @@
 html[data-size='phone'] {
   .dock-sound .dock-picker { height: min(420px, calc(var(--room) * .6)); }
   .dock-picker-body { flex-direction: column; }
-  .dock-families { width: auto; flex-direction: row; padding: 0 8px 6px; overflow: auto hidden; scrollbar-width: none; }
+  .dock-families { width: auto; flex-direction: row; padding: 0 8px 6px; overflow: auto hidden; }
   .dock-families button { min-height: 44px; padding: 0 12px; }
 }

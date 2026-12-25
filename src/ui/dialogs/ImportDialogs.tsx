@@ -14,6 +14,8 @@ import { ReportDialog } from './ReportDialog.tsx';
 
 export const openReport = (): void => showDialog(<ReportDialog />);
 export const askStems = (files: File[]): void => showDialog(<StemsDialog files={files} />);
+/** What leads to that dialog is called the same everywhere. */
+export const BRING_SONGS = 'Bring my BandLab songs';
 export const openBandlabDialog = (): void => showDialog(<BandlabDialog />);
 
 export const DEADLINE = 'From January 22, 2027, opening projects on BandLab needs a paid plan, so bring your songs over before then.';
@@ -47,7 +49,7 @@ export const takeDownloads = (files: File[]): void => {
 
 export function BandlabDialog() {
   return (
-    <Dialog title="Bring songs from BandLab" wide onClose={closeDialog}>
+    <Dialog title={BRING_SONGS} wide onClose={closeDialog}>
       <p className="notice">{DEADLINE}</p>
       <div className="ways">
         <section className="way way-best">

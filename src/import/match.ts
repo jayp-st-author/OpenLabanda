@@ -1,12 +1,12 @@
 /** Measures how our own sound of an imported track differs from the original app's render of it, for src/engine/match.ts. */
 import { fft, twiddles } from '../engine/fft.ts';
-import { CENTRES, MOST, MOST_BAND, Q, typeOf } from '../engine/match.ts';
+import { CENTRES, type Left, MOST, MOST_BAND, Q, typeOf } from '../engine/match.ts';
 import { renderProject } from '../engine/offline.ts';
 import { pacer } from '../engine/pacer.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { restFits } from '../engine/rest.ts';
 import { coefficients } from '../engine/soft/nodes.ts';
-import { alone, clamp, regionEnd, renderOf } from '../model/ops.ts';
+import { alone, clamp, isOn, regionEnd, renderOf } from '../model/ops.ts';
 import type { Project, Track } from '../model/types.ts';
 
 const SIZE = 4096;
@@ -30,8 +30,10 @@ function response(band: number, gain: number, hz: number, sampleRate: number): n
   return 10 * Math.log10(power(formula[0]!, formula[1]!, formula[2]!) / power(1, formula[3]!, formula[4]!));
 }
 
-/** How loud each fine band is in every block of BLOCK windows: rows of FINE.length powers. */
-export async function listen(sound: AudioBuffer, signal?: AbortSignal): Promise<Float32Array> {
+/** Rows for the windows that lie side by side, which is every other one, for `leftBetween`. */
+const rowsFor = (sound: AudioBuffer) => new Float32Array(Math.ceil(sound.length / SIZE) * FINE.length);
+/** How loud each fine band is in every block of BLOCK windows: rows of FINE.length powers. `single` gets the same for single windows; see `rowsFor`. */
+export async function listen(sound: AudioBuffer, signal?: AbortSignal, single?: Float32Array): Promise<Float32Array> {
   const { sampleRate } = sound;
   const rest = pacer();
   const { cos, sin } = twiddles(SIZE);
@@ -54,7 +56,10 @@ export async function listen(sound: AudioBuffer, signal?: AbortSignal): Promise<
     fft(re, im, cos, sin);
     for (let k = 1; k < SIZE / 2; k++) {
       const b = band[k]!;
-      if (b >= 0 && b < FINE.length) out[Math.floor(n / BLOCK) * FINE.length + b]! += re[k]! ** 2 + im[k]! ** 2 + re[SIZE - k]! ** 2 + im[SIZE - k]! ** 2;
+      if (b < 0 || b >= FINE.length) continue;
+      const power = re[k]! ** 2 + im[k]! ** 2 + re[SIZE - k]! ** 2 + im[SIZE - k]! ** 2;
+      out[Math.floor(n / BLOCK) * FINE.length + b]! += power;
+      if (single && n % 2 === 0) single[(n / 2) * FINE.length + b]! += power;
     }
   }
   return out;
@@ -126,6 +131,43 @@ function compare(ours: Float32Array, theirs: Float32Array, power: number[]): { l
   return { level, apart: mean(moments) + mean(bands) };
 }
 
+/** Most dB that one moment or band counts for, or a single silent one would decide everything. */
+const WORST = 30;
+/** How far below its loudest moment, as power, the original sound still counts as audible: 40 dB. */
+const AUDIBLE = 1e-4;
+/** dB under the loudest band of a moment at which one no longer matters. */
+const BELOW = 40;
+/**
+ * How far `ours` stays from `theirs` on average once it has gone through `gains`, both as `listen` put them into `single`.
+ * Null when theirs is silent. The developers' table of all tracks counts the same way, so its numbers mean the same.
+ */
+export function leftBetween(ours: Float32Array, theirs: Float32Array, gains: readonly number[], sampleRate: number): Left | null {
+  const size = FINE.length;
+  const by = FINE.map((hz) => 10 ** (gains.reduce((sum, g, i) => sum + (i ? response(i - 1, g, hz, sampleRate) : g), 0) / 10));
+  const apart = (a: number, b: number) => Math.min(WORST, Math.abs(10 * Math.log10((a + 1e-12) / (b + 1e-12))));
+  const totals = Array.from({ length: theirs.length / size }, (_, i) => theirs.subarray(i * size, (i + 1) * size).reduce((sum, v) => sum + v, 0));
+  const loudest = totals.reduce((a, b) => Math.max(a, b), 0);
+  if (!loudest) return null;
+  let moments = 0, loud = 0, weights = 0, tone = 0;
+  totals.forEach((total, i) => {
+    if (total < loudest * AUDIBLE) return;
+    const row = theirs.subarray(i * size, (i + 1) * size);
+    const top = Math.max(...row);
+    let mine = 0;
+    row.forEach((v, b) => {
+      const own = (ours[i * size + b] ?? 0) * by[b]!;
+      const weight = Math.max(0, 1 + (10 * Math.log10(v / top + 1e-12)) / BELOW);
+      mine += own;
+      weights += weight;
+      tone += weight * apart(own, v);
+    });
+    moments++;
+    loud += apart(mine, total);
+  });
+  const round = (v: number) => Math.round(v * 100) / 100;
+  return { loud: round(loud / moments), tone: round(tone / weights) };
+}
+
 /** Seconds of a song that are listened to. A render of them takes 85 MB. */
 const LISTEN = 240;
 /** Files can't hold anything above full scale, so tracks that are louder have their peaks cut off there. */
@@ -138,15 +180,21 @@ function isCut(render: AudioBuffer): boolean {
 /**
  * What makes our own sound of a track as it was imported come closest to the original app's render of it.
  * In the original app's mix a track isn't cut off, so if its render is, the track's part of the rest of `p` counts too.
+ * Also what is left of the difference after that, from the same two sounds.
  */
-export async function matchTrack(p: Project, t: Track, sounds: AudioSource, signal?: AbortSignal): Promise<number[]> {
+export async function matchTrack(p: Project, t: Track, sounds: AudioSource, signal?: AbortSignal): Promise<{ gains: number[]; left: Left | null }> {
   const end = Math.min(LISTEN, Math.max(...t.regions.filter((r) => !r.muted).map(regionEnd)) + 1);
   const mixed = restFits(p) && !t.muted && isCut(sounds.get(renderOf(t)!)!);
-  const hear = async (x: Track, exactMix: Project['exactMix']) => (
-    listen(await renderProject(mixed ? { ...p, tracks: [x], exactMix } : alone(p, x), sounds, { start: 0, end, tail: 0, signal }), signal)
-  );
+  const hear = async (x: Track, exactMix: Project['exactMix']) => {
+    const sound = await renderProject(mixed ? { ...p, tracks: [x], exactMix } : alone(p, x), sounds, { start: 0, end, tail: 0, signal });
+    const single = rowsFor(sound);
+    return { blocks: await listen(sound, signal, single), single };
+  };
   const ours = await hear({ ...t, playback: 'editable', exact: null }, null);
-  return gainsBetween(ours, await hear({ ...t, playback: 'exact' }, mixed ? { ...p.exactMix!, signature: '' } : null), 44100);
+  const theirs = await hear({ ...t, playback: 'exact' }, mixed ? { ...p.exactMix!, signature: '' } : null);
+  // Without effects, a recording plays without the equaliser; see `matchOf`.
+  const gains = t.kind !== 'audio' || t.effects.some(isOn) ? gainsBetween(ours.blocks, theirs.blocks, 44100) : [];
+  return { gains, left: leftBetween(ours.single, theirs.single, gains, 44100) };
 }
 
 /** Solve equations given as rows with their right side at the end. */
