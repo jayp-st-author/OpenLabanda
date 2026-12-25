@@ -63,6 +63,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Changed
 
+- Long imported songs need much less memory. BandLab's 16-bit recordings of the tracks stay 16-bit until they are played, and are read a piece at a time, with every sample as before. Measured outside the browser with made-up songs that have as much silence as sound: 5 minutes with 32 tracks take 1.4 GB at most while they come in, where it was 2.4, and 15 minutes with 32 tracks take 3.9 GB.
 - Working on a song together moved from Supabase to Firebase, with sounds on Backblaze B2 and a small Vercel function deciding access. It is tested against local emulators and ready to switch on once the accounts are set up.
 - Our effects sound closer to BandLab's when you switch an imported track to Editable. Compressors, levelers, the de-esser, gate, distortions, tape, delays, choruses and reverbs were measured against BandLab's own track files: on average the tone is off by 2.7 dB instead of 4.5, and the loudness by 0.7 dB instead of 2.1. Songs you made with these effects sound a little different as well.
 - The Natural and Modern Rap kinds of vocal tuning come over with what they add besides tuning, such as the low voice.
@@ -77,6 +78,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- When the memory is full, OpenLabanda.Studio says so and what helps. Until now an import could open a song with sounds missing and no error, as if the files were damaged. Now it stops, and nothing is saved. An export ends with a message, and playback stops instead of failing again and again.
 - Tuned and stretched clips of an imported song keep their sound when another part of the same recording is cut or deleted. The stretcher began somewhere else, so what BandLab's mix has besides no longer fitted the clips you hadn't touched, after opening the song again and in exports.
 - Stretching a clip and putting it back by hand brings back BandLab's sound, and a recording at its own speed is no longer sent through the stretcher. The speed came back as 0.9999999999, so OpenLabanda.Studio's effects played the clip instead. Moving a clip with a fade away from the start of the song and back no longer changes it either.
 - Held notes on an imported track are no longer struck twice when two places close together were changed. OpenLabanda.Studio's instrument began a held note again in its middle, in a made-up song 5.1 dB too loud. Now it begins where nobody hears it.

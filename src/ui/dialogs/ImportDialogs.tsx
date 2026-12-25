@@ -5,7 +5,7 @@ import { importStems } from '../../import/stems.ts';
 import { SendToOpenLabanda } from '../bookmarklet.tsx';
 import { Button, Dialog, NumberField, Progress, Select } from '../controls.tsx';
 import { plural } from '../format.ts';
-import { chooseFiles, importDeps, takeFiles } from '../files.ts';
+import { chooseFiles, importDeps, takeFiles, tooLarge } from '../files.ts';
 import { openProject } from '../song.ts';
 import { messageOf } from '../toast.ts';
 import { TIME_SIGNATURES } from '../music.ts';
@@ -87,8 +87,8 @@ function StemsDialog({ files }: { files: File[] }) {
     setError('');
     try {
       const timeSignature = signature.split('/').map(Number) as [number, number];
-      const result = await importStems(files.map((f) => ({ name: f.name, blob: f })), { bpm, timeSignature, name }, importDeps);
-      const project = await finishImport(result, (fraction, text) => setWorking({ text, fraction }));
+      const result = await importStems(files.map((f) => ({ name: f.name, blob: f })), { bpm, timeSignature, name }, importDeps).catch(tooLarge);
+      const project = await finishImport(result, (fraction, text) => setWorking({ text, fraction })).catch(tooLarge);
       await openProject(project, result.assets, result.audio);
       openReport();
     } catch (e) {

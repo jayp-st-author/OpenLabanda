@@ -1,4 +1,5 @@
 import { AT_ONCE, AudioStore } from '../../engine/audio-store.ts';
+import { isNoMemory } from '../../engine/memory.ts';
 import type { Id } from '../../model/types.ts';
 import { audioDuration } from '../audio.ts';
 import type { ImportDeps, ImportResult, MidiFile, OnProgress } from '../types.ts';
@@ -104,7 +105,12 @@ export async function importBandlab(
           durations.set(path, seconds);
         }
         blobs.set(path, blob);
-      } catch { /* unreadable: left out, and noted by the parser where the song needs it */ }
+      } catch (error) {
+        // Anything else is unreadable: left out, and noted by the parser where the song needs it.
+        if (!isNoMemory(error)) continue;
+        started = paths.length;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, readNext));

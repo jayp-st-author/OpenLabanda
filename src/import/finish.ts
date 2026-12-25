@@ -7,6 +7,7 @@ import { newMastering, soundSignature } from '../model/ops.ts';
 import { AudioStore } from '../engine/audio-store.ts';
 import { compareMixes } from '../engine/compare.ts';
 import { learnMastering } from '../engine/mastering.ts';
+import { isNoMemory } from '../engine/memory.ts';
 import { renderProject, type RenderOptions } from '../engine/offline.ts';
 import { withSums } from './lanes.ts';
 import type { ImportResult, OnProgress } from './types.ts';
@@ -23,7 +24,7 @@ export const dryMixes = new WeakMap<Project, AudioBuffer>();
  */
 async function loadSounds(project: Project, audio: AudioStore, exactMix: Project['exactMix']): Promise<Project> {
   for (;;) {
-    await audio.loadProject({ ...project, exactMix }).catch(() => {});
+    await audio.loadProject({ ...project, exactMix }).catch((error: unknown) => { if (isNoMemory(error)) throw error; });
     const notes: ImportNote[] = [];
     const tracks = project.tracks.map((t): Track => {
       const tell = (text: string) => { notes.push({ level: 'missing', trackId: t.id, text }); };
@@ -86,6 +87,8 @@ export async function finishImport({ project, assets, audio = new AudioStore(asy
       }
     }
   } catch (cause) {
+    // Without room to compare the mixes there is none to play the tracks either.
+    if (isNoMemory(cause)) throw cause;
     console.error(cause);
     next = note(next, { level: 'info', trackId: null, text: 'The song could not be compared with BandLab\'s mix. You hear that mix until you change something.' });
   }
