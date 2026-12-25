@@ -59,6 +59,36 @@ test('only what a clip plays is stretched, and it plays in its place', async () 
   expect(spanOf(only(clip({ offset: 70, playbackRate: 2 })), minute())).toBeNull();
 });
 
+/** What every clip below plays: clicks at these seconds of a recording that lasts six. */
+const CLICKS = [0.4, 1.13, 1.71, 2.45, 3.02, 3.9, 4.61, 5.37];
+const clicks = () => {
+  const d = new Float32Array(6 * SR);
+  for (const s of CLICKS) d[Math.round(s * SR)] = 1;
+  return audio(d);
+};
+
+test.each([0.5, 0.7, 0.8, 1.25, 2].flatMap((playbackRate) => [0, 3].flatMap((pitchShift) => [false, true].map((reversed) => ({ playbackRate, pitchShift, reversed })))))('every click is in its place: %o', async (how) => {
+  const { playbackRate: rate, reversed } = how;
+  for (const cut of [{ offset: 0, duration: 3 }, { offset: 0.9, duration: 2 }, { offset: 0.9, duration: 3, loopLength: 1.3 }]) {
+    const { offset, duration, loopLength = duration } = cut;
+    const start = 0.31;
+    const d = await render(clip({ start, ...how, ...cut }), clicks());
+    // Worked out from the recording alone: turn it round, cut it, then play it at its speed. Each repeat begins again.
+    const heard = CLICKS.map((s) => ((reversed ? 6 - s : s) - offset) / rate).filter((s) => s > 0.03 && s < loopLength - 0.03);
+    const places = [0, 1, 2].flatMap((k) => heard.map((s) => s + k * loopLength)).filter((s) => s < duration - 0.03).map((s) => (start + s) * SR);
+    expect(places.length).toBeGreaterThan(0);
+    for (const place of places) {
+      const near = d.subarray(Math.round(place - 0.03 * SR), Math.round(place + 0.03 * SR));
+      const all = energy(near, 0, near.length);
+      expect(all).toBeGreaterThan(0.2);
+      const middle = near.reduce((sum, v, i) => sum + v * v * i, 0) / all + Math.round(place - 0.03 * SR);
+      expect(Math.abs(middle - place) / SR).toBeLessThan(0.001);
+      // Hardly smeared: nearly all of it lies within 3 ms.
+      expect(energy(d, place - 0.003 * SR, place + 0.003 * SR) / all).toBeGreaterThan(0.95);
+    }
+  }
+});
+
 test('clips that share or adjoin sound share a copy; others don\'t', () => {
   const s = (from: number, to: number, rate = 2) => ({ rate, semitones: 0, from, to });
   expect(joinSpans([s(50, 60), s(0, 10), s(10, 20), s(5, 8), s(5, 8, 3)])).toEqual([s(0, 20), s(5, 8, 3), s(50, 60)]);
