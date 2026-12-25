@@ -3,6 +3,7 @@ export class FakeDb {
   stores = new Map<string, Map<IDBValidKey, unknown>>();
   full = false;
   version = 0;
+  objectStoreNames = { contains: (name: string) => this.stores.has(name) };
   createObjectStore(name: string) { this.stores.set(name, new Map()); }
   close() {}
   transaction(names: string[]) {

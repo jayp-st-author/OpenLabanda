@@ -57,7 +57,7 @@ function useBandScreens(wanted: boolean): typeof import('../online/Bands.tsx') |
 }
 
 export function Home({ openFiles }: { openFiles(files: File[]): void }) {
-  const { songs, bin, refresh } = useSongs();
+  const { songs, problem, bin, refresh } = useSongs();
   const { view: chosen, sort, search } = useHome();
   const notice = useApp((s) => s.notice);
   const phone = useView((v) => v.size === 'phone');
@@ -125,6 +125,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
         </div>
         <main className="home-main">
           {notice && <p className="notice" role="alert">{notice}</p>}
+          {problem && <div className="notice home-problem" role="alert"><p>Your songs can't be shown right now. {problem}</p><Button onClick={() => void refresh()}>Try again</Button></div>}
           {LIBRARY_READY && <LibraryLine songs={songs} changed={refresh} />}
           {signedIn && <Invitations />}
           {band ? (

@@ -146,6 +146,19 @@ it('shows the list before sizes are known', async () => {
   expect(names(await home())).toEqual(['One']);
 });
 
+it('says so when the songs can\'t be read, instead of looking empty, and tries again', async () => {
+  await db.save(song('One'));
+  const list = vi.spyOn(db, 'list').mockRejectedValueOnce(new Error('The storage is broken.'));
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const s = show(Home, { openFiles() {} });
+  await until(() => s.text()).toContain('Your songs can\'t be shown right now. The storage is broken.');
+  expect(s.text()).not.toMatch(/0 songs|can move in/);
+  list.mockRestore(); quiet.mockRestore();
+  fire(s.get('Try again'), 'onClick');
+  await until(() => names(s)).toEqual(['One']);
+  expect(s.text()).not.toContain('can\'t be shown');
+});
+
 it('has a menu for each song, also by right-click', async () => {
   await db.save(imported('Café'));
   const [host, list, s] = [show(DialogHost, {}), show(MenuHost, {}), await home()];

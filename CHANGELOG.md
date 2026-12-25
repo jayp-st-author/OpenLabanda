@@ -109,6 +109,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- When the browser can't open the storage, the Library says so, with a button to try again. Before, it looked empty, as if your songs were gone.
 - The list of your BandLab songs also has the songs of other people that you work on. Before, they were left out without a word: in one real Library 56 of 121 songs. If you already have the bookmark, take the new one from Bring my BandLab songs.
 - On a phone, the Library starts at the top however many songs there are. Before, the search and the links were out of reach once the list was longer than the screen.
 - All seven tabs of the Sounds panel are visible in every window. Before, the last two were cut off without a hint. Other rows that scroll show a thin scrollbar.
