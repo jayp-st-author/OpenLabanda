@@ -49,8 +49,8 @@ function tellMixed(before: Project, after: Project): (() => void)[] {
   if (!tracks.length) return [];
   const [where, all] = tracks.length === 1 ? [tracks[0]!.name, 'the whole track'] : [`${tracks.length} tracks`, 'the whole tracks'];
   return [toast({
-    text: tracks.every((t) => t.kind !== 'audio') ? `BandLab's recording of ${where} doesn't have all of these notes, so OpenLabanda's instrument plays them. The rest keeps BandLab's sound.`
-      : `What you changed on ${where} plays with OpenLabanda's effects. The rest keeps BandLab's sound.`,
+    text: tracks.every((t) => t.kind !== 'audio') ? `BandLab's recording of ${where} doesn't have all of these notes, so OpenLabanda.Studio's instrument plays them. The rest keeps BandLab's sound.`
+      : `What you changed on ${where} plays with OpenLabanda.Studio's effects. The rest keeps BandLab's sound.`,
     actions: [undoTo(before), { label: `Use them on ${all}`, run: () => useStudio.getState().edit('Play Editable', (p) => tracks.reduce((x, t) => setPlayback(x, t.id, 'editable'), p)) }],
   })];
 }
@@ -64,7 +64,7 @@ function tell(before: Project, ids: string[], tempo: boolean): () => void {
     if (useStudio.getState().past.at(-1)?.project === before) edit('Keep the original sound', (p) => ids.reduce((x, id) => restoreTrack(x, before, id, 'clips'), p));
   } };
   return toast({
-    text: `${who} your clips with OpenLabanda's effects${tempo ? ', because the original sound only fits the old tempo' : ''}.`,
+    text: `${who} your clips with OpenLabanda.Studio's effects${tempo ? ', because the original sound only fits the old tempo' : ''}.`,
     actions: [undoTo(before), ...(tempo || !ids.every((id) => isWhole(findTrack(before, id)!)) ? [] : [keep])],
   });
 }

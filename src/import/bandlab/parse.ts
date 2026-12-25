@@ -175,7 +175,7 @@ export function parseRevision(
   const bpm = givenBpm && givenBpm > 0 ? clamp(givenBpm, 20, 400) : 120;
   if (bpm !== givenBpm) {
     note('approximate', null, givenBpm && givenBpm > 0
-      ? `OpenLabanda can't play at the song's own tempo, so it is set to ${bpm} BPM.` : 'The export has no tempo, so the song is set to 120 BPM.');
+      ? `OpenLabanda.Studio can't play at the song's own tempo, so it is set to ${bpm} BPM.` : 'The export has no tempo, so the song is set to 120 BPM.');
   }
   const beatsPerBar = Math.round(num(signature.notesCount, 4, 1, 32));
   const givenUnit = num(signature.noteValue, 4);
@@ -209,7 +209,7 @@ export function parseRevision(
       const bypass = raw.bypass === true;
       const match = deps.effectForBandlab(slug);
       if (!match) {
-        if (!bypass) note('missing', trackId, `OpenLabanda doesn't have the effect '${slug}' yet. It is kept on ${where} but changes nothing${when}.`);
+        if (!bypass) note('missing', trackId, `OpenLabanda.Studio doesn't have the effect '${slug}' yet. It is kept on ${where} but changes nothing${when}.`);
       } else if (match.def.match === 'similar' && !bypass) similar.add(match.def.name);
 
       // Settings that mean something else here. The numbers without another reason were measured.
@@ -327,7 +327,7 @@ export function parseRevision(
       if (usedSends.has(key)) {
         note(isReverb ? 'approximate' : 'missing', null, isReverb
           ? `BandLab's finished mix has nothing of its shared reverb in it, so it starts turned down here. Turn up '${name}' in the mixer to hear ours.`
-          : `OpenLabanda doesn't have the shared effect '${preset}' yet, so tracks sent to it get no extra effect.`);
+          : `OpenLabanda.Studio doesn't have the shared effect '${preset}' yet, so tracks sent to it get no extra effect.`);
       }
     }
     const moves = Array.isArray(channel.automation) ? [channel.automation] : Object.values(obj(channel.automation));
@@ -512,7 +512,7 @@ export function parseRevision(
     const strange = new Set([
       ...unknownIn(t, known.track), ...unknownIn(obj(t.autoPitch), known.tuning), ...list(t.regions).flatMap((r) => unknownIn(r, known.clip)),
     ]);
-    if (strange.size) note('info', id, `BandLab saved something with ${quoted} that OpenLabanda doesn't know: ${and([...strange])}.${renderPath ? ' You hear it as long as the track is set to Exact.' : ''}`);
+    if (strange.size) note('info', id, `BandLab saved something with ${quoted} that OpenLabanda.Studio doesn't know: ${and([...strange])}.${renderPath ? ' You hear it as long as the track is set to Exact.' : ''}`);
 
     const autoPitch = readAutoPitch(obj(t.autoPitch), id, quoted, when);
     // With nothing but plain clips, playing them equals BandLab's render, which clips where they are boosted.
@@ -545,7 +545,7 @@ export function parseRevision(
     const kind = str(a.slug);
     if (kind && !own(TUNING_KINDS, kind)) {
       const named = kind.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z\d])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
-      note(bypass ? 'info' : 'missing', trackId, `The vocal tuning on ${quoted} is of the kind '${named}'${bypass ? ', turned off' : ''}. OpenLabanda only tunes, without what else that kind adds${when}.`);
+      note(bypass ? 'info' : 'missing', trackId, `The vocal tuning on ${quoted} is of the kind '${named}'${bypass ? ', turned off' : ''}. OpenLabanda.Studio only tunes, without what else that kind adds${when}.`);
     }
     if (!bypass) {
       note('approximate', trackId, scale
@@ -584,7 +584,7 @@ export function parseRevision(
   const lyrics = obj(rev.lyrics);
   const text = [written(rev.description), written(rev.lyrics) || written(lyrics.content) || written(lyrics.text)].filter(Boolean).join('\n\n');
   const strange = unknownIn(rev, known.song);
-  if (strange.length) note('info', null, `BandLab saved something with this song that OpenLabanda doesn't know: ${and(strange)}.`);
+  if (strange.length) note('info', null, `BandLab saved something with this song that OpenLabanda.Studio doesn't know: ${and(strange)}.`);
   if (text) note('info', null, 'Lyrics and description are under Lyrics and notes.');
   const project: Project = {
     ...newProject(songName), bpm, timeSignature: [beatsPerBar, beatUnit], key: readKey(str(rev.key)),

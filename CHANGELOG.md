@@ -1,16 +1,16 @@
 # Changelog
 
-Everything added, changed or fixed in OpenLabanda, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Everything added, changed or fixed in OpenLabanda.Studio, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
 ### Added
 
-- Changing a beat or a melody on a track that plays BandLab's own sound keeps that sound. Each changed note is taken from another place in BandLab's recording where the same one plays. Measured by hiding parts of 18 real drum and instrument tracks and putting them together from the rest: 98 % was found, off by 0.4 dB in loudness on average. OpenLabanda's own instruments are off by 10 dB.
-- Editing a clip on a track that plays BandLab's own sound no longer switches the whole track to OpenLabanda's effects. BandLab's sound goes on everywhere you didn't change anything, and moves along with clips you move or copy. Measured on a real song with 19 tracks: the seconds an edit doesn't touch differ from BandLab's mix by -61 dB at worst. Before, that was up to -3 dB.
+- Changing a beat or a melody on a track that plays BandLab's own sound keeps that sound. Each changed note is taken from another place in BandLab's recording where the same one plays. Measured by hiding parts of 18 real drum and instrument tracks and putting them together from the rest: 98 % was found, off by 0.4 dB in loudness on average. OpenLabanda.Studio's own instruments are off by 10 dB.
+- Editing a clip on a track that plays BandLab's own sound no longer switches the whole track to OpenLabanda.Studio's effects. BandLab's sound goes on everywhere you didn't change anything, and moves along with clips you move or copy. Measured on a real song with 19 tracks: the seconds an edit doesn't touch differ from BandLab's mix by -61 dB at worst. Before, that was up to -3 dB.
 - The BandLab exporter includes sampler sounds and unused drum patterns. The drum editor lets you place a saved pattern without adding it to the song on import.
 - Original effect values and vocal tuning preset names stay in the project when the editor uses different settings.
-- A new name, OpenLabanda, with a new logo and lavender in place of amber. It was called OpenLab Studio. Songs, `.olab` files and presets from before open as always.
+- A new name, OpenLabanda.Studio, with a new logo and lavender in place of amber. It was called OpenLab Studio. Songs, `.olab` files and presets from before open as always. The studio is now at https://openlabanda.studio. Put the BandLab button in your bookmarks bar again, because the old one opens the old address.
 - Project page, licence, roadmap and contribution guide.
 - Project format, version 1.
 - Editing core: split, trim, loop, stretch, move and duplicate clips; quantize, swing, humanize, legato and transpose notes; automation; tempo changes; undo and redo.
@@ -22,14 +22,14 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - The studio itself: timeline, piano roll, step sequencer, waveform editor, sampler, effects, mixer, version history, keyboard shortcuts.
 - Songs are saved in the browser as you work, and as `.olab` files when you want one.
 - Export to WAV and MP3, stems and MIDI.
-- Import from BandLab: tracks, clips, notes, effects, sends, automation, groups, mixer and mastering. Until you change the sound, the song plays BandLab's own finished mix, sample for sample. A report compares it with OpenLabanda's live mix.
+- Import from BandLab: tracks, clips, notes, effects, sends, automation, groups, mixer and mastering. Until you change the sound, the song plays BandLab's own finished mix, sample for sample. A report compares it with OpenLabanda.Studio's live mix.
 - Exporter for BandLab projects, as a browser extension or a bookmark. It sends the song straight to the studio's tab.
 - Import of the stems, MIDI and mixdown you download from BandLab yourself.
 - Tuner, key and tempo detection, and turning a recorded melody into notes from the Clip tab.
 - Noise Removal, Vocal Tune, a four-voice Harmonizer and a Vocoder, plus 14 vocal presets.
 - Phone controls for playback, recording and editing. The production build can open offline after it finishes caching.
 - Interrupted microphone and pad recordings can be recovered when you reopen the song.
-- What an edit leaves alone keeps BandLab's sound. Until now the first change swapped the whole song to OpenLabanda's mixer. The import report shows similarity, difference left and the worst second, for the kept sound and for our mixer alone.
+- What an edit leaves alone keeps BandLab's sound. Until now the first change swapped the whole song to OpenLabanda.Studio's mixer. The import report shows similarity, difference left and the worst second, for the kept sound and for our mixer alone.
 - Recording on several tracks at once, from several inputs.
 - Take comping: record over a part as often as you like, see all takes below each other and swipe to choose the best bits.
 - Editing sung notes one by one: move, tune, stretch, split and join.
@@ -63,7 +63,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - The Natural and Modern Rap kinds of vocal tuning come over with what they add besides tuning, such as the low voice.
 - Exports with your own effects are about fifteen times as fast: a song of 4:18 with effects on many tracks took 82 seconds and now takes 5 to 6. The comparison in the import report gets faster too.
 - Mastering takes less of the processor while you play.
-- After an import, OpenLabanda learns in seconds how to keep BandLab's sound for your changes. A 4:16 song took 43 seconds and now takes 9, and the studio stays smooth meanwhile. Lining up the song and learning its mastering takes about half as long.
+- After an import, OpenLabanda.Studio learns in seconds how to keep BandLab's sound for your changes. A 4:16 song took 43 seconds and now takes 9, and the studio stays smooth meanwhile. Lining up the song and learning its mastering takes about half as long.
 - MP3 files are made about three times as fast and sound closer to the song, with the real LAME encoder.
 - The default WAV for a song using the original BandLab mix is 32-bit float. With normalization off, a whole-song export keeps the original decoded samples.
 - Additional amp, cabinet and room choices for imported tracks, a large hall among them. Their editable sound is an approximation.
@@ -76,9 +76,9 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - Newly added De-Essers start at a gentler threshold (-14 dB), and Clean Limiter threshold automation carries over from BandLab imports.
 - Imported clips with changed speed or pitch start where BandLab puts them. They were up to 29 ms off when their track played as Editable.
 - Auto Wah and Auto Filter follow how loud you play correctly in the browser, and no longer drift at extreme settings.
-- OpenLabanda also learns BandLab's sound for your changes when you bring in a second song with another one open, or change something while the import report is open. It could wait forever.
+- OpenLabanda.Studio also learns BandLab's sound for your changes when you bring in a second song with another one open, or change something while the import report is open. It could wait forever.
 - Volume that moves from one point to the next follows the fader evenly, like in BandLab. Halfway through a fade to silence, imported songs were 6 dB too loud after an edit.
-- Songs imported earlier keep BandLab's sound when a new version of OpenLabanda sounds different: they learn it again when you open them.
+- Songs imported earlier keep BandLab's sound when a new version of OpenLabanda.Studio sounds different: they learn it again when you open them.
 - An imported song no longer gets our shared reverb after an edit. BandLab's own mix has none of it, so it starts turned down.
 - A track that is turned down takes its echo on a shared effect along.
 - The import report no longer shows the numbers of an earlier version of the song.
@@ -92,7 +92,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - "Reload to update" brings the newest version with one click, and the message stays until you use it.
 - Lyrics from BandLab were left behind by the import.
 - Clips that play backwards in BandLab played forwards at normal speed once their track was set to Editable.
-- The import report names anything in a BandLab song that OpenLabanda doesn't know, instead of passing over it.
+- The import report names anything in a BandLab song that OpenLabanda.Studio doesn't know, instead of passing over it.
 - A song edited and closed right after the import lost BandLab's sound for the parts nobody touched.
 - Recordings keep their last moment, and takes join without clicks.
 - A wrong clock or a second tab can no longer remove deleted songs early or lose edits.

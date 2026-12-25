@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { disk, studio, ui } from './ui-kit.ts';
 
-const HOME = 'https://someone.github.io/openlab-studio/';
+const HOME = 'https://someone.github.io/openlabanda/';
 const source = readFileSync(new URL('../src/ui/offline-worker.js', import.meta.url), 'utf8');
 
 /** What stays in the browser between versions. */

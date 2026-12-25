@@ -19,7 +19,7 @@ export function ShortcutsDialog() {
           </section>
         ))}
       </div>
-      <p className="dim">OpenLabanda is free software under the GNU AGPL. <a href="./licenses.txt" target="_blank" rel="noreferrer">What it is built with, and the licences</a></p>
+      <p className="dim">OpenLabanda.Studio is free software under the GNU AGPL. <a href="./licenses.txt" target="_blank" rel="noreferrer">What it is built with, and the licences</a></p>
     </Dialog>
   );
 }

@@ -13,7 +13,7 @@ describe('a song sent from BandLab\'s tab', () => {
     const opener = { closed: false, postMessage: (data: Record<string, unknown>) => { told.push(data); } };
     const addresses: string[] = [];
     const win = Object.assign(new EventTarget(), {
-      opener: hasOpener ? opener : null, location: { pathname: '/openlab-studio/', search: '', hash: '#receive' },
+      opener: hasOpener ? opener : null, location: { pathname: '/openlabanda/', search: '', hash: '#receive' },
       history: { replaceState: (_: unknown, _title: string, to: string) => { addresses.push(to); } },
       setInterval: (f: () => void) => setInterval(f, 5), clearInterval: (t: NodeJS.Timeout) => clearInterval(t),
     });
@@ -34,7 +34,7 @@ describe('a song sent from BandLab\'s tab', () => {
   it('shows how far it is, then opens the song and its report', async () => {
     const { manifest, revision, files } = await parts();
     const p = page();
-    expect(p.addresses).toEqual(['/openlab-studio/']);
+    expect(p.addresses).toEqual(['/openlabanda/']);
     expect(p.told).toEqual([{ openlab: 1, type: 'ready' }]);
     p.send({ type: 'begin', manifest, revision, total: files.length });
     for (const [i, file] of files.entries()) {
@@ -92,7 +92,7 @@ describe('a song sent from BandLab\'s tab', () => {
   });
 });
 
-describe('the "Send to OpenLabanda" bookmark', () => {
+describe('the "Send to OpenLabanda.Studio" bookmark', () => {
   it('is the whole exporter, sends to this copy of the studio, and runs', () => {
     const home = 'https://studio.test/it\'s $& "mine"/';
     const link = ui.bookmark.bookmarklet(home);
@@ -101,7 +101,7 @@ describe('the "Send to OpenLabanda" bookmark', () => {
     expect(link.length).toBeLessThan(65_536);
     const code = decodeURIComponent(link.slice('javascript:'.length));
     expect(code).toContain(`const OPENLAB = ${JSON.stringify(home)};`);
-    expect(code).not.toContain('jayp-st-author.github.io');
+    expect(code).not.toContain('https://openlabanda.studio');
     const said: string[] = [];
     // Anything but undefined would replace BandLab's page.
     const result = new Function('globalThis', `return eval(${JSON.stringify(code)})`)({ location: { hostname: 'example.com' }, document: {}, alert: (text: string) => { said.push(text); } });
@@ -111,7 +111,7 @@ describe('the "Send to OpenLabanda" bookmark', () => {
   it('is offered first in the dialog, and on a start screen without songs', () => {
     const html = (element: Parameters<typeof renderToString>[0]) => renderToString(element).replaceAll('&#x27;', '\'');
     const dialog = html(createElement(ui.bring.BandlabDialog));
-    const at = ['January 22, 2027', 'Send to OpenLabanda', 'Drop the ZIP file here', 'are lost'].map((text) => dialog.indexOf(text));
+    const at = ['January 22, 2027', 'Send to OpenLabanda.Studio', 'Drop the ZIP file here', 'are lost'].map((text) => dialog.indexOf(text));
     expect(at.every((n, i) => n > (at[i - 1] ?? 0))).toBe(true);
     for (const text of [dialog, html(createElement(ui.start.Invitation))]) {
       expect(text).toContain('Ctrl+Shift+B');

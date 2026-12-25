@@ -9,7 +9,7 @@ const damaged = 'This file is damaged or incomplete. Export the song from BandLa
 
 type Json = Record<string, unknown>;
 
-/** What the exporter sends straight to OpenLabanda; see `receiveBandlab`. */
+/** What the exporter sends straight to OpenLabanda.Studio; see `receiveBandlab`. */
 export interface BandlabExport {
   manifest: Json;
   revision: Json;
@@ -27,23 +27,23 @@ interface Source {
 
 function checkManifest(manifest: Json): void {
   if (manifest.format !== 'openlab-bandlab-export') {
-    throw new Error('This wasn\'t made by the OpenLabanda exporter, so it can\'t be opened as a BandLab song.');
+    throw new Error('This wasn\'t made by the OpenLabanda.Studio exporter, so it can\'t be opened as a BandLab song.');
   }
   if (typeof manifest.version !== 'number') throw new Error(damaged);
   if (manifest.version > 1) {
-    throw new Error('This song was saved by a newer exporter than this version of OpenLabanda understands. Reload OpenLabanda to update it, then try again.');
+    throw new Error('This song was saved by a newer exporter than this version of OpenLabanda.Studio understands. Reload OpenLabanda.Studio to update it, then try again.');
   }
 }
 
 async function openExport(file: Blob, deps: ImportDeps): Promise<Source> {
   const magic = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   if (magic[0] !== 0x50 || magic[1] !== 0x4b) {
-    throw new Error('This isn\'t a song exported from BandLab. Choose the ZIP file that the OpenLabanda exporter saved.');
+    throw new Error('This isn\'t a song exported from BandLab. Choose the ZIP file that the OpenLabanda.Studio exporter saved.');
   }
   const zip = await deps.openZip(file).catch((cause: unknown) => { throw new Error(damaged, { cause }); });
   const names = new Set(zip.names);
   if (!names.has('manifest.json')) {
-    throw new Error('This ZIP wasn\'t made by the OpenLabanda exporter. If it holds stems you downloaded from BandLab, import it as stems instead.');
+    throw new Error('This ZIP wasn\'t made by the OpenLabanda.Studio exporter. If it holds stems you downloaded from BandLab, import it as stems instead.');
   }
   const readJson = async (name: string): Promise<Json> => {
     try {

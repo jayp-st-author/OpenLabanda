@@ -9,5 +9,5 @@ chrome.action.onClicked.addListener(async (tab) => {
     return;
   }
   // MAIN: the panel must share the page's window to see the sign-in header the page itself sends.
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['openlab-exporter.js'] });
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['openlabanda-exporter.js'] });
 });

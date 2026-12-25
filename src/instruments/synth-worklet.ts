@@ -13,7 +13,7 @@ import { defineWorklet } from '../engine/worklet.ts';
 export const LANES = 24;
 export const MACROS = 12;
 
-defineWorklet('openlab-synth', `
+defineWorklet('openlabanda-synth', `
 const LANES = ${LANES}, MACROS = ${MACROS}, MAX_VOICES = 40, CHUNK = 32;
 const SR = sampleRate, TAU = Math.PI * 2, SIZE = 4096, MASK = SIZE - 1;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -406,7 +406,7 @@ const kinds = { sub: Subtractive, fm: Fm, modal: Modal, pluck: Pluck, sample: Sa
 const laneNames = Array.from({ length: LANES }, (_, i) => 'l' + i);
 const macroNames = Array.from({ length: MACROS }, (_, i) => 'm' + i);
 
-registerProcessor('openlab-synth', class extends AudioWorkletProcessor {
+registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
       ...laneNames.map((name) => ({ name, defaultValue: 0, automationRate: 'a-rate' })),

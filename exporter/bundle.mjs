@@ -1,4 +1,4 @@
-/** Joins core.js and panel.js into openlab-exporter.js, the one file both versions run. `node exporter/bundle.mjs` */
+/** Joins core.js and panel.js into openlabanda-exporter.js, the one file both versions run. `node exporter/bundle.mjs` */
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
@@ -11,4 +11,4 @@ openPanel();
 })();
 `;
 
-if (process.argv[1]?.endsWith('bundle.mjs')) writeFileSync(new URL('openlab-exporter.js', import.meta.url), bundle());
+if (process.argv[1]?.endsWith('bundle.mjs')) writeFileSync(new URL('openlabanda-exporter.js', import.meta.url), bundle());

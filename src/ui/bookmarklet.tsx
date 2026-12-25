@@ -1,10 +1,10 @@
-/** "Send to OpenLabanda": the whole exporter as a bookmark, so there is nothing to install. */
+/** "Send to OpenLabanda.Studio": the whole exporter as a bookmark, so there is nothing to install. */
 import { useState } from 'react';
-import exporter from '../../exporter/openlab-exporter.js?raw';
+import exporter from '../../exporter/openlabanda-exporter.js?raw';
 import { Button } from './controls.tsx';
 import { toast, toastError, useView } from './session.ts';
 
-const EXPORTER = 'https://github.com/jayp-st-author/openlab-studio/tree/main/exporter#readme';
+const EXPORTER = 'https://github.com/jayp-st-author/OpenLabanda/tree/main/exporter#readme';
 const OPENLAB = /^const OPENLAB = .*;$/m;
 
 /** The bookmark's address. `home` is where this copy of the studio runs; the song is sent there. */
@@ -36,7 +36,7 @@ function Bookmark() {
       <ol className="steps">
         <li>
           Drag this button to your bookmarks bar:
-          <a ref={setLink} className="ctl-button primary large send-link" onClick={(e) => { e.preventDefault(); setClicked(true); }}>Send to OpenLabanda</a>
+          <a ref={setLink} className="ctl-button primary large send-link" onClick={(e) => { e.preventDefault(); setClicked(true); }}>Send to OpenLabanda.Studio</a>
           <span className="dim">No bookmarks bar? Press Ctrl+Shift+B, or Cmd+Shift+B on a Mac.</span>
           <div role="status">
             {clicked && (
@@ -48,7 +48,7 @@ function Bookmark() {
           </div>
         </li>
         <li>Open your song on bandlab.com.</li>
-        <li>Click <b>Send to OpenLabanda</b> in the bookmarks bar there.</li>
+        <li>Click <b>Send to OpenLabanda.Studio</b> in the bookmarks bar there.</li>
       </ol>
       <p className="dim send-terms">
         BandLab's terms restrict automated tools, and this is one, even though you start it yourself. Using it is your decision. Use it only for songs that are yours. <a href={EXPORTER} target="_blank" rel="noreferrer">What it does</a>

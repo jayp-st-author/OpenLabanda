@@ -41,7 +41,7 @@ const number = (def: ParamDef, value: ParamValue | undefined): number => {
 
 export function createSynth(ctx: BaseAudioContext, options: SynthOptions): InstrumentNode {
   const { preset, defs, params, pads, audio, map, oneShot } = options;
-  const node = new AudioWorkletNode(ctx, 'openlab-synth', {
+  const node = new AudioWorkletNode(ctx, 'openlabanda-synth', {
     numberOfInputs: 0,
     outputChannelCount: [2],
     processorOptions: { preset, keys: defs.map((d) => d.key), pads, audio },

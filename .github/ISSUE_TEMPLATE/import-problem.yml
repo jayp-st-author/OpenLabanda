@@ -1,5 +1,5 @@
 name: An imported song sounds different
-description: Something changed between BandLab and OpenLabanda
+description: Something changed between BandLab and OpenLabanda.Studio
 labels: [import]
 body:
   - type: textarea
@@ -13,7 +13,7 @@ body:
     id: report
     attributes:
       label: Import report
-      description: In OpenLabanda, open the import report and press Copy. It has settings only, not your audio.
+      description: In OpenLabanda.Studio, open the import report and press Copy. It has settings only, not your audio.
       render: text
   - type: dropdown
     id: mode

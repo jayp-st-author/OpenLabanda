@@ -1,5 +1,5 @@
 /**
- * Brings one BandLab project to OpenLabanda, straight into its tab or as a ZIP. This file does the
+ * Brings one BandLab project to OpenLabanda.Studio, straight into its tab or as a ZIP. This file does the
  * talking; panel.js is what you see. Docs: README.md here and docs/bandlab-format.md.
  *
  * It never reads cookies or saved sign-in data. BandLab's API only answers calls that look like the
@@ -11,7 +11,7 @@ const GAP = 1200; // ms, at least, between two API calls
 const POLL = 3000; // ms between looks at a track BandLab is preparing
 const TRACK_LIMIT = 600_000; // ms to wait for one track
 const MIX_LIMIT = 120_000; // ms to wait for the lossless mix, which BandLab may not offer
-const TAB_LIMIT = 120_000; // ms OpenLabanda's tab may take to answer
+const TAB_LIMIT = 120_000; // ms OpenLabanda.Studio's tab may take to answer
 const SIGN_IN_LIMIT = 20_000; // ms BandLab's page may take to make a call
 const PAUSE = 60_000; // ms to wait when BandLab says "too many requests" without saying how long
 const LONGEST_PAUSE = 300_000; // ms; when BandLab asks for more, the export stops
@@ -189,10 +189,10 @@ export function zipSink(write) {
 }
 
 /**
- * Sends the export to OpenLabanda's tab, one file at a time. The other side is src/import/receive.ts. If
+ * Sends the export to OpenLabanda.Studio's tab, one file at a time. The other side is src/import/receive.ts. If
  * that tab can't go on, `stop` is aborted with the reason; aborting `stop` tells the tab. A tab that
  * is still loading then can't hear it yet, so it is told again when it is ready, until `closed`.
- * @param {any} win this window @param {any} tab OpenLabanda's window @param {string} address
+ * @param {any} win this window @param {any} tab OpenLabanda.Studio's window @param {string} address
  * @param {AbortController} stop @param {AbortSignal} [closed] @param {() => number} [now]
  * @param {Every} [every] @returns {Sink}
  */
@@ -217,21 +217,21 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
   const onMessage = (/** @type {any} */ { source, origin: from, data }) => {
     if (source !== tab || from !== origin || data?.openlab !== 1) return;
     if (signal.aborted) return data.type === 'ready' ? post({ type: 'cancel' }) : undefined;
-    if (data.type === 'cancel') fail('The import was stopped in OpenLabanda.');
+    if (data.type === 'cancel') fail('The import was stopped in OpenLabanda.Studio.');
     else if (data.type === 'got') answered(`file ${data.path}`);
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.
       if (begun && data.again) return;
-      if (begun) return fail('OpenLabanda\'s tab was reloaded before the song was complete.');
+      if (begun) return fail('OpenLabanda.Studio\'s tab was reloaded before the song was complete.');
       ready = true;
       answered('ready');
     }
   };
   const stopWatching = every(() => {
     if (tab.closed) {
-      fail('OpenLabanda\'s tab was closed, or this page can\'t reach it.');
+      fail('OpenLabanda.Studio\'s tab was closed, or this page can\'t reach it.');
       close();
-    } else if (waiting && now() - waiting.since > TAB_LIMIT) fail('OpenLabanda\'s tab doesn\'t answer.');
+    } else if (waiting && now() - waiting.since > TAB_LIMIT) fail('OpenLabanda.Studio\'s tab doesn\'t answer.');
   }, 1000);
   const close = () => {
     stopWatching();

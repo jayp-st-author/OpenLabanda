@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://jayp-st-author.github.io/openlab-studio/"><b>Open the studio</b></a> ·
+  <a href="https://openlabanda.studio/"><b>Open the studio</b></a> ·
   <a href="#bring-your-bandlab-songs">Import from BandLab</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -24,13 +24,13 @@ For a lot of people, that free studio is where they made their first song. It is
 > [!WARNING]
 > **Export your BandLab projects before January 22, 2027.** After that, free accounts can still download finished mixes and stems, but BandLab says opening a project will need a paid plan.
 
-OpenLabanda is a place for those songs to go. It is also a promise that this can't happen again: the code is public under a licence that keeps it public, and every song can be saved as an ordinary file on your own computer, in a documented format. If this project ever loses its way, anyone can take the code and carry on.
+OpenLabanda.Studio is a place for those songs to go. It is also a promise that this can't happen again: the code is public under a licence that keeps it public, and every song can be saved as an ordinary file on your own computer, in a documented format. If this project ever loses its way, anyone can take the code and carry on.
 
 ## Bring your BandLab songs
 
-An import is only good if the song still sounds like your song. So until you change something, OpenLabanda plays BandLab's own finished mix, sample for sample. Nothing is re-created, so nothing can sound different.
+An import is only good if the song still sounds like your song. So until you change something, OpenLabanda.Studio plays BandLab's own finished mix, sample for sample. Nothing is re-created, so nothing can sound different.
 
-Change something, and everything your change doesn't touch still keeps BandLab's sound. OpenLabanda works out what BandLab's mix has that its own mixer can't make again, and plays that along with the tracks. Mute the guitar, and only the guitar goes. Undo, and BandLab's own mix is back.
+Change something, and everything your change doesn't touch still keeps BandLab's sound. OpenLabanda.Studio works out what BandLab's mix has that its own mixer can't make again, and plays that along with the tracks. Mute the guitar, and only the guitar goes. Undo, and BandLab's own mix is back.
 
 Measured on three real songs with 7, 18 and 10 tracks, held against BandLab's finished mix:
 
@@ -40,7 +40,7 @@ Measured on three real songs with 7, 18 and 10 tracks, held against BandLab's fi
 | What an edit leaves alone | -82.7, -89.6 and -86.9 dB | 100.0000 % |
 | Our mixer without that help | -17.2, -19.8 and -13.4 dB | 99.05, 99.47 and 97.70 % |
 
-Nobody hears a difference below -60 dB. The part you do change is OpenLabanda's own work, and it won't match BandLab's exactly. Every import comes with a report that shows these numbers for your song, with the second that differs most.
+Nobody hears a difference below -60 dB. The part you do change is OpenLabanda.Studio's own work, and it won't match BandLab's exactly. Every import comes with a report that shows these numbers for your song, with the second that differs most.
 
 Every track arrives in two forms at once:
 
@@ -51,11 +51,11 @@ Every track arrives in two forms at once:
 
 Tracks with effects or instruments start in Exact. Plain recordings start in Editable, where they need nothing re-created.
 
-You can edit clips in Exact too. A clip you move or copy takes BandLab's sound along. When you change a beat or a melody, each note is taken from another place in BandLab's recording where the same one plays. Only what isn't in there, such as a note the track never had, plays with OpenLabanda's effects and instruments, and the rest of the track stays BandLab's. Change the effects themselves, and that one track becomes Editable.
+You can edit clips in Exact too. A clip you move or copy takes BandLab's sound along. When you change a beat or a melody, each note is taken from another place in BandLab's recording where the same one plays. Only what isn't in there, such as a note the track never had, plays with OpenLabanda.Studio's effects and instruments, and the rest of the track stays BandLab's. Change the effects themselves, and that one track becomes Editable.
 
 ```mermaid
 flowchart LR
-  A[Your project on bandlab.com] -->|OpenLabanda exporter,<br>running in your own browser| C[OpenLabanda]
+  A[Your project on bandlab.com] -->|OpenLabanda.Studio exporter,<br>running in your own browser| C[OpenLabanda.Studio]
   C --> M[BandLab's finished mix,<br>until you change something]
   C --> D[Exact tracks]
   C --> E[Editable tracks]
@@ -64,7 +64,7 @@ flowchart LR
   M <-->|compared after every import| F
 ```
 
-The [exporter](exporter/README.md) works inside your own signed-in browser. OpenLabanda never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
+The [exporter](exporter/README.md) works inside your own signed-in browser. OpenLabanda.Studio never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
 
 ## Recording and editing
 
@@ -103,8 +103,8 @@ The [roadmap](ROADMAP.md) tracks all of it, feature by feature, and the [scope](
 You need [Node.js](https://nodejs.org) 22 or newer.
 
 ```sh
-git clone https://github.com/jayp-st-author/openlab-studio.git
-cd openlab-studio
+git clone https://github.com/jayp-st-author/OpenLabanda.git
+cd OpenLabanda
 npm install
 npm run dev
 ```
@@ -119,8 +119,8 @@ What we know about BandLab's project format builds on work shared by [Bandlab2FL
 
 ## Licence
 
-[GNU AGPL v3.0 or later](LICENSE). You can use, change and share OpenLabanda freely. If you publish a changed version, including as a website, you share your changes too. Music you make with it is entirely yours.
+[GNU AGPL v3.0 or later](LICENSE). You can use, change and share OpenLabanda.Studio freely. If you publish a changed version, including as a website, you share your changes too. Music you make with it is entirely yours.
 
 The code by others that comes with it, such as the LAME MP3 encoder, is named with its licences in [licenses.txt](public/licenses.txt).
 
-<sub>OpenLabanda is an independent project. It is not affiliated with, endorsed by or connected to BandLab Technologies. "BandLab" is a trademark of its owner and is used here only to describe compatibility. OpenLabanda contains no BandLab code, sounds or artwork.</sub>
+<sub>OpenLabanda.Studio is an independent project. It is not affiliated with, endorsed by or connected to BandLab Technologies. "BandLab" is a trademark of its owner and is used here only to describe compatibility. OpenLabanda.Studio contains no BandLab code, sounds or artwork.</sub>

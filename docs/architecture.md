@@ -1,6 +1,6 @@
 # Architecture
 
-OpenLabanda is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs need Firebase, a small Vercel function and Backblaze B2, for those who sign in; see [online.md](online.md).
+OpenLabanda.Studio is a static web app: audio is processed, stored and exported on the user's machine. Accounts and shared songs need Firebase, a small Vercel function and Backblaze B2, for those who sign in; see [online.md](online.md).
 
 ## Parts
 

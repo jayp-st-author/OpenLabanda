@@ -36,7 +36,7 @@ function offline(): Plugin {
 }
 
 export default defineConfig({
-  // GitHub Pages serves the app from /openlab-studio/; relative URLs work there and anywhere else.
+  // Relative URLs work at openlabanda.studio, in a folder of another site, and anywhere else.
   base: './',
   plugins: [react(), offline()],
   build: { target: 'es2023' },

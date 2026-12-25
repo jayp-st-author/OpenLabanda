@@ -8,7 +8,7 @@ Most of it was worked out by [Bandlab2FL](https://github.com/AquaDanCookie/Bandl
 - **Measured**: checked by us on the sound or the answers of a real project, so far one.
 - **Assumed**: our reading. It fits what was seen, but nobody has measured it.
 
-The importer treats every field as optional and ignores what it doesn't know. If a song of yours proves something here wrong, please [open an issue](https://github.com/jayp-st-author/openlab-studio/issues).
+The importer treats every field as optional and ignores what it doesn't know. If a song of yours proves something here wrong, please [open an issue](https://github.com/jayp-st-author/OpenLabanda/issues).
 
 ## The song (a "revision")
 
@@ -44,7 +44,7 @@ The importer treats every field as optional and ignores what it doesn't know. If
 | `patterns[] {notes, sampleId}` | Drum rows and a MIDI file. Regions place the patterns on the timeline. A hit can be one tick at 15,360 ticks per beat | Seen |
 | `samplerKit.kit.layers[]` | Each pad has a pitch and a sample ID from `samplerKits.samples[]`, plus start and end times, volume, pan and pitch shift | Seen |
 
-The exporter includes referenced pad sounds and patterns even when no clip uses them. OpenLabanda keeps unused patterns off the timeline until you place them in the drum editor. For a pattern without a region, it estimates the length by rounding the last note up to a whole bar. An older export may lack the sounds behind a sampler. Export the original project again to recover them. A track recording alone cannot supply the individual pads.
+The exporter includes referenced pad sounds and patterns even when no clip uses them. OpenLabanda.Studio keeps unused patterns off the timeline until you place them in the drum editor. For a pattern without a region, it estimates the length by rounding the last note up to a whole bar. An older export may lack the sounds behind a sampler. Export the original project again to recover them. A track recording alone cannot supply the individual pads.
 
 Every track also has a sample called `regions-mix`, status `Empty`, without a file. *Measured.*
 
@@ -78,7 +78,7 @@ A region on an instrument track points at a `.mid` file. Notes sit on beats, so 
 
 ## Effects
 
-When a control has different units or choices here, the import keeps the original value in `importedParams` alongside the working controls. A dotted sixteenth, for example, lasts 3/8 of a beat in both studios. The octaver knobs are read on a 0–10 scale, and the leveler uses the magnitude of the threshold. These conversions also apply to automation. The preset name for vocal tuning is kept in `autoPitch.importedName`. Switching to Editable uses OpenLabanda's processors, so the sound may change even with matching controls.
+When a control has different units or choices here, the import keeps the original value in `importedParams` alongside the working controls. A dotted sixteenth, for example, lasts 3/8 of a beat in both studios. The octaver knobs are read on a 0–10 scale, and the leveler uses the magnitude of the threshold. These conversions also apply to automation. The preset name for vocal tuning is kept in `autoPitch.importedName`. Switching to Editable uses OpenLabanda.Studio's processors, so the sound may change even with matching controls.
 
 What some settings turned out to do, from comparing BandLab's own track files with the recordings they were made from. *Measured*, on two or more tracks unless it says one.
 
@@ -114,17 +114,17 @@ Relative to `https://www.bandlab.com/api/v1.3`. *Measured* unless noted.
 
 Cookies alone get a 401. The API wants the headers `Authorization`, `Accept-Language`, `X-Client-Id` and `X-Client-Version`; without the last, it answers 400. The studio makes all its calls in the first two seconds or so after loading. The exporter therefore opens `/studio?id={id}` in a hidden frame and copies the headers from the first call there, which came after 613 ms. BandLab allows such frames on its own pages (`X-Frame-Options: SAMEORIGIN`). *Measured.*
 
-## From BandLab's tab to OpenLabanda's
+## From BandLab's tab to OpenLabanda.Studio's
 
-The exporter opens OpenLabanda at `#receive` and hands it the song with `postMessage`, so there is no file to save. The sender is `tabSink` in `exporter/core.js`, the receiver is `src/import/receive.ts`. Every message is an object with `openlab: 1` and a `type`:
+The exporter opens OpenLabanda.Studio at `#receive` and hands it the song with `postMessage`, so there is no file to save. The sender is `tabSink` in `exporter/core.js`, the receiver is `src/import/receive.ts`. Every message is an object with `openlab: 1` and a `type`:
 
 | From | `type` | Also holds | |
 |---|---|---|---|
-| OpenLabanda | `ready` | `again` | When it can listen, then every second until `begin`. A browser that kept an older studio gets the newest one first, so this can take a moment. `again` is true on the repeats; without it, a `ready` after `begin` means the tab was reloaded |
+| OpenLabanda.Studio | `ready` | `again` | When it can listen, then every second until `begin`. A browser that kept an older studio gets the newest one first, so this can take a moment. `again` is true on the repeats; without it, a `ready` after `begin` means the tab was reloaded |
 | Exporter | `begin` | `manifest`, `revision`, `total` | The manifest has no `files` or `problems` yet. `total` is the most files to expect, for the progress bar |
 | Exporter | `file` | `path`, `blob` | Paths are those of the ZIP |
-| OpenLabanda | `got` | `path` | The next file is sent only after this |
+| OpenLabanda.Studio | `got` | `path` | The next file is sent only after this |
 | Exporter | `end` | `problems`, `files` | Both as in the ZIP's manifest |
 | Either | `cancel` | | Stop, and drop what was received. After a cancel the exporter also answers a late `ready` with it, until its panel is closed |
 
-Both sides check `event.source` and `event.origin`. OpenLabanda accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLabanda's exact origin. OpenLabanda cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLabanda doesn't answer for two minutes. OpenLabanda gives up, with a `cancel`, when `begin` hasn't come within 90 seconds. Sign-in headers are never part of a message.
+Both sides check `event.source` and `event.origin`. OpenLabanda.Studio accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLabanda.Studio's exact origin. OpenLabanda.Studio cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLabanda.Studio doesn't answer for two minutes. OpenLabanda.Studio gives up, with a `cancel`, when `begin` hasn't come within 90 seconds. Sign-in headers are never part of a message.

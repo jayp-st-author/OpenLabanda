@@ -5,7 +5,7 @@ import { lane, type Id, type MadeFrom, type Project } from '../model/types.ts';
 type Check = (v: unknown, path: string) => void;
 
 const fail = (path: string): never => {
-  throw new Error(`This project file is damaged or was not made by OpenLabanda (problem at "${path}").`);
+  throw new Error(`This project file is damaged or was not made by OpenLabanda.Studio (problem at "${path}").`);
 };
 const when = (ok: (v: unknown) => boolean): Check => (v, path) => { if (!ok(v)) fail(path); };
 
@@ -150,9 +150,9 @@ export function tooMuch(p: Project): boolean {
 
 /** Returns the project, or throws a sentence saying what is wrong with it. Use what it returns: it may have mended colours. */
 export function validateProject(value: unknown): Project {
-  if (!isObject(value) || value.format !== 'openlab-project') throw new Error('This is not an OpenLabanda project.');
+  if (!isObject(value) || value.format !== 'openlab-project') throw new Error('This is not an OpenLabanda.Studio project.');
   if (typeof value.version === 'number' && value.version > 1) {
-    throw new Error('This project was made with a newer version of OpenLabanda. Reload the page to update, then open it again.');
+    throw new Error('This project was made with a newer version of OpenLabanda.Studio. Reload the page to update, then open it again.');
   }
   oneOf(1)(value.version, 'version');
   project(value, '');

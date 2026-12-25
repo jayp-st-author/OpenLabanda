@@ -92,7 +92,7 @@ describe('project files', () => {
   });
 
   const bad: [string, (p: Project) => unknown, string][] = [
-    ['another format', () => ({ hello: 1 }), 'not an OpenLabanda project'],
+    ['another format', () => ({ hello: 1 }), 'not an OpenLabanda.Studio project'],
     ['a newer version', (p) => ({ ...p, version: 2 }), 'newer version'],
     ['a broken number', (p) => ({ ...p, bpm: null }), 'bpm'],
     ['a clip without length', (p) => ({ ...p, tracks: [{ ...p.tracks[0]!, regions: [{ ...p.tracks[0]!.regions[0]!, duration: 0 }] }] }), 'tracks[0].regions[0].duration'],

@@ -122,8 +122,8 @@ export function PlaybackSwitch({ track }: { track: Track }) {
   if (!track.exact) return null;
   const set = (playback: Track['playback']) => { if (playback !== track.playback) edit(playback === 'exact' ? 'Play Exact' : 'Play Editable', (p) => setPlayback(p, track.id, playback)); };
   const options = [
-    ['exact', 'Exact', fits ? `BandLab\'s own sound${track.exact.made ? '. Only clips you change play with OpenLabanda\'s effects' : ' of this track'}` : 'BandLab\'s own sound only fits the tempo the song had'],
-    ['editable', 'Editable', 'All of your clips with OpenLabanda\'s effects'],
+    ['exact', 'Exact', fits ? `BandLab\'s own sound${track.exact.made ? '. Only clips you change play with OpenLabanda.Studio\'s effects' : ' of this track'}` : 'BandLab\'s own sound only fits the tempo the song had'],
+    ['editable', 'Editable', 'All of your clips with OpenLabanda.Studio\'s effects'],
   ] as const;
   return (
     <div className="head-switch" role="radiogroup" aria-label={`How ${track.name} plays`}>

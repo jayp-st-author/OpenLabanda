@@ -209,12 +209,12 @@ test('nothing is lost silently: lyrics, kinds of tuning and fields BandLab adds 
   expect(parse({ description: 'About', lyrics: { content: 'La la\nla' } }).notes).toBe('About\n\nLa la\nla');
   expect(parse({ tracks: [{ name: 'Take ' }], lyrics: { content: '  Verse\n' } })).toMatchObject({ tracks: [{ name: 'Take ' }], notes: '  Verse\n' });
   const said = (track: object, song: object = {}, f = files()) => texts(parse({ ...song, tracks: [{ id: 't', name: 'Vox', ...track }] }, f)).join('\n');
-  expect(said({ autoPitch: { slug: 'bigHarmony', scale: 'scale_minor', bypass: false } })).toMatch(/kind 'Big Harmony'\. OpenLabanda only tunes/);
+  expect(said({ autoPitch: { slug: 'bigHarmony', scale: 'scale_minor', bypass: false } })).toMatch(/kind 'Big Harmony'\. OpenLabanda.Studio only tunes/);
   expect(said({ autoPitch: { slug: 'bigHarmony', scale: 'scale_minor', bypass: true } })).toContain('\'Big Harmony\', turned off');
   expect(said({ autoPitch: { slug: 'classic', scale: 'scale_minor', bypass: true } })).not.toContain('kind');
   const odd = said({ wobble: 3, quiet: null, off: false, none: [], regions: [{ warp: { on: true } }] }, { sparkle: 'yes', stamp: null });
-  expect(odd).toContain('something with \'Vox\' that OpenLabanda doesn\'t know: wobble and warp.');
-  expect(odd).toContain('something with this song that OpenLabanda doesn\'t know: sparkle.');
+  expect(odd).toContain('something with \'Vox\' that OpenLabanda.Studio doesn\'t know: wobble and warp.');
+  expect(odd).toContain('something with this song that OpenLabanda.Studio doesn\'t know: sparkle.');
   for (const empty of ['quiet', 'off', 'none']) expect(odd).not.toContain(empty);
 });
 
@@ -323,7 +323,7 @@ test('numbers out of all proportion are brought back to something playable', () 
     const p = parse({ metronome: { bpm }, ...moving });
     expect(p.bpm).toBe(set);
     expect(() => validateProject(p)).not.toThrow();
-    expect(texts(p)).toEqual([`OpenLabanda can't play at the song's own tempo, so it is set to ${set} BPM.`]);
+    expect(texts(p)).toEqual([`OpenLabanda.Studio can't play at the song's own tempo, so it is set to ${set} BPM.`]);
   }
 });
 

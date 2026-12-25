@@ -1,10 +1,10 @@
 /** The small window on bandlab.com. It explains, asks, and shows progress; core.js does the work. */
 import { createTimers, exportSong, revisionIdFrom, signIn, tabSink, zipSink } from './core.js';
 
-/** Where the song is sent. Change this to use your own copy of OpenLabanda, then run bundle.mjs. */
-const OPENLAB = 'https://jayp-st-author.github.io/openlab-studio/';
+/** Where the song is sent. Change this to use your own copy of OpenLabanda.Studio, then run bundle.mjs. */
+const OPENLAB = 'https://openlabanda.studio/';
 
-const README = 'https://github.com/jayp-st-author/openlab-studio/tree/main/exporter#what-it-accesses';
+const README = 'https://github.com/jayp-st-author/OpenLabanda/tree/main/exporter#what-it-accesses';
 
 const css = `
 :host { all: initial; }
@@ -27,7 +27,7 @@ button.main { color: #171412; background: #b9a5f0; border-color: #b9a5f0; font-w
 export function openPanel(win = globalThis, settings = {}) {
   const doc = win.document;
   if (win.location.hostname !== 'www.bandlab.com') return win.alert('Open your project on www.bandlab.com first, then start the exporter there.');
-  const open = doc.getElementById('openlab-exporter');
+  const open = doc.getElementById('openlabanda-exporter');
   if (open) return open.focus();
 
   const el = (/** @type {string} */ tag, /** @type {any} */ props = {}, /** @type {any[]} */ ...children) => {
@@ -35,18 +35,18 @@ export function openPanel(win = globalThis, settings = {}) {
     node.append(...children);
     return node;
   };
-  const host = el('div', { id: 'openlab-exporter', tabIndex: -1 });
+  const host = el('div', { id: 'openlabanda-exporter', tabIndex: -1 });
   const root = host.attachShadow({ mode: 'closed' });
   const sheet = new win.CSSStyleSheet();
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
 
-  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLabanda' });
+  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLabanda.Studio' });
   const link = el('input', { id: 'link', type: 'url' });
   const address = el('div', { hidden: !!revisionIdFrom(win.location.href) },
     el('label', { htmlFor: 'link', textContent: 'Address of the project' }), link);
   const intro = el('div', {},
-    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLabanda in a new tab, and changes nothing in it.' }),
+    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLabanda.Studio in a new tab, and changes nothing in it.' }),
     el('p', { textContent: 'Your sign-in is used only for BandLab, and only while this window works.' }),
     el('p', {},
       el('span', { textContent: 'BandLab\'s terms restrict automated tools, so using this one is your decision. ' }),
@@ -116,7 +116,7 @@ export function openPanel(win = globalThis, settings = {}) {
     }
     const job = running = new AbortController();
     const { signal } = job;
-    // This page goes to the background as soon as OpenLabanda's tab opens.
+    // This page goes to the background as soon as OpenLabanda.Studio's tab opens.
     const timers = createTimers(win);
     /** @type {any} */
     let disk = null;
@@ -128,7 +128,7 @@ export function openPanel(win = globalThis, settings = {}) {
       try {
         if (win.showSaveFilePicker) {
           const file = await win.showSaveFilePicker({
-            suggestedName: 'bandlab-song.zip', types: [{ description: 'Song for OpenLabanda', accept: { 'application/zip': ['.zip'] } }],
+            suggestedName: 'bandlab-song.zip', types: [{ description: 'Song for OpenLabanda.Studio', accept: { 'application/zip': ['.zip'] } }],
           });
           disk = await file.createWritable();
         }
@@ -148,7 +148,7 @@ export function openPanel(win = globalThis, settings = {}) {
       if (!tab) {
         running = null;
         timers.end();
-        return show('The browser blocked OpenLabanda\'s tab. Allow pop-ups for this page and try again, or save the song as a file instead.', true);
+        return show('The browser blocked OpenLabanda.Studio\'s tab. Allow pop-ups for this page and try again, or save the song as a file instead.', true);
       }
       sink = tabSink(win, tab, openlab, job, closed.signal, undefined, timers.every);
     }
@@ -171,10 +171,10 @@ export function openPanel(win = globalThis, settings = {}) {
         win.setTimeout(() => win.URL.revokeObjectURL(url), 600_000);
       }
       isDone = true;
-      const where = toFile ? 'saved' : 'in OpenLabanda';
+      const where = toFile ? 'saved' : 'in OpenLabanda.Studio';
       show(problems.length ? `'${title}' is ${where}, but some parts are missing. You can still open it.`
-        : toFile ? `'${title}' is saved. Open it in OpenLabanda with Import from BandLab.`
-          : `'${title}' is in OpenLabanda. Go on in its tab.`);
+        : toFile ? `'${title}' is saved. Open it in OpenLabanda.Studio with Import from BandLab.`
+          : `'${title}' is in OpenLabanda.Studio. Go on in its tab.`);
       problemList.hidden = !problems.length;
       problemList.append(...problems.map((p) => el('li', { textContent: p })));
     } catch (error) {
@@ -182,7 +182,7 @@ export function openPanel(win = globalThis, settings = {}) {
       const { name, message } = /** @type {Error} */ (error);
       const isCancelled = signal.aborted && name === 'AbortError';
       const isTab = signal.aborted && !isCancelled;
-      // Tells OpenLabanda's tab, if there is one and it doesn't know yet.
+      // Tells OpenLabanda.Studio's tab, if there is one and it doesn't know yet.
       job.abort(error);
       if (isCancelled) show('Cancelled. Nothing was saved.');
       else show(isTab ? `${message} Try again, or save the song as a file instead.` : message, true);

@@ -37,7 +37,7 @@ export function receiveBandlab(win: Window, onProgress: OnProgress = () => {}): 
     const fail = (text: string) => { stop(); reject(new Error(text)); };
     const refuse = () => {
       post({ type: 'cancel' });
-      fail('BandLab\'s tab sent something OpenLabanda doesn\'t understand. Get the newest exporter and reload this page, then try again.');
+      fail('BandLab\'s tab sent something OpenLabanda.Studio doesn\'t understand. Get the newest exporter and reload this page, then try again.');
     };
     const leave = () => { post({ type: 'cancel' }); stop(); };
 

@@ -1,7 +1,7 @@
-What OpenLabanda is built with
+What OpenLabanda.Studio is built with
 
-OpenLabanda itself is free software under the GNU Affero General Public License,
-version 3 or later. Its source: https://github.com/jayp-st-author/openlab-studio
+OpenLabanda.Studio itself is free software under the GNU Affero General Public License,
+version 3 or later. Its source: https://github.com/jayp-st-author/OpenLabanda
 
 It comes with the code and the fonts below, made by others. Thank you.
 
@@ -16,7 +16,7 @@ It comes with the code and the fonts below, made by others. Thank you.
 1. LAME 3.100, the MP3 encoder
 ==============================================================================
 
-OpenLabanda uses LAME to make MP3 files. https://lame.sourceforge.io
+OpenLabanda.Studio uses LAME to make MP3 files. https://lame.sourceforge.io
 
 Copyright (c) 1999-2000 Mark Taylor
 Copyright (c) 2000-2005 Takehiro Tominaga
@@ -26,8 +26,8 @@ Copyright (c) 2000-2004 Alexander Leidinger
 and others, named in its source files
 
 It is compiled to WebAssembly and comes in the package wasm-media-encoders
-0.7.0. OpenLabanda doesn't change it. You may change LAME, build it again and
-use it in OpenLabanda.
+0.7.0. OpenLabanda.Studio doesn't change it. You may change LAME, build it again and
+use it in OpenLabanda.Studio.
 
   LAME's source, as it was compiled:
     https://github.com/arseneyr/lame/tree/98db548e8e851defbba3184125ce10725355c332

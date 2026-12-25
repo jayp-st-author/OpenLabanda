@@ -1,6 +1,6 @@
 # Scope
 
-What OpenLabanda is, and what it will not become. If a feature isn't covered here, the goal is the default: **do what BandLab Studio does, at least as completely, and faster.** Where BandLab already has a feature we want, its behaviour is the spec. Behaviour only: the clean-room rule in [architecture.md](architecture.md) still holds.
+What OpenLabanda.Studio is, and what it will not become. If a feature isn't covered here, the goal is the default: **do what BandLab Studio does, at least as completely, and faster.** Where BandLab already has a feature we want, its behaviour is the spec. Behaviour only: the clean-room rule in [architecture.md](architecture.md) still holds.
 
 This file wins over older statements elsewhere. In particular, "no account" and "no server" in the README and in architecture.md described the first version. Accounts and online songs are now part of the plan, and those lines change when they ship.
 

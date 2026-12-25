@@ -131,7 +131,7 @@ describe('Exact tracks', () => {
     const louder = (gain: number) => studio().edit('Louder', (p) => ({ ...p, tracks: p.tracks.map((t) => (t.id === id ? { ...t, regions: t.regions.map((r, i) => (i ? r : { ...r, gain })) } : t)) }));
     louder(2);
     const shown = ui.toast.useToasts.getState().toasts.at(-1)!;
-    expect(shown.text).toBe('What you changed on Vocals plays with OpenLabanda\'s effects. The rest keeps BandLab\'s sound.');
+    expect(shown.text).toBe('What you changed on Vocals plays with OpenLabanda.Studio\'s effects. The rest keeps BandLab\'s sound.');
     expect(shown.actions!.map((a) => a.label)).toEqual(['Undo', 'Use them on the whole track']);
     louder(3);
     expect(ui.toast.useToasts.getState().toasts).toEqual(toasts);
@@ -145,7 +145,7 @@ describe('Exact tracks', () => {
     const stop = ui.exact.watchExact();
     studio().edit('Add effect', (p) => addEffect(p, id, { id: 'e', type: 'reverb', bypass: false, params: {} }));
     const [shown] = ui.toast.useToasts.getState().toasts;
-    expect(shown!.text).toBe('Vocals now plays your clips with OpenLabanda\'s effects.');
+    expect(shown!.text).toBe('Vocals now plays your clips with OpenLabanda.Studio\'s effects.');
     expect(shown!.actions!.map((a) => a.label)).toEqual(['Undo', 'Keep the original sound']);
     shown!.actions![1]!.run();
     const track = findTrack(studio().project, id)!;

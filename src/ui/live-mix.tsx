@@ -23,14 +23,14 @@ export function heardMix(p: Project): HeardMix {
 
 /** `playedOver`: the player has switched to the live mix by itself, though the song hasn't changed. */
 export function about(mix: HeardMix, playedOver: boolean): string {
-  if (mix === 'bandlab' && playedOver) return 'BandLab\'s mix can\'t contain the notes you play yourself, so you hear OpenLabanda\'s live mix for now. BandLab\'s mix comes back when you stop.';
+  if (mix === 'bandlab' && playedOver) return 'BandLab\'s mix can\'t contain the notes you play yourself, so you hear OpenLabanda.Studio\'s live mix for now. BandLab\'s mix comes back when you stop.';
   const kept = restFits(useStudio.getState().project);
   if (mix === 'bandlab') {
-    return `You hear BandLab's own finished mix. ${kept ? 'You can change anything: what a change doesn\'t touch keeps this sound.' : 'When you change how the song sounds, OpenLabanda\'s live mix takes over.'}`;
+    return `You hear BandLab's own finished mix. ${kept ? 'You can change anything: what a change doesn\'t touch keeps this sound.' : 'When you change how the song sounds, OpenLabanda.Studio\'s live mix takes over.'}`;
   }
   const changed = kept
-    ? 'The song has changed. OpenLabanda plays what your changes touch, and everything else keeps BandLab\'s sound.'
-    : 'The song has changed, so you hear OpenLabanda\'s live mix.';
+    ? 'The song has changed. OpenLabanda.Studio plays what your changes touch, and everything else keeps BandLab\'s sound.'
+    : 'The song has changed, so you hear OpenLabanda.Studio\'s live mix.';
   // A song that was closed in between has nothing left to undo.
   return useStudio.getState().past.some((step) => heardMix(step.project) === 'bandlab')
     ? `${changed} Undo your changes to go back to BandLab's mix.`
@@ -60,7 +60,7 @@ export function watchMix(): () => void {
     left = null;
     if (restFits(project)) return;
     told.add(project.id);
-    toast({ text: 'You now hear OpenLabanda\'s live mix instead of BandLab\'s finished one. Undo brings BandLab\'s back.' });
+    toast({ text: 'You now hear OpenLabanda.Studio\'s live mix instead of BandLab\'s finished one. Undo brings BandLab\'s back.' });
   };
   const offs = [
     useStudio.subscribe((s, old) => {

@@ -9,7 +9,7 @@ import config from '../vite.config.ts';
 import { dependencies } from '../package.json';
 
 it('leaves the online library out when no server is configured', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'openlab-build-'));
+  const dir = mkdtempSync(join(tmpdir(), 'openlabanda-build-'));
   try {
     const [publicDir, dist] = [join(dir, 'public'), join(dir, 'dist')];
     await Promise.all([mkdir(publicDir), mkdir(join(dist, 'assets'), { recursive: true })]);

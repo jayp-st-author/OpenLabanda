@@ -27,7 +27,7 @@ function groupNotes(p: Project): { groups: { name: string; notes: ImportNote[] }
   return { groups: groups.filter((g) => g.notes.length), later: all.filter(isLater) };
 }
 const laterTitle = (later: ImportNote[]) => `If you switch tracks to Editable (${later.length})`;
-const LATER = 'These tracks play BandLab\'s own sound now. These things may sound a little different when OpenLabanda\'s effects take over.';
+const LATER = 'These tracks play BandLab\'s own sound now. These things may sound a little different when OpenLabanda.Studio\'s effects take over.';
 
 const worstOf = (c: Comparison) => c.worst.slice(0, 5);
 
@@ -46,14 +46,14 @@ const keptText = (p: Project, kept: Comparison): string => `What a change doesn'
 const hearing = (p: Project): string => {
   if (!p.exactMix) return '';
   const { rest } = p.exactMix;
-  if (rest) return 'Until you change something, you hear BandLab\'s own mix. After that, OpenLabanda plays what your changes touch, and everything else keeps BandLab\'s sound.';
-  if (rest === null) return 'Until you change something, you hear BandLab\'s own mix. The tracks have too little in common with it to keep its sound after a change, so then you hear OpenLabanda\'s mixer.';
+  if (rest) return 'Until you change something, you hear BandLab\'s own mix. After that, OpenLabanda.Studio plays what your changes touch, and everything else keeps BandLab\'s sound.';
+  if (rest === null) return 'Until you change something, you hear BandLab\'s own mix. The tracks have too little in common with it to keep its sound after a change, so then you hear OpenLabanda.Studio\'s mixer.';
   if (useRestFailed.getState()[p.id]) {
-    return 'OpenLabanda couldn\'t work out how to keep BandLab\'s sound after a change, so a change brings in our mixer for the whole song. Reload the page to try again.';
+    return 'OpenLabanda.Studio couldn\'t work out how to keep BandLab\'s sound after a change, so a change brings in our mixer for the whole song. Reload the page to try again.';
   }
   return p.exactMix.untouched || heardMix(p) === 'bandlab'
-    ? 'Until you change something, you hear BandLab\'s own mix. OpenLabanda is still working out how to keep its sound after a change. Until then, a change brings in our mixer for the whole song.'
-    : 'The song was changed before OpenLabanda could work out how to keep BandLab\'s sound, so you hear our mixer. Import the song again to get it.';
+    ? 'Until you change something, you hear BandLab\'s own mix. OpenLabanda.Studio is still working out how to keep its sound after a change. Until then, a change brings in our mixer for the whole song.'
+    : 'The song was changed before OpenLabanda.Studio could work out how to keep BandLab\'s sound, so you hear our mixer. Import the song again to get it.';
 };
 
 const aloneTitle = (result: Comparison, edited: boolean): string => `${edited ? 'With your changes, our mixer alone' : 'On its own, our mixer'} is ${verdict(result)}`;

@@ -1,6 +1,6 @@
 # Roadmap
 
-This list has every feature of BandLab Studio that we know of, free and paid, and says honestly where OpenLabanda stands.
+This list has every feature of BandLab Studio that we know of, free and paid, and says honestly where OpenLabanda.Studio stands.
 
 - ✅ works: the whole feature is in the studio, on a computer and on a phone unless the last column says otherwise.
 - 🟡 partly: some of it is there. The last column says what is missing.

@@ -38,7 +38,7 @@ describe('own presets', () => {
     expect(parsePresets(writePresets(mine))).toEqual(mine);
   });
   test('bad files are refused, bad parts are left out', () => {
-    expect(() => parsePresets('nope')).toThrow('no OpenLabanda presets');
+    expect(() => parsePresets('nope')).toThrow('no OpenLabanda.Studio presets');
     expect(() => parsePresets('{"presets":[]}')).toThrow();
     const odd = { format: 'openlab-presets', presets: [{ name: ' ' }, 3, { name: 'Ok', fxMix: 9, effects: [null, { type: 'gain', params: { gain: {}, x: 1 } }] }] };
     expect(parsePresets(JSON.stringify(odd))).toEqual([{ name: 'Ok', fxMix: 1, effects: [{ type: 'gain', params: { x: 1 }, bypass: false }] }]);
