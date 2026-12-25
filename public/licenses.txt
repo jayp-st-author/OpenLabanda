@@ -7,7 +7,7 @@ It comes with the code and the fonts below, made by others. Thank you.
 
   1. LAME                           GNU Library General Public License 2 or later
   2. React, zustand and others      MIT License
-  3. Firebase and @swc/helpers      Apache License 2.0
+  3. Basic Pitch, Firebase, others  Apache License 2.0
   4. tslib and idb                  Zero-Clause BSD License, ISC License
   5. Fonts                          SIL Open Font License 1.1
 
@@ -592,6 +592,13 @@ SOFTWARE.
 ==============================================================================
 3. Apache License 2.0
 ==============================================================================
+
+Basic Pitch, which hears the notes of chords in a recording
+https://github.com/spotify/basic-pitch
+Copyright 2022 Spotify AB
+This product includes software developed at Spotify AB (http://www.spotify.com/).
+OpenLabanda.Studio uses what this neural network has learned, unchanged but stored in
+another order, and runs it with code of its own.
 
 Firebase: firebase, @firebase/app, auth, component, database, logger and util
 https://github.com/firebase/firebase-js-sdk
