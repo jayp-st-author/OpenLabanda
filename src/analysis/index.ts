@@ -1,9 +1,6 @@
 /** Finding the key, tempo and notes of a recording in the background, and pitches live. */
-<<<<<<< HEAD
 import type { soundToChords } from './chords.ts';
-=======
 import type { measureSound } from './automix.ts';
->>>>>>> automix
 import type { soundToDrums } from './drums.ts';
 import type { Job } from './jobs.ts';
 import type { detectKey } from './key.ts';
@@ -29,17 +26,15 @@ export const findNotes = (channels: Float32Array[], sampleRate: number, options:
 export const findDrums = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToDrums> => (
   analyse({ kind: 'drums', channels, sampleRate }, signal) as Result<typeof soundToDrums>);
 
-<<<<<<< HEAD
 /** Several notes at a time. What it has learned to hear is only fetched here, because few songs need it. */
 export async function findChords(channels: Float32Array[], sampleRate: number, signal?: AbortSignal, tell?: (fraction: number) => void): Promise<ReturnType<typeof soundToChords>> {
   const { weights } = await import('./basic-pitch/weights.ts');
   return analyse({ kind: 'chords', channels, sampleRate, weights: weights() }, signal, tell) as Result<typeof soundToChords>;
 }
-=======
+
 /** What AutoMix needs to know of a track. */
 export const listenToTrack = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof measureSound> => (
   analyse({ kind: 'mix', channels, sampleRate }, signal) as Result<typeof measureSound>);
->>>>>>> automix
 
 const findSung = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToSung> => (
   analyse({ kind: 'sung', channels, sampleRate }, signal) as Result<typeof soundToSung>);
