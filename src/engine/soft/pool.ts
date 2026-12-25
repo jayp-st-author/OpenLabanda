@@ -73,7 +73,7 @@ function soundsOf(audio: AudioSource, t: Track): Sound[] {
 
 const bytesOf = ({ channels }: Clip): number => channels.reduce((n, c) => n + c.byteLength, 0);
 /** Copies, because what is sent away is gone. */
-const copyOf = (clip: Clip): Clip => ({ ...clip, channels: clip.channels.map((c) => c.slice()) });
+const copyOf = (clip: Clip): Clip => ({ ...clip, channels: clip.channels.map((c) => c.slice()) as Clip['channels'] });
 
 let turn: Promise<unknown> = Promise.resolve();
 
