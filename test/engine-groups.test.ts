@@ -122,8 +122,11 @@ describe.each([1, 3])('stopping a render in %i group(s) takes everything apart',
   });
 });
 
-test('an error in one part is the error of the render', async () => {
-  await expect(renderProject(long, sounds, { groups: 3, onProgress: () => { throw new Error('Broken'); } })).rejects.toThrow('Broken');
+test.each([1, 3])('an error from onProgress stops a render in %i group(s) and is its error', async (groups) => {
+  const onProgress = vi.fn(() => { throw new Error('Broken'); });
+  await expect(renderProject(long, sounds, { groups, onProgress })).rejects.toThrow('Broken');
+  await new Promise((done) => { setTimeout(done, 300); });
+  expect(onProgress).toHaveBeenCalledOnce();
 });
 
 test('light songs and single tracks stay with one pass', async () => {

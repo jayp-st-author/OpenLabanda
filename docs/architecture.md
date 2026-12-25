@@ -71,11 +71,12 @@ The mastering itself is learned from the finished mix: gains and delays for 16 b
 
 Browsers run all audio processors of a page on one thread, so `renderProject` gives heavy tracks to Web Workers. Workers have no Web Audio. `src/engine/soft` is as much of it as our mixer uses, put on `globalThis` under the usual names, so the graph, effects and instruments run unchanged.
 
-- Each heavy track is a job. Its sound comes back in pieces of five seconds, which are added to the plain tracks and passed on to one more worker for buses and mastering. If a worker fails, the browser renders alone.
+- Each heavy track is a job. Its sound comes back in pieces of five seconds, which are added to the plain tracks and passed on to one more worker for buses and mastering. If a worker fails or none says anything for a minute, or if there isn't enough memory for one, the browser renders alone.
+- Renders in workers take turns, because each may use all the room and processors there are. An error thrown by `onProgress` stops a render like its signal does, and is never a reason to start over.
 - Renders leave out buses that are turned all the way down. The project handed to a worker keeps them, because the rest is matched against every track's sends.
 - Feedback loops run in Chromium's order, not the specification's: what a loop reads from the node it is heard at is one block old.
 - Filters round every sample to 32 bits before they feed it back, as in Chromium. At 5 Hz that changes the level by 6 %. The library of the tests feeds back in 64 bits, so only comparisons with it turn the rounding off (`BiquadFilterNode.rounds`).
-- A node or option that `soft` lacks has to be added there first. `test/soft.test.ts` compares every effect except the compressor with the library.
+- A node or option that `soft` lacks has to be added there first. `test/soft.test.ts` compares every effect with the library, except the compressor: the library has another one, so ours is compared with samples from Chromium.
 
 ## BandLab import
 

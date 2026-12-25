@@ -5,7 +5,7 @@ import { projectEnd, renderProject, type RenderOptions } from '../engine/offline
 import { writeZip, type ZipEntry } from '../storage/zip.ts';
 import { encodeWav, type WavBits } from './wav.ts';
 
-export interface StemOptions extends Pick<RenderOptions, 'deps' | 'sampleRate' | 'tail' | 'onProgress'> {
+export interface StemOptions extends Pick<RenderOptions, 'deps' | 'sampleRate' | 'tail' | 'onProgress' | 'signal'> {
   bits?: WavBits;
   /**
    * `post` has volume, pan and the track's share of the buses, so the stems add up to the mix before

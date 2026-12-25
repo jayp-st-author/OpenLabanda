@@ -37,8 +37,10 @@ export interface PoolOptions {
 
 /** Seconds in a piece. */
 const PIECE = 5;
-/** Bytes a worker takes with nothing to play. */
-const WORKER = 40e6;
+/** Seconds between two looks at whether anything has come in, and how many in vain mean that nothing will. */
+const LOOK = 10, LOOKS = 6;
+/** Bytes a worker takes besides its sounds. Measured in Node: 16 MB with nothing to do, 51 to 66 with the effects of a heavy track. */
+const WORKER = 65e6;
 
 /** What a worker is told of a sound. With `play`, it gets a copy of it. */
 function soundOf(audio: AudioSource, id: Id, play: boolean, pad = false): Sound[] {
@@ -67,11 +69,26 @@ const bytesOf = ({ channels }: Clip): number => channels.reduce((n, c) => n + c.
 /** Copies, because what is sent away is gone. */
 const copyOf = (clip: Clip): Clip => ({ ...clip, channels: clip.channels.map((c) => c.slice()) });
 
-export async function renderInWorkers(options: PoolOptions): Promise<AudioBuffer> {
+let turn: Promise<unknown> = Promise.resolve();
+
+/** Renders take turns, because each may use all the room and processors there are. Null when there isn't enough room even alone. */
+export function renderInWorkers(options: PoolOptions): Promise<AudioBuffer | null> {
+  const { signal } = options;
+  const before = turn;
+  const mine = (async () => {
+    signal.throwIfAborted();
+    await Promise.race([before, new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }); })]);
+    return render(options);
+  })();
+  // Keeps no sound: only that both are over.
+  turn = Promise.allSettled([before, mine]).then(() => {});
+  return mine;
+}
+
+async function render(options: PoolOptions): Promise<AudioBuffer | null> {
   const { project, audio, heavy, plain, buses, sampleRate, start, end, total, frames, onlyTracks, includeMaster, onProgress, signal } = options;
   const step = Math.ceil((PIECE * sampleRate) / BLOCK) * BLOCK;
   const pieces = Math.ceil(total / step);
-  const out = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
   const base = { sampleRate, start, end, total, step, onlyTracks, includeMaster, heavy: heavy.map((t) => t.id) };
 
   const jobs = heavy.map((t) => {
@@ -96,15 +113,28 @@ export async function renderInWorkers(options: PoolOptions): Promise<AudioBuffer
   let left = options.room - WORKER - total * 16 * (1 + buses.length) - frames * 8 - whole.sounds.reduce((n, s) => n + bytesOf(s.clip!), 0);
   let most = 0;
   for (const { bytes } of jobs.toSorted((a, b) => b.bytes - a.bytes)) if ((left -= bytes) > 0 && most < options.workers) most++;
+  if (!most) return null;
 
+  const out = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
   const workers: Worker[] = [];
+  // Finished, failed or stopped: from then on nothing is started or told any more.
+  let ended = false;
   let fail: (error: unknown) => void = () => {};
-  const failed = new Promise<never>((_, reject) => { fail = reject; });
+  const failed = new Promise<never>((_, reject) => {
+    fail = (error) => {
+      ended = true;
+      reject(error);
+    };
+  });
   const stop = () => fail(signal.reason);
   signal.addEventListener('abort', stop, { once: true });
+  /** Looks since the last message, and stretched clips that a worker is waiting for, which may take long. */
+  let [looks, stretching] = [0, 0];
   const open = (): Worker => {
+    if (ended) throw new Error('This render is over.');
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     worker.onerror = (e) => fail(new Error(e.message || 'A worker could not be started.'));
+    worker.onmessageerror = () => fail(new Error('A message from a worker could not be read.'));
     workers.push(worker);
     return worker;
   };
@@ -115,6 +145,8 @@ export async function renderInWorkers(options: PoolOptions): Promise<AudioBuffer
   };
   const listen = (worker: Worker, hear: (reply: Exclude<Reply, { error: string }>) => void) => {
     worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+      if (ended) return;
+      looks = 0;
       try {
         if ('error' in data) throw new Error(data.error);
         hear(data);
@@ -177,7 +209,11 @@ export async function renderInWorkers(options: PoolOptions): Promise<AudioBuffer
           listen(worker, (reply) => {
             if ('stretch' in reply) {
               // Here, because playback has its copies here too.
+              stretching++;
               realDeps.stretched(audio.get(reply.id)!, reply.stretch).then((clip) => {
+                stretching--;
+                looks = 0;
+                if (ended) return;
                 const stretched = copyOf(clip);
                 send(worker, { stretched }, stretched.channels.map((c) => c.buffer as ArrayBuffer));
               }).catch(fail);
@@ -196,13 +232,17 @@ export async function renderInWorkers(options: PoolOptions): Promise<AudioBuffer
       // Its memory is needed elsewhere.
       worker.terminate();
     };
-    await Promise.all([finished, ...Array.from({ length: Math.max(1, most) }, () => run(open()))]);
+    await Promise.all([finished, ...Array.from({ length: most }, () => run(open()))]);
   };
+  // A browser may end a worker without a word. Counted in looks, so that a computer waking up doesn't take its sleep for silence.
+  const watch = setInterval(() => { if (!stretching && ++looks >= LOOKS) fail(new Error('The workers have stopped answering.')); }, LOOK * 1000);
   try {
     signal.throwIfAborted();
     await Promise.race([work(), failed]);
     return out;
   } finally {
+    ended = true;
+    clearInterval(watch);
     signal.removeEventListener('abort', stop);
     for (const worker of workers) worker.terminate();
   }

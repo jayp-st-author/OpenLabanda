@@ -20,7 +20,7 @@ export interface RenderOptions {
   onlyTracks?: Id[];
   /** False leaves out mastering and the master volume. */
   includeMaster?: boolean;
-  /** 0..1 */
+  /** 0..1. An error it throws stops the render, which then fails with it. */
   onProgress?: (fraction: number) => void;
   /** Stops the render, which then fails with the signal's reason. Browsers that can't pause one notice it at the end. */
   signal?: AbortSignal;
@@ -178,22 +178,35 @@ export async function renderProject(project: Project, audio: AudioSource, option
     : { ...project, exactMix: rest ? { ...project.exactMix!, signature: '' } : null };
 
   let told = 0;
-  const onProgress = (fraction: number) => { if (fraction > told) options.onProgress?.(told = fraction); };
+  const tell = (fraction: number) => { if (fraction > told) options.onProgress?.(told = fraction); };
   const graphs: Graph[] = [];
   let stopped = false;
   const stopping = new AbortController();
-  const stop = () => {
+  const stop = (reason?: unknown) => {
     stopped = true;
-    stopping.abort(signal?.reason);
+    stopping.abort(reason);
     for (const g of graphs) g.dispose();
   };
+  let fail: (reason: unknown) => void;
+  const cancelled = new Promise<never>((_, reject) => { fail = reject; });
+  const cancel = (reason: unknown) => {
+    stop(reason);
+    fail(reason);
+  };
+  const onProgress = (fraction: number) => {
+    if (stopped) return;
+    try { tell(fraction); } catch (error) {
+      cancel(error);
+      throw error;
+    }
+  };
   const build = async (channels: number, part?: GraphOptions['part']) => {
-    signal?.throwIfAborted();
+    stopping.signal.throwIfAborted();
     const ctx = new OfflineAudioContext(channels, total, sampleRate);
     const graph = await createGraph(ctx, heardProject, audio, { deps, onlyTracks, includeMaster, render: true, part });
     graphs.push(graph);
     if (stopped) graph.dispose();
-    signal?.throwIfAborted();
+    stopping.signal.throwIfAborted();
     return { ctx, graph };
   };
   const playAll = ({ ctx, graph }: { ctx: OfflineAudioContext; graph: Graph }, tell: (fraction: number) => void) => (
@@ -212,11 +225,12 @@ export async function renderProject(project: Project, audio: AudioSource, option
       try {
         const { renderInWorkers } = await import('./soft/pool.ts');
         const heard = tracks.filter((t) => !t.muted && (t.solo || !solo));
-        return await renderInWorkers({
+        const out = await renderInWorkers({
           project: heardProject, audio, heavy: heard.filter((t) => !isPlain(t)).toSorted((a, b) => workOf(b) - workOf(a)), plain: heard.filter(isPlain), buses: busesOf(heard),
           sampleRate, start, end, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: room(), signal: stopping.signal,
           onProgress: (parts, last) => onProgress(Math.min(0.999, (1 - LAST) * parts + LAST * last)),
         });
+        if (out) return out;
       } catch (error) {
         if (stopped) throw error;
         console.warn('Rendering in workers failed, so the browser does it alone.', error);
@@ -253,16 +267,11 @@ export async function renderProject(project: Project, audio: AudioSource, option
     return cut;
   };
 
-  let abort = () => {};
-  const aborted = new Promise<never>((_, reject) => {
-    abort = () => {
-      stop();
-      reject(signal!.reason as Error);
-    };
-  });
+  const abort = () => cancel(signal!.reason);
   signal?.addEventListener('abort', abort, { once: true });
   try {
-    const out = await Promise.race([work(), aborted]);
+    signal?.throwIfAborted();
+    const out = await Promise.race([work(), cancelled]);
     onProgress(1);
     return out;
   } catch (error) {
@@ -272,5 +281,5 @@ export async function renderProject(project: Project, audio: AudioSource, option
     signal?.removeEventListener('abort', abort);
   }
   // Do it without any pauses.
-  return renderProject(project, audio, { ...options, end, onProgress, allAtOnce: true });
+  return renderProject(project, audio, { ...options, end, onProgress: tell, allAtOnce: true });
 }

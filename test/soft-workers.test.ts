@@ -109,8 +109,97 @@ test('stopping ends all workers at once', async () => {
   expect(warned).not.toHaveBeenCalled();
 });
 
+/** Counts what the browser renders itself. Contexts of one frame only look something up. */
+function watchBrowser(onLookUp = () => {}): () => number {
+  let renders = 0;
+  vi.stubGlobal('OfflineAudioContext', class extends OfflineAudioContext {
+    constructor(channels: number, length: number, rate: number) {
+      super(channels, length, rate);
+      if (length > 1) renders++; else onLookUp();
+    }
+  });
+  return () => renders;
+}
+const later = () => new Promise((done) => { setTimeout(done, 500); });
+
+test.each(['the signal alone', 'progress that throws from then on'])('stopping while the plain tracks are prepared opens no worker: %s', async (how) => {
+  const stop = new AbortController();
+  const told: number[] = [];
+  const looked = vi.fn(() => stop.abort(new Error('Enough')));
+  const renders = watchBrowser(looked);
+  const onProgress = (f: number) => {
+    told.push(f);
+    if (how !== 'the signal alone') stop.signal.throwIfAborted();
+  };
+  await expect(render(made, { workers: true, signal: stop.signal, onProgress })).rejects.toThrow('Enough');
+  await later();
+  expect(looked).toHaveBeenCalledOnce();
+  expect([mixers().length, told.length, renders()]).toEqual([0, 0, 0]);
+  expect(warned).not.toHaveBeenCalled();
+});
+
+test('an error from onProgress stops the workers, and the browser does not start over', async () => {
+  const renders = watchBrowser();
+  const onProgress = vi.fn(() => { throw new Error('Enough'); });
+  await expect(render(made, { workers: true, onProgress })).rejects.toThrow('Enough');
+  await later();
+  expect(onProgress).toHaveBeenCalledOnce();
+  expect(mixers().length).toBeGreaterThan(1);
+  expect(mixers().every((w) => w.ended)).toBe(true);
+  expect(renders()).toBe(0);
+  expect(warned).not.toHaveBeenCalled();
+});
+
+const short = { ...made, tracks: made.tracks.slice(0, 1) };
+
+test('without enough memory for a worker, the browser renders alone from the start', async () => {
+  const alone = await render(short, { groups: 1, end: 1 });
+  vi.stubGlobal('navigator', { hardwareConcurrency: 3, maxTouchPoints: 0, deviceMemory: 0.25 });
+  expect(apart(await render(short, { workers: true, end: 1 }), alone).off).toBeLessThan(-150);
+  expect(mixers()).toEqual([]);
+  expect(warned).not.toHaveBeenCalled();
+});
+
+test('renders wait for each other, and one that waits can be stopped', async () => {
+  const alive: number[] = [];
+  vi.stubGlobal('Worker', class extends NodeWorker {
+    constructor(url: URL) {
+      super(url);
+      alive.push(mixers().filter((w) => !w.ended).length);
+    }
+  });
+  const stop = new AbortController();
+  const over: string[] = [];
+  const run = (name: string, signal?: AbortSignal) => render(short, { workers: true, end: 1, signal }).finally(() => over.push(name));
+  const all = Promise.allSettled([run('first'), run('stopped', stop.signal), run('last')]);
+  setTimeout(() => stop.abort(new Error('Enough')), 20);
+  const [first, stopped, last] = await all;
+  expect(over).toEqual(['stopped', 'first', 'last']);
+  expect(stopped).toMatchObject({ status: 'rejected', reason: { message: 'Enough' } });
+  expect(last).toEqual(first);
+  // One for the track and one for the last pass, twice.
+  expect(alive).toEqual([1, 2, 1, 2]);
+  expect(warned).not.toHaveBeenCalled();
+});
+
+test.each(['says nothing', 'sends what cannot be read'])('when a worker %s, the browser renders alone', async (what) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    vi.stubGlobal('Worker', class extends NodeWorker {
+      override postMessage(): void {
+        if (what === 'says nothing') vi.advanceTimersByTime(60_000);
+        else this.onmessageerror?.();
+      }
+    });
+    const out = await render(short, { workers: true, end: 1 });
+    expect(warned).toHaveBeenCalledOnce();
+    expect(mixers().every((w) => w.ended)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(apart(out, await render(short, { groups: 1, end: 1 })).off).toBeLessThan(-150);
+  } finally { vi.useRealTimers(); }
+});
+
 test('when a worker fails, the browser renders alone', async () => {
-  const short = { ...made, tracks: made.tracks.slice(0, 1) };
   vi.stubGlobal('Worker', class extends NodeWorker {
     constructor(url: URL) { super(new URL('./missing.ts', url)); }
   });

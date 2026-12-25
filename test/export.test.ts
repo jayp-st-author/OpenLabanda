@@ -80,6 +80,15 @@ describe('stems', () => {
     expect(mix.length).toBe(want.length);
   });
 
+  test('stopping by the signal ends them at once', async () => {
+    const stop = new AbortController();
+    const told: number[] = [];
+    const work = exportStems(p, sounds, { deps: standIns(), signal: stop.signal, onProgress: (f) => { told.push(f); stop.abort(new Error('Enough')); } });
+    await expect(work).rejects.toThrow('Enough');
+    // Not even the first of the two is finished.
+    expect(told.length).toBe(1);
+  });
+
   test('they leave out mastering and the finished mix', async () => {
     const mastered = { ...p, mastering: newMastering('loud') };
     const imported = { ...mastered, exactMix: { assetId: 'b', delay: 0, masterVolume: 0.7, signature: soundSignature(mastered) } };

@@ -18,6 +18,7 @@ export const started: NodeWorker[] = [];
 export class NodeWorker {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onerror: ((event: { message: string }) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
   ended = false;
   private readonly thread: Thread;
   readonly url: string;

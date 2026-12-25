@@ -51,7 +51,7 @@ export async function exportSong(project: Project, options: ExportOptions, signa
     // Only a changed mix needs the correction being measured in the background.
     if (kind !== 'stems' && !usableMix(project)) await restMeasured();
     await syncPlayer();
-    if (kind === 'stems') return { blob: await exportStems(project, audio, { bits, fader, onProgress: tell(0, 1) }), ext: 'zip' };
+    if (kind === 'stems') return { blob: await exportStems(project, audio, { bits, fader, signal, onProgress: tell(0, 1) }), ext: 'zip' };
     const part = range === 'loop' ? { start: project.loop.start, end: project.loop.end, tail: 0 } : {};
     const share = kind === 'mp3' || kind === 'm4a' ? 0.7 : 1;
     // What was still being measured when the export began belongs to it as well.
