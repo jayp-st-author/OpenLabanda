@@ -89,7 +89,7 @@ What some settings turned out to do, from comparing BandLab's own track files wi
 | `tapeSimulator.level`, `.drive`, `.speed` | Twice the number in dB. More drive isn't louder. Highs stay up to 12 kHz even at speed 4.5 (one track) |
 | `overdrive` | Its ceiling is about 14 dB below `outputGain`; `amount` only pushes harder against it, 1.7 dB a step |
 | `cleanLimiter.threshold` | What it takes away comes back as gain (one track) |
-| `reverbHybrid.roomSize` | Tails last 0.5 s at 2, 0.92 s at 6.2 and 2 s at 8.8. `roomShort` returns 7 dB less than other spaces (one track) |
+| `reverbHybrid.roomSize` | Tails last 0.5 s at 2, 0.92 s at 6.2 and 2 s at 8.8. `roomShort` returns 7 dB less than other spaces and `largeHallShort` 11 dB less (one track each) |
 | `simpleStudioReverb` | `color` mainly moves a low cut, from 260 Hz to 1.1 kHz. All sizes start equally loud |
 | `expGate` | Shuts to about -36 dB, not to silence |
 | `dimensionD` | Leaves the middle alone and only adds sides |
