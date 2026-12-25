@@ -1,8 +1,8 @@
 /** The Library: finding songs, what a row offers, and listening without opening. */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attribute, closeAll, fire, refresh, settle, show, type Shown, Stand } from './dock-kit.ts';
 import { FakeDb, openFake } from './fake-db.ts';
-import { addRegion, addTrack, newAudioRegion, newProject, newTrack, soundSignature } from '../src/model/ops.ts';
+import { addRegion, addTrack, newAudioRegion, newMastering, newProject, newTrack, soundSignature } from '../src/model/ops.ts';
 import type { Project } from '../src/model/types.ts';
 import { encodeWav } from '../src/export/wav.ts';
 import { madeUpSong } from './fill-library.ts';
@@ -27,6 +27,9 @@ const exporting = await import('../src/ui/exporting.ts');
 const { Home, useHome } = await import('../src/ui/home/Home.tsx');
 const { useListening } = await import('../src/ui/home/listen.ts');
 const { arrange, entriesOf, lineOf } = await import('../src/ui/home/songs.ts');
+const { Row } = await import('../src/ui/home/Row.tsx');
+const { openSaved, closeSong } = await import('../src/ui/song.ts');
+const { useStudio } = await import('../src/model/store.ts');
 const { DialogHost } = await import('../src/ui/dialogs/ask.tsx');
 const { MenuHost } = await import('../src/ui/overlays.tsx');
 const { useToasts } = await import('../src/ui/toast.ts');
@@ -147,7 +150,7 @@ it('has a menu for each song, also by right-click', async () => {
   await db.save(imported('Café'));
   const [host, list, s] = [show(DialogHost, {}), show(MenuHost, {}), await home()];
   const more = () => menu(s, 'More for Café');
-  expect(labels(more())).toEqual(['Open', 'Version history', 'Rename', 'Change picture', 'Duplicate', 'Save as project file', '-', 'Delete']);
+  expect(labels(more())).toEqual(['Open', 'Version history', 'Rename', 'Change picture', 'Duplicate', 'Save as project file', 'Download mix as WAV', 'Download mix as MP3', '-', 'Delete']);
   const click = fire(s.all('li')[0]!, 'onContextMenu', { clientX: 5, clientY: 6 });
   expect([click.prevented, !!list.get('Change picture')]).toEqual([true, true]);
   await db.setCover((await db.list())[0]!.id, 'data:image/png;base64,AA==');
@@ -224,4 +227,100 @@ it('mixes any other song as Export would, once for as long as it stays the same,
   fire(next.get('Play Empty'), 'onClick');
   await later();
   expect([useListening.getState().song, useToasts.getState().toasts.at(-1)!.text]).toEqual([null, 'There is nothing to hear in "Empty" yet.']);
+});
+
+it('offers the mix of every song that is here, shared or not, and gives each entry a picture', () => {
+  const online = { id: 'o', name: 'Ours', owner: 'Anna', role: 'owner' as const, at: 50 };
+  const about = { length: 1, bpm: 120, key: null, people: [], isImport: false, lines: [], cover: 'data:image/png;base64,AA==' };
+  const items = (songs: Parameters<typeof entriesOf>[0], shared: Parameters<typeof entriesOf>[1]) => {
+    const [entry] = entriesOf(songs, shared, [{ id: 'a', song: 'o' }]);
+    const s = show(Row, { song: entry!, then() {} });
+    const all = menu(s, `More for ${entry!.name}`);
+    s.close();
+    expect(all.filter((i) => typeof i === 'object' && 'label' in i && !i.icon)).toEqual([]);
+    return labels(all);
+  };
+  const here = [{ id: 'a', name: 'Mine', savedAt: 1, about }];
+  const mix = ['Download mix as WAV', 'Download mix as MP3'];
+  expect(items(here, [])).toEqual(['Open', 'Version history', 'Rename', 'Change picture', 'Remove picture', 'Duplicate', 'Save as project file', ...mix, '-', 'Delete']);
+  expect(items(here, [online])).toEqual(['Open', 'Version history', 'Duplicate', 'Save as project file', ...mix, '-', 'Stop sharing']);
+  expect(items([], [online])).toEqual(['Open', '-', 'Stop sharing']);
+});
+
+it('shows all of 40 songs on a phone, with the search and the tabs', async () => {
+  const { useView } = await import('../src/ui/session.ts');
+  await Promise.all(Array.from({ length: 40 }, (_, i) => db.save(madeUpSong(i))));
+  useView.setState({ size: 'phone' });
+  try {
+    const s = await home();
+    await until(() => s.all('li').length).toBe(40);
+    expect(names(s)).toHaveLength(40);
+    expect(s.find('Search songs and people')).toBeDefined();
+    expect(s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words)).toEqual(['All songs', 'From BandLab', 'Deleted songs', 'Bring my BandLab songs']);
+  } finally { useView.setState({ size: 'wide' }); }
+});
+
+describe('downloading the mix', () => {
+  /** What would have gone to the downloads. */
+  const saved: { name: string; file: Blob }[] = [];
+  beforeEach(() => {
+    saved.length = 0;
+    vi.spyOn(document, 'createElement').mockImplementation(() => {
+      const a = { href: '', download: '', click() { saved.push({ name: a.download, file: blobs.get(a.href)! }); } };
+      return a as unknown as HTMLElement;
+    });
+  });
+  const said = () => useToasts.getState().toasts.map((t) => t.text);
+  const bytes = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
+
+  it.each(['wav', 'mp3'] as const)('gives the same %s as Export in the open song, and opens nothing', async (kind) => {
+    const p = song('One: two', { masterVolume: 0.8, mastering: newMastering('balanced') });
+    p.tracks[0]!.effects = [{ id: 'e', type: 'overdrive', bypass: false, params: {} }];
+    await db.save(p, new Map([['x', tone(0.5)]]));
+    const s = await home();
+    const before = useStudio.getState();
+    choose(menu(s, 'More for One: two'), `Download mix as ${kind.toUpperCase()}`);
+    await until(() => said()).toContain('Exporting One: two');
+    await until(() => saved.length).toBe(1);
+    expect(saved[0]!.name).toBe(`One_ two.${kind}`);
+    await until(() => said()).toEqual([expect.stringMatching(/^One: two: Exported/)]);
+    const { project, past, future } = useStudio.getState();
+    expect([project, past, future]).toEqual([before.project, before.past, before.future]);
+    s.close();
+    await openSaved(p.id);
+    const options = { kind, bits: 24, kbps: 320, range: 'song', normalise: false, fader: 'post' } as const;
+    const { blob } = await exporting.exportSong(useStudio.getState().project, options, new AbortController().signal, () => {});
+    expect(blob.size).toBeGreaterThan(10_000);
+    expect(Buffer.compare(await bytes(saved[0]!.file), await bytes(blob))).toBe(0);
+    await closeSong();
+  });
+
+  it('takes BandLab\'s finished mix as it is, without reading the tracks', async () => {
+    const p = imported('Café');
+    await db.save(p, new Map([['mix', tone(0.3)]]));
+    const asset = vi.spyOn(db, 'asset');
+    choose(menu(await home(), 'More for Café'), 'Download mix as WAV');
+    await until(() => saved.length).toBe(1);
+    expect(asset.mock.calls.map(([id]) => id)).toEqual(['mix']);
+    const [got, mix] = await Promise.all([saved[0]!.file, tone(0.3)].map(async (b) => new OfflineAudioContext(2, 1, 44100).decodeAudioData(await b.arrayBuffer())));
+    expect(got!.length).toBe(mix!.length);
+    expect(got!.getChannelData(1).every((v, i) => v === mix!.getChannelData(0)[i])).toBe(true);
+  });
+
+  it('can be cancelled, and says when a song is empty or a sound is missing', async () => {
+    const broken = song('Broken');
+    await db.save(broken);
+    await db.save(newProject('Empty'));
+    const s = await home();
+    choose(menu(s, 'More for Empty'), 'Download mix as MP3');
+    await until(() => said()).toEqual(['There is nothing to export in "Empty" yet.']);
+    choose(menu(s, 'More for Broken'), 'Download mix as WAV');
+    await until(() => said().at(-1)).toMatch(/^This audio is missing or damaged: "x"/);
+    useToasts.setState({ toasts: [] });
+    await db.save(broken, new Map([['x', tone(0.5)]]));
+    choose(menu(s, 'More for Broken'), 'Download mix as WAV');
+    useToasts.getState().toasts[0]!.actions![0]!.run();
+    await until(() => said()).toEqual([]);
+    expect(saved).toEqual([]);
+  });
 });

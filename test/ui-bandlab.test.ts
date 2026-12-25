@@ -167,6 +167,32 @@ describe('a song from BandLab', () => {
       expect([studio().project.tracks, ui.mix.heardMix(studio().project), restFits(studio().project)]).toEqual([project.tracks, 'bandlab', true]);
     }
   }, 60_000);
+  it('gives the same mix from the Library as from the open song, also when it was changed and closed before it was learned', async () => {
+    const { zip } = await makeSong({ seconds: 2 });
+    await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+    const { bestQuality, exportClosed, exportSong } = ui.exporting;
+    const options = () => ({ kind: 'wav', ...bestQuality(studio().project), range: 'song', normalise: false, fader: 'post' }) as const;
+    const signal = new AbortController().signal;
+    const same = async (closed: { blob: Blob }, open: { blob: Blob }) => Buffer.from(await closed.blob.arrayBuffer()).equals(Buffer.from(await open.blob.arrayBuffer()));
+    const imported = studio().project;
+    expect(await same(await exportClosed(imported, 'wav', signal, () => {}), await exportSong(imported, options(), signal, () => {}))).toBe(true);
+
+    const { dryMixes } = await import('../src/import/finish.ts');
+    // Only the import's own tab has that render, and a song that was closed doesn't.
+    dryMixes.delete(imported.exactMix!.untouched!);
+    ui.actions.setVolume(imported.tracks.find((t) => !t.muted)!.id, 0.1);
+    const changed = studio().project;
+    expect(isLearning(changed)).toBe(true);
+    const told: number[] = [];
+    const closed = await exportClosed(changed, 'wav', signal, (f) => told.push(f));
+    expect([studio().project === changed, isLearning(changed)]).toEqual([true, true]);
+    expect([told.toSorted((a, b) => a - b), told.at(-1)]).toEqual([told, 1]);
+    const stop = watchRest();
+    await expect.poll(() => isLearning(studio().project), { timeout: 15_000 }).toBe(false);
+    stop();
+    expect(restFits(studio().project)).toBe(true);
+    expect(await same(closed, await exportSong(studio().project, options(), signal, () => {}))).toBe(true);
+  }, 60_000);
   it('the report compares only once the first edit is ready', async () => {
     const { zip } = await makeSong({ seconds: 4 });
     await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});

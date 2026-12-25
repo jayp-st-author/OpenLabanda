@@ -3,7 +3,7 @@ import type { Project } from '../model/types.ts';
 import { usableMix, withOriginals } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { AudioStore } from '../engine/audio-store.ts';
-import { inWords, letGo } from '../engine/memory.ts';
+import { inWords, isNoMemory, letGo } from '../engine/memory.ts';
 import { renderProject } from '../engine/offline.ts';
 import { exportMidi } from '../export/midi.ts';
 import type { M4aBitrate } from '../export/m4a.ts';
@@ -11,7 +11,8 @@ import { encodeMp3, type Mp3Bitrate } from '../export/mp3.ts';
 import { exportStems } from '../export/stems.ts';
 import type { StemFormat } from '../export/stems.ts';
 import { encodeWav, type WavBits } from '../export/wav.ts';
-import { restMeasured } from './rest-watch.ts';
+import { formatDb } from './format.ts';
+import { restMeasured, withRest } from './rest-watch.ts';
 import { audio, db, syncPlayer } from './session.ts';
 
 export type Kind = 'wav' | 'mp3' | 'm4a' | 'stems' | 'midi';
@@ -28,6 +29,10 @@ export interface ExportOptions {
   trackFormat?: StemFormat;
 }
 export interface Exported { blob: Blob; ext: string; name?: string; /** How long an MP3 or M4A plays. */ seconds?: number; /** How many times quieter than the song it is, so that nothing is cut off; 1 when it isn't. */ lowered?: number }
+
+/** How a whole mix is written to a file. */
+type MixFormat = Pick<ExportOptions, 'bits' | 'kbps' | 'm4aKbps'> & { kind: 'wav' | 'mp3' | 'm4a'; normalise?: boolean };
+const NO_ROOM = 'There isn\'t enough free memory to export this, so no file was made. Your song is safe.';
 
 class Cancelled extends Error {}
 export const wasCancelled = (e: unknown): boolean => e instanceof Cancelled;
@@ -50,21 +55,68 @@ function scale(buffer: AudioBuffer, level: number): void {
   }
 }
 
-/** A song that isn't open, as a file to listen to: what exporting it as 16-bit WAV would give. */
-export async function mixOf(project: Project, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Blob> {
-  const song = withOriginals(project);
+/** A rendered mix as a file. It gets quieter as a whole where the file couldn't hold its peaks. */
+async function mixFile(buffer: AudioBuffer, { kind, bits, kbps, m4aKbps = 128, normalise = false }: MixFormat, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Exported> {
+  const peak = peakOf(buffer);
+  // Only 32-bit WAV can hold more than full level. Everything else gets quieter as a whole instead of losing its peaks.
+  const most = kind !== 'wav' ? CEILING : bits === 32 ? Infinity : 1;
+  const level = normalise && peak > 0 ? CEILING / peak : peak > Math.max(1, most) ? most / peak : 1;
+  scale(buffer, level);
+  const lowered = normalise ? 1 : 1 / level;
+  if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, onProgress, signal), ext: 'mp3', lowered, seconds: buffer.duration };
+  if (kind === 'm4a') return { blob: await (await import('../export/m4a.ts')).encodeM4a(buffer, m4aKbps, onProgress, signal), ext: 'm4a', lowered, seconds: buffer.duration };
+  return { blob: encodeWav(buffer, bits, { dither: bits === 16 }), ext: 'wav', lowered };
+}
+
+/** What Export offers first: BandLab's finished mix as it is, and ours at 24 bits. */
+export const bestQuality = (p: Project) => ({ bits: usableMix(p) ? 32 : 24, kbps: 320 }) as const;
+export const exportedText = (lowered = 1): string => (
+  lowered > 1.0005 ? `Exported, ${formatDb(lowered)} quieter than here so that no loud moment is cut off.` : 'Exported.'
+);
+
+/** Mixes a song that isn't open. `learn` also measures what opening it would, which takes as long as several mixes. */
+async function mixClosed(project: Project, format: MixFormat, learn: boolean, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Exported> {
+  let song = withOriginals(project);
   // Not the studio's own, which would hand everything over to whichever song opens next.
   const sounds = new AudioStore((id) => db.asset(id));
-  try {
-    await sounds.loadProject(song, (done, total) => { if (!signal.aborted) onProgress(total ? 0.2 * done / total : 0.2); });
+  let from = 0;
+  if (learn) song = await withRest(song, sounds, signal, (f) => onProgress(from = f / 2));
+  const tell = (start: number, share: number) => (f: number) => { if (!signal.aborted) onProgress(from + (1 - from) * (start + share * f)); };
+  const load = (p: Project) => sounds.loadProject(p, (done, total) => {
     signal.throwIfAborted();
-    const buffer = await renderProject(song, sounds, { signal, onProgress: (f) => onProgress(0.2 + 0.8 * f) });
-    scale(buffer, 1 / Math.max(1, peakOf(buffer)));
-    const file = encodeWav(buffer, 16, { dither: true });
-    letGo(buffer);
-    return file;
+    tell(0, 0.2)(total ? done / total : 1);
+  });
+  const mix = usableMix(song);
+  let missing: unknown;
+  // The finished mix needs none of the tracks. If it can't be read, they play, as in the studio.
+  if (mix && mix.masterVolume > 0) await load({ ...song, tracks: [], exactMix: { ...mix, rest: null } }).catch((e) => { signal.throwIfAborted(); console.error(e); });
+  if (!mix || !(mix.masterVolume > 0) || !sounds.has(mix.assetId)) {
+    // Sounds of muted tracks may be missing. If one that is heard is, the render fails.
+    await load(song).catch((e) => { if (isNoMemory(e)) throw e; missing = e; });
+  }
+  signal.throwIfAborted();
+  const share = format.kind === 'wav' ? 0.8 : 0.5;
+  const buffer = await renderProject(song, sounds, { signal, onProgress: tell(0.2, share) }).catch((e) => { throw missing ?? e; });
+  try {
+    return await mixFile(buffer, format, signal, tell(0.2 + share, 0.8 - share));
+  } finally { letGo(buffer); }
+}
+
+/** A song that isn't open, as a file to listen to: what exporting it as 16-bit WAV would give. */
+export async function mixOf(project: Project, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Blob> {
+  try {
+    return (await mixClosed(project, { kind: 'wav', bits: 16, kbps: 320 }, false, signal, onProgress)).blob;
   } catch (error) {
     throw inWords(error, 'There isn\'t enough free memory to play this song here. Your song is safe.');
+  }
+}
+
+/** What Export gives for a song at its best quality, without opening it. */
+export async function exportClosed(project: Project, kind: 'wav' | 'mp3', signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Exported> {
+  try {
+    return await mixClosed(project, { kind, ...bestQuality(project) }, true, signal, onProgress);
+  } catch (error) {
+    throw inWords(error, NO_ROOM);
   }
 }
 
@@ -91,21 +143,12 @@ export async function exportSong(project: Project, options: ExportOptions, signa
     const whole = exactMix?.signature === project.exactMix?.signature ? { ...project, exactMix } : project;
     const buffer = await renderProject(whole, audio, { ...part, signal, onProgress: tell(0, share) });
     if (signal.aborted) throw new Cancelled();
-    const peak = peakOf(buffer);
-    // Only 32-bit WAV can hold more than full level. Everything else gets quieter as a whole instead of losing its peaks.
-    const most = kind !== 'wav' ? CEILING : bits === 32 ? Infinity : 1;
-    const level = normalise && peak > 0 ? CEILING / peak : peak > Math.max(1, most) ? most / peak : 1;
-    scale(buffer, level);
-    const lowered = normalise ? 1 : 1 / level;
-    const encoding = (f: number) => { if (!signal.aborted) onProgress(share + f * (1 - share)); };
-    if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, encoding, signal), ext: 'mp3', lowered, seconds: buffer.duration };
-    if (kind === 'm4a') return { blob: await (await import('../export/m4a.ts')).encodeM4a(buffer, m4aKbps, encoding, signal), ext: 'm4a', lowered, seconds: buffer.duration };
-    return { blob: encodeWav(buffer, bits, { dither: bits === 16 }), ext: 'wav', lowered };
+    return mixFile(buffer, { kind, bits, kbps, m4aKbps, normalise }, signal, (f) => { if (!signal.aborted) onProgress(share + f * (1 - share)); });
   };
   try {
     return await Promise.race([work(), stopped]);
   } catch (error) {
-    throw inWords(error, 'There isn\'t enough free memory to export this, so no file was made. Your song is safe.');
+    throw inWords(error, NO_ROOM);
   } finally {
     setTimeout(() => window.removeEventListener('unhandledrejection', quiet), 10_000);
   }
