@@ -1,15 +1,33 @@
 /** Our AudioWorklet processors. Each is a self-contained module string; see engine/worklet.ts. */
 import { defineWorklet } from '../engine/worklet.ts';
 
+/** Seconds in which `ol-cycle` gets to another place. */
+export const ARRIVE = 0.02;
+
 /** Frames of delay through `ol-drive`. */
 export const DRIVE_FRAMES = 32;
 
-/** Parameters are read once per block. Any message ends the processor. */
+/**
+ * Parameters are read once per block. Any message ends the processor.
+ *
+ * Whatever a processor does once every so many frames has to go by the frames of the song and not by its own count, or it
+ * would sound different wherever playing starts. Those with `clocked` parameters are told the place, see `Graph.sync`.
+ */
 export const base = `
 const k = (o) => Object.entries(o).map(([name, defaultValue]) => ({ name, defaultValue, automationRate: 'k-rate' }));
+// In two parts, because a parameter only holds 24 bits.
+const clocked = (o) => k({ ...o, song: 0, fine: 0 });
 class Base extends AudioWorkletProcessor {
-  constructor() { super(); this.dead = false; this.port.onmessage = () => { this.dead = true; }; }
+  constructor() { super(); this.dead = false; this.moved = false; this.port.onmessage = () => { this.dead = true; }; }
+  /** The frame of the song this block begins with. \`moved\` tells whether it goes on from the last one. */
+  clock(p) {
+    const ahead = p.song[0] + p.fine[0];
+    this.moved = ahead !== this.ahead;
+    this.ahead = ahead;
+    return currentFrame + ahead;
+  }
 }
+const mod = (x, n) => ((x % n) + n) % n;
 const quiet = (x) => (x < 1e-15 && x > -1e-15 ? 0 : x);
 // Sound from outside may hold NaN or Infinity, which would never leave a filter or follower again.
 const ok = (x) => (x - x === 0 ? x : 0);
@@ -27,18 +45,18 @@ const ok = (x) => (x - x === 0 ? x : 0);
 defineWorklet('ol-dynamics', `${base}
 registerProcessor('ol-dynamics', class extends Base {
   static get parameterDescriptors() {
-    return k({ thr: 0, slope: 0, knee: 0, makeup: 0, att: 0.005, rel: 0.1, range: 100, expThr: -200, expSlope: 0, shut: -200 });
+    return clocked({ thr: 0, slope: 0, knee: 0, makeup: 0, att: 0.005, rel: 0.1, range: 100, expThr: -200, expSlope: 0, shut: -200 });
   }
   constructor({ processorOptions: o }) {
     super();
-    this.ahead = o.ahead || 0;
+    this.wait = o.ahead || 0;
     this.gate = !!o.gate; this.deep = o.gate || 80;
     this.ceiling = o.ceiling || Infinity;
-    this.ring = [new Float32Array(this.ahead + 1), new Float32Array(this.ahead + 1)];
+    this.ring = [new Float32Array(this.wait + 1), new Float32Array(this.wait + 1)];
     this.at = 0;
     // The loudest peak of the last one to two buckets; long enough to bridge half a wave at 80 Hz.
-    this.bucket = Math.max(this.ahead, Math.round(sampleRate * 0.0065));
-    this.count = 0; this.now = 0; this.before = 0;
+    this.bucket = Math.ceil(Math.max(this.wait, Math.round(sampleRate * 0.0065)) / 4) * 4;
+    this.now = 0; this.before = 0;
     this.gr = this.gate ? this.deep : 0;
     this.gain = -1;
     this.idle = 0;
@@ -51,7 +69,8 @@ registerProcessor('ol-dynamics', class extends Base {
     const expThr = p.expThr[0], expSlope = p.expSlope[0], shut = p.shut[0], makeup = p.makeup[0];
     const up = 1 - Math.exp(-4 / (sampleRate * Math.max(1e-5, p.att[0])));
     const down = 1 - Math.exp(-4 / (sampleRate * Math.max(1e-5, p.rel[0])));
-    const frames = out[0].length, size = this.ahead + 1;
+    const frames = out[0].length, size = this.wait + 1;
+    let count = mod(this.clock(p), this.bucket);
     // With silence coming in and nothing but silence held, the output is silent whatever the gain does.
     let loud = false;
     for (const side of [main, src]) for (let c = 0; c < side.length && !loud; c++) for (let j = 0; j < frames; j++) if (side[c][j] !== 0) { loud = true; break; }
@@ -63,8 +82,8 @@ registerProcessor('ol-dynamics', class extends Base {
       if (-200 < expThr) r += expSlope * (expThr + 200);
       if (-200 < shut || r > this.deep) r = this.deep;
       for (let i = 0; i < frames; i += 4) {
-        this.count += 4;
-        if (this.count >= this.bucket) { this.count = 0; this.before = this.now; this.now = 0; }
+        count += 4;
+        if (count >= this.bucket) { count -= this.bucket; this.before = this.now; this.now = 0; }
         this.gr = quiet(this.gr + (r - this.gr) * ((r > this.gr) !== this.gate ? up : down));
       }
       this.gain = Math.pow(10, (makeup - this.gr) / 20);
@@ -79,8 +98,8 @@ registerProcessor('ol-dynamics', class extends Base {
       }
       if (peak > this.now) this.now = peak;
       const level = 20 * Math.log10(Math.max(this.now, this.before, 1e-10));
-      this.count += 4;
-      if (this.count >= this.bucket) { this.count = 0; this.before = this.now; this.now = 0; }
+      count += 4;
+      if (count >= this.bucket) { count -= this.bucket; this.before = this.now; this.now = 0; }
       const over = level - thr;
       let r = over * 2 >= knee ? slope * over : over * 2 > -knee ? slope * (over + knee / 2) ** 2 / (2 * knee) : 0;
       if (r > range) r = range;
@@ -311,15 +330,19 @@ registerProcessor('ol-drive', class extends Base {
 /** Fewer bits and a lower sample rate. */
 defineWorklet('ol-crush', `${base}
 registerProcessor('ol-crush', class extends Base {
-  static get parameterDescriptors() { return k({ bits: 16, hold: 1 }); }
-  constructor() { super(); this.phase = 1; this.held = [0, 0]; }
+  static get parameterDescriptors() { return clocked({ bits: 16, hold: 1 }); }
+  constructor() { super(); this.rate = 0; this.off = 0; this.held = [0, 0]; }
   process([main], [out], p) {
     if (this.dead) return false;
-    const steps = Math.pow(2, p.bits[0] - 1), rate = 1 / Math.max(1, p.hold[0]);
+    const steps = Math.pow(2, p.bits[0] - 1), rate = 1 / Math.max(1, p.hold[0]), t = this.clock(p);
+    // While the rate moves it goes on from where it is, and then falls in step with the song again.
+    this.off = !this.rate || rate === this.rate ? 0 : this.off + t * (this.rate - rate);
+    this.rate = rate;
+    // The first sample of all is taken too.
+    let last = this.moved ? NaN : Math.floor(t * rate + this.off);
     for (let i = 0; i < out[0].length; i++) {
-      this.phase += rate;
-      const take = this.phase >= 1;
-      if (take) this.phase -= 1;
+      const now = Math.floor((t + i + 1) * rate + this.off), take = now !== last;
+      last = now;
       for (let c = 0; c < out.length; c++) {
         const x = main[c] || main[0];
         if (take) this.held[c] = x ? Math.round(ok(x[i]) * steps) / steps : 0;
@@ -330,22 +353,22 @@ registerProcessor('ol-crush', class extends Base {
   }
 });`);
 
-/** One shape over and over; see `Graph.tempo`. When its place changes, the difference melts away in a few ms. */
+/** One shape over and over; see `Graph.tempo`. When its place changes, the difference melts away in `ARRIVE` seconds. */
 defineWorklet('ol-cycle', `${base}
 registerProcessor('ol-cycle', class extends Base {
   static get parameterDescriptors() { return k({ rate: 1, offset: 0 }); }
-  constructor({ processorOptions: o }) { super(); this.shape = o.shape; this.rate = 0; this.offset = 0; this.last = 0; this.jump = 0; }
+  constructor({ processorOptions: o }) { super(); this.shape = o.shape; this.rate = 0; this.offset = 0; this.last = 0; this.jump = 0; this.since = 0; }
   process(_, [out], p) {
     if (this.dead) return false;
-    const rate = p.rate[0], offset = p.offset[0], shape = this.shape, size = shape.length, melt = Math.exp(-1 / (sampleRate * 0.004));
+    const rate = p.rate[0], offset = p.offset[0], shape = this.shape, size = shape.length, all = Math.round(sampleRate * ${ARRIVE});
     const moved = this.rate !== 0 && (rate !== this.rate || offset !== this.offset);
     this.rate = rate; this.offset = offset;
     for (let i = 0; i < out[0].length; i++) {
       const at = (currentFrame + i) / sampleRate * rate + offset, x = (at - Math.floor(at)) * size, n = Math.floor(x) % size;
       const v = shape[n] + (shape[(n + 1) % size] - shape[n]) * (x - n);
-      if (i === 0 && moved) this.jump = this.last - v;
-      this.last = v + this.jump;
-      this.jump = quiet(this.jump * melt);
+      if (i === 0 && moved) { this.jump = this.last - v; this.since = 0; }
+      // All the way to nothing, so that from then on it is the same as if it had always been there.
+      this.last = this.since < all ? v + this.jump * (0.5 + 0.5 * Math.cos(Math.PI * this.since++ / all)) : v;
       for (let c = 0; c < out.length; c++) out[c][i] = this.last;
     }
     return true;
@@ -414,7 +437,7 @@ registerProcessor('ol-tank', class extends Base {
  */
 defineWorklet('ol-reverse', `${base}
 registerProcessor('ol-reverse', class extends Base {
-  static get parameterDescriptors() { return k({ rate: 2, offset: 0 }); }
+  static get parameterDescriptors() { return clocked({ rate: 2, offset: 0 }); }
   constructor({ processorOptions: o }) {
     super();
     this.size = Math.ceil(o.max * sampleRate) * 2;
@@ -424,10 +447,10 @@ registerProcessor('ol-reverse', class extends Base {
   process([main], [out], p) {
     if (this.dead) return false;
     const rate = p.rate[0], offset = p.offset[0], len = sampleRate / rate, edge = Math.min(len / 4, sampleRate * 0.005);
-    const melt = Math.exp(-1 / (sampleRate * 0.004)), moved = rate !== this.rate || offset !== this.offset;
+    const melt = Math.exp(-1 / (sampleRate * 0.004)), t = this.clock(p), moved = this.moved || rate !== this.rate || offset !== this.offset;
     this.rate = rate; this.offset = offset;
     for (let i = 0; i < out[0].length; i++) {
-      const place = (currentFrame + i) / sampleRate * rate + offset, cell = Math.floor(place), jumped = i === 0 && moved;
+      const place = (t + i) / sampleRate * rate + offset, cell = Math.floor(place), jumped = i === 0 && moved;
       if (cell !== this.cell) {
         this.cell = cell;
         if (!jumped) { this.end = this.w; this.pos = 0; }
@@ -528,26 +551,73 @@ class Splicer {
 /** Longest hop and delay of the shifter; the latency it reports is the middle of its range. */
 export const shiftFrames = (sampleRate: number) => Math.round(sampleRate * 0.0145);
 
-/** `percussive` (0 or 1) uses shorter hops, which keeps hits tight. */
+/**
+ * `percussive` (0 or 1) uses shorter hops, which keeps hits tight.
+ *
+ * Where the reading point is depends on all hops before, so in sound without a pause it would stay different for ever after
+ * another start. That is why a second one sets out from the middle at fixed places of the song, and takes over as soon as
+ * both read much the same: the longer it waits, the less alike they have to be.
+ */
 defineWorklet('ol-shift', `${base}${splicer}
+const EVERY = Math.round(sampleRate * 1.2), LATEST = sampleRate * 0.7;
 registerProcessor('ol-shift', class extends Base {
-  static get parameterDescriptors() { return k({ ratio: 1, percussive: 0 }); }
-  constructor() { super(); this.center = Math.round(sampleRate * 0.0145); this.s = new Splicer(this.center); }
+  static get parameterDescriptors() { return clocked({ ratio: 1, percussive: 0 }); }
+  constructor() {
+    super();
+    this.center = Math.round(sampleRate * 0.0145);
+    this.s = new Splicer(this.center); this.next = new Splicer(this.center);
+    this.waiting = false; this.seam = 0; this.all = 1; this.alike = 1; this.idle = 1e9;
+  }
+  /** How much the last 10 ms that both have read are alike, from -1 to 1. */
+  match(a, b) {
+    const x = a.sum, i = a.w - Math.floor(a.d) + SIZE * 2, j = b.w - Math.floor(b.d) + SIZE * 2;
+    let xy = 0, xx = 1e-9, yy = 1e-9;
+    for (let n = Math.round(sampleRate * 0.01); n >= 0; n -= 2) { const u = x[(i - n) & MASK], v = x[(j - n) & MASK]; xy += u * v; xx += u * u; yy += v * v; }
+    return xx + yy < 1e-7 ? 1 : xy / Math.sqrt(xx * yy);
+  }
   process([main], [out], p) {
     if (this.dead) return false;
-    const s = this.s, ratio = p.ratio[0], half = Math.round(sampleRate * (p.percussive[0] ? 0.005 : 0.009));
+    const ratio = p.ratio[0], half = Math.round(sampleRate * (p.percussive[0] ? 0.005 : 0.009)), frames = out[0].length;
     const low = this.center - half, high = this.center + half, min = Math.round(sampleRate * 0.0025);
-    for (let i = 0; i < out[0].length; i++) {
+    let at = mod(this.clock(p), EVERY);
+    if (this.moved) { this.s.hopTo(this.center); this.waiting = false; this.seam = 0; }
+    // Out of silence it begins in the middle too.
+    let loud = false;
+    for (let c = 0; c < main.length && !loud; c++) for (let i = 0; i < frames; i++) if (main[c][i] !== 0) { loud = true; break; }
+    this.idle = loud ? 0 : this.idle + frames;
+    if (this.idle > 4096) { this.s.d = this.center; this.s.fade = this.seam = 0; this.waiting = false; return true; }
+    const hop = (s) => {
+      if (s.fade > 0) return;
+      if (s.d < low && ratio > 1) s.hop(s.fit(1, min, high - low));
+      else if (s.d > high && ratio < 1) s.hop(-s.fit(-1, min, high - low));
+      else if (ratio === 1 && s.d !== this.center) s.hopTo(this.center);
+    };
+    for (let i = 0; i < frames; i++, at++) {
       const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
-      s.push(a, b);
-      if (s.fade <= 0) {
-        if (s.d < low && ratio > 1) s.hop(s.fit(1, min, high - low));
-        else if (s.d > high && ratio < 1) s.hop(-s.fit(-1, min, high - low));
-        else if (ratio === 1 && s.d !== this.center) s.hopTo(this.center);
+      this.s.push(a, b); this.next.push(a, b);
+      if (at === EVERY) at = 0;
+      if (at === 0 && ratio !== 1) { this.next.d = this.center; this.next.fade = this.seam = 0; this.waiting = true; }
+      const both = this.waiting || this.seam > 0;
+      hop(this.s);
+      if (both) hop(this.next);
+      if (this.waiting && (at & 63) === 0) {
+        this.alike = this.match(this.s, this.next);
+        if (this.alike >= 1 - 2 * (at / LATEST) ** 2) {
+          const s = this.s; this.s = this.next; this.next = s;
+          // The less they are alike, the slower.
+          this.waiting = false; this.seam = this.all = Math.round(sampleRate * (0.004 + 0.02 * (1 - this.alike)));
+        }
       }
-      out[0][i] = s.read(0);
-      if (out[1]) out[1][i] = s.read(1);
-      s.move(ratio);
+      let g = 0, h = 1;
+      if (this.seam > 0) {
+        g = 0.5 - 0.5 * Math.cos(Math.PI * this.seam-- / this.all); h = 1 - g;
+        // As loud on the way as before and after.
+        const k = 1 / Math.sqrt(Math.max(0.25, g * g + h * h + 2 * g * h * this.alike));
+        g *= k; h *= k;
+      }
+      for (let c = 0; c < out.length; c++) out[c][i] = g ? h * this.s.read(c) + g * this.next.read(c) : this.s.read(c);
+      this.s.move(ratio);
+      if (both) this.next.move(ratio);
     }
     return true;
   }
@@ -633,20 +703,26 @@ class PitchTracker extends Base {
     this.voiced = this.period > 0;
     return true;
   }
+  /** Take up the place in the song. Searches are always made at the same ones. */
+  follow(p) {
+    this.n = this.clock(p);
+    if (this.moved) this.resetPitch();
+    return this.moved;
+  }
   resetPitch() {
     // Keep the delay line intact until pre-seek samples have played out.
     this.small.fill(0);
-    this.n = this.acc = this.period = this.want = this.shift = 0;
+    this.acc = this.period = this.want = this.shift = 0;
     this.voiced = false; this.note = -1;
   }
 }`;
 
 defineWorklet('ol-autopitch', `${pitchTracker}
 registerProcessor('ol-autopitch', class extends PitchTracker {
-  static get parameterDescriptors() { return k({ tonic: 0, scale: 4095, strength: 0.5, mix: 1, reset: 0 }); }
+  static get parameterDescriptors() { return clocked({ tonic: 0, scale: 4095, strength: 0.5, mix: 1 }); }
   process([main], [out], p) {
     if (this.dead) return false;
-    if (p.reset[0] !== this.reset) { this.resetPitch(); this.reset = p.reset[0]; }
+    this.follow(p);
     const s = this.s, goal = p.mix[0], frames = out[0].length;
     if (this.mix < 0) this.mix = goal;
     const strength = Math.min(1, Math.max(0, p.strength[0]));
@@ -654,7 +730,7 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
     let loud = false;
     for (let c = 0; c < main.length && !loud; c++) for (let i = 0; i < frames; i++) if (main[c][i] !== 0) { loud = true; break; }
     this.idle = loud ? 0 : this.idle + frames;
-    if (this.idle > Math.max(4096, this.center + 512) && !this.voiced && s.fade <= 0 && s.d === this.center && this.mix === goal) { this.n += frames; return true; }
+    if (this.idle > Math.max(4096, this.center + 512) && !this.voiced && s.fade <= 0 && s.d === this.center && this.mix === goal) return true;
     const glide = 1 - Math.exp(-256 / (sampleRate * (0.0005 + 0.25 * (1 - strength) ** 2)));
     let speed = Math.pow(2, this.shift / 12);
     for (let i = 0; i < frames; i++) {

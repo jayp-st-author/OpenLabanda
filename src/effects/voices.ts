@@ -60,7 +60,7 @@ class Voice {
   }
 }
 registerProcessor('ol-harmony', class extends PitchTracker {
-  static get parameterDescriptors() { return k(DESCRIPTORS); }
+  static get parameterDescriptors() { return clocked(DESCRIPTORS); }
   constructor() {
     super();
     this.voices = [new Voice(1), new Voice(2), new Voice(3), new Voice(4)];
@@ -70,18 +70,19 @@ registerProcessor('ol-harmony', class extends PitchTracker {
   }
   process([main], [out], p) {
     if (this.dead) return false;
-    if (this.reset !== p.reset[0]) {
-      this.resetPitch(); this.reset = p.reset[0];
+    if (this.follow(p)) {
       this.phase = this.inc = 0;
       for (let j = 0; j < 4; j++) this.voices[j].update(p, 0, 0, 0);
     }
     const s = this.s;
     if (this.dry < 0) this.dry = p.dry[0];
     for (let i = 0; i < out[0].length; i++) {
-      const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
+      const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a, was = this.voiced;
       if (this.track(a, b, true)) {
         const correction = this.voiced ? this.correction(this.period, p.tonic[0], p.scale[0]) : 0;
         if (this.voiced) {
+          // Each voice begins its waves anew, or they would depend on all that was sung before.
+          if (!was) this.phase = 0;
           this.inc = 1 / this.period;
           this.alpha = 1 - Math.exp(-10 * this.inc);
         } else this.note = -1;
@@ -168,42 +169,57 @@ function edge(t, dt) {
   if (t > 1-dt) return ((t-1)/dt+1)**2;
   return 0;
 }
+/** The state after n steps of the noise below, by doubling: two steps are one with other numbers. */
+function noiseAt(n) {
+  let seed = 19, a = 1664525, c = 1013904223;
+  for (let left = n >>> 0; left; left >>>= 1) {
+    if (left & 1) seed = (Math.imul(a, seed) + c) | 0;
+    c = Math.imul(c, a + 1); a = Math.imul(a, a);
+  }
+  return seed;
+}
 registerProcessor('ol-vocoder', class extends PitchTracker {
-  static get parameterDescriptors() { return k(DESCRIPTORS); }
+  static get parameterDescriptors() { return clocked(DESCRIPTORS); }
   constructor() {
     super();
     this.bank = new Bank(); this.old = new Bank(); this.fade = 0;
     this.phase = new Float64Array(4); this.freq = new Float64Array(4); this.level = new Float64Array(4);
-    this.follow = 160; this.lp = 0; this.mix = -1; this.formant = 0;
+    this.pitch = 160; this.lp = 0; this.mix = -1; this.formant = 0;
   }
   process([main], [out], p) {
     if (this.dead) return false;
-    const bands = Math.round(p.bands[0]), reset = this.reset !== p.reset[0];
+    const bands = Math.round(p.bands[0]), reset = this.follow(p);
     if (reset || (bands !== this.bank.count && this.fade <= 0)) {
       const last = this.bank; this.bank = this.old; this.old = last;
       this.bank.tune(bands);
       this.fade = last.count ? 1 : 0;
+      // After a jump the old one only rings out.
+      this.deaf = reset;
     }
-    if (reset) {
-      this.resetPitch(); this.reset = p.reset[0]; this.seed = 19; this.follow = 160;
-      this.phase.fill(0);
-    }
+    if (reset) this.pitch = 160;
     const attack = 1 - Math.exp(-1000 / (sampleRate * p.attack[0]));
     const release = 1 - Math.exp(-1000 / (sampleRate * p.release[0]));
-    const follow = p.mode[0] > 0, chord = chords[follow ? 4 : p.chord[0]];
+    const follow = p.mode[0] > 0, t = this.n, chord = chords[follow ? 4 : p.chord[0]];
     const saw = p.saw[0], pulse = p.pulse[0], noise = p.noise[0];
     const smooth = 1 - Math.exp(-250 / sampleRate);
     const high = 1 - Math.exp(-2 * Math.PI * 5000 / sampleRate);
     const base = 440 * 2 ** ((p.root[0]-21)/12);
-    for (let j = 0; j < chord.length; j++) this.freq[j] = base * 2 ** (chord[j]/12) / sampleRate;
+    if (!follow) for (let j = 0; j < chord.length; j++) this.freq[j] = base * 2 ** (chord[j]/12) / sampleRate;
+    else if (reset) this.freq[0] = this.pitch / sampleRate;
+    // The waves and the noise are where they would be if it had played from the start of the song.
+    if (!follow || reset) for (let j = 0; j < 4; j++) this.phase[j] = mod(t * this.freq[j], 1);
+    this.seed = noiseAt(t);
     const gain = 1 / Math.sqrt(chord.length);
     if (this.mix < 0) { this.mix = p.mix[0]; this.formant = p.formant[0]; }
     this.bank.settle();
     if (this.fade > 0) this.old.settle();
     for (let i = 0; i < out[0].length; i++) {
-      const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a, x = (a+b)*0.5;
-      if (this.track(a, b, follow) && this.voiced) this.follow = sampleRate / this.period;
-      if (follow) this.freq[0] = this.follow / sampleRate;
+      const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a, x = (a+b)*0.5, was = this.voiced;
+      if (this.track(a, b, follow) && this.voiced) {
+        this.pitch = sampleRate / this.period;
+        if (!was) this.phase[0] = 0;
+      }
+      if (follow) this.freq[0] = this.pitch / sampleRate;
       let carrier = 0;
       for (let j = 0; j < 4; j++) {
         this.level[j] += ((j < chord.length ? gain : 0) - this.level[j]) * smooth;
@@ -219,7 +235,7 @@ registerProcessor('ol-vocoder', class extends PitchTracker {
       this.formant += (p.formant[0] - this.formant) * smooth;
       let v = this.bank.run(x, carrier, attack, release, this.formant);
       if (this.fade > 0) {
-        v += (this.old.run(x, carrier, attack, release, this.formant) - v) * this.fade;
+        v += (this.old.run(this.deaf ? 0 : x, carrier, attack, release, this.formant) - v) * this.fade;
         this.fade -= 80 / sampleRate;
       }
       this.lp = quiet(this.lp + high * (x - this.lp));
