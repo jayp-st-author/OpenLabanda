@@ -7,10 +7,10 @@ const WAH_TYPES = { lpf: 'Low Pass', bpf: 'Band Pass', hpf: 'High Pass' };
 const NATIVE: Record<string, BiquadFilterType> = { lpf: 'lowpass', bpf: 'bandpass', hpf: 'highpass' };
 
 /** A filter moved by the level of `source` and by an LFO; both in cents. */
-function movingFilter(g: Graph, source: AudioNode, release: number) {
+function movingFilter(g: Graph, source: AudioNode, release: number, shape = sine) {
   const env = g.gain(0);
   const swing = g.gain(0);
-  const lfo = g.cycle(sine);
+  const lfo = g.cycle(shape);
   const level = follower(g, source, release);
   level.node.connect(env);
   lfo.node.connect(swing);
@@ -51,6 +51,8 @@ const autoFilter = effect({
   },
 });
 
+/** Cents that the sway goes up and down for each percent. Measured on 24 hits of one drum, as is that it begins at the top. */
+const SWAY = 6;
 const autoWah = effect({
   id: 'auto-wah', name: 'Auto Wah', category: 'creative', bandlab: ['autoWah'],
   about: 'A wah that follows your playing, or a Pedal knob you can move yourself.',
@@ -62,7 +64,7 @@ const autoWah = effect({
   ],
   build(g) {
     const input = g.gain();
-    const m = movingFilter(g, input, 0.12);
+    const m = movingFilter(g, input, 0.12, (x) => sine(x + 0.25));
     const out = g.gain();
     input.connect(m.filter.input);
     m.filter.output.connect(out);
@@ -71,7 +73,7 @@ const autoWah = effect({
       const foot = g.s('control') === 'pedal';
       m.filter.set(...now(), at);
       glide(m.env.gain, foot ? 0 : (g.s('polarity') === 'negative' ? -1 : 1) * g.n('sensitivity') * 240, at);
-      glide(m.swing.gain, foot ? 0 : g.n('depth') * 24, at);
+      glide(m.swing.gain, foot ? 0 : g.n('depth') * SWAY, at);
     };
     return {
       input, output: out,
@@ -80,7 +82,7 @@ const autoWah = effect({
         'control pedal filter': move,
         'sensitivity polarity': (at) => glide(m.env.gain, g.s('control') === 'pedal' ? 0 : (g.s('polarity') === 'negative' ? -1 : 1) * g.n('sensitivity') * 240, at),
         release: (at) => glide(m.level.frequency, 0.35 / lerp(0.03, 0.6, g.n('release') / 100), at),
-        depth: (at) => glide(m.swing.gain, g.s('control') === 'pedal' ? 0 : g.n('depth') * 24, at),
+        depth: (at) => glide(m.swing.gain, g.s('control') === 'pedal' ? 0 : g.n('depth') * SWAY, at),
         speed: (at) => m.tempo(g.n('speed'), at, true),
         outLevel: (at) => glide(out.gain, db(g.n('outLevel')), at),
       },

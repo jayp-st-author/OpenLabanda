@@ -72,7 +72,8 @@ const voices = [
 export const vocalHarmonizer = effect({
   id: 'vocal-harmonizer', name: 'Harmonizer', category: 'pitch',
   // A kind of vocal tuning, not an effect: the tuned voice with a copy one octave lower under it. Three tracks agree on its level.
-  bandlab: ['modernRap'], bandlabDefaults: { modernRap: { mode1: 'fixed', interval1: -12, level1: 0.9, spread1: 0 } },
+  // With the copy a little later and lower, all four tracks measured come closer than with one right on the voice.
+  bandlab: ['modernRap'], bandlabDefaults: { modernRap: { mode1: 'fixed', interval1: -12, level1: 0.9, spread1: 1 } },
   about: 'Stacks four voices around a solo line. Two scale steps make a third, and spread offsets timing and tuning.',
   params: voices, build: processor('ol-harmony', voices, harmonyProcessor, tuneFrames),
 });
