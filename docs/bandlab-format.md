@@ -131,6 +131,15 @@ A track file is clipped at full scale after its effects. In one drum track a qua
 
 `autoPitch` has `tonic` (`tonic_CSharp`), `scale` (`scale_major`), `mix`, `responseTime`, `bypass` and more. `slug` is the kind: `classic` only tunes. `natural` also evens out by about 2:1 from -17 dB, 3 dB up (*measured* on one track). `modernRap` adds the voice one octave lower with its vowels kept, and lifts quiet notes by up to 15 dB (*measured* on four tracks). The import adds effects for these two. Others, such as `bigHarmony`, add voices we don't. `targetNotes` (0 is C) can be left over from an earlier key, so it only counts when the scale has no name we know. *Seen.* The unit of `responseTime` is unknown: 0 to 1 is read as slowness, larger numbers as milliseconds. *Assumed.*
 
+How the tuning itself works, *measured* by comparing renders of three tracks that have no effects with the clips they are made of:
+
+- It plays the voice faster or slower, so vowels move along with the pitch. The reading point stays between 0 and about 1.1 periods behind and jumps a whole period when it leaves that range, with a crossfade of 32 samples. Rebuilt from the measured reading points, two of the renders are 99.7 % similar.
+- The speed changes once a period, at multiples of 5 samples from the first sound on. The period fits a comparison of the last two periods, to 0.09 samples in the middle case. At `responseTime` 0 there is no glide.
+- Without a pitch it looks again every 670 samples, in the last 1340. Until the first note the sound passes unchanged. After it, sound without a pitch plays 10 cents too high, and the reading point stays where it was. Silence between two clips starts it afresh.
+- A held note stays until the voice is 0.2 to 0.3 semitones past the middle between two notes.
+
+Ours does the same, except that sound without a pitch keeps its pitch, and the reading point goes back after 0.12 s without one. The rule by which BandLab decides that there is a pitch isn't known. One different decision moves the waveform by part of a period until the next pause, so ours sounds alike but isn't the same waveform.
+
 ## Where the exporter gets it
 
 Relative to `https://www.bandlab.com/api/v1.3`. *Measured* unless noted.

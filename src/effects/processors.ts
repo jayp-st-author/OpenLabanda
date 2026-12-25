@@ -553,7 +553,7 @@ registerProcessor('ol-shift', class extends Base {
   }
 });`);
 
-/** Frames of delay through `ol-autopitch`. */
+/** Frames of delay through the effects that use `pitchTracker`, except `ol-autopitch`. */
 export const tuneFrames = (sampleRate: number) => Math.round(sampleRate * 0.022);
 
 export const pitchTracker = `${base}${splicer}
@@ -613,11 +613,11 @@ class PitchTracker extends Base {
     return d;
   }
   /** Semitones from the sung pitch to the nearest note of the scale, staying put near a boundary. */
-  correction(period, tonic, scale) {
+  correction(period, tonic, scale, stay = 0.15) {
     const midi = 69 + 12 * Math.log2(sampleRate / period / 440);
     let best = -1, near = Infinity;
     for (let n = Math.floor(midi) - 11; n <= midi + 12; n++) {
-      const far = Math.abs(n - midi) - (n === this.note ? 0.15 : 0);
+      const far = Math.abs(n - midi) - (n === this.note ? stay : 0);
       if (far < near && (scale & (1 << ((n - tonic + 120) % 12)))) { near = far; best = n; }
     }
     this.note = best;
@@ -641,38 +641,118 @@ class PitchTracker extends Base {
   }
 }`;
 
+/** Frames of delay through `ol-autopitch`: what reading between samples and a crossfade towards newer sound need. */
+export const AUTOPITCH_FRAMES = 24;
+
+/**
+ * Vocal tuning as BandLab's sounds, measured from its renders. It reads the voice faster or slower, from 0 to 1.1 periods
+ * behind, and jumps a whole period when it gets out of that range. The period is searched for in a frame of 30 ms and then
+ * followed from one period to the next. The speed only changes then, all at once at full strength.
+ *
+ * Other than BandLab's, sound without a pitch keeps its speed, and after a while the reading point goes back to the start of
+ * its range. So whatever came before is forgotten in every pause.
+ */
 defineWorklet('ol-autopitch', `${pitchTracker}
+// Rounded up, so that the lowest pitch it finds stays under 66 Hz.
+const GRID = Math.ceil(sampleRate / 8820), CELLS = 268, LAGS = CELLS / 2, HOP = GRID * LAGS, BACK = ${AUTOPITCH_FRAMES} + 20;
 registerProcessor('ol-autopitch', class extends PitchTracker {
   static get parameterDescriptors() { return k({ tonic: 0, scale: 4095, strength: 0.5, mix: 1, reset: 0 }); }
+  constructor() {
+    super();
+    this.center = ${AUTOPITCH_FRAMES};
+    this.s = new Splicer(this.center); this.s.seam = Math.round(sampleRate * 0.00073);
+    this.next = 0; this.last = 0; this.lost = 0; this.speed = 1;
+    this.cells = new Float64Array(CELLS); this.alike = new Float64Array(LAGS + 1);
+  }
+  resetPitch() { super.resetPitch(); this.next = 0; this.speed = 1; }
+  /** The period in the last 30 ms, or 0: the first lag that fits nearly as well as the best one (McLeod and Wyvill, 2005). */
+  search() {
+    const x = this.cells, r = this.alike, sum = this.s.sum, from = this.s.w + SIZE - BACK - CELLS * GRID;
+    let all = 0;
+    for (let i = 0; i < CELLS; i++) {
+      let v = 0;
+      for (let j = 1; j <= GRID; j++) v += sum[(from + i * GRID + j) & MASK];
+      x[i] = v / GRID / 2; all += x[i] * x[i];
+    }
+    if (all < CELLS * 1e-6) return 0;
+    let both = 2 * all;
+    for (let t = 0; t <= LAGS; t++) {
+      let v = 0;
+      for (let i = 0; i + t < CELLS; i++) v += x[i] * x[i + t];
+      r[t] = 2 * v / both; both -= x[t] * x[t] + x[CELLS - 1 - t] * x[CELLS - 1 - t];
+    }
+    let first = 1, top = 0, best = 0;
+    while (first < LAGS && r[first] > 0) first++;
+    first = Math.max(first, 6);
+    const peak = (t) => r[t] >= r[t - 1] && r[t] > r[t + 1];
+    for (let t = first; t < LAGS; t++) if (peak(t) && r[t] > top) top = r[t];
+    if (top < 0.6) return 0;
+    for (let t = first; t < LAGS && !best; t++) if (peak(t) && r[t] >= 0.9 * top) best = t;
+    if (r[best] < 0.6) return 0;
+    const a = r[best - 1], b = r[best + 1], bend = 2 * r[best] - a - b;
+    return GRID * (best + (bend > 0 ? (b - a) / (2 * bend) : 0));
+  }
+  /** The period now, when it was \`period\` one period ago, or 0 when the last two periods are no longer alike. */
+  followOn(period) {
+    const x = this.s.sum, end = this.s.w + SIZE - BACK, low = Math.floor(period * 0.965), high = Math.ceil(period * 1.035);
+    const cost = (t) => {
+      const n = Math.round(t * 1.15);
+      let xy = 0, power = 0;
+      for (let i = 0; i < n; i++) { const a = x[(end - i) & MASK], b = x[(end - i - t) & MASK]; xy += a * b; power += a * a + b * b; }
+      return power > 1e-11 ? 1 - 2 * xy / power : 1;
+    };
+    let best = low, least = Infinity, before = 0, after = 0, was = 0;
+    for (let t = low; t <= high; t++) {
+      const v = cost(t);
+      if (v < least) { least = v; best = t; before = was; } else if (t === best + 1) after = v;
+      was = v;
+    }
+    if (least > 0.4) return 0;
+    const bend = before - 2 * least + after;
+    return best > low && best < high && bend > 0 ? best + (before - after) / (2 * bend) : best;
+  }
+  /** Once a period, or every 15 ms while there is none. */
+  update(tonic, scale, strength) {
+    const s = this.s;
+    let period = this.voiced ? this.followOn(this.period) : 0;
+    if (period < 6 * GRID || period > HOP * 1.1) period = this.search();
+    this.voiced = period > 0;
+    if (this.voiced) {
+      this.period = period; this.lost = 0;
+      const want = this.correction(period, tonic, scale, 0.4), slow = 0.25 * (1 - strength) ** 2;
+      this.shift += (want - this.shift) * (slow > 0 ? 1 - Math.exp(-(this.n - this.last) / (sampleRate * slow)) : 1);
+      this.speed = Math.pow(2, this.shift / 12);
+    } else {
+      this.shift = 0; this.speed = 1;
+      if (++this.lost >= 8) { this.note = -1; if (s.d !== this.center) s.hopTo(this.center); }
+    }
+    this.last = this.n;
+    // While searching, at the same places of the song wherever playing began.
+    this.next = this.voiced ? this.n + Math.floor(period / GRID) * GRID : (Math.floor(this.n / HOP) + 1) * HOP;
+  }
   process([main], [out], p) {
     if (this.dead) return false;
     if (p.reset[0] !== this.reset) { this.resetPitch(); this.reset = p.reset[0]; }
     const s = this.s, goal = p.mix[0], frames = out[0].length;
     if (this.mix < 0) this.mix = goal;
-    const strength = Math.min(1, Math.max(0, p.strength[0]));
+    const strength = Math.min(1, Math.max(0, p.strength[0])), tonic = Math.round(p.tonic[0]), scale = Math.round(p.scale[0]);
     // Once everything a search or a tap can reach is silent and all has settled, only the clock goes on.
     let loud = false;
     for (let c = 0; c < main.length && !loud; c++) for (let i = 0; i < frames; i++) if (main[c][i] !== 0) { loud = true; break; }
     this.idle = loud ? 0 : this.idle + frames;
-    if (this.idle > Math.max(4096, this.center + 512) && !this.voiced && s.fade <= 0 && s.d === this.center && this.mix === goal) { this.n += frames; return true; }
-    const glide = 1 - Math.exp(-256 / (sampleRate * (0.0005 + 0.25 * (1 - strength) ** 2)));
-    let speed = Math.pow(2, this.shift / 12);
-    for (let i = 0; i < frames; i++) {
+    if (this.idle > 4096 && this.mix === goal) {
+      this.voiced = false; this.note = -1; this.shift = 0; this.speed = 1; this.next = 0; s.d = this.center; s.fade = 0;
+      this.n += frames;
+      return true;
+    }
+    for (let i = 0; i < frames; i++, this.n++) {
       const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
-      if (this.track(a, b, goal > 0)) {
-        if (this.voiced) this.want += (this.correction(this.period, Math.round(p.tonic[0]), Math.round(p.scale[0])) - this.want) * glide;
-        else { this.want = 0; this.shift = 0; speed = 1; this.note = -1; }
-      }
-      const off = s.d - this.center;
-      if (s.fade <= 0) {
-        if (!this.voiced) { if (off !== 0) s.hopTo(this.center); }
-        else if (Math.abs(off) > this.period * 0.55) s.hop(-Math.sign(off) * this.period);
-      }
-      if (this.voiced) {
-        const by = (this.want - this.shift) * 0.01, x = by * Math.LN2 / 12;
-        this.shift += by;
-        // The start of the series of exp is exact for steps this small.
-        speed *= 1 + x * (1 + x / 2 * (1 + x / 3 * (1 + x / 4)));
+      s.push(a, b);
+      if (goal === 0) { this.voiced = false; this.shift = 0; this.speed = 1; if (this.mix === 0) { s.d = this.center; s.fade = 0; } }
+      else if (this.n >= this.next) this.update(tonic, scale, strength);
+      if (this.voiced && s.fade <= 0) {
+        const lag = s.d - this.center;
+        if (lag < 0) s.hop(this.period); else if (lag > this.period * 1.1) s.hop(-this.period);
       }
       this.mix += (goal - this.mix) * 0.003;
       if (Math.abs(goal - this.mix) < 1e-4) this.mix = goal;
@@ -681,7 +761,7 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
         const wet = mix > 0 ? s.read(c) : 0;
         out[c][i] = same ? wet : wet * mix + s.tap(s.ring[c], this.center) * (1 - mix);
       }
-      if (this.voiced) s.move(speed); else if (s.fade > 0) s.move(1);
+      s.move(this.speed);
     }
     return true;
   }
