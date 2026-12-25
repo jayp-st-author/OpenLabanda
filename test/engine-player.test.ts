@@ -222,6 +222,19 @@ describe('transport', () => {
     expect(deps.played).toMatchObject([{ pitch: 64, duration: null }]);
   });
 
+  test('a key planned for a moment of the song goes down together with a note of the clips there', async () => {
+    const late = { id: 'l', type: 'late', bypass: false, params: { frames: 4000 } };
+    const deps = await open(song(midiTrack('k', [{ start: 1, duration: 0.5, pitch: 1, velocity: 0.5 }]), audioTrack('t', [], { effects: [late] })));
+    expect(player.songAt('k', player.ctx.currentTime)).toBeNull();
+    await player.play(0.9);
+    const { at } = deps.played.find((n) => n.pitch === 1)!;
+    expect(player.songAt('k', at)).toBeCloseTo(1, 6);
+    const release = player.noteAt('k', 2, 0.5, at, 0.25)!;
+    expect(deps.played.at(-1)).toEqual({ pitch: 2, velocity: 0.5, at, duration: 0.25 });
+    release(at + 0.1);
+    expect(player.noteAt('t', 2, 0.5, at, 0.25)).toBeNull();
+  });
+
   test('a played key is heard instead of the finished mix, until playback starts anew or three seconds after it', async () => {
     const plain = song(audioTrack('t', [{ duration: 6 }]), midiTrack('k', []));
     await open({ ...plain, exactMix: { assetId: 'mix', delay: 0, masterVolume: 1, signature: soundSignature(plain) } });

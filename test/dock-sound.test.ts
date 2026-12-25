@@ -70,4 +70,6 @@ test('a clip with very many repeats is drawn in no time', () => {
 test('fold keeps only used rows', () => {
   expect(rollRows([{ start: 0, duration: 1, pitch: 60, velocity: 1 }], true, [36])).toEqual([60, 36]);
   expect(rollRows([], true)).toEqual([60]);
+  const inC = rollRows([{ start: 0, duration: 1, pitch: 61, velocity: 1 }], false, [], { tonic: 0, steps: [0, 2, 4, 5, 7, 9, 11] });
+  expect(inC.filter((p) => p >= 60 && p < 72)).toEqual([71, 69, 67, 65, 64, 62, 61, 60]);
 });

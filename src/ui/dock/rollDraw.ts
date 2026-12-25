@@ -42,10 +42,12 @@ export const yToRow = (s: Scene, y: number): number => clamp(Math.floor((y - RUL
 export const yToPitch = (s: Scene, y: number): number => s.rows[yToRow(s, y)] ?? 60;
 export const velocityAt = (s: Scene, y: number): number => clamp((s.height - 6 - y) / (VELOCITY - 14), 0.01, 1);
 
-/** The rows to show: every key, or only the used ones, highest first. */
-export function rollRows(notes: readonly Note[], fold: boolean, keep: Iterable<number> = []): number[] {
-  if (!fold) return Array.from({ length: 128 }, (_, i) => 127 - i);
-  const used = [...new Set([...notes.map((n) => n.pitch), ...keep])].sort((a, b) => b - a);
+/** The rows to show, highest first: every key, those of a scale and the used ones, or only the used ones. */
+export function rollRows(notes: readonly Note[], fold: boolean, keep: Iterable<number> = [], scale: ScaleLock | null = null): number[] {
+  const every = Array.from({ length: 128 }, (_, i) => 127 - i);
+  if (!fold && !scale) return every;
+  const inIt = fold ? [] : every.filter((p) => inScale(p, scale!.tonic, scale!.steps));
+  const used = [...new Set([...notes.map((n) => n.pitch), ...keep, ...inIt])].sort((a, b) => b - a);
   return used.length ? used : [60];
 }
 

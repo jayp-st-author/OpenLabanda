@@ -5,8 +5,10 @@ import { currentTrack, endGesture, setPan, setVolume, toggleMute, toggleSolo } f
 import { Button, Fader, Menu, Meter } from '../controls.tsx';
 import { showDialog } from '../dialogs/ask.tsx';
 import { HearYourself, InputDialog, openInputMenu } from '../dialogs/InputDialog.tsx';
+import { KeyboardDialog, openKeyboardMenu } from '../dialogs/KeyboardDialog.tsx';
 import { formatDb, formatPan } from '../format.ts';
 import { Icon } from '../icons.tsx';
+import { keyboardLabel, useKeyboards } from '../keyboards.ts';
 import { useLongPress } from '../long-press.ts';
 import { arm, useInput } from '../recording.ts';
 import { useView } from '../session.ts';
@@ -16,10 +18,11 @@ import { addTrackMenu, KIND_ICON, levelOf, PlaybackSwitch, trackMenu } from '../
 export function TrackSheet() {
   useStudio((s) => s.project);
   useStudio((s) => s.selection);
+  useKeyboards();
   const armedIds = useInput((s) => s.armed);
   const armedLanes = useView((s) => s.armedAutomation);
   const t = currentTrack();
-  const press = useLongPress(() => { if (t) void arm(t, true); }, (e) => { if (t?.kind === 'audio') void openInputMenu({ x: e.clientX, y: e.clientY }, t); });
+  const press = useLongPress(() => { if (t) void arm(t, true); }, (e) => { if (t) void (t.kind === 'audio' ? openInputMenu : openKeyboardMenu)({ x: e.clientX, y: e.clientY }, t); });
   if (!t) {
     return (
       <div className="track-sheet">
@@ -58,7 +61,7 @@ export function TrackSheet() {
       </div>
       <section aria-label="Recording">
         <h3>Recording</h3>
-        {t.kind === 'audio' && (
+        {t.kind !== 'audio' ? <Button icon="keys" onClick={() => showDialog(<KeyboardDialog trackId={t.id} />)}>Keyboard: {keyboardLabel(t.id)}</Button> : (
           <>
             <Button icon="mic" onClick={() => showDialog(<InputDialog trackId={t.id} />)}>Choose the input</Button>
             <HearYourself trackId={t.id} />

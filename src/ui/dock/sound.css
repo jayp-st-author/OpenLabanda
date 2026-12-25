@@ -16,7 +16,9 @@
 .dock-instrument-body { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 6px 12px; overflow: auto; }
 .dock-instrument .dock-params, .dock-sampler .dock-params { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; }
 
-.dock-keyboard { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; border-top: 1px solid var(--line); }
+.dock-play { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--line); border-bottom: 0; }
+.dock-last { min-width: 72px; padding: 0 6px; text-align: right; }
+.dock-keyboard { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; }
 .dock-keys { position: relative; flex: 1; height: 76px; touch-action: none; user-select: none; }
 .dock-keys button { position: absolute; top: 0; padding: 0 0 3px; border: 1px solid var(--bg); border-radius: 0 0 4px 4px; display: flex; align-items: flex-end; justify-content: center; font-size: 11px; cursor: pointer; }
 .dock-keys .white { height: 100%; background: #d8cebd; color: #6b6057; }

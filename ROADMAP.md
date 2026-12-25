@@ -17,7 +17,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
 | [Recording](#recording) | 10 | 2 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 21 | 7 | 0 | 0 | 28 |
-| [Notes and drums](#notes-and-drums) | 17 | 6 | 1 | 3 | 27 |
+| [Notes and drums](#notes-and-drums) | 23 | 1 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 4 | 6 | 9 | 4 | 23 |
 | [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 7 | 3 | 4 | 0 | 14 |
@@ -25,7 +25,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 102 | 46 | 30 | 9 | 187 |
+| **All** | 108 | 41 | 29 | 9 | 187 |
 
 ## Milestones
 
@@ -120,15 +120,15 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Zoom, with a grid that follows the time signature | ✅ | Tests. |
 | Hear notes as you draw, and hide the empty rows | ✅ | Tests; hiding empty rows checked by hand. |
 | Move notes by a semitone or an octave | ✅ | Tests; checked by hand. |
-| Show only the rows of a scale | 🟡 | The scale is highlighted, and you can lock notes to it. The other rows stay visible. |
+| Show only the rows of a scale | ✅ | A note outside the scale keeps its row. You can also lock notes to the scale. Tests. |
 | How hard each note is played, with a random touch | ✅ | Shown in percent, not up to 127. Tests; checked by hand. |
 | Quantize | ✅ | With strength and swing. Tests; checked by hand. |
 | Humanize and legato | ✅ | Tests; checked by hand. |
 | Smart Tools: Generate parts ◆ | ➖ | We build tools for the music you make, not tools that make the music for you. |
 | Smart Tools: Extend a part ◆ | ➖ | It writes music for you, so the same reason. |
 | Smart Tools: Recompose a part ◆ | ➖ | It writes music for you, so the same reason. |
-| Play chords with one key | 🟡 | Chords can be put in as notes, in the key of the song. You can't play them live with one key, and there is no pad for simpler or richer chords. |
-| Arpeggiator | 🟡 | Has all five orders, rate, length and swing, but changes notes that are written. It doesn't play while you hold a chord. |
+| Play chords with one key | ✅ | In the key of the song or one kind everywhere, as triads, 7th or 9th chords. A menu instead of BandLab's pad. Tests. |
+| Arpeggiator | ✅ | All five orders, rate, length and swing, live while you hold keys or for notes that are written. Tests. |
 | Drum machine with patterns A to H, one to four bars long | ✅ | In any time signature. BandLab only has 4/4. Tests; checked by hand. |
 | Swing in the drum machine | ✅ | Set for each pattern, not for all at once. Tests. |
 | Three levels for each drum hit | ✅ | You can set exact values as well. Tests. |
@@ -136,10 +136,10 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Ready-made drum patterns | ✅ | 27 of our own, from rock to trap. Tests; checked by hand. |
 | Swap the sound of one drum in a kit | ✅ | For a sound of another kit or a file of yours. Tests; checked by hand. |
 | Play patterns live | ✅ | The next pattern starts at the next bar. Tests; checked by hand. |
-| Play with a MIDI keyboard | 🟡 | You can't choose a keyboard for each track: every one plays the track you have chosen. iPhone and iPad browsers don't offer MIDI. |
-| Fixed velocity, and a display of the note you play | ⬜ |  |
+| Play with a MIDI keyboard | ✅ | Every keyboard plays the track you have chosen, or a track of its own. Not on iPhone or iPad, whose browsers don't offer MIDI. Tests. |
+| Fixed velocity, and a display of the note you play | ✅ | Tests. |
 | Control the studio with MIDI knobs and faders | ✅ | Remembered in this browser. Not on iPhone or iPad. Tests. |
-| Play with the letter keys | 🟡 | Octaves and velocity work. There is no key for sustain and no older layout to choose. For computers. |
+| Play with the letter keys | ✅ | As a piano, or with every letter a step of the song's key. Hold Tab for sustain. For computers. Tests. |
 | Turn a voice, an instrument or drums into notes ◆ | 🟡 | One melody at a time, or drums. No chords. |
 | Export the notes of one track as MIDI | ✅ | One track, or the whole song. Tests; checked by hand. |
 

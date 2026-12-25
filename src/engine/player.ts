@@ -366,6 +366,23 @@ export class Player {
     this.graph.hearTracks(true);
   }
 
+  /** Play a key at a context time for `duration` seconds. Returns what ends it sooner, or null when nothing plays it. */
+  noteAt(trackId: Id, pitch: number, velocity: number, at: number, duration: number): ((at: number) => void) | null {
+    void this.unlock();
+    const release = this.graph?.strips.get(trackId)?.keyDown(pitch, velocity, at, duration) ?? null;
+    if (!release) return null;
+    this.graph!.hearTracks(true);
+    this.releasedAt = performance.now() + (at + duration - this.ctx.currentTime) * 1000;
+    this.letMixReturn();
+    return release;
+  }
+
+  /** The timeline second with which a key of this track is heard that goes down at a context time. Null while the song stands still. */
+  songAt(trackId: Id, at: number): number | null {
+    const { graph } = this;
+    return graph && this.runs.length ? this.timeAt(at + graph.latency - (graph.strips.get(trackId)?.keyWait ?? 0)) : null;
+  }
+
   noteOff(trackId: Id, pitch: number): void {
     this.graph?.noteOff(trackId, pitch);
     this.releasedAt = performance.now();

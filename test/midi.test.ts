@@ -118,7 +118,7 @@ describe('live input', () => {
     const access = { inputs: new Map([['k', input]]), onstatechange: null as (() => void) | null };
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access, configurable: true });
     const { log, on } = recorder(), seen: number[] = [];
-    const midi = await openMidiInput(on, (d) => seen.push(d.length));
+    const midi = await openMidiInput(() => on, (d) => seen.push(d.length));
     expect(midi.devices()).toEqual([{ id: 'k', name: 'Keys' }]);
     input.onmidimessage!({ data: Uint8Array.of(0x90, 60, 127) });
     input.state = 'disconnected';

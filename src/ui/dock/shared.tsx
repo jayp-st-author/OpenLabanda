@@ -54,6 +54,12 @@ export const instrumentOf = (track: Track): InstrumentDef => (
   (track.instrument && instrumentById(track.instrument.id)) ?? fallbackInstrument(track.kind)
 );
 
+/** Whether its notes are pitches, and not the pads of a kit. */
+export const playsKeys = (track: Track): boolean => {
+  const { id, pads } = instrumentOf(track);
+  return !pads && (id !== 'sampler' || track.instrument?.params.mode === 'keys');
+};
+
 // --- Sound on touch -------------------------------------------------------------------------
 
 const held = new Map<string, number>();

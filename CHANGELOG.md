@@ -60,6 +60,10 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Turn a recording of drums into a drum track with kick, snare, hats, toms and crashes.
 - The ruler numbers beats when zoomed in and always shows the bar at the left edge.
 - Freeze a track to save computing power, and unfreeze it with everything still there.
+- A bar above the on-screen keyboard: one key plays a chord, in the song's key or of one kind, as a triad, 7th or 9th. An arpeggiator runs while you hold keys and keeps to the beat of the song. Every key can have the same velocity, notes can be sustained, and the bar shows the note you played last. All of it works with the letter keys, the on-screen keys and MIDI keyboards, and what you hear is what gets recorded, as notes you can edit.
+- The letter keys have a second layout, in which every letter is a step of the song's key. Holding Tab sustains while the letter keys play notes.
+- A track with notes can have a MIDI keyboard of its own, so two people can play and record two tracks. An unplugged keyboard keeps its place.
+- The piano roll can show only the rows of the scale. Notes outside it keep their row.
 
 ### Changed
 

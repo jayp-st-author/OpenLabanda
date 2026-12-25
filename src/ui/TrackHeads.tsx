@@ -13,6 +13,7 @@ import {
 import { exportTrackMidi } from './clip-work.ts';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
 import { InputDialog, openInputMenu } from './dialogs/InputDialog.tsx';
+import { KeyboardDialog, openKeyboardMenu } from './dialogs/KeyboardDialog.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
 import { type Chain, toEffect } from './dock/chain.ts';
@@ -28,6 +29,7 @@ import { inputLevel } from './inputs.ts';
 import { lanesOf, shownLane } from './lanes.ts';
 import { useLongPress } from './long-press.ts';
 import { Others } from './online/Others.tsx';
+import { keyboardLabel } from './keyboards.ts';
 import { arm, useInput } from './recording.ts';
 import { player, showDock, useView } from './session.ts';
 import type { Row, TrackRow } from './timeline/layout.ts';
@@ -107,7 +109,8 @@ export function trackMenu(t: Track): MenuItem[] {
     },
     { label: 'Arm automation', icon: 'automation', shortcut: 'Shift+A', run: () => toggleAutomationArm(t.id) },
     ...(t.kind === 'audio' ? [{ label: 'Recording input', icon: 'mic' as const, run: () => showDialog(<InputDialog trackId={t.id} />) }]
-      : [{ label: 'Export MIDI', icon: 'send' as const, disabled: !t.regions.some((r) => r.type === 'midi' && !r.muted && r.notes.length), run: () => exportTrackMidi(t) }]),
+      : [{ label: `Keyboard: ${keyboardLabel(t.id)}`, icon: 'keys' as const, run: () => showDialog(<KeyboardDialog trackId={t.id} />) },
+        { label: 'Export MIDI', icon: 'send' as const, disabled: !t.regions.some((r) => r.type === 'midi' && !r.muted && r.notes.length), run: () => exportTrackMidi(t) }]),
     'line', { heading: 'Group' },
     ...groups.map((g): MenuItem => ({ label: g.name, checked: t.groupId === g.id, run: () => edit('Group track', (p) => setGroup(p, t.id, t.groupId === g.id ? null : g.id)) })),
     { label: 'New group', icon: 'group', run: () => createGroup(t.id) },
@@ -179,7 +182,7 @@ const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }
     const box = e.currentTarget.getBoundingClientRect();
     // The menu key has no place of its own.
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left, y: box.bottom + 4 };
-    if (t.kind === 'audio') void openInputMenu(at, t); else openMenu(at, trackMenu(t), t.name);
+    if (t.kind === 'audio') void openInputMenu(at, t); else void openKeyboardMenu(at, t);
   });
   const automation = useView((s) => s.automation);
   const writes = useView((s) => s.armedAutomation.has(t.id));
