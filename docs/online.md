@@ -148,6 +148,7 @@ Everything is refused unless it is listed here. Everyone in the list has a verif
 
 - A song always stays with the person who owns it. Being the owner of a band gives no more rights over someone else's song than editing it.
 - Whoever leaves takes their own songs along and loses the others at that moment, unless someone invited them to a song by name. Their name in the song's list says when they are there only through the band.
+- The Library lists your bands on the left, on a phone at the top. A band's page has its own address, `#band/<id>`. The address opens nothing for people who aren't in the band.
 - When a band is deleted, its chat goes and every song goes back to its owner with everything in it.
 
 **Profiles, published songs and copies**
@@ -163,6 +164,7 @@ Everything is refused unless it is listed here. Everyone in the list has a verif
 - **Listening needs an account with a pass.** Opening the page to everyone wouldn't open anything else, but everybody's sounds share one free allowance for downloads. One link in a public place could use it up, and then nobody's songs would get their sounds until it is refilled.
 - What is published is a mix of its own. Later changes in the song stay private until a newer version is published.
 - A copy is made from the song as it was when it was last published with copies allowed, not from the song as it is now. It is a private song of whoever opened it, and says whose it was. It stays when the original is taken down or deleted.
+- A copy of a song from BandLab doesn't say who worked on it there, nor what the import had to report. It does hold the song as it was when it came over, with takes that were removed since, because its sound depends on that. The Publish window says so.
 
 The browser writes edits, messages, presence and versions straight into the database, where the rules check each one. All else goes through the doorman, the only one who can write these places:
 
@@ -195,9 +197,9 @@ The browser writes edits, messages, presence and versions straight into the data
 - **A sound that doesn't get through** is tried four times, with longer and longer waits, and then given up until someone presses **Try again** or opens the song anew. The studio names it from the first time on. A sound that the song plays but that nobody has online, or not all of it, is named too. The app looks once a minute whether it has come.
 - Whoever sends the same sound again, in another of the same owner's songs, takes no new room. Every computer keeps the sounds it has, and never gets one twice.
 - Deleting a song deletes its sounds, unless another song uses them. A file is deleted, and counts until then, only an hour after the last link to send it ran out: Backblaze looks at the time when an upload begins, so a slow one may arrive later than that.
-- **Bands.** Everyone in a band has a line of their own in each of its songs. It counts only while the song is still in that band and the person is still in it. The rules and the doorman look at both each time, so removing someone closes all songs with one write, before anything is tidied up.
+- **Bands.** Everyone in a band has a line of their own in each of its songs. It counts only while the song is still in that band and the person is still in it. The rules and the doorman look at both each time, so removing someone closes all songs with one write, before anything is tidied up. The same write takes that person's own songs out of the band.
 - **Usernames** are taken in one step that only one person can win, also when two ask in the same moment.
-- **Published mixes** go up like any sound. The doorman takes only an MP3 or M4A file that the owner sent themselves. The whole file is fetched when someone presses **Play**, once, so seeking and playing again cost nothing more until the page is closed.
+- **Published mixes** go up like any sound. The doorman takes only an MP3 or M4A file that the owner sent themselves. Names that begin with `published-mix-` are kept for these: only the owner can send a sound under one, and it has to match what is in the file. The whole file is fetched when someone presses **Play**, once, so seeking and playing again cost nothing more until the page is closed.
 - **Copies** store no sound a second time. Each file knows which songs and published songs need it, and goes only when none does.
 - **Leftovers.** Backblaze keeps every version of a file. The doorman counts all versions it finds when a sound is finished, and clears away the extra ones, a few with each new sound that anyone sends. In the same way it looks through the bucket, page by page. There it deletes objects older than a day that no file in the database belongs to, and versions of finished sounds that are older than an hour and aren't the ones the database names.
 - **Which bucket belongs to which database.** With the wrong database, every sound would look like a leftover. So before the first song, while the bucket is empty and the database knows no files, the doorman makes up an id. It writes it into the database under `bucket`, and leaves an empty object `studio/<id>` in the bucket. It looks for leftovers only while both are there and equal. If not, Vercel's log says so, and all else goes on.

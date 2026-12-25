@@ -81,6 +81,7 @@ export function PublishDialog({ online, id }: { online: string; id?: string }) {
           <label className="ctl-field wide"><span>About the song</span><textarea className="ctl-input" rows={3} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} /></label>
           <Switch label="Others may open their own copy" checked={copy} disabled={busy} onChange={setCopy} />
           {copy && <p className="dim">A copy has every track, clip, note and effect as they are now, and your lyrics and notes. It stays with whoever opened it, also when you take the song down.</p>}
+          {copy && project.exactMix?.untouched && <p className="dim">This song came from BandLab. A copy also holds it the way it was when you brought it over.</p>}
           <Failed>{error}</Failed>
           {step && <><p role="status">{step.text}</p><Progress value={step.done} label={step.text} /></>}
           <div className="ctl-dialog-actions">

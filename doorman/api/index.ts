@@ -63,6 +63,8 @@ const BANDS = 20;
 const MATES = 30;
 /** Ten minutes and more, even as the largest MP3. */
 const MIX = 40_000_000;
+/** How the name of a mix on its way to being published begins. The rest is what its fingerprint begins with. */
+const MIXED = 'published-mix-';
 /** Of a picture as text. It keeps everyone's pictures together small enough for the free database. */
 const PICTURE = 60_000;
 /** The requests that may bring a picture along. */
@@ -522,6 +524,11 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       return next;
     });
   }
+  /** The same for sounds that were just taken out of a song: another one in it may be the same file, which then stays. */
+  async function releaseUnused(files: string[], song: string): Promise<void> {
+    const left = new Set(Object.values(await read<Record<string, Sound>>(`sounds/${song}`) ?? {}).map((x) => x.file));
+    await release([...new Set(files)].filter((x) => !left.has(x)), song);
+  }
 
   // --- What can be asked for -------------------------------------------------------------------
 
@@ -595,11 +602,16 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     return { id, it };
   }
   const filesOf = (it: Published | null | undefined): string[] => (it ? [...new Set([it.file, ...Object.values(it.sounds ?? {}).map((x) => x.file)])] : []);
-  /** The song as it is saved now, with only what it plays: others get neither old takes nor their names. */
+  /** Who worked on an imported song there, and what its import had to say, is nobody else's business. The app expects the other two. */
+  const unsigned = <T extends { origin?: object }>(p: T): T => (p.origin ? { ...p, origin: { ...p.origin, people: undefined, revisionId: '', notes: [] } } : p);
+  /**
+   * The song as it is saved now, with only what it plays: others get neither old takes nor their names. An imported one
+   * also keeps `untouched`, the song as it came, because its sound is measured from that. The app says so before.
+   */
   async function masterOf(song: string): Promise<{ text: string; sounds: NonNullable<Published['sounds']> }> {
     const notYet = () => new Refusal(409, 'Not all of this song is online yet, so others couldn\'t open a copy. Wait until its sounds are sent and try again.');
     const [key, there] = await Promise.all([read<string>(`saves/${song}/base/key`), read<Record<string, Sound>>(`sounds/${song}`)]);
-    let project: { tracks: unknown[]; assets: Record<string, { cleaned?: { assetId?: string } }> };
+    let project: { tracks: unknown[]; assets: Record<string, { cleaned?: { assetId?: string } }>; origin?: object; exactMix?: { untouched?: { origin?: object } } | null };
     try { project = JSON.parse(await read<string>(`saves/${song}/songs/${key}`) ?? 'null'); } catch { throw notYet(); }
     if (!project || !Array.isArray(project.tracks) || !project.assets || typeof project.assets !== 'object') throw notYet();
     const played = Object.keys(project.assets).filter((x) => uses(project, x));
@@ -613,7 +625,8 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const { cleaned, ...asset } = project.assets[x]!;
       return [x, cleaned && played.includes(String(cleaned.assetId)) ? { ...asset, cleaned } : asset];
     }));
-    return { text: JSON.stringify({ ...project, assets }), sounds };
+    const { exactMix } = project;
+    return { text: JSON.stringify({ ...unsigned(project), assets, ...(exactMix?.untouched ? { exactMix: { ...exactMix, untouched: unsigned(exactMix.untouched) } } : {}) }), sounds };
   }
   /** First the song forgets it, so that whoever publishes at the same moment finds out afterwards. */
   async function takeDown(id: string): Promise<void> {
@@ -633,11 +646,15 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       return { id: me.id, claim: randomUUID() };
     });
     await take();
+    /** Free again, if it is mine and not the one I have now. */
+    const giveBack = (name: string) => change<Name>(`names/${name}`, async (x) => (x?.id === me.id && await read<string>(`people/${me.id}/handle`) !== name ? null : undefined));
     let old: string | null = null;
     await change<string>(`people/${me.id}/handle`, (x) => { old = x; return handle; });
-    if (old && old !== handle) await change<Name>(`names/${old}`, async (x) => (x?.id === me.id && await read<string>(`people/${me.id}/handle`) !== old ? null : undefined));
+    if (old && old !== handle) await giveBack(old);
     // Another tab may have let go of it between the two.
     try { await take(); } catch (e) { await change<string>(`people/${me.id}/handle`, (x) => (x === handle ? null : undefined)); throw e; }
+    // Or it chose another one, and gave this one back before it was taken again here.
+    await giveBack(handle);
   }
 
   const jobs: Record<string, (me: Person, ask: Json) => Promise<unknown>> = {
@@ -717,11 +734,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const needle = JSON.stringify(name);
       if (Object.values(later ?? {}).some((b) => b?.changes.includes(needle))) return { dropped: false };
       const dropped = await change<Sound>(place, (x) => (x?.file === there.file ? null : undefined));
-      if (dropped) {
-        // Another sound in this song may share the same stored file (deduplicated by content).
-        const left = await read<Record<string, Sound>>(`sounds/${song}`);
-        if (!Object.values(left ?? {}).some((x) => x.file === there.file)) await release([there.file], song);
-      }
+      if (dropped) await releaseUnused([there.file], song);
       return { dropped };
     },
 
@@ -868,8 +881,17 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const band = await crewOf(me, ask, person !== me.id);
       if ((await read<Band>(`bands/${band}`))?.owner === person) throw new Refusal(409, 'The owner can\'t leave the band. Delete it instead.');
       const { taken: old, links } = await sentTo('band', band, person);
-      // With this line everything the band opened is closed. What follows only clears up.
-      await write({ [`crew/${band}/${person}`]: null, [`mybands/${person}/${band}`]: null, ...(person === me.id ? {} : old) });
+      const own = Object.entries(await read<Record<string, string>>(`bandsongs/${band}`) ?? {}).filter(([, owner]) => owner === person).map(([song]) => song);
+      const out: Json = {};
+      await each(own, async (song) => {
+        out[`bandsongs/${band}/${song}`] = null;
+        // ponytail: if its owner moves it to another band in this very moment, it is in none, and has to be moved again.
+        if (await read<string>(`songs/${song}/band`) === band) out[`songs/${song}/band`] = null;
+      });
+      // With this one write everything the band opened is closed, both ways. What follows only clears up.
+      await write({ [`crew/${band}/${person}`]: null, [`mybands/${person}/${band}`]: null, ...out, ...(person === me.id ? {} : old) });
+      await each(own, (song) => letOut(song, band));
+      // Looked up again: one of theirs may have come in just before.
       await each(Object.entries(await read<Record<string, string>>(`bandsongs/${band}`) ?? {}), ([song, owner]) => (owner === person ? outOf(song, band) : letOut(song, band, [person])));
       return person === me.id ? {} : { links };
     },
@@ -989,10 +1011,10 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       await write({ ...(picture === undefined ? {} : { [`pictures/${id}`]: picture }), ...(before?.master && before.master !== key ? { [`masters/${id}/${before.master}`]: null } : {}) });
       await release(filesOf(before).filter((x) => !wanted.includes(x)), id);
       // From here on the mix belongs to what is published, not to the song. Older ones that never got this far go too.
-      const mixes = Object.entries(await read<Record<string, Sound>>(`sounds/${song}`) ?? {}).filter(([x]) => x.startsWith('published-mix-'));
+      const mixes = Object.entries(await read<Record<string, Sound>>(`sounds/${song}`) ?? {}).filter(([x]) => x.startsWith(MIXED));
       if (mixes.length) {
         await write(Object.fromEntries(mixes.map(([x]) => [`sounds/${song}/${x}`, null])));
-        await release([...new Set(mixes.map(([, x]) => x.file))], song);
+        await releaseUnused(mixes.map(([, x]) => x.file), song);
       }
       // Taken down, or the song deleted, just now.
       if ((await songAt(song))?.listen !== id) { await takeDown(id); throw notOut(); }
@@ -1054,9 +1076,12 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
 
     /** Room for a sound, and a link to send its next part. Asking again with the same sound goes on where it stopped. */
     async reserve(me, ask) {
-      const song = await songOf(me, ask, ['owner', 'editor']);
+      // Publishing clears these away again, so nothing else may go by such a name.
+      const mixed = String(ask.asset).startsWith(MIXED);
+      const song = await songOf(me, ask, mixed ? ['owner'] : ['owner', 'editor']);
       const asset = keyOf(text(ask.asset, /^[\w.-]{1,256}$/, 'sound'));
       const sha = text(ask.sha, HASH, 'sound');
+      if (mixed && asset !== MIXED + sha.slice(0, 16)) throw new Refusal(400, 'This isn\'t a valid mix.');
       const type = text(ask.type, /^[\w/+.;= -]{0,100}$/, 'sound');
       const packed = ask.packed === true;
       const bytes = Number.isSafeInteger(ask.bytes) ? ask.bytes as number : 0;

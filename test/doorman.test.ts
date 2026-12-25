@@ -3,6 +3,8 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { doorman, sign } from '../doorman/api/index.ts';
+import { addRegion, addTrack, newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
+import { validateProject } from '../src/storage/validate.ts';
 import { asker, claimsOf, encode, network, PROJECT, SECRETS, settings, studio, tokenOf, type Who } from './online/stand-ins.ts';
 
 const google = JSON.parse(readFileSync(new URL('./online/google-token.json', import.meta.url), 'utf8')) as { certificate: string; token: string };
@@ -860,6 +862,28 @@ describe('bands', () => {
     expect(JSON.stringify(database.root)).not.toContain(id);
   });
 
+  test('leaving takes all of one\'s songs out at once, also when the rest breaks off', async () => {
+    const s = await band();
+    const { ask, band: id, join, database } = s;
+    await join(stan);
+    const songs: string[] = [];
+    for (const title of ['One', 'Two', 'Three']) {
+      const { body: { song: x } } = await ask(ed, { do: 'create', title });
+      expect((await ask(ed, { do: 'bandSong', band: id, song: x })).status).toBe(200);
+      songs.push(x);
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let broken = false;
+    const fetch = (async (to: string, init?: RequestInit) => {
+      if (broken) return new Response(null, { status: 500 });
+      broken = init?.method === 'PATCH' && String(init.body).includes(`"crew/${id}/ed0":null`);
+      return s.net(to, init);
+    }) as typeof globalThis.fetch;
+    expect((await asker(doorman(settings(), { fetch }))(ed, { do: 'bandOut', band: id, person: 'ed0' })).status).toBe(500);
+    expect([broken, database.at('bandsongs'), database.at(`crew/${id}/ed0`), database.at('mybands/ed0')]).toEqual([true, null, null, null]);
+    for (const x of songs) expect([database.at(`songs/${x}/band`), await may(s, ed, x), await may(s, stan, x), await may(s, olga, x)]).toEqual([null, true, false, false]);
+  });
+
   test('links work once, names and pictures have limits, and only so many bands and people fit', async () => {
     const s = await band();
     const { ask, band: id, database } = s;
@@ -904,6 +928,27 @@ describe('usernames and profiles', () => {
     const names = database.at('names') as Record<string, { id: string }>;
     expect(Object.entries(names).filter(([, x]) => x.id === 'ed0').map(([x]) => x)).toEqual([database.at('people/ed0/handle')]);
     for (const handle of ['a', 'x'.repeat(31), 'a b', 'a.b', 'a/b', 'ä12', '__proto__/x', '', null, 7]) expect((await ask(ed, { do: 'describe', handle })).status, String(handle)).toBe(400);
+  });
+
+  test('two tabs that choose different usernames leave the person only the last one', async () => {
+    const s = await people();
+    let arrived = () => {};
+    let go = () => {};
+    const waits = new Promise<void>((done) => { arrived = done; });
+    const gate = new Promise<void>((done) => { go = done; });
+    let looks = 0;
+    // The first tab stops right before it makes sure of its name, and the second one is done by then.
+    const fetch = (async (to: string | URL, init?: RequestInit) => {
+      if (new URL(to).pathname === '/names/one.json' && init?.method === 'GET' && ++looks === 2) { arrived(); await gate; }
+      return s.net(to, init);
+    }) as typeof globalThis.fetch;
+    const first = asker(doorman(settings(), { fetch }))(ed, { do: 'describe', handle: 'one' });
+    await waits;
+    expect((await s.ask(ed, { do: 'describe', handle: 'two' })).status).toBe(200);
+    go();
+    await first;
+    expect([s.database.at('people/ed0/handle'), Object.keys(s.database.at('names') as object)]).toEqual(['two', ['two']]);
+    expect((await s.ask(lisa, { do: 'describe', handle: 'one' })).status).toBe(200);
   });
 
   test('a profile shows no address, and only invited people see one', async () => {
@@ -998,11 +1043,40 @@ describe('publishing', () => {
     const { publish, mix } = s;
     for (const more of [{ name: ' ' }, { seconds: 0 }, { seconds: '5' }, { seconds: 1e9 }, { picture: 'https://evil.test/x' }, { asset: 'voice.1' }, { asset: '../x' }]) expect((await publish(more)).status, JSON.stringify(more)).toBe(400);
     expect((await publish({ asset: `published-mix-${'0'.repeat(16)}` })).status).toBe(409);
-    expect((await publish({ asset: await mix(bytes(9, 9), ed) })).status).toBe(409);
+    const [eds, named] = [bytes(9, 9), `published-mix-${sha(bytes(9, 9)).slice(0, 16)}`];
+    expect((await reserve(s, ed, s.song, named, eds, { type: 'audio/mpeg' })).status).toBe(403);
+    expect((await publish({ asset: named })).status).toBe(409);
+    // Its name says what is in it, so no other sound can go by it.
+    for (const name of ['published-mix-x', `published-mix-${'0'.repeat(16)}`]) expect((await reserve(s, olga, s.song, name, eds)).status).toBe(400);
     expect((await publish({ asset: await mix(bytes(8, 8), olga, 'text/html') })).status).toBe(400);
     expect((await s.ask(olga, { do: 'publish', song: s.song, name: 'x' })).status).toBe(400);
     const { body: { id } } = await publish({ text: `a\n${'x'.repeat(3000)}` });
     expect((await s.ask(stan, { do: 'listen', id })).body.text).toHaveLength(1000);
+  });
+
+  test('publishing deletes no sound that the song still has', async () => {
+    const s = await ready();
+    const { ask, song, database, publish } = s;
+    const voice = bytes(100);
+    // Ed sent the voice, so for him it would be there at once under another name.
+    for (const name of ['published-mix-x', `published-mix-${sha(voice).slice(0, 16)}`]) {
+      expect((await reserve(s, ed, song, name, voice)).status).toBe(403);
+      await server(s, { [`sounds/${song}/${name}`]: database.at(`sounds/${song}/voice,1`) });
+    }
+    // Olga has the very mix in the song as a sound, too.
+    const mixed = bytes(50, 7);
+    const { body: { link } } = await reserve(s, olga, song, 'bounce', mixed, { type: 'audio/mpeg' });
+    await put(s, link, mixed);
+    await ask(olga, { do: 'finish', song, asset: 'bounce' });
+
+    expect((await publish()).status).toBe(200);
+    expect(Object.keys(database.at(`sounds/${song}`) as object).sort()).toEqual(['bounce', 'spare', 'voice,1']);
+    s.clock.ahead = 3 * 3_600_000;
+    await send(s, olga, song, 'z', bytes(1));
+    for (const [asset, data] of [['voice.1', voice], ['bounce', mixed]] as const) {
+      const { status, body } = await ask(ed, { do: 'link', song, asset });
+      expect([status, new Uint8Array(await (await s.net(body.links[0])).arrayBuffer())]).toEqual([200, data]);
+    }
   });
 
   test('a newer version keeps the link, taking it down ends it, and nothing of it stays stored', async () => {
@@ -1079,6 +1153,23 @@ describe('copies', () => {
     const { status, body } = await ask(stan, { do: 'link', song: copy, asset: 'voice.1' });
     expect([status, new Uint8Array(await (await s.net(body.links[0])).arrayBuffer())]).toEqual([200, bytes(100)]);
     expect([bucket.bytes, (await ask(stan, { do: 'room' })).body.used]).toEqual([101, 101]);
+  });
+
+  test('a copy of a song from BandLab says nothing of who worked on it there, and still opens', async () => {
+    const s = await ready();
+    const { ask, publish, database, save } = s;
+    const voice = newTrack('audio', 'Voice');
+    const plain = addRegion(addTrack({ ...newProject('Ours'), assets: { 'voice.1': { id: 'voice.1', name: 'Voice', kind: 'audio', ext: 'wav' } } }, voice), voice.id, newAudioRegion('voice.1', 0, 1, 'Voice'));
+    const p = { ...plain, origin: { app: 'bandlab' as const, revisionId: 'secret-revision', importedAt: '2026-01-01', mixdownAssetId: null, notes: [{ level: 'info' as const, trackId: null, text: 'Secret note' }], people: ['Secret Person'] } };
+    await save({ ...p, exactMix: { assetId: 'voice.1', delay: 0, signature: '', masterVolume: 1, untouched: p } });
+    const { body: { id } } = await publish({ copy: true });
+    expect(JSON.stringify(database.at('masters'))).not.toMatch(/secret/i);
+    const { body: { song: copy } } = await ask(stan, { do: 'copy', id });
+    const [text] = Object.values(database.at(`saves/${copy}/songs`) as Record<string, string>);
+    expect(text).not.toMatch(/secret/i);
+    const doc = validateProject(JSON.parse(text!));
+    // The sound depends on the song as it came, so that stays.
+    for (const x of [doc, doc.exactMix!.untouched!]) expect([x.origin, x.tracks.length]).toEqual([{ app: 'bandlab', revisionId: '', importedAt: '2026-01-01', mixdownAssetId: null, notes: [] }, 1]);
   });
 
   test('a song with a sound that isn\'t online can\'t be offered for copies, and copies count as songs', async () => {
