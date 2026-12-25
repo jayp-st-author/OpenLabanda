@@ -6,8 +6,9 @@
  *   assets    audio files, shared by every project and version that mentions them
  *   takes     recordings that aren't part of a saved song yet: where they belong
  *   pieces    their sound, a few seconds each, under `<take>/<number>`
+ *   kits      the user's own sampler kits, each with its sounds, so that they don't depend on any song
  */
-import type { Asset, Id, Project } from '../model/types.ts';
+import type { Asset, Id, InstrumentRef, Project, SamplerPad } from '../model/types.ts';
 import { usedAssets } from './validate.ts';
 
 export interface ProjectInfo {
@@ -59,6 +60,16 @@ export interface LostTake extends TakeInfo {
   startedAt: number;
 }
 
+/** A sampler kit of the user's own, for all songs. */
+export interface MyKit {
+  id: Id;
+  name: string;
+  /** What the sampler has for all its pads. */
+  params: InstrumentRef['params'];
+  pads: SamplerPad[];
+  sounds: { asset: Asset; file: Blob }[];
+}
+
 /** A piece of a recording, in whatever form the recorder hands it out. */
 type Piece = object;
 
@@ -73,10 +84,11 @@ export interface TakeCopy {
   drop(): void;
 }
 
-type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces';
+type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces' | 'kits';
 type Stores = (name: StoreName) => IDBObjectStore;
 const SONGS: StoreName[] = ['info', 'projects', 'assets'];
 const TAKES: StoreName[] = ['takes', 'pieces'];
+const KITS: StoreName[] = ['kits'];
 const DAY = 86_400_000;
 
 const newId = (): Id => crypto.randomUUID();
@@ -87,7 +99,7 @@ const result = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, reject
 
 function explain(error: unknown): Error {
   if ((error as Error | null)?.name === 'QuotaExceededError') {
-    return new Error('There is no room left to save. Delete songs you don\'t need for good or free up disk space, then save again. Until then, export this song as a project file so nothing is lost.');
+    return new Error('There is no room left to save. Delete songs you don\'t need for good or free up disk space, then save again. Until then, export this song as a project file so nothing is lost.', { cause: error });
   }
   return new Error('Saving in this browser failed. Export the song as a project file so nothing is lost, then reload the page.', { cause: error });
 }
@@ -125,7 +137,7 @@ export class ProjectDb {
   private asked = false;
   /** Copies of recordings made in this tab that aren't saved in a song yet. */
   private readonly copies = new Map<Id, TakeCopy>();
-  /** Tells other tabs that the stored songs changed. */
+  /** Tells other tabs that the stored songs or kits changed. */
   private readonly channel: BroadcastChannel | null;
 
   constructor(name = 'openlab-studio') {
@@ -133,7 +145,7 @@ export class ProjectDb {
     this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(name);
   }
 
-  /** Calls `changed` when another tab changed the stored songs. Returns a function that stops it. */
+  /** Calls `changed` when another tab changed the stored songs or kits. Returns a function that stops it. */
   watch(changed: () => void): () => void {
     this.channel?.addEventListener('message', changed);
     return () => this.channel?.removeEventListener('message', changed);
@@ -141,9 +153,9 @@ export class ProjectDb {
 
   private open(): Promise<IDBDatabase> {
     return this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(this.name, 2);
+      const request = indexedDB.open(this.name, 3);
       request.onupgradeneeded = ({ oldVersion }) => {
-        for (const store of [...(oldVersion < 1 ? SONGS : []), ...TAKES]) request.result.createObjectStore(store);
+        for (const store of [...(oldVersion < 1 ? SONGS : []), ...(oldVersion < 2 ? TAKES : []), ...KITS]) request.result.createObjectStore(store);
       };
       request.onsuccess = () => {
         // Let another tab with a newer version of the app upgrade the storage.
@@ -177,7 +189,7 @@ export class ProjectDb {
       throw e instanceof DOMException || !(e instanceof Error) ? explain(e) : e;
     }
     await done.catch((e) => { throw explain(e); });
-    if (mode === 'readwrite' && stores === SONGS) this.channel?.postMessage(null);
+    if (mode === 'readwrite' && stores !== TAKES) this.channel?.postMessage(null);
     return value;
   }
 
@@ -216,16 +228,19 @@ export class ProjectDb {
     return this.transact('readonly', (s) => result(s('assets').get(id))) as Promise<Blob | undefined>;
   }
 
+  /** Without this, the browser may throw projects away when the disk fills up. */
+  private askToStay(): void {
+    if (this.asked) return;
+    this.asked = true;
+    void globalThis.navigator?.storage?.persist?.().catch(() => false);
+  }
+
   /**
    * Save a project with any audio that isn't stored yet. Returns what its clips, pads and renders play that
    * is neither stored nor given; the project keeps its place for them.
    */
   async save(project: Project, assets: ReadonlyMap<Id, Blob> = new Map()): Promise<Asset[]> {
-    if (!this.asked) {
-      this.asked = true;
-      // Without this, the browser may throw projects away when the disk fills up.
-      void globalThis.navigator?.storage?.persist?.().catch(() => false);
-    }
+    this.askToStay();
     const lost = await this.transact('readwrite', async (s) => {
       const stored = new Set(await result(s('assets').getAllKeys()));
       for (const [id, blob] of assets) s('assets').put(blob, id);
@@ -373,6 +388,33 @@ export class ProjectDb {
     const used = new Set((await this.infos(s)).flatMap((i) => i.assets));
     for (const key of await result(s('assets').getAllKeys()) as Id[]) if (!used.has(key) && !keep?.has(key)) s('assets').delete(key);
   }
+
+  // --- Sampler kits ---------------------------------------------------------------------------
+
+  /** The user's own kits, by name. */
+  async kits(): Promise<MyKit[]> {
+    const all = await this.transact('readonly', (s) => result(s('kits').getAll()), KITS) as MyKit[];
+    return all.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async saveKit(kit: MyKit): Promise<void> {
+    this.askToStay();
+    await this.transact('readwrite', async (s) => { s('kits').put(kit, kit.id); }, KITS).catch((e: Error) => {
+      if ((e.cause as Error | undefined)?.name !== 'QuotaExceededError') throw e;
+      throw new Error('There is no room left for this kit, so it was not saved. Your song and your other kits are as they were. Delete kits or songs you don\'t need, then save it again.');
+    });
+  }
+
+  async renameKit(id: Id, name: string): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      const kit = await result(s('kits').get(id)) as MyKit | undefined;
+      if (!kit) throw new Error('This kit is no longer stored in this browser.');
+      s('kits').put({ ...kit, name }, id);
+    }, KITS);
+  }
+
+  /** Songs that use it have copies of its sounds. */
+  deleteKit = (id: Id): Promise<void> => this.transact('readwrite', async (s) => { s('kits').delete(id); }, KITS);
 
   // --- Recordings that aren't safe yet --------------------------------------------------------
 
