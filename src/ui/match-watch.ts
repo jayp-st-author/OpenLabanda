@@ -1,17 +1,18 @@
 /**
  * Once the rest of an imported song is known, measures in the background how our own sound of each track differs
  * from BandLab's (see src/engine/match.ts). So a new note, or a track switched to Editable, is as loud as before.
- * This computer remembers it for the next time.
+ * This computer remembers it for the next time. What is left of the difference is for the import report.
  */
+import { create } from 'zustand';
 import type { Id, Project, Track } from '../model/types.ts';
 import { neededAssets } from '../engine/audio-store.ts';
 import { isWhole } from '../engine/kept.ts';
-import { type Match, matches } from '../engine/match.ts';
+import { apartOf, isComparable, type Left, type Match, matches } from '../engine/match.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { MIXER } from '../engine/rest.ts';
-import { alone, isFrozen, isOn, renderOf } from '../model/ops.ts';
+import { alone, isFrozen, isOn, isRecorded, renderOf, thawed } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
-import { isLearning } from './rest-watch.ts';
+import { isLearning, useRestFailed } from './rest-watch.ts';
 import { audio, syncPlayer, useTransportState } from './session.ts';
 import { useApp } from './song.ts';
 
@@ -29,18 +30,56 @@ function remember(): void {
   try { localStorage.setItem(KEY, JSON.stringify({ mixer: MIXER, list: [...matches].slice(-MANY) })); } catch { /* Full, or not allowed. */ }
 }
 
-/** Renders that couldn't be compared. Another try waits until the page is opened again. */
-const failed = new Set<Id>();
+/** Renders that couldn't be compared. Another try waits until the page is opened again. Changes with every track that is done, too. */
+export const useMeasured = create<{ failed: ReadonlySet<Id> }>(() => ({ failed: new Set() }));
 
-/** The next track to measure, as it was imported. Recordings come last: ours sound almost like the original already. */
-function nextOf({ exactMix, tracks }: Project): Track | undefined {
+/** The tracks to measure, as they were imported. The clips of the others are the original recordings and sound the same. */
+function dueOf({ exactMix, tracks }: Project): Track[] {
   const here = new Set(tracks.map(renderOf));
-  const left = exactMix?.untouched?.tracks.filter((t) => {
+  return exactMix?.untouched?.tracks.filter((t) => {
     const render = renderOf(t);
-    return render && here.has(render) && !matches.has(render) && !failed.has(render) && !isFrozen(t)
-      && (t.kind !== 'audio' || t.effects.some(isOn)) && t.regions.some((r) => !r.muted);
-  });
-  return left?.find((t) => t.kind !== 'audio') ?? left?.[0];
+    return render && here.has(render) && !isFrozen(t) && (t.kind !== 'audio' || t.effects.some(isOn) || !isRecorded(t)) && t.regions.some((r) => !r.muted);
+  }) ?? [];
+}
+const instrumentOf = (t: Track): string | null => (t.kind === 'audio' ? null : t.instrument?.id ?? null);
+/** The next one. Recordings come last: ours sound almost like the original already. */
+function nextOf(p: Project): Track | undefined {
+  const { failed } = useMeasured.getState();
+  const left = dueOf(p).filter((t) => matches.get(renderOf(t)!)?.left === undefined && !failed.has(renderOf(t)!));
+  return left.find((t) => t.kind !== 'audio') ?? left[0];
+}
+
+export interface Measured {
+  /** How many tracks have a sound of ours to compare with the original app's, and how many of them are still to be measured. */
+  all: number;
+  waiting: number;
+  /** Whether one of them is set to Editable. */
+  editable: boolean;
+  /** By name, the one furthest off first. */
+  known: { name: string; left: Left }[];
+  /** Names of those that couldn't be measured. */
+  unknown: string[];
+}
+/** How close our own sound of each track is to the original app's, as far as that has been measured. */
+export function measuredOf(p: Project): Measured {
+  const { failed } = useMeasured.getState();
+  const out: Measured = { all: 0, waiting: 0, editable: false, known: [], unknown: [] };
+  for (const t of dueOf(p)) {
+    const render = renderOf(t)!;
+    const match = matches.get(render) ?? { instrument: instrumentOf(t), gains: [] };
+    // With another instrument or other effects it isn't a version of that render any more.
+    const same = p.tracks.filter((x) => renderOf(x) === render && isComparable(x, match));
+    const now = same.find((x) => x.id === t.id) ?? same[0];
+    if (!now) continue;
+    const { left } = match;
+    out.all++;
+    out.editable ||= thawed(now).playback === 'editable';
+    if (left) out.known.push({ name: now.name, left });
+    else if (left === null || failed.has(render)) out.unknown.push(now.name);
+    else out.waiting++;
+  }
+  out.known.sort((a, b) => apartOf(b.left) - apartOf(a.left));
+  return out;
 }
 
 async function measure({ exactMix }: Project, t: Track, signal: AbortSignal): Promise<void> {
@@ -57,13 +96,14 @@ async function measure({ exactMix }: Project, t: Track, signal: AbortSignal): Pr
     }
     const { matchTrack } = await import('../import/match.ts');
     const source: AudioSource = { ...held, get: (id) => sounds.get(id) ?? held.get(id), clip: (id) => (sounds.has(id) ? undefined : held.clip!(id)) };
-    matches.set(render, { instrument: t.kind === 'audio' ? null : t.instrument?.id ?? null, gains: await matchTrack({ ...untouched, exactMix }, t, source, signal) });
+    matches.set(render, { instrument: instrumentOf(t), ...await matchTrack({ ...untouched, exactMix }, t, source, signal) });
     remember();
+    useMeasured.setState((s) => ({ failed: new Set(s.failed) }));
     if (useStudio.getState().project.tracks.some((x) => renderOf(x) === render && !isWhole(x))) void syncPlayer(true);
   } catch (e) {
     if (signal.aborted) return;
     console.error(e);
-    failed.add(render);
+    useMeasured.setState((s) => ({ failed: new Set(s.failed).add(render) }));
   } finally {
     // The clips of all tracks together can take more memory than the song itself.
     audio.tidy();
@@ -88,6 +128,8 @@ export function watchMatches(): () => void {
   look();
   const offs = [
     useTransportState.subscribe((s, old) => { if (s.loading !== old.loading) look(); }),
+    // Without the rest it goes on as well.
+    useRestFailed.subscribe(look),
     useStudio.subscribe((s, old) => { if (s.project.id !== old.project.id || s.project.exactMix !== old.project.exactMix) look(); }),
   ];
   return () => { offs.forEach((off) => off()); working?.control.abort(); working = null; };
