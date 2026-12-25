@@ -858,8 +858,12 @@ export class Graph {
    */
   private align(): boolean {
     const { part } = this.options;
-    const track = Math.max(part && 'latency' in part ? part.latency : 0, ...[...this.strips.values()].map((s) => s.latency));
-    const bus = Math.max(0, ...[...this.buses.values()].map((b) => b.chain?.latency ?? 0));
+    // In whole blocks: instruments and effects do some of their sums once for each, so a delay of half a block that
+    // comes with an edited track would change how all others sound.
+    const { sampleRate } = this.ctx;
+    const blocks = (...seconds: number[]) => (Math.ceil((Math.max(0, ...seconds) * sampleRate) / QUANTUM - 1e-6) * QUANTUM) / sampleRate;
+    const track = blocks(part && 'latency' in part ? part.latency : 0, ...[...this.strips.values()].map((s) => s.latency));
+    const bus = blocks(...[...this.buses.values()].map((b) => b.chain?.latency ?? 0));
     const changed = track !== this.trackLatency || bus !== this.busLatency;
     this.trackLatency = track;
     this.busLatency = bus;

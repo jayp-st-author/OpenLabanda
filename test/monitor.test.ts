@@ -42,7 +42,9 @@ test('says how much delay the effects add, and names them', async () => {
     { id: 'a', type: 'overdrive', bypass: false, params: {} }, { id: 'b', type: 'clean-limiter', bypass: false, params: {} },
   ]));
   expect(monitor.causes.map((c) => c.name).sort()).toEqual(['Clean Limiter', 'Overdrive']);
-  expect(monitor.latency).toBeCloseTo(monitor.causes.reduce((sum, c) => sum + c.seconds, 0), 6);
+  // The mixer waits for whole blocks.
+  const frames = monitor.causes.reduce((sum, c) => sum + c.seconds, 0) * SR;
+  expect(monitor.latency * SR).toBeCloseTo(Math.ceil(frames / 128) * 128, 3);
   expect(monitor.causes[0]!.seconds).toBeGreaterThanOrEqual(monitor.causes[1]!.seconds);
 });
 
