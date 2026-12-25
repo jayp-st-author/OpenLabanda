@@ -170,6 +170,21 @@ describe('one click on the update', () => {
     r.active = 'second';
     expect(await click(r)).toEqual(['second']);
   });
+  it('comes before a song from BandLab, so that no old importer brings it over', async () => {
+    const { newerCameIn } = await import('../src/ui/updates.ts');
+    const receive = (r: ReturnType<typeof browser>, controller: unknown = r.active) => newerCameIn({ controller, getRegistration: async () => r } as never);
+    expect(await receive(browser(null, { name: 'second' }))).toBe(true);
+    expect(await receive(browser('second'))).toBe(true);
+    // Nothing newer, no internet, or a newer one that can't be loaded: the song comes in at once.
+    expect(await receive(browser(null))).toBe(false);
+    expect(await receive(browser(null, { name: 'second', fails: true }))).toBe(false);
+    const offline = browser(null);
+    offline.update = async () => { throw new TypeError('offline'); };
+    expect(await receive(offline)).toBe(false);
+    // The first visit is the newest version, and a browser without service workers always loads it.
+    expect(await receive(browser(null, { name: 'second' }), null)).toBe(false);
+    expect(await newerCameIn(undefined)).toBe(false);
+  });
   it('never gets an old page from the new worker', async () => {
     const shelf = new Shelf(ONE);
     await shelf.start('1', ONE).install();

@@ -70,6 +70,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Fixed
 
+- A song sent from BandLab's tab is always brought over by the newest version. A browser that had kept an older studio used that one's importer, and offered the update only afterwards.
 - Newly added De-Essers start at a gentler threshold (-14 dB), and Clean Limiter threshold automation carries over from BandLab imports.
 - Imported clips with changed speed or pitch start where BandLab puts them. They were up to 29 ms off when their track played as Editable.
 - Auto Wah and Auto Filter follow how loud you play correctly in the browser, and no longer drift at extreme settings.

@@ -26,7 +26,7 @@ import { rowAt } from './timeline/layout.ts';
 import { dismissToast, messageOf, useToasts } from './toast.ts';
 import { nameVersion, TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
 import { addTrackMenu, TrackHeads } from './TrackHeads.tsx';
-import { watchUpdates } from './updates.ts';
+import { newerCameIn, watchUpdates } from './updates.ts';
 import { watchSound } from './wake.ts';
 import { ClipBar } from './phone/ClipBar.tsx';
 import { watchKeyboard } from './phone/keyboard.ts';
@@ -79,8 +79,13 @@ export function App() {
     const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
     void watchController().catch(toastError);
     if (location.hash === '#receive') {
-      void receiveSong(openReport);
-      setReady(true);
+      useApp.setState({ busy: { text: 'Looking for the newest version', fraction: 0 } });
+      // BandLab's tab hears nothing until the version that stays is running.
+      newerCameIn().catch(() => false).then((came) => {
+        if (came) return location.reload();
+        void receiveSong(openReport);
+        setReady(true);
+      });
     } else reopenLast().catch(toastError).finally(() => setReady(true));
     return () => {
       window.removeEventListener('keydown', onKey);

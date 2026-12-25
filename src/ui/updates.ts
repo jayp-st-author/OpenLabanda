@@ -73,6 +73,18 @@ export async function bringNewest(found: Pick<ServiceWorkerRegistration, 'update
   }
 }
 
+/**
+ * Before a song comes in from BandLab: the studio this browser kept may be weeks old, and its importer with it. True
+ * when a newer one took over, so the page has to load again. A first visit came fresh from the internet.
+ */
+export async function newerCameIn(workers: Pick<ServiceWorkerContainer, 'controller' | 'getRegistration'> | undefined = navigator.serviceWorker): Promise<boolean> {
+  const mine = workers?.controller;
+  const found = mine && await workers!.getRegistration();
+  if (!found) return false;
+  await bringNewest(found);
+  return found.active !== mine;
+}
+
 export function watchUpdates(): () => void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return () => {};
   const workers = navigator.serviceWorker;
