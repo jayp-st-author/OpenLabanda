@@ -2,7 +2,8 @@
 import { describe, expect, test } from 'vitest';
 import { createGraph } from '../src/engine/graph.ts';
 import { renderProject } from '../src/engine/offline.ts';
-import { laneValues } from '../src/engine/regions.ts';
+import { packSilence } from '../src/engine/audio-store.ts';
+import { type AudioSource, type Clip, clipOf, laneValues } from '../src/engine/regions.ts';
 import { automationAt } from '../src/model/ops.ts';
 import { type AutomationPoint, lane, type Project, type Track } from '../src/model/types.ts';
 import { audio, audioTrack, noise, song, SR, standIns } from './engine-kit.ts';
@@ -43,6 +44,18 @@ describe('the same samples as with a strip for every track', () => {
     expect(worst(await render(p, 1.2345), await live(p, 1.2345))).toBe(0);
     const solo = { ...p, tracks: p.tracks.map((t) => ({ ...t, solo: t.id === '1' || t.id === '2' })) };
     expect(worst(await render(solo), await live(solo))).toBe(0);
+  });
+
+  test('renders whose silences were left out, bit for bit', async () => {
+    const quiet = sounds.get('a')!;
+    const sides = [0, 1].map((c) => quiet.getChannelData(c).map((v, i) => (i < 0.7 * SR || (i > 2 * SR && i < 5.3 * SR) || i > 6.5 * SR ? 0 : v)));
+    const whole = audio(...sides);
+    const packed = packSilence(clipOf(whole));
+    expect(packed.segments).toHaveLength(2);
+    const p = { ...song(exact('1', { volume: 0.7, pan: 0.3, sends: [{ busId: 'b', level: 0.4 }] }), exact('2', { pan: -0.61, automation: { volume: loud } })), buses: [bus] };
+    const from = (clip?: Clip) => ({ get: () => whole, ...(clip && { clip: () => clip }) });
+    const play = async (source: AudioSource, start = 0) => copy(await renderProject(p, source, { deps: standIns(), start, end: SECONDS, tail: 0 }));
+    for (const start of [0, 1.2345]) expect(worst(await play(from(packed), start), await play(from(), start))).toBe(0);
   });
 
   test('automation, sends and tracks with effects, up to a hundred thousandth', async () => {
