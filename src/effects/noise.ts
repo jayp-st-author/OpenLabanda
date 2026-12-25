@@ -28,6 +28,8 @@ class NoiseRemover extends Base {
   idle(p) { return p.amount[0] < 0.00001; }
   /** For those that build on this: set \`also\` from the power of each band. */
   shape() {}
+  /** For those too: called after every jump, whether or not a frame is due. */
+  forget() {}
   frame(p) {
     const r = this.re, s = this.im, power = this.power;
     for (let i = 0; i < N; i++) {
@@ -88,7 +90,7 @@ class NoiseRemover extends Base {
   process([main], [out], p) {
     if (this.dead) return false;
     const t = this.clock(p), idle = this.idle(p);
-    if (this.moved) this.age = 0;
+    if (this.moved) { this.age = 0; this.forget(); }
     for (let i = 0; i < out[0].length; i++) {
       const j = this.pos;
       for (let c = 0; c < 2; c++) {

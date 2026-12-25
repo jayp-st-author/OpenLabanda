@@ -85,6 +85,28 @@ test('tone: boom and harshness come down, a dull voice gets presence, a balanced
   expect.soft(dull![5]!).toBeGreaterThan(1.5);
 });
 
+test('a passage sounds the same wherever playback came from, whatever the block it falls on', async () => {
+  const passage = inRoom(voice, 0.5).slice(0, SR), n = 128 * 200, hiss = random(4);
+  const loud = samples(n / SR, (t) => 0.3 * Math.sin(2 * Math.PI * 300 * t) * Math.exp(-6 * (t % 0.25)) + 0.02 * hiss()), quiet = samples(n / SR, () => 0.001 * hiss());
+  // Frames are due every 512, so only one of these has one in its first block.
+  for (const block of [0, 1, 2, 3]) {
+    const [[a], [b]] = await Promise.all([loud, quiet].map(async (before) => {
+      const x = new Float32Array(n + passage.length);
+      x.set(before); x.set(passage, n);
+      return (await render([x], (ctx) => {
+        const node = fx('voice-cleaner', { amount: 1 })(ctx);
+        node.sync!(0, 20);
+        node.sync!(n / SR, (512 * 100 + 128 * block) / SR);
+        return node;
+      }))[0]!;
+    })) as [Float32Array[], Float32Array[]];
+    // Once the last window with sound from before the jump has gone by.
+    const from = n + 2 * LAG;
+    expect(rms(a!.slice(from))).toBeGreaterThan(0.005);
+    expect.soft(peak(a!.slice(from).map((v, i) => v - b![from + i]!)), `block ${block}`).toBeLessThan(1e-6);
+  }
+});
+
 test('silence stays silent, and with every part or the amount off it is the same sound, later', async () => {
   const x = voice.slice(0, SR), off = { noise: false, echo: false, tone: false };
   const [none, still] = await render([x], fx('voice-cleaner', off), fx('voice-cleaner', { amount: 0 }));

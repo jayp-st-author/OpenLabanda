@@ -42,9 +42,12 @@ registerProcessor('ol-cleaner', class extends NoiseRemover {
     for (const x of this.falls) x.fill(-200);
     // Until it knows better, a small and well damped room.
     this.ring.fill(0.25); this.sure.fill(0); this.top.fill(-200); this.dryness.fill(1); this.calm.fill(0); this.loudest.fill(0); this.average.fill(0); this.curve.fill(0); this.count = 0; this.heard = 0;
+    // Frames that still hold sound from before the jump.
+    this.stale = N / H;
   }
   shape(p, power, active) {
-    if (this.moved || !this.count) this.forget();
+    // Nothing is learned from them, or a passage would sound different after each place it is reached from.
+    if (this.stale > 0) { this.stale--; this.age = 0; this.also.fill(1); return; }
     this.count++;
     this.room(p.echo[0], power);
     this.balance(p.tone[0], power, active);
