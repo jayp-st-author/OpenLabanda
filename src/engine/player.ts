@@ -23,8 +23,15 @@ export interface PlayerOptions {
   deps?: GraphDeps;
 }
 
-/** What the metronome sounds like. `accent` makes the first beat of a bar stand out. */
-export interface ClickStyle { sound: ClickSound; /** 1 is as loud as a clip at half scale. */ volume: number; accent: boolean }
+export type ClickAccent = 'accent' | 'normal' | 'silent';
+/** What the metronome sounds like. Missing accents mean the usual first-beat accent and normal other beats. */
+export interface ClickStyle {
+  sound: ClickSound;
+  /** 1 is as loud as a clip at half scale. */
+  volume: number;
+  subdivisions: 1 | 2 | 3 | 4;
+  accents: readonly ClickAccent[];
+}
 
 export class Player {
   readonly ctx: AudioContext;
@@ -58,11 +65,11 @@ export class Player {
 
   private clickOn = false;
   private clicks: { source: AudioBufferSourceNode; at: number }[] = [];
-  private nextBeat = 0;
+  private nextClick = 0;
   private clickRun: Run | undefined;
   /** Context time clicks began at, count-in included. */
   private clicksSince = 0;
-  private clickStyle: ClickStyle = { sound: 'click', volume: 1, accent: true };
+  private clickStyle: ClickStyle = { sound: 'click', volume: 1, subdivisions: 1, accents: ['accent'] };
   private clickSounds: ReturnType<typeof makeClicks> | null = null;
   /** Straight to the speakers: clicks are never part of the song, so no export can contain them. */
   private clickOut: GainNode | null = null;
@@ -285,7 +292,7 @@ export class Player {
     const old = this.clickStyle;
     this.clickStyle = next;
     this.clickOut?.gain.setTargetAtTime(next.volume, this.ctx.currentTime, 0.01);
-    if (next.sound === old.sound && next.accent === old.accent) return;
+    if (next.sound === old.sound && next.subdivisions === old.subdivisions && next.accents.every((a, i) => a === old.accents[i]) && next.accents.length === old.accents.length) return;
     if (next.sound !== old.sound) this.clickSounds = null;
     if (this.runs.length) this.clickAgain();
   }
@@ -300,27 +307,33 @@ export class Player {
     this.click(now + AHEAD);
   }
 
-  /** Seconds between clicks. Tempo counts quarter notes; the lower number of the signature says what gets a click. */
+  /** Seconds between beats. Tempo counts quarter notes; the lower number of the signature says what gets a click. */
   private get beat(): number { return barLength(this.project!) / this.project!.timeSignature[0]; }
+
+  private get clickStep(): number { return this.beat / this.clickStyle.subdivisions; }
 
   /** Place the next click at or after a context time. */
   private clickFrom(contextTime: number): void {
     this.clickRun = this.runAt(contextTime);
-    this.nextBeat = Math.ceil(this.clickRun!.timelineTime(contextTime) / this.beat - 1e-6);
+    this.nextClick = Math.ceil(this.clickRun!.timelineTime(contextTime) / this.clickStep - 1e-6);
   }
 
   private click(horizon: number): void {
-    const { beat } = this;
+    const { clickStep } = this;
+    const { subdivisions } = this.clickStyle;
     for (const run of this.runs.slice(Math.max(0, this.runs.indexOf(this.clickRun!)))) {
       if (run !== this.clickRun) {
         this.clickRun = run;
-        this.nextBeat = Math.ceil(run.from / beat - 1e-6);
+        this.nextClick = Math.ceil(run.from / clickStep - 1e-6);
       }
-      for (; this.nextBeat * beat < run.until - 1e-6; this.nextBeat++) {
-        const time = this.nextBeat * beat;
+      for (; this.nextClick * clickStep < run.until - 1e-6; this.nextClick++) {
+        const time = this.nextClick * clickStep;
         if (run.contextTime(time) >= horizon) return;
         // Beats before the start of the run are the count-in.
-        if (this.clickOn || time < run.from - 1e-6) this.playClick(run.contextTime(time) + this.graph!.latency, this.nextBeat);
+        const countIn = time < run.from - 1e-6;
+        if ((!countIn || this.nextClick % subdivisions === 0) && (this.clickOn || countIn)) {
+          this.playClick(run.contextTime(time) + this.graph!.latency, this.nextClick);
+        }
       }
     }
   }
@@ -333,11 +346,16 @@ export class Player {
     this.clickOut.connect(this.ctx.destination);
   }
 
-  private playClick(at: number, beat: number): void {
+  private playClick(at: number, index: number): void {
     const { ctx } = this;
     this.makeClicks();
-    const accent = this.clickStyle.accent && beat % this.project!.timeSignature[0] === 0;
-    const source = new AudioBufferSourceNode(ctx, { buffer: accent ? this.clickSounds!.accent : this.clickSounds!.beat });
+    const { subdivisions, accents } = this.clickStyle;
+    const subdivision = index % subdivisions !== 0;
+    const beat = Math.round(index / subdivisions) % this.project!.timeSignature[0];
+    const accent = accents[beat] ?? (beat === 0 ? 'accent' : 'normal');
+    if (accent === 'silent' && !subdivision) return;
+    const buffer = subdivision ? this.clickSounds!.subdivision : this.clickSounds![accent === 'accent' ? 'accent' : 'beat'];
+    const source = new AudioBufferSourceNode(ctx, { buffer });
     source.connect(this.clickOut!);
     source.start(Math.max(at, ctx.currentTime));
     const click = { source, at };

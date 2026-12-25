@@ -15,8 +15,8 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Section | ✅ | 🟡 | ⬜ | ➖ | Total |
 |---|--:|--:|--:|--:|--:|
 | [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
-| [Recording](#recording) | 10 | 2 | 0 | 0 | 12 |
-| [Arranging](#arranging) | 21 | 7 | 0 | 0 | 28 |
+| [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
+| [Arranging](#arranging) | 23 | 5 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 23 | 1 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 11 | 2 | 6 | 4 | 23 |
 | [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
@@ -25,7 +25,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 115 | 37 | 26 | 9 | 187 |
+| **All** | 119 | 33 | 26 | 9 | 187 |
 
 ## Milestones
 
@@ -74,8 +74,8 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Record take after take over the same place ◆ | ✅ | Takes are saved with the song. Tests; checked by hand. |
 | Put the best parts of several takes together ◆ | ✅ | Tests. |
 | Metronome with a choice of sound, volume and count-in | ✅ | Four sounds of our own, and up to two bars of count-in. Tests; checked by hand. |
-| A metronome tool with tap tempo, subdivisions and accents you choose | 🟡 | Tapping the tempo works. No subdivisions, and only the first beat has an accent. |
-| Tuner | 🟡 | Tunes any note and shows how far off you are. No tuning modes for single strings, and no sound when you are in tune. |
+| A metronome tool with tap tempo, subdivisions and accents you choose | ✅ | Tap tempo, 1 to 4 clicks per beat, and accent, normal or silent per beat. Tests. |
+| Tuner | ✅ | Any note or string modes for guitar, drop D, bass, ukulele and violin, with a tone when in tune. Tests. |
 | Input level meter | ✅ | Tests. |
 
 ## Arranging
@@ -89,7 +89,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Copy, cut and paste clips | ✅ | Tests. |
 | Shorten or lengthen clips by their edges | ✅ | Several together on a computer; one at a time on a phone. Tests. |
 | Delete clips | ✅ | Tests. |
-| Rename clips | 🟡 | Works in the app, but no automatic test checks it yet. |
+| Rename clips | ✅ | Tests. |
 | Choose several clips at once | 🟡 | Move, trim and export them together. On a phone you choose one clip at a time. |
 | Loop a clip | 🟡 | Drag its corner on a computer. A phone can loop sound in the Clip tab, but not clips with notes. |
 | Fade in and fade out | ✅ | Tests. |
@@ -104,10 +104,10 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Set the tempo and time signature | ✅ | Tests; checked by hand. |
 | Change the key, and move the whole song with it if you like | ✅ | Drums stay as they are. Tests; checked by hand. |
 | Automate volume, pan and every number in an effect | ✅ | On a phone, arm the track and move the control while the song plays. Tests; lanes checked by hand. |
-| Draw and edit automation points | 🟡 | You can't copy points. A phone shows the line but can't change its points. |
+| Draw and edit automation points | 🟡 | A phone shows the line but can't change its points. |
 | Record automation with a MIDI knob | ✅ | Also with the mouse or a finger. Tests. |
 | Shortcuts for playing and recording | ✅ | Shift+Space plays from the start or the loop, but doesn't pause. For computers. Tests. |
-| Shortcuts for clips, notes and automation points | 🟡 | Shift+click chooses points and doesn't add one. For computers. |
+| Shortcuts for clips, notes and automation points | ✅ | For computers. Tests. |
 | Shortcuts for tracks, the view and saving | ✅ | For computers. The full list is behind Ctrl+/. Tests. |
 | Undo and redo | ✅ | Everything, step by step. Tests; checked by hand. |
 

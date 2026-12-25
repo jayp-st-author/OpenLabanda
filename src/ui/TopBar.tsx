@@ -188,7 +188,10 @@ const COUNT_IN = [{ value: '0', label: 'None' }, { value: '1', label: '1 bar' },
 
 export function ClickSettings() {
   const metronome = useTransportState((s) => s.metronome);
-  const { sound, volume, accent, countIn, onlyRecording } = useMetronome();
+  const { sound, volume, subdivisions, accents, countIn, onlyRecording } = useMetronome();
+  const beats = useStudio((s) => s.project.timeSignature[0]);
+  const beatAccents = Array.from({ length: beats }, (_, i) => accents[i] ?? (i === 0 ? 'accent' : 'normal'));
+  const cycle = { accent: 'normal', normal: 'silent', silent: 'accent' } as const;
   return (
     <div className="click-settings">
       <Switch label="Metronome" checked={metronome} onChange={transport.setMetronome} />
@@ -197,8 +200,16 @@ export function ClickSettings() {
         <Fader showValue label="Metronome volume" value={volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(v) => setMetronome({ volume: v })} />
       </div>
       <Select label="Sound" value={sound} options={SOUNDS} onChange={(v) => setMetronome({ sound: v })} />
+      <Select label="Clicks per beat" value={`${subdivisions}`} options={['1', '2', '3', '4'].map((value) => ({ value, label: value }))} onChange={(v) => setMetronome({ subdivisions: Number(v) as 1 | 2 | 3 | 4 })} />
       <Select label="Count in" value={`${countIn}`} options={COUNT_IN} onChange={(v) => setMetronome({ countIn: Number(v) as 0 | 1 | 2 })} />
-      <Switch label="Louder on the first beat" checked={accent} onChange={(on) => setMetronome({ accent: on })} />
+      <div className="click-accents" role="group" aria-label="Beat accents">
+        {beatAccents.map((accent, i) => (
+          <Button
+            key={i} className={accent} aria-label={`Beat ${i + 1}: ${accent}`} aria-pressed={accent === 'accent'}
+            onClick={() => setMetronome({ accents: beatAccents.map((a, at) => at === i ? cycle[a] : a) })}
+          >{i + 1}</Button>
+        ))}
+      </div>
       <Switch label="Only while recording" checked={onlyRecording} onChange={(on) => setMetronome({ onlyRecording: on })} />
     </div>
   );

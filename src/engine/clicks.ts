@@ -25,14 +25,14 @@ function hiss(): number {
   return out;
 }
 
-/** The first beat of a bar and the others, each with a silent end like every other sound (see `SILENT_END`). */
-export function makeClicks(ctx: BaseAudioContext, sound: ClickSound): { accent: AudioBuffer; beat: AudioBuffer } {
-  const make = (k: number): AudioBuffer => {
+/** The first beat of a bar, the others and the softer, higher subdivisions. Each has a silent end (see `SILENT_END`). */
+export function makeClicks(ctx: BaseAudioContext, sound: ClickSound): { accent: AudioBuffer; beat: AudioBuffer; subdivision: AudioBuffer } {
+  const make = (k: number, level = 1): AudioBuffer => {
     const { seconds, wave } = VOICES[sound];
     const frames = Math.round(ctx.sampleRate * seconds);
     const buffer = ctx.createBuffer(1, frames + SILENT_END, ctx.sampleRate);
-    buffer.copyToChannel(new Float32Array(frames).map((_, i) => Math.min(1, (i / ctx.sampleRate) * 2000) * wave(i / ctx.sampleRate, k)), 0);
+    buffer.copyToChannel(new Float32Array(frames).map((_, i) => level * Math.min(1, (i / ctx.sampleRate) * 2000) * wave(i / ctx.sampleRate, k)), 0);
     return buffer;
   };
-  return { accent: make(1.5), beat: make(1) };
+  return { accent: make(1.5), beat: make(1), subdivision: make(1.25, 0.45) };
 }

@@ -181,8 +181,11 @@ export function laneGesture(row: TrackRow, info: LaneInfo, from: Point, keys: Ke
   const hit = pointAt(row, info, from);
 
   if (!hit && keys.shiftKey) {
+    let dragged = false;
     return {
       move(to) {
+        if (!dragged && Math.hypot(to.x - from.x, to.y - from.y) < DRAG) return;
+        dragged = true;
         const box = { x0: Math.min(from.x, to.x), y0: Math.min(from.y, to.y), x1: Math.max(from.x, to.x), y1: Math.max(from.y, to.y) };
         show(box);
         const { pps } = useView.getState();
@@ -192,7 +195,15 @@ export function laneGesture(row: TrackRow, info: LaneInfo, from: Point, keys: Ke
         });
         choosePoints({ trackId, key, times: new Set([...kept, ...inside.map((pt) => pt.time)]) });
       },
-      end() { show(null); },
+      end() {
+        show(null);
+        if (dragged) return;
+        // Shift+click on empty line adds a point and keeps the rest chosen.
+        const time = Math.max(0, snap(seconds(from.x), grid(keys)));
+        const added = { time, value: fromPosition(lanePosition(row, from.y - row.y), info) };
+        edit('Add point', (p) => setAutomation(p, trackId, key, [...pointsOf(p, trackId, key).filter((pt) => pt.time !== time), added]));
+        choosePoints({ trackId, key, times: new Set([...kept, time]) });
+      },
       cancel() { show(null); choosePoints(old); },
     };
   }
