@@ -405,12 +405,14 @@ class Strip {
 
   /** Tell the effects that timeline second `time` begins at context time `at`. */
   sync(at: number, time: number, unlessBefore = -Infinity): void {
+    if (at + this.wait + this.renderAfter > unlessBefore) this.guide?.sync(at + this.wait + this.renderAfter, time);
     for (const { chain, after } of this.chains) if (at + this.wait + after > unlessBefore) chain.sync?.(at + this.wait + after, time);
   }
 
   /** Forget what the effects were told about sound that plays from context time `at` on. */
   cancel(at: number): void {
     this.autoPitch?.cancel?.(at + this.wait);
+    this.guide?.cancel(at + this.wait + this.renderAfter);
     for (const { chain, after } of this.chains) chain.cancel?.(at + this.wait + after);
   }
 

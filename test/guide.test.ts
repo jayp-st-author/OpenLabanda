@@ -92,6 +92,17 @@ describe('the difference that a change makes', () => {
     expect(step(out[1]!)).toBeLessThanOrEqual(step(render[1]!) * 1.001);
   });
 
+  test('its windows can move while it plays', async () => {
+    const ctx = new OfflineAudioContext(2, SR, SR);
+    await prepareWorklets(ctx);
+    const guide = createGuide(ctx, [0, 0, 0, 0]);
+    [render, one(), one(0.5)].forEach((x, i) => { const source = new AudioBufferSourceNode(ctx, { buffer: audio(...x as Float32Array<ArrayBuffer>[]) }); source.connect(guide.node, 0, i); source.start(); });
+    for (const [at, frame] of [[0, 0], [0.3, 200], [0.5, 77]] as const) guide.sync(at, at + frame / SR);
+    guide.node.connect(ctx.destination);
+    const out = await ctx.startRendering();
+    expect(apart([0, 1].map((c) => out.getChannelData(c).slice(LATE)), louder(render, 0.5), 0, SR - LATE)).toBeLessThan(-60);
+  });
+
   test('workers play the same', async () => {
     const [ours, theirs] = await both(() => guided([render, one(), louder(sound(SR, 3), 2), one(0.5)], [0, 128, 555, 555]));
     expect(apart(ours, theirs)).toBeLessThan(-140);
@@ -159,6 +170,20 @@ describe('a track with a changed effect', () => {
     // Not when automation moves it in another way, or when the dry sound joins in at the end.
     expect((await chains(ops.setAutomation(late, 't', lane.effect('g', 'gain'), [{ time: 0, value: 1 }]))).length).toBe(2);
     expect((await chains(ops.editTrack(late, 't', (t) => ({ ...t, fxMix: 0.5 })))).length).toBe(2);
+  });
+
+  test('it sounds the same wherever playing begins, and however late other tracks are', async () => {
+    const q = ops.setAutomation(steady, 't', lane.effect('g', 'gain'), Array.from({ length: 16 }, (_, i) => ({ time: i / 4, value: i % 2 ? 2 : 0.2 })));
+    const other = ops.addTrack(q, audioTrack('late', [], { effects: [gain('x', 5000, 'late')] }));
+    const play = async (p: Project, frame: number, from = 0) => {
+      const ctx = new OfflineAudioContext(2, 4 * SR, SR), graph = await createGraph(ctx, p, sounds, { deps: standIns() });
+      graph.schedule(from, frame / SR);
+      const late = frame + Math.round(graph.latency * SR) - Math.round(from * SR), out = await ctx.startRendering();
+      graph.dispose();
+      return [0, 1].map((c) => out.getChannelData(c).slice(late + 1.5 * SR, late + 2.5 * SR));
+    };
+    const usual = await play(q, 0);
+    for (const [p, frame, from] of [[q, 128], [q, 12_345], [q, 0, 0.7], [other, 0]] as const) expect(apart(await play(p, frame, from), usual), `${frame} ${from}`).toBeLessThan(-90);
   });
 
   test('it stays in time with the other tracks, whichever way is longer', async () => {

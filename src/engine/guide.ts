@@ -97,6 +97,8 @@ const follow = ${follow.toString()};
 const compare = ${compare.toString()};
 const SIZE = ${SIZE}, HOP = ${HOP}, HALF = SIZE / 2;
 registerProcessor('ol-guide', class extends AudioWorkletProcessor {
+  /** How many frames after a multiple of HOP windows end. */
+  static get parameterDescriptors() { return [{ name: 'grid', defaultValue: 0, minValue: 0, maxValue: HOP - 1, automationRate: 'k-rate' }]; }
   constructor({ processorOptions: { waits } }) {
     super();
     // Four numbers for each bin.
@@ -112,11 +114,12 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     // The render, our own sound then and now, and as much of that as is heard by itself.
     this.in = waits.map(() => stereo(() => new Float64Array(ring)));
     this.out = stereo(() => new Float64Array(ring));
+    // How much of the windows each frame has got. When they move to other places, some get more.
+    this.got = new Float64Array(ring);
     this.spectra = waits.map(() => [wave(), wave()]);
     this.sides = stereo(bins);
     this.changes = stereo(bins);
     this.top = 0;
-    this.at = 0;
     /** Frames until all that has arrived is out again. */
     this.busy = 0;
     this.port.onmessage = ({ data }) => { if (!data) this.dead = true; };
@@ -150,11 +153,11 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
       follow(was, is, c === 1, reach, ${MEMORY}, sums, sides[c]);
       if (compare(sides[c], hush, ${MOST}, changes[c])) any = true;
     }
-    // Overlapping windows add up to SIZE / HOP / 2.
-    const scale = 2 * HOP / SIZE;
+    const { got } = this;
+    for (let i = 0; i < SIZE; i++) got[(end - SIZE + i) & mask] += window[i] * window[i];
     if (!any) {
       for (let i = 0; i < SIZE; i++) {
-        const p = (end - SIZE + i) & mask, w = window[i] * window[i] * scale;
+        const p = (end - SIZE + i) & mask, w = window[i] * window[i];
         for (const c of [0, 1]) out[c][p] += this.in[0][c][p] * w;
       }
       return;
@@ -191,16 +194,16 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     }
     fft(im, re, t.cos, t.sin);
     for (let i = 0; i < SIZE; i++) {
-      const p = (end - SIZE + i) & mask, w = window[i] * scale / SIZE;
+      const p = (end - SIZE + i) & mask, w = window[i] / SIZE;
       out[0][p] += re[i] * w;
       out[1][p] += im[i] * w;
     }
   }
-  process(inputs, [output]) {
+  process(inputs, [output], { grid }) {
     if (this.dead) return false;
-    const n = output[0].length, { at, mask, waits, out } = this;
+    const n = output[0].length, at = currentFrame, { mask, waits, out, got } = this;
     if (inputs.some((x) => x.length)) this.busy = mask + 1 + SIZE;
-    else if (this.busy <= 0) { this.at += n; return true; }
+    else if (this.busy <= 0) return true;
     this.busy -= n;
     // Each arrives earlier than the last by its wait, and is written that much further on.
     inputs.forEach((x, j) => {
@@ -209,15 +212,16 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
         for (let i = 0; i < n; i++) to[(at + waits[j] + i) & mask] = from && Number.isFinite(from[i]) ? from[i] : 0;
       }
     });
-    this.at = at + n;
-    for (let end = (Math.floor(at / HOP) + 1) * HOP; end <= this.at; end += HOP) this.frame(end);
+    const after = Math.round(grid[0]);
+    for (let end = (Math.floor((at - after) / HOP) + 1) * HOP + after; end <= at + n; end += HOP) this.frame(end);
     const own = this.in[3];
     for (let i = 0; i < n; i++) {
       const p = (at - SIZE + i) & mask;
       for (const c of [0, 1]) {
-        output[c][i] = out[c][p] + own[c][p];
+        output[c][i] = (got[p] && out[c][p] / got[p]) + own[c][p];
         out[c][p] = 0;
       }
+      got[p] = 0;
     }
     return true;
   }
@@ -229,6 +233,13 @@ export interface GuideNode {
   node: AudioNode;
   /** Seconds. */
   latency: number;
+  /**
+   * Song second `songTime` of the render arrives at context time `at`. Windows are always taken at the same places of the song,
+   * so that it sounds the same wherever playing begins, and however late other tracks make it.
+   */
+  sync(at: number, songTime: number): void;
+  /** Forget that from `at` on. */
+  cancel(at: number): void;
   dispose(): void;
 }
 
@@ -237,8 +248,14 @@ export function createGuide(ctx: BaseAudioContext, waits: [render: number, then:
   const node = new AudioWorkletNode(ctx, 'ol-guide', {
     numberOfInputs: 4, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { waits: waits.map((s) => Math.round(s * ctx.sampleRate)) },
   });
+  const grid = node.parameters.get('grid')!;
   return {
     node, latency: SIZE / ctx.sampleRate,
+    sync(at, songTime) {
+      const off = Math.round(at * ctx.sampleRate) - Math.round(songTime * ctx.sampleRate);
+      grid.setValueAtTime(((off % HOP) + HOP) % HOP, Math.max(0, at));
+    },
+    cancel: (at) => { grid.cancelScheduledValues(Math.max(0, at)); },
     dispose() {
       node.disconnect();
       node.port.postMessage(null);
