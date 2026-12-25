@@ -57,6 +57,6 @@ The extension may act only on the tab where you click its button, from that clic
 
 ## The code
 
-[`core.js`](core.js) does the work and [`panel.js`](panel.js) is the window. `openlabanda-exporter.js` is the two joined together, made with `node exporter/bundle.mjs`; a test checks that it matches. To send songs to your own copy of OpenLabanda.Studio, change `OPENLAB` at the top of `panel.js` and run that command.
+[`core.js`](core.js) does the work and [`panel.js`](panel.js) is the window. They can also bring many songs one after the other, at the same pace and with one sign-in. That stays hidden until `LIST_SONGS` in `panel.js` knows how to list them. `openlabanda-exporter.js` is the two joined together, made with `node exporter/bundle.mjs`; a test checks that it matches. To send songs to your own copy of OpenLabanda.Studio, change `OPENLAB` at the top of `panel.js` and run that command.
 
 Not affiliated with or endorsed by BandLab.

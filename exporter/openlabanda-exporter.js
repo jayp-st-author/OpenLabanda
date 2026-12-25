@@ -2,8 +2,8 @@
 (() => {
 'use strict';
 /**
- * Brings one BandLab project to OpenLabanda.Studio, straight into its tab or as a ZIP. This file does the
- * talking; panel.js is what you see. Docs: README.md here and docs/bandlab-format.md.
+ * Brings BandLab projects to OpenLabanda.Studio: one straight into its tab or as a ZIP, or many one after the
+ * other. This file does the talking; panel.js is what you see. Docs: README.md here and docs/bandlab-format.md.
  *
  * It never reads cookies or saved sign-in data. BandLab's API only answers calls that look like the
  * page's own, so `signIn` copies four headers from a call that BandLab's own page makes. They stay in
@@ -172,8 +172,19 @@ function createZip(write, at = 0) {
  * @typedef {{
  *   begin: (manifest: any, revision: any, total: number) => unknown,
  *   file: (path: string, bytes: Uint8Array) => unknown,
- *   end: (manifest: any) => unknown,
- * }} Sink
+ *   end: (manifest: any, stopped?: string | null) => unknown,
+ * }} Sink `stopped` says why BandLab wants no more requests, if that ended the export early
+ *
+ * Many songs over one line. `library` answers with what is already there, `song` is the sink of one of them.
+ * @typedef {{
+ *   library: (songs: Song[], skipped: string[]) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' }>, free: number | null }>,
+ *   song: (revisionId: string, part: Part) => Sink,
+ *   finish: (stopped: string | null, failed: Failed[]) => void,
+ * }} LibrarySink
+ *
+ * @typedef {{ revisionId: string, title: string, changedAt?: string }} Song
+ * @typedef {'project' | 'renders'} Part
+ * @typedef {{ title: string, reason: string }} Failed
  */
 
 /** @param {(bytes: Uint8Array) => unknown} write @returns {Sink} */
@@ -197,7 +208,7 @@ function zipSink(write) {
  * is still loading then can't hear it yet, so it is told again when it is ready, until `closed`.
  * @param {any} win this window @param {any} tab OpenLabanda.Studio's window @param {string} address
  * @param {AbortController} stop @param {AbortSignal} [closed] @param {() => number} [now]
- * @param {Every} [every] @returns {Sink}
+ * @param {Every} [every] @returns {Sink & LibrarySink}
  */
 function tabSink(win, tab, address, stop, closed = new AbortController().signal, now = Date.now, every = pageTimer(win)) {
   const { origin } = new URL(address);
@@ -212,9 +223,9 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
     signal.throwIfAborted();
     waiting = { what, since: now(), resolve, reject };
   });
-  const answered = (/** @type {string} */ what) => {
+  const answered = (/** @type {string} */ what, /** @type {any} */ answer) => {
     if (waiting?.what !== what) return;
-    waiting.resolve();
+    waiting.resolve(answer);
     waiting = null;
   };
   const onMessage = (/** @type {any} */ { source, origin: from, data }) => {
@@ -222,6 +233,10 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
     if (signal.aborted) return data.type === 'ready' ? post({ type: 'cancel' }) : undefined;
     if (data.type === 'cancel') fail('The import was stopped in OpenLabanda.Studio.');
     else if (data.type === 'got') answered(`file ${data.path}`);
+    else if (data.type === 'have') answered('have', data);
+    else if (data.type === 'saved') answered(`saved ${data.revisionId}`);
+    else if (data.type === 'busy' && waiting) waiting.since = now();
+    else if (data.type === 'full') fail('There is no room left for songs in this browser. Free up disk space, or delete songs you don\'t need for good in OpenLabanda.Studio.');
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.
       if (begun && data.again) return;
@@ -250,19 +265,41 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
   win.addEventListener('message', onMessage);
   signal.addEventListener('abort', onAbort);
   closed.addEventListener('abort', close);
+  /** Sends a message and waits for the answer to it. */
+  const ask = (/** @type {string} */ what, /** @type {any} */ message) => {
+    const answer = wait(what);
+    post(message);
+    return answer;
+  };
+  const start = async () => {
+    if (!ready) await wait('ready');
+    begun = true;
+  };
+  const file = async (/** @type {string} */ path, /** @type {Uint8Array} */ bytes) => {
+    await ask(`file ${path}`, { type: 'file', path, blob: new Blob([/** @type {any} */ (bytes)]) });
+  };
   return {
     async begin(manifest, revision, total) {
-      if (!ready) await wait('ready');
-      begun = true;
+      await start();
       post({ type: 'begin', manifest, revision, total });
     },
-    async file(path, bytes) {
-      const got = wait(`file ${path}`);
-      post({ type: 'file', path, blob: new Blob([/** @type {any} */ (bytes)]) });
-      await got;
-    },
+    file,
     end({ problems, files }) {
       post({ type: 'end', problems, files });
+      close();
+    },
+    async library(songs, skipped) {
+      await start();
+      return ask('have', { type: 'library', songs: songs.map(({ revisionId, title }) => ({ revisionId, title })), skipped });
+    },
+    song: (revisionId, part) => ({
+      begin: (manifest, revision, total) => post({ type: 'begin', revisionId, part, manifest, revision, total }),
+      file,
+      // Without an `end` the other side knows that this song isn't complete.
+      end: ({ problems, files }, stopped) => (stopped ? undefined : ask(`saved ${revisionId}`, { type: 'end', problems, files })),
+    }),
+    finish(stopped, failed) {
+      post({ type: 'library-end', stopped, failed });
       close();
     },
   };
@@ -281,8 +318,15 @@ function typeOf(b) {
   return null;
 }
 
-/** Ends the export early but keeps what was saved. */
+/** BandLab wants no more requests, or not from us. Ends the export early but keeps what was saved. */
 class Stopped extends Error {}
+
+/**
+ * What songs that are read one after the other share: when the API was last called, how often BandLab
+ * asked for fewer requests, and the page's headers.
+ * @returns {{ lastCall: number, slowDowns: number, headers: Record<string, string> | null }}
+ */
+const newPace = () => ({ lastCall: -Infinity, slowDowns: 0, headers: null });
 
 /** @param {Every} every @returns {(ms: number, signal: AbortSignal) => Promise<unknown>} */
 const sleeper = (every) => (ms, signal) => new Promise((resolve, reject) => {
@@ -296,6 +340,7 @@ const sleeper = (every) => (ms, signal) => new Promise((resolve, reject) => {
 /**
  * Reads one project and hands it to `sink`. Files that fail are listed in the manifest's
  * `problems`; only a project that can't be read at all, a cancel or a failing disk ends in an error.
+ * If BandLab wanted it to stop, `stopped` says so.
  *
  * @param {{
  *   revisionId: string,
@@ -305,18 +350,18 @@ const sleeper = (every) => (ms, signal) => new Promise((resolve, reject) => {
  *   onProgress?: (p: { done: number, total: number, text: string }) => void,
  *   base?: string, staticBase?: string, fetch?: typeof fetch,
  *   now?: () => number, every?: Every, sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>,
+ *   parts?: 'all' | Part, have?: Map<string, string>, pace?: ReturnType<typeof newPace>,
  * }} options `getHeaders` gives the page's own API headers; `again` asks for
- * new ones, because BandLab refused the last
+ * new ones, because BandLab refused the last. `parts` leaves out the tracks' WAVs, or everything else.
+ * `have` holds the files the other side has, path without ending to whole path; what is sent is added.
+ * @returns {Promise<{ title: string, problems: string[], stopped: string | null }>}
  */
 async function exportSong({
   revisionId, sink, getHeaders, signal = new AbortController().signal, onProgress = () => {},
   base = 'https://www.bandlab.com/api/v1.3', staticBase = 'https://static.bandlab.com',
   fetch = globalThis.fetch.bind(globalThis), now = Date.now, every = pageTimer(globalThis), sleep = sleeper(every),
+  parts = 'all', have = new Map(), pace = newPace(),
 }) {
-  let lastCall = -Infinity;
-  let slowDowns = 0;
-  /** @type {Record<string, string> | null} */
-  let headers = null;
   let done = 0;
   let total = 1;
   const say = (/** @type {string} */ text) => onProgress({ done, total, text });
@@ -330,10 +375,10 @@ async function exportSong({
     for (let refused = 0; ;) {
       signal.throwIfAborted();
       if (api) {
-        headers ??= await getHeaders(signal, false);
-        const wait = lastCall + GAP - now();
+        pace.headers ??= await getHeaders(signal, false);
+        const wait = pace.lastCall + GAP - now();
         if (wait > 0) await sleep(wait, signal);
-        lastCall = now();
+        pace.lastCall = now();
       }
       const limit = new AbortController();
       const end = now() + (api ? 60_000 : 900_000);
@@ -346,7 +391,7 @@ async function exportSong({
           method,
           signal: AbortSignal.any([signal, limit.signal]),
           credentials: api ? 'same-origin' : 'omit',
-          headers: api && headers ? headers : {},
+          headers: (api && pace.headers) || {},
         });
         status = res.status;
         after = res.headers.get('Retry-After');
@@ -358,20 +403,20 @@ async function exportSong({
         stopLimit();
       }
       if (status === 429) {
-        if (++slowDowns > 2) throw new Stopped('BandLab asked for fewer requests several times, so the export stopped there. Wait an hour before you try again.');
+        if (++pace.slowDowns > 2) throw new Stopped('BandLab asked for fewer requests several times, so the export stopped there. Wait an hour before you try again.');
         // Given in seconds or as a date.
         const asked = Number(after) * 1000 || Date.parse(after ?? '') - now();
         if (asked > LONGEST_PAUSE) throw new Stopped(`BandLab asked for a pause of ${Math.ceil(asked / 60_000)} minutes, so the export stopped there. Try again after that.`);
-        const pause = asked > 0 ? asked : PAUSE * slowDowns;
+        const pause = asked > 0 ? asked : PAUSE * pace.slowDowns;
         say(`BandLab asked for a pause. Going on in ${Math.ceil(pause / 1000)} seconds.`);
         await sleep(pause, signal);
         if (!guess) continue;
       }
       if (status === 401 && api && !guess) {
         say('Checking your BandLab sign-in again');
-        headers = ++refused > 2 ? null : await getHeaders(signal, true).catch(() => null);
+        pace.headers = ++refused > 2 ? null : await getHeaders(signal, true).catch(() => null);
         signal.throwIfAborted();
-        if (!headers) throw new Stopped('BandLab did not accept your sign-in. Sign in to BandLab again, then start over.');
+        if (!pace.headers) throw new Stopped('BandLab did not accept your sign-in. Sign in to BandLab again, then start over.');
         continue;
       }
       return { ok: status >= 200 && status < 300, status, data };
@@ -413,13 +458,28 @@ async function exportSong({
   const filled = tracks.filter((t) => list(t.regions).length || samples.has(String(t.sampleId)) || Object.keys(t.patterns ?? {}).length);
   const mix = revision.mixdown;
   const title = text(revision.song?.name) || text(revision.name) || 'BandLab song';
-  total = 1 + samples.size + filled.length + (mix ? 1 : 0);
+  const [withProject, withRenders] = [parts !== 'renders', parts !== 'project'];
+  total = 1 + (withProject ? samples.size + (mix ? 1 : 0) : 0) + (withRenders ? filled.length : 0);
 
   /** @type {{ samples: Record<string, string>, renders: Record<string, string>, mixdown: string | null }} */
   const files = { samples: {}, renders: {}, mixdown: null };
   /** @type {string[]} */
   const problems = [];
   const safe = (/** @type {any} */ id) => String(id).replace(/[^\w-]/g, '_');
+  // What the other side already has isn't fetched again, but it is part of the song.
+  const known = (/** @type {'samples' | 'renders'} */ kind, /** @type {any} */ id) => {
+    const path = have.get(`${kind}/${safe(id)}`);
+    if (path) files[kind][id] = path;
+  };
+  for (const id of samples.keys()) known('samples', id);
+  for (const { id } of filled) known('renders', id);
+  if (mix) files.mixdown = have.get('mixdown') ?? null;
+  const send = async (/** @type {string} */ name, /** @type {{ bytes: Uint8Array, type: string }} */ got) => {
+    const path = `${name}.${got.type}`;
+    await sink.file(path, got.bytes);
+    have.set(name, path);
+    return path;
+  };
   const about = { format: 'openlab-bandlab-export', version: 1, exportedAt: new Date(now()).toISOString(), revisionId, title };
   await sink.begin({ ...about, files, problems }, withoutSecrets(revision), total - 1);
   done = 1;
@@ -442,8 +502,7 @@ async function exportSong({
     const wav = await prepared('', true);
     const got = typeof wav !== 'string' ? wav : await firstOf([mix.file, mix.file?.url, mix.fileUrl, mix.audioUrl, mix.url, mix.id && stock(mix.id, 'm4a')]);
     if (typeof got === 'string') return problems.push(`The finished mix could not be saved: ${got}.`);
-    await sink.file(`mixdown.${got.type}`, got.bytes);
-    files.mixdown = `mixdown.${got.type}`;
+    files.mixdown = await send('mixdown', got);
   }
 
   async function saveSample(/** @type {string} */ id, /** @type {any} */ s, /** @type {number} */ n) {
@@ -452,9 +511,7 @@ async function exportSong({
       ? await firstOf([s.midiUrl, s.file, s.fileUrl, s.url, stock(id, 'mid')], 'mid')
       : await firstOf([s.audioUrlWav, s.audioUrlOriginal, s.file, s.fileUrl, s.audioUrl, s.url, stock(id, 'm4a'), s.isMidi === undefined && stock(id, 'mid')]);
     if (typeof got === 'string') return problems.push(`The clip '${text(s.name) || id}' could not be saved: ${got}.`);
-    const path = `samples/${safe(id)}.${got.type}`;
-    await sink.file(path, got.bytes);
-    files.samples[id] = path;
+    files.samples[id] = await send(`samples/${safe(id)}`, got);
   }
 
   /**
@@ -487,30 +544,100 @@ async function exportSong({
 
   let failedInARow = 0;
   async function saveRender(/** @type {any} */ t, /** @type {number} */ n) {
-    if (failedInARow === 3) throw new Stopped(`Three tracks in a row could not be saved, so the export did not ask for the other ${filled.length - n + 1}.`);
     const name = `'${text(t.name) || `Track ${n}`}'`;
     say(`Track ${n} of ${filled.length}: ${name}`);
     const got = await prepared(`/tracks/${encodeURIComponent(t.id)}`);
     failedInARow = typeof got === 'string' ? failedInARow + 1 : 0;
     if (typeof got === 'string') return problems.push(`The track ${name} could not be saved: ${got}.`);
-    const path = `renders/${safe(t.id)}.${got.type}`;
-    await sink.file(path, got.bytes);
-    files.renders[t.id] = path;
+    files.renders[t.id] = await send(`renders/${safe(t.id)}`, got);
   }
 
+  /** @type {string | null} */
+  let stopped = null;
   try {
-    if (mix) { await saveMix(); done++; }
-    let n = 0;
-    for (const [id, s] of samples) { await saveSample(id, s, ++n); done++; }
-    n = 0;
-    for (const t of filled) { await saveRender(t, ++n); done++; }
+    if (withProject) {
+      if (mix) { if (!files.mixdown) await saveMix(); done++; }
+      let n = 0;
+      for (const [id, s] of samples) { n++; if (!files.samples[id]) await saveSample(id, s, n); done++; }
+    }
+    if (withRenders) {
+      let n = 0;
+      for (const t of filled) {
+        if (failedInARow === 3) {
+          problems.push(`Three tracks in a row could not be saved, so the export did not ask for the other ${filled.length - n}.`);
+          break;
+        }
+        n++;
+        if (!files.renders[t.id]) await saveRender(t, n);
+        done++;
+      }
+    }
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
-    problems.push(error.message);
+    problems.push(stopped = error.message);
   }
   signal.throwIfAborted();
-  await sink.end({ ...about, files, problems });
-  return { title, problems };
+  await sink.end({ ...about, files, problems }, stopped);
+  return { title, problems, stopped };
+}
+
+/**
+ * Reads many projects, one after the other, in two rounds: first what makes each of them a song, then
+ * BandLab's WAV of every track. A song that can't be read is noted and left out. The queue ends early when
+ * BandLab wants it to, or after three such songs in a row, and `stopped` says why.
+ *
+ * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'pace'> & {
+ *   songs: Song[], skipped?: string[], sink: LibrarySink,
+ *   onHave?: (have: Awaited<ReturnType<LibrarySink['library']>>) => void,
+ *   onProgress?: (p: { fraction: number, song: string, text: string }) => void,
+ * }} options `onHave` hears what is there already. `skipped` are the songs that weren't chosen.
+ * @returns {Promise<{ came: number, stopped: string | null, failed: Failed[] }>} `came` counts the songs
+ * that are there now, `failed` says what is missing of which
+ */
+async function exportLibrary({
+  songs, skipped = [], sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, ...options
+}) {
+  const there = await sink.library(songs, skipped);
+  onHave(there);
+  const pace = newPace();
+  const queue = songs.map((song) => {
+    const { files, done } = there.songs[song.revisionId] ?? { files: [], done: 'no' };
+    return { ...song, done, have: new Map(files.map((path) => [path.replace(/\.\w+$/, ''), path])), isLost: false };
+  });
+  const here = new Set(queue.filter((s) => s.done !== 'no'));
+  /** @type {Failed[]} */
+  const failed = [];
+  /** @type {string | null} */
+  let stopped = null;
+  let lostInARow = 0;
+  for (const [round, part] of /** @type {Part[]} */ (['project', 'renders']).entries()) {
+    for (const [n, song] of queue.entries()) {
+      if (stopped) break;
+      if (song.isLost || song.done === 'all' || song.done === part) continue;
+      const { revisionId, title, have } = song;
+      try {
+        const result = await exportSong({
+          ...options, signal, revisionId, parts: part, have, pace, sink: sink.song(revisionId, part),
+          onProgress: ({ done, total, text }) => onProgress({
+            fraction: (round * queue.length + n + done / total) / (2 * queue.length), song: `Song ${n + 1} of ${queue.length}: ${title}`, text,
+          }),
+        });
+        ({ stopped } = result);
+        lostInARow = 0;
+        if (!stopped) here.add(song);
+        if (result.problems.length && !stopped) failed.push({ title, reason: result.problems.join(' ') });
+      } catch (error) {
+        signal.throwIfAborted();
+        const { message } = /** @type {Error} */ (error);
+        if (error instanceof Stopped) { stopped = message; break; }
+        song.isLost = true;
+        failed.push({ title, reason: message });
+        if (++lostInARow === 3) stopped = 'Three songs in a row could not be read, so the others were not asked for.';
+      }
+    }
+  }
+  sink.finish(stopped, failed);
+  return { came: here.size, stopped, failed };
 }
 
 const COPIED = ['Authorization', 'Accept-Language', 'X-Client-Id', 'X-Client-Version'];
@@ -638,6 +765,19 @@ const OPENLAB = 'https://openlabanda.studio/';
 
 const README = 'https://github.com/jayp-st-author/OpenLabanda/tree/main/exporter#what-it-accesses';
 
+/**
+ * Lists the songs of the person who is signed in: `({ win, signal, every, now })` gives them one by one, or
+ * all at once, as `{ revisionId, title, changedAt }`. How BandLab's library page loads its list still has to
+ * be measured. Until then this is null, and nobody sees that many songs can come over at once. When it is
+ * known, also turn on LIBRARY_READY in src/ui/library.tsx.
+ */
+const LIST_SONGS = null;
+
+// Rough sizes of a song in MB, to say how much room is needed: as it first plays, and with every track's WAV.
+const FIRST = 110;
+const WHOLE = 250;
+const inGB = (/** @type {number} */ mb) => `about ${(mb / 1000).toFixed(1)} GB`;
+
 const css = `
 :host { all: initial; }
 section { display: flex; flex-direction: column; position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; box-sizing: border-box;
@@ -651,11 +791,15 @@ label { display: block; margin-bottom: 4px; }
 input { box-sizing: border-box; width: 100%; margin-bottom: 12px; padding: 8px; font: inherit; color: inherit; background: #0f0d0b; border: 1px solid #8a7d6f; border-radius: 4px; }
 progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: #b9a5f0; }
 button { margin: 0 8px 8px 0; padding: 8px 14px; font: inherit; color: inherit; background: none; border: 1px solid #8a7d6f; border-radius: 4px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+.songs { max-height: 40vh; overflow: auto; list-style: none; padding: 0; }
+.songs label { display: flex; gap: 8px; margin: 0; padding: 4px; overflow-wrap: anywhere; }
+.songs input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: #b9a5f0; }
 button.main { color: #171412; background: #b9a5f0; border-color: #b9a5f0; font-weight: 600; }
 :focus-visible { outline: 2px solid #b9a5f0; outline-offset: 2px; }
 .error { color: #b9a5f0; }`;
 
-/** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...) and timing */
+/** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...), timing and `listSongs` */
 function openPanel(win = globalThis, settings = {}) {
   const doc = win.document;
   if (win.location.hostname !== 'www.bandlab.com') return win.alert('Open your project on www.bandlab.com first, then start the exporter there.');
@@ -673,27 +817,33 @@ function openPanel(win = globalThis, settings = {}) {
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
 
-  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLabanda.Studio' });
+  const listSongs = settings.listSongs ?? LIST_SONGS;
+  const isLibrary = !!listSongs && !revisionIdFrom(win.location.href);
+  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: `Bring ${isLibrary ? 'your songs' : 'this song'} to OpenLabanda.Studio` });
   const link = el('input', { id: 'link', type: 'url' });
   const address = el('div', { hidden: !!revisionIdFrom(win.location.href) },
     el('label', { htmlFor: 'link', textContent: 'Address of the project' }), link);
+  const choice = el('div', { hidden: true });
   const intro = el('div', {},
-    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLabanda.Studio in a new tab, and changes nothing in it.' }),
+    el('p', { textContent: `This copies ${isLibrary ? '' : 'one of '}your own BandLab projects to OpenLabanda.Studio in a new tab, and changes nothing in ${isLibrary ? 'them' : 'it'}.` }),
     el('p', { textContent: 'Your sign-in is used only for BandLab, and only while this window works.' }),
     el('p', {},
       el('span', { textContent: 'BandLab\'s terms restrict automated tools, so using this one is your decision. ' }),
       el('a', { href: README, target: '_blank', rel: 'noreferrer', textContent: 'What it does' })),
-    address);
+    isLibrary ? choice : address);
   const bar = el('progress', { max: 1, value: 0, hidden: true });
   bar.setAttribute('aria-label', 'Export progress');
   const status = el('p', { hidden: true });
   status.setAttribute('role', 'status');
+  // What happens inside a song, which nobody wants read out file by file.
+  const detail = el('p', { hidden: true });
+  const room = el('p', { hidden: true });
   const problemList = el('ul', { hidden: true });
-  const send = el('button', { type: 'button', className: 'main', textContent: 'Export this song' });
-  const save = el('button', { type: 'button', textContent: 'Save as a file instead' });
+  const send = el('button', { type: 'button', className: 'main', textContent: isLibrary ? 'Bring these songs over' : 'Export this song', disabled: isLibrary });
+  const save = el('button', { type: 'button', hidden: isLibrary, textContent: 'Save as a file instead' });
   const cancel = el('button', { type: 'button', textContent: 'Cancel' });
   // Only the words scroll in a low window, so the buttons are always in sight.
-  const panel = el('section', {}, el('div', { className: 'words' }, heading, intro, bar, status, problemList), el('div', {}, send, save, cancel));
+  const panel = el('section', {}, el('div', { className: 'words' }, heading, intro, bar, status, detail, room, problemList), el('div', {}, send, save, cancel));
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-labelledby', 'title');
   root.append(panel);
@@ -722,9 +872,11 @@ function openPanel(win = globalThis, settings = {}) {
   });
 
   const setBusy = (/** @type {boolean} */ busy) => {
-    intro.hidden = send.hidden = save.hidden = busy;
+    intro.hidden = send.hidden = busy;
+    save.hidden = busy || isLibrary;
     bar.hidden = !busy;
-    cancel.textContent = busy ? 'Cancel' : 'Close';
+    detail.hidden = !(busy && isLibrary);
+    cancel.textContent = !busy ? 'Close' : isLibrary ? 'Stop' : 'Cancel';
     if (busy) {
       problemList.hidden = true;
       problemList.replaceChildren();
@@ -826,7 +978,115 @@ function openPanel(win = globalThis, settings = {}) {
       if (isDone) intro.hidden = send.hidden = save.hidden = true;
     }
   }
-  send.addEventListener('click', () => run(false));
+
+  /** The songs in the list, by revision id. @type {Map<string, { song: import('./core.js').Song, box: any, row: any, note: any }>} */
+  const rows = new Map();
+  const need = el('p');
+  const chosen = () => [...rows.values()].filter(({ box }) => box.checked);
+  const count = () => {
+    const { length } = chosen().filter(({ note }) => !note.textContent);
+    need.textContent = `${chosen().length} of ${rows.size} songs chosen. They need ${inGB(length * FIRST)} of space to play, and ${inGB(length * WHOLE)} in total with BandLab's sound of every track.`;
+    send.disabled = !chosen().length;
+  };
+
+  async function readList() {
+    show('Reading the list of your songs');
+    const timers = createTimers(win);
+    try {
+      const list = el('ul', { className: 'songs' });
+      list.setAttribute('aria-label', 'Your songs');
+      for await (const song of await listSongs({ win, signal: closed.signal, every: timers.every, now: settings.now ?? Date.now })) {
+        if (rows.has(song.revisionId)) continue;
+        const box = el('input', { type: 'checkbox', checked: true });
+        const note = el('b');
+        const row = el('li', {}, el('label', {}, box, el('span', { textContent: song.title }), note));
+        rows.set(song.revisionId, { song, box, row, note });
+        list.append(row);
+      }
+      if (!rows.size) return show('There are no songs in this list.', true);
+      const find = el('input', { id: 'find', type: 'search' });
+      const isShown = (/** @type {any} */ { song }) => song.title.toLowerCase().includes(find.value.trim().toLowerCase());
+      find.addEventListener('input', () => { for (const r of rows.values()) r.row.hidden = !isShown(r); });
+      // They follow the filter, so 'None' and a word choose just the songs with that word.
+      const tick = (/** @type {string} */ textContent, /** @type {boolean} */ checked) => {
+        const button = el('button', { type: 'button', textContent });
+        button.addEventListener('click', () => {
+          for (const r of rows.values()) if (isShown(r)) r.box.checked = checked;
+          count();
+        });
+        return button;
+      };
+      list.addEventListener('change', count);
+      choice.append(
+        el('div', { hidden: rows.size <= 20 }, el('label', { htmlFor: 'find', textContent: 'Find a song' }), find),
+        tick('All', true), tick('None', false), list, need,
+      );
+      count();
+      choice.hidden = false;
+      status.hidden = true;
+    } catch (error) {
+      show(`The list of your songs could not be read. ${/** @type {Error} */ (error).message}`, true);
+    } finally { timers.end(); }
+  }
+
+  async function runLibrary() {
+    if (running) return;
+    const songs = chosen().map(({ song }) => song);
+    const openlab = settings.openlab ?? OPENLAB;
+    const tab = win.open(`${openlab}#receive-library`, '_blank');
+    if (!tab) return show('The browser blocked OpenLabanda.Studio\'s tab. Allow pop-ups for this page and try again.', true);
+    const job = running = new AbortController();
+    const { signal } = job;
+    const timers = createTimers(win);
+    problemList.hidden = room.hidden = true;
+    problemList.replaceChildren();
+    setBusy(true);
+    bar.max = 1;
+    bar.value = 0;
+    detail.textContent = '';
+    show('Waiting for OpenLabanda.Studio\'s tab');
+    room.hidden = false;
+    const kept = 'Everything that came over is kept.';
+    room.textContent = `First every song comes over, then BandLab's sound of every track. Keep both tabs open. You can stop at any time. ${kept}`;
+    /** @type {Record<string, string> | undefined} */
+    let headers;
+    let isDone = false;
+    try {
+      const { came, stopped, failed } = await exportLibrary({
+        songs, skipped: [...rows.keys()].filter((id) => !songs.some((s) => s.revisionId === id)), signal, every: timers.every,
+        sink: tabSink(win, tab, openlab, job, closed.signal, undefined, timers.every),
+        getHeaders: async (s) => headers = await signIn(win, songs[0].revisionId, s, { refused: headers?.Authorization, every: timers.every, now: settings.now }),
+        onHave: ({ songs: there, free }) => {
+          for (const [id, { done }] of Object.entries(there)) if (done === 'all' && rows.has(id)) rows.get(id).note.textContent = 'Already there';
+          count();
+          const mb = songs.filter(({ revisionId: id }) => there[id]?.done !== 'all').length * WHOLE;
+          if (free === null) return;
+          room.textContent += ` This browser has ${inGB(free / 1e6)} free for songs.`;
+          if (free / 1e6 < mb) room.textContent += ` That may be too little, because ${inGB(mb)} may be needed. What fits comes over.`;
+        },
+        onProgress: ({ fraction, song, text }) => { bar.value = fraction; show(song); detail.textContent = text; },
+        ...settings,
+      });
+      isDone = !stopped;
+      show(`${came} of ${songs.length} songs are in OpenLabanda.Studio.${stopped ? ` ${stopped} ${kept} The button goes on from there.` : ' Go on in its tab.'}`, !!stopped);
+      problemList.hidden = !failed.length;
+      problemList.append(...failed.map(({ title, reason }) => el('li', { textContent: `'${title}': ${reason}` })));
+    } catch (error) {
+      const { name, message } = /** @type {Error} */ (error);
+      const isCancelled = signal.aborted && name === 'AbortError';
+      job.abort(error);
+      show(`${isCancelled ? 'Stopped.' : message} ${kept} The button goes on from there.`, !isCancelled);
+    } finally {
+      running = null;
+      timers.end();
+      setBusy(false);
+      room.hidden = true;
+      if (isDone) intro.hidden = send.hidden = true;
+    }
+  }
+
+  if (isLibrary) void readList();
+  send.addEventListener('click', () => (isLibrary ? runLibrary() : run(false)));
   save.addEventListener('click', () => run(true));
 }
 

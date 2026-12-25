@@ -1,10 +1,23 @@
 /** The small window on bandlab.com. It explains, asks, and shows progress; core.js does the work. */
-import { createTimers, exportSong, revisionIdFrom, signIn, tabSink, zipSink } from './core.js';
+import { createTimers, exportLibrary, exportSong, revisionIdFrom, signIn, tabSink, zipSink } from './core.js';
 
 /** Where the song is sent. Change this to use your own copy of OpenLabanda.Studio, then run bundle.mjs. */
 const OPENLAB = 'https://openlabanda.studio/';
 
 const README = 'https://github.com/jayp-st-author/OpenLabanda/tree/main/exporter#what-it-accesses';
+
+/**
+ * Lists the songs of the person who is signed in: `({ win, signal, every, now })` gives them one by one, or
+ * all at once, as `{ revisionId, title, changedAt }`. How BandLab's library page loads its list still has to
+ * be measured. Until then this is null, and nobody sees that many songs can come over at once. When it is
+ * known, also turn on LIBRARY_READY in src/ui/library.tsx.
+ */
+const LIST_SONGS = null;
+
+// Rough sizes of a song in MB, to say how much room is needed: as it first plays, and with every track's WAV.
+const FIRST = 110;
+const WHOLE = 250;
+const inGB = (/** @type {number} */ mb) => `about ${(mb / 1000).toFixed(1)} GB`;
 
 const css = `
 :host { all: initial; }
@@ -19,11 +32,15 @@ label { display: block; margin-bottom: 4px; }
 input { box-sizing: border-box; width: 100%; margin-bottom: 12px; padding: 8px; font: inherit; color: inherit; background: #0f0d0b; border: 1px solid #8a7d6f; border-radius: 4px; }
 progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: #b9a5f0; }
 button { margin: 0 8px 8px 0; padding: 8px 14px; font: inherit; color: inherit; background: none; border: 1px solid #8a7d6f; border-radius: 4px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+.songs { max-height: 40vh; overflow: auto; list-style: none; padding: 0; }
+.songs label { display: flex; gap: 8px; margin: 0; padding: 4px; overflow-wrap: anywhere; }
+.songs input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: #b9a5f0; }
 button.main { color: #171412; background: #b9a5f0; border-color: #b9a5f0; font-weight: 600; }
 :focus-visible { outline: 2px solid #b9a5f0; outline-offset: 2px; }
 .error { color: #b9a5f0; }`;
 
-/** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...) and timing */
+/** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...), timing and `listSongs` */
 export function openPanel(win = globalThis, settings = {}) {
   const doc = win.document;
   if (win.location.hostname !== 'www.bandlab.com') return win.alert('Open your project on www.bandlab.com first, then start the exporter there.');
@@ -41,27 +58,33 @@ export function openPanel(win = globalThis, settings = {}) {
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
 
-  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: 'Bring this song to OpenLabanda.Studio' });
+  const listSongs = settings.listSongs ?? LIST_SONGS;
+  const isLibrary = !!listSongs && !revisionIdFrom(win.location.href);
+  const heading = el('h2', { id: 'title', tabIndex: -1, textContent: `Bring ${isLibrary ? 'your songs' : 'this song'} to OpenLabanda.Studio` });
   const link = el('input', { id: 'link', type: 'url' });
   const address = el('div', { hidden: !!revisionIdFrom(win.location.href) },
     el('label', { htmlFor: 'link', textContent: 'Address of the project' }), link);
+  const choice = el('div', { hidden: true });
   const intro = el('div', {},
-    el('p', { textContent: 'This copies one of your own BandLab projects to OpenLabanda.Studio in a new tab, and changes nothing in it.' }),
+    el('p', { textContent: `This copies ${isLibrary ? '' : 'one of '}your own BandLab projects to OpenLabanda.Studio in a new tab, and changes nothing in ${isLibrary ? 'them' : 'it'}.` }),
     el('p', { textContent: 'Your sign-in is used only for BandLab, and only while this window works.' }),
     el('p', {},
       el('span', { textContent: 'BandLab\'s terms restrict automated tools, so using this one is your decision. ' }),
       el('a', { href: README, target: '_blank', rel: 'noreferrer', textContent: 'What it does' })),
-    address);
+    isLibrary ? choice : address);
   const bar = el('progress', { max: 1, value: 0, hidden: true });
   bar.setAttribute('aria-label', 'Export progress');
   const status = el('p', { hidden: true });
   status.setAttribute('role', 'status');
+  // What happens inside a song, which nobody wants read out file by file.
+  const detail = el('p', { hidden: true });
+  const room = el('p', { hidden: true });
   const problemList = el('ul', { hidden: true });
-  const send = el('button', { type: 'button', className: 'main', textContent: 'Export this song' });
-  const save = el('button', { type: 'button', textContent: 'Save as a file instead' });
+  const send = el('button', { type: 'button', className: 'main', textContent: isLibrary ? 'Bring these songs over' : 'Export this song', disabled: isLibrary });
+  const save = el('button', { type: 'button', hidden: isLibrary, textContent: 'Save as a file instead' });
   const cancel = el('button', { type: 'button', textContent: 'Cancel' });
   // Only the words scroll in a low window, so the buttons are always in sight.
-  const panel = el('section', {}, el('div', { className: 'words' }, heading, intro, bar, status, problemList), el('div', {}, send, save, cancel));
+  const panel = el('section', {}, el('div', { className: 'words' }, heading, intro, bar, status, detail, room, problemList), el('div', {}, send, save, cancel));
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-labelledby', 'title');
   root.append(panel);
@@ -90,9 +113,11 @@ export function openPanel(win = globalThis, settings = {}) {
   });
 
   const setBusy = (/** @type {boolean} */ busy) => {
-    intro.hidden = send.hidden = save.hidden = busy;
+    intro.hidden = send.hidden = busy;
+    save.hidden = busy || isLibrary;
     bar.hidden = !busy;
-    cancel.textContent = busy ? 'Cancel' : 'Close';
+    detail.hidden = !(busy && isLibrary);
+    cancel.textContent = !busy ? 'Close' : isLibrary ? 'Stop' : 'Cancel';
     if (busy) {
       problemList.hidden = true;
       problemList.replaceChildren();
@@ -194,6 +219,114 @@ export function openPanel(win = globalThis, settings = {}) {
       if (isDone) intro.hidden = send.hidden = save.hidden = true;
     }
   }
-  send.addEventListener('click', () => run(false));
+
+  /** The songs in the list, by revision id. @type {Map<string, { song: import('./core.js').Song, box: any, row: any, note: any }>} */
+  const rows = new Map();
+  const need = el('p');
+  const chosen = () => [...rows.values()].filter(({ box }) => box.checked);
+  const count = () => {
+    const { length } = chosen().filter(({ note }) => !note.textContent);
+    need.textContent = `${chosen().length} of ${rows.size} songs chosen. They need ${inGB(length * FIRST)} of space to play, and ${inGB(length * WHOLE)} in total with BandLab's sound of every track.`;
+    send.disabled = !chosen().length;
+  };
+
+  async function readList() {
+    show('Reading the list of your songs');
+    const timers = createTimers(win);
+    try {
+      const list = el('ul', { className: 'songs' });
+      list.setAttribute('aria-label', 'Your songs');
+      for await (const song of await listSongs({ win, signal: closed.signal, every: timers.every, now: settings.now ?? Date.now })) {
+        if (rows.has(song.revisionId)) continue;
+        const box = el('input', { type: 'checkbox', checked: true });
+        const note = el('b');
+        const row = el('li', {}, el('label', {}, box, el('span', { textContent: song.title }), note));
+        rows.set(song.revisionId, { song, box, row, note });
+        list.append(row);
+      }
+      if (!rows.size) return show('There are no songs in this list.', true);
+      const find = el('input', { id: 'find', type: 'search' });
+      const isShown = (/** @type {any} */ { song }) => song.title.toLowerCase().includes(find.value.trim().toLowerCase());
+      find.addEventListener('input', () => { for (const r of rows.values()) r.row.hidden = !isShown(r); });
+      // They follow the filter, so 'None' and a word choose just the songs with that word.
+      const tick = (/** @type {string} */ textContent, /** @type {boolean} */ checked) => {
+        const button = el('button', { type: 'button', textContent });
+        button.addEventListener('click', () => {
+          for (const r of rows.values()) if (isShown(r)) r.box.checked = checked;
+          count();
+        });
+        return button;
+      };
+      list.addEventListener('change', count);
+      choice.append(
+        el('div', { hidden: rows.size <= 20 }, el('label', { htmlFor: 'find', textContent: 'Find a song' }), find),
+        tick('All', true), tick('None', false), list, need,
+      );
+      count();
+      choice.hidden = false;
+      status.hidden = true;
+    } catch (error) {
+      show(`The list of your songs could not be read. ${/** @type {Error} */ (error).message}`, true);
+    } finally { timers.end(); }
+  }
+
+  async function runLibrary() {
+    if (running) return;
+    const songs = chosen().map(({ song }) => song);
+    const openlab = settings.openlab ?? OPENLAB;
+    const tab = win.open(`${openlab}#receive-library`, '_blank');
+    if (!tab) return show('The browser blocked OpenLabanda.Studio\'s tab. Allow pop-ups for this page and try again.', true);
+    const job = running = new AbortController();
+    const { signal } = job;
+    const timers = createTimers(win);
+    problemList.hidden = room.hidden = true;
+    problemList.replaceChildren();
+    setBusy(true);
+    bar.max = 1;
+    bar.value = 0;
+    detail.textContent = '';
+    show('Waiting for OpenLabanda.Studio\'s tab');
+    room.hidden = false;
+    const kept = 'Everything that came over is kept.';
+    room.textContent = `First every song comes over, then BandLab's sound of every track. Keep both tabs open. You can stop at any time. ${kept}`;
+    /** @type {Record<string, string> | undefined} */
+    let headers;
+    let isDone = false;
+    try {
+      const { came, stopped, failed } = await exportLibrary({
+        songs, skipped: [...rows.keys()].filter((id) => !songs.some((s) => s.revisionId === id)), signal, every: timers.every,
+        sink: tabSink(win, tab, openlab, job, closed.signal, undefined, timers.every),
+        getHeaders: async (s) => headers = await signIn(win, songs[0].revisionId, s, { refused: headers?.Authorization, every: timers.every, now: settings.now }),
+        onHave: ({ songs: there, free }) => {
+          for (const [id, { done }] of Object.entries(there)) if (done === 'all' && rows.has(id)) rows.get(id).note.textContent = 'Already there';
+          count();
+          const mb = songs.filter(({ revisionId: id }) => there[id]?.done !== 'all').length * WHOLE;
+          if (free === null) return;
+          room.textContent += ` This browser has ${inGB(free / 1e6)} free for songs.`;
+          if (free / 1e6 < mb) room.textContent += ` That may be too little, because ${inGB(mb)} may be needed. What fits comes over.`;
+        },
+        onProgress: ({ fraction, song, text }) => { bar.value = fraction; show(song); detail.textContent = text; },
+        ...settings,
+      });
+      isDone = !stopped;
+      show(`${came} of ${songs.length} songs are in OpenLabanda.Studio.${stopped ? ` ${stopped} ${kept} The button goes on from there.` : ' Go on in its tab.'}`, !!stopped);
+      problemList.hidden = !failed.length;
+      problemList.append(...failed.map(({ title, reason }) => el('li', { textContent: `'${title}': ${reason}` })));
+    } catch (error) {
+      const { name, message } = /** @type {Error} */ (error);
+      const isCancelled = signal.aborted && name === 'AbortError';
+      job.abort(error);
+      show(`${isCancelled ? 'Stopped.' : message} ${kept} The button goes on from there.`, !isCancelled);
+    } finally {
+      running = null;
+      timers.end();
+      setBusy(false);
+      room.hidden = true;
+      if (isDone) intro.hidden = send.hidden = true;
+    }
+  }
+
+  if (isLibrary) void readList();
+  send.addEventListener('click', () => (isLibrary ? runLibrary() : run(false)));
   save.addEventListener('click', () => run(true));
 }

@@ -14,9 +14,13 @@ import { openPanel } from '../exporter/panel.js';
 import { importBandlab } from '../src/import/bandlab/import.ts';
 import { setTempo } from '../src/model/ops.ts';
 import { readBundle, writeBundle } from '../src/storage/bundle.ts';
+import { receiveLibrary } from '../src/import/library.ts';
 import { receiveBandlab } from '../src/import/receive.ts';
+import { ProjectDb } from '../src/storage/db.ts';
+import { FakeDb } from './fixtures/fake-db.ts';
 import { midiFile, wavFile } from './fixtures/make-song.ts';
 import { deps } from './fixtures/stand-ins.ts';
+import { OPENLAB, twoTabs } from './fixtures/two-tabs.ts';
 
 const SECRET = 'Bearer eyJhbGciOi.c2VjcmV0.signature-part';
 const HEADERS = { Authorization: SECRET, 'Accept-Language': 'en-GB', 'X-Client-Id': 'BandLab-Web', 'X-Client-Version': '10.1.2' };
@@ -410,44 +414,10 @@ test('the one-file version is up to date, and the extension asks for little', ()
   expect(manifest).not.toHaveProperty('host_permissions');
 });
 
-const OPENLAB = 'https://openlab.test';
-type Listener = (e: { source: unknown; origin: string; data: unknown }) => void;
-
-/** Two tabs that can only talk through postMessage: BandLab's, and OpenLabanda.Studio's opened from it. */
-function tabs() {
-  const log: { to: string; data: Record<string, unknown> }[] = [];
-  const tab = (origin: string) => {
-    const listeners = new Map<string, Set<Listener>>();
-    const timers = new Set<() => void>();
-    const self = {
-      closed: false, opener: null as unknown,
-      addEventListener: (type: string, f: Listener) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(f)); },
-      removeEventListener: (type: string, f: Listener) => { listeners.get(type)?.delete(f); },
-      setInterval: (f: () => void) => { timers.add(f); return f; },
-      clearInterval: (f: () => void) => { timers.delete(f); },
-    };
-    const hear = (source: unknown, from: string, data: unknown) => {
-      for (const f of [...listeners.get('message') ?? []]) f({ source, origin: from, data });
-    };
-    /** This tab as another one sees it. */
-    const seenFrom = (sender: () => unknown, from: string) => ({
-      get closed() { return self.closed; },
-      postMessage(data: Record<string, unknown>, target: string) {
-        if (target !== origin || self.closed) return;
-        const copy = structuredClone(data);
-        log.push({ to: origin, data: copy });
-        queueMicrotask(() => hear(sender(), from, copy));
-      },
-    });
-    return { self, hear, seenFrom, tick: () => { for (const f of [...timers]) f(); }, isQuiet: () => !timers.size && ![...listeners.values()].some((l) => l.size), leave: () => { for (const f of [...listeners.get('pagehide') ?? []]) (f as () => void)(); } };
-  };
-  const bandlab = tab('https://www.bandlab.com');
-  const openlab = tab(OPENLAB);
-  const openlabHandle: object = openlab.seenFrom(() => bandlabHandle, 'https://www.bandlab.com');
-  const bandlabHandle: object = bandlab.seenFrom(() => openlabHandle, OPENLAB);
-  openlab.self.opener = bandlabHandle;
-  return { log, bandlab, openlab, openlabHandle, bandlabHandle, receive: (onProgress?: (f: number, t: string) => void) => receiveBandlab(openlab.self as unknown as Window, onProgress) };
-}
+const tabs = () => {
+  const t = twoTabs();
+  return { ...t, receive: (onProgress?: (f: number, t: string) => void) => receiveBandlab(t.openlab.self as unknown as Window, onProgress) };
+};
 
 test('sends a song straight to OpenLabanda.Studio\'s tab, one file at a time', async () => {
   const site = await mock();
@@ -835,6 +805,105 @@ test('the panel explains, waits for a click, then sends the song to OpenLabanda.
   expect(p.status()).toContain('is in OpenLabanda.Studio');
   expect(p.saved()).toHaveLength(0);
   expect((await importBandlab(song, deps)).project.tracks).toHaveLength(3);
+});
+
+const LIBRARY = { location: new URL('https://www.bandlab.com/library') };
+/** The panel on a page with these songs, of which the pretend BandLab knows the first. */
+async function libraryPanel(titles: string[], site?: Awaited<ReturnType<typeof mock>>) {
+  const known = site ?? await mock();
+  async function* listSongs() { for (const [i, title] of titles.entries()) yield { revisionId: `rev-${String(i + 1).padStart(6, '0')}`, title }; }
+  const p = await panel({ ...known, settings: { ...known.settings, listSongs } as typeof known.settings }, LIBRARY);
+  const all = () => p.body.all() as (Element & { checked?: boolean; disabled?: boolean; type?: string })[];
+  await expect.poll(() => all().filter((e) => e.type === 'checkbox').length).toBe(titles.length);
+  await new Promise((r) => setTimeout(r));
+  const boxes = () => all().filter((e) => e.type === 'checkbox');
+  const words = () => all().filter((e) => !e.hidden).map((e) => e.textContent).join(' ');
+  return { ...p, boxes, words, all, main: () => p.find('Bring these songs over') as Element & { disabled?: boolean } };
+}
+
+test('while nobody knows how to list a library, the panel doesn\'t mention one', async () => {
+  const p = await panel(await mock(), LIBRARY);
+  const words = p.body.all().map((e) => e.textContent).join(' ');
+  expect(words).toContain('Bring this song to OpenLabanda.Studio');
+  expect(words).not.toMatch(/your songs|These songs|chosen/i);
+  expect(bundle()).toMatch(/^const LIST_SONGS = null;$/m);
+});
+
+test('on a project\'s page the panel stays with that one song, also when it could list more', async () => {
+  const site = await mock();
+  const listSongs = vi.fn();
+  const p = await panel({ ...site, settings: { ...site.settings, listSongs } as typeof site.settings });
+  expect(p.find('Export this song').hidden).toBe(false);
+  expect(listSongs).not.toHaveBeenCalled();
+});
+
+test('lists the songs of a library, all ticked, and says how much room they need', async () => {
+  const p = await libraryPanel(Array.from({ length: 21 }, (_, i) => (i % 2 ? `Waltz ${i}` : `March ${i}`)));
+  expect(p.words()).toContain('Bring your songs to OpenLabanda.Studio');
+  expect(p.words()).toContain('terms restrict automated tools');
+  expect(p.words()).toContain('21 of 21 songs chosen. They need about 2.3 GB of space to play, and about 5.3 GB in total');
+  expect(p.boxes().every((b) => b.checked)).toBe(true);
+  // With a word in the filter, All and None mean the songs that are shown.
+  const find = p.all().find((e) => e.id === 'find')!;
+  find.value = ' waltz';
+  find.listeners.input![0]!({});
+  await p.find('None').click();
+  expect(p.boxes().filter((b) => b.checked)).toHaveLength(11);
+  expect(p.words()).toContain('11 of 21 songs chosen');
+  find.value = '';
+  find.listeners.input![0]!({});
+  await p.find('None').click();
+  expect(p.main().disabled).toBe(true);
+  await p.find('All').click();
+  expect(p.main().disabled).toBe(false);
+  expect(p.opened).toEqual([]);
+
+  const few = await libraryPanel(['One']);
+  expect(few.all().find((e) => e.children.some((c) => c.id === 'find'))!.hidden).toBe(true);
+});
+
+test('brings a library over, shows where it is, and says what is missing', async () => {
+  vi.stubGlobal('indexedDB', new FakeDb().factory());
+  try {
+    const db = new ProjectDb();
+    const estimate = async () => ({ quota: 200e6, usage: 100e6 });
+    const receive = (p: Awaited<ReturnType<typeof libraryPanel>>) => receiveLibrary(Object.assign(p.openlab.self, { navigator: { storage: { estimate } } }) as unknown as Window, db, deps, () => {}, new AbortController().signal);
+    const p = await libraryPanel(['Tune', 'Gone', 'Unticked']);
+    p.boxes()[2]!.checked = false;
+    const seen = new Set<string>();
+    const watch = setInterval(() => seen.add(p.words()), 1);
+    cleanUp.push(() => clearInterval(watch));
+    const sending = p.main().click();
+    expect(p.opened).toEqual([`${OPENLAB}/studio/#receive-library`]);
+    expect(await receive(p)).toBeNull();
+    await sending;
+    const during = [...seen].join(' ');
+    for (const part of ['Song 1 of 2: Tune', 'Track 1 of 2: \'Vox\'', 'Stop', 'Everything that came over is kept', 'about 0.1 GB free', 'may be too little, because about 0.5 GB']) expect(during).toContain(part);
+    expect(p.log.find(({ data }) => data.type === 'library')!.data).toMatchObject({ songs: [{ revisionId: 'rev-000001', title: 'Tune' }, { title: 'Gone' }], skipped: ['rev-000003'] });
+    expect(p.status()).toBe('1 of 2 songs are in OpenLabanda.Studio. Go on in its tab.');
+    expect(p.words()).toContain('\'Gone\': BandLab didn\'t find this project');
+    expect(p.main().hidden).toBe(true);
+    expect([p.frames.length, p.isUntouched()], 'signed in once').toEqual([1, true]);
+
+    // The second time it learns that the first is there, and stopping leaves everything ready to go on.
+    const again = await libraryPanel(['Tune', 'Other']);
+    const more = again.main().click();
+    const over = receive(again);
+    await expect.poll(() => again.words(), { interval: 1 }).toContain('Already there');
+    await again.find('Stop').click();
+    await more;
+    await over;
+    expect(again.status()).toBe('Stopped. Everything that came over is kept. The button goes on from there.');
+    expect(again.main().hidden).toBe(false);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('a list that can\'t be read, or a blocked tab, is explained', async () => {
+  const site = await mock();
+  const listSongs = async () => { throw new Error('BandLab answered with error 500.'); };
+  const p = await panel({ ...site, settings: { ...site.settings, listSongs } as typeof site.settings }, LIBRARY);
+  await expect.poll(p.status).toBe('The list of your songs could not be read. BandLab answered with error 500.');
+  expect((p.find('Bring these songs over') as Element & { disabled?: boolean }).disabled).toBe(true);
 });
 
 test('without a sign-in it says so, tells OpenLabanda.Studio\'s tab, and can be tried again', async () => {

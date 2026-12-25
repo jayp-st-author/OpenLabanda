@@ -10,8 +10,8 @@ const OPENLAB = /^const OPENLAB = .*;$/m;
 /** The bookmark's address. `home` is where this copy of the studio runs; the song is sent there. */
 export function bookmarklet(home: string): string {
   if (!OPENLAB.test(exporter)) throw new Error('The exporter no longer has an OPENLAB line to put the address in.');
-  // Without its indentation: Firefox takes at most 65,536 characters.
-  const code = exporter.replace(OPENLAB, () => `const OPENLAB = ${JSON.stringify(home)};`).replace(/^ +/gm, '');
+  // Without its indentation and its notes on types: Firefox takes at most 65,536 characters.
+  const code = exporter.replace(/\/\*\*[^]*?\*\/ ?/g, '').replace(OPENLAB, () => `const OPENLAB = ${JSON.stringify(home)};`).replace(/^\s+/gm, '');
   return `javascript:${encodeURIComponent(code)}`;
 }
 
