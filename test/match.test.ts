@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest';
 import { AudioStore, neededAssets } from '../src/engine/audio-store.ts';
 import { createGraph } from '../src/engine/graph.ts';
 import { piecesOf } from '../src/engine/kept.ts';
-import { CENTRES, createMatch, matches, matchOf } from '../src/engine/match.ts';
+import { CENTRES, closeness, createMatch, isFarOff, matches, matchOf } from '../src/engine/match.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { MIXER } from '../src/engine/rest.ts';
 import { gainsBetween, listen, matchTrack } from '../src/import/match.ts';
@@ -70,6 +70,20 @@ test('holds as long as what was compared is still there', () => {
   expect([matchOf({ ...notes, effects: [] }), matchOf({ ...notes, instrument: { id: 'piano', params: {} } }), matchOf(t)]).toEqual([louder, null, null]);
 });
 
+test('says which tracks are far off, as long as that still is their sound', () => {
+  const left = { loud: 5, tone: 4 };
+  const t = asExact(audioTrack('t', [{ id: 'a', start: 0, duration: 1 }], { effects: [effect('one')] }));
+  matches.set('render', { instrument: null, gains: louder, left });
+  expect([isFarOff(t), isFarOff({ ...t, effects: [] }), isFarOff(audioTrack('t', []))]).toEqual([true, false, false]);
+  matches.set('render', { instrument: null, gains: louder, left: { loud: 1, tone: 1 } });
+  expect(isFarOff(t)).toBe(false);
+  // Only stretched, it gets no gains. Clips cut out of the render are BandLab's sound.
+  matches.set('render', { instrument: null, gains: [], left });
+  const plain = asExact(audioTrack('t', [{ id: 'a', start: 0, duration: 1 }]));
+  const stretched = { ...plain, regions: plain.regions.map((r) => ({ ...r, playbackRate: 1.5 })) } as Track;
+  expect([isFarOff(stretched), matchOf(stretched), isFarOff(plain)]).toEqual([true, null, false]);
+});
+
 test('is heard wherever our own sound plays, and never on the render', async () => {
   const sound = noise(SR * 10, 5).map((v) => v * 0.1);
   const sounds = new Map([['a', audio(sound)], ['render', audio(sound.map((v) => v / 2))]]);
@@ -102,8 +116,28 @@ test('compares our own sound of a track with its render', async () => {
   know([-24, ...flat]);
   const sound = noise(SR * 3, 7).map((v) => v * 0.1);
   const t = asExact(audioTrack('t', [{ id: 'a', start: 0, duration: 2.5 }], { effects: [effect('one', 'equalizer')], volume: 0.2 }));
-  const [level = 0] = await matchTrack(song({ ...t, muted: true }), t, new Map([['a', audio(sound)], ['render', audio(sound.map((v) => v * 2))]]));
+  const { gains: [level = 0] } = await matchTrack(song({ ...t, muted: true }), t, new Map([['a', audio(sound)], ['render', audio(sound.map((v) => v * 2))]]));
   expect(level).toBeCloseTo(6, 0);
+});
+
+test('measures what the gains leave of the difference', async () => {
+  const quiet = noise(SR * 4, 7).map((v) => v * 0.05);
+  const t = asExact(audioTrack('t', [{ id: 'a', start: 0, duration: 4 }], { effects: [effect('one', 'equalizer')] }));
+  const left = async (ours: Float32Array<ArrayBuffer>, theirs: Float32Array<ArrayBuffer>) => (
+    (await matchTrack(song(t), t, new Map([['a', audio(ours)], ['render', audio(theirs)]]))).left
+  );
+  expect(await left(quiet, quiet)).toEqual({ loud: expect.closeTo(0, 1), tone: expect.closeTo(0, 1) });
+  // 6 dB softer all along is made up for.
+  expect(await left(quiet, quiet.map((v) => v * 2))).toEqual({ loud: expect.closeTo(0, 1), tone: expect.closeTo(0, 1) });
+  // One tone against noise: no equaliser makes one of the other.
+  const tone = quiet.map((_, i) => 0.1 * Math.sin((i / SR) * 2 * Math.PI * 440));
+  expect(closeness((await left(tone, quiet))!)).toBe('far');
+  // Half of the time 12 dB louder: the gains can only meet one half, so the loudness is off by 6 dB on average.
+  const uneven = (await left(quiet, quiet.map((v, i) => (i < SR * 2 ? v : v * 4))))!;
+  expect([uneven.loud, uneven.tone]).toEqual([expect.closeTo(6, 0), expect.closeTo(6, 0)]);
+  // Ours is silent, or there is nothing to compare it with.
+  expect([await left(quiet.map(() => 0), quiet), await left(quiet, quiet.map(() => 0))]).toEqual([{ loud: 30, tone: 30 }, null]);
+  expect([[1, 1.9], [1, 2], [3, 4], [3, 4.1]].map(([loud, tone]) => closeness({ loud: loud!, tone: tone! }))).toEqual(['close', 'different', 'different', 'far']);
 });
 
 test('a track that is too loud for its file is compared with how the finished mix has it', async () => {
@@ -117,25 +151,28 @@ test('a track that is too loud for its file is compared with how the finished mi
   const { rest, file } = (await measureRest(base, store, mix))!;
   store.put(rest.assetId, file);
   await store.load(rest.assetId);
-  const known = async (exactMix: Project['exactMix']) => (await matchTrack({ ...base, exactMix }, t, store))[0]!;
+  const known = async (exactMix: Project['exactMix']) => (await matchTrack({ ...base, exactMix }, t, store)).gains[0]!;
   expect(await known({ ...base.exactMix!, rest })).toBeCloseTo(6, 0);
   expect(await known(base.exactMix)).toBeLessThan(4);
 });
 
 test('an imported song measures every track with a sound of ours, once, and is still the same song', async () => {
   const { useRestFailed, watchRest } = await import('../src/ui/rest-watch.ts');
-  const { watchMatches } = await import('../src/ui/match-watch.ts');
+  const { measuredOf, watchMatches } = await import('../src/ui/match-watch.ts');
   const { zip } = await makeSong({ seconds: 4 });
   await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
-  const due = studio().project.tracks.filter((t) => t.exact && t.regions.some((r) => !r.muted) && (t.kind !== 'audio' || t.effects.some((e) => !e.bypass))).map((t) => t.exact!.assetId);
+  const due = studio().project.tracks.filter((t) => t.exact && t.regions.some((r) => !r.muted) && (t.kind !== 'audio' || t.effects.some((e) => !e.bypass) || !ops.isRecorded(t))).map((t) => t.exact!.assetId);
   expect(due.length).toBeGreaterThan(3);
   const stopRest = watchRest();
   await expect.poll(() => !!studio().project.exactMix!.rest || studio().project.id in useRestFailed.getState(), { timeout: 60_000 }).toBe(true);
   stopRest();
   const { project } = studio();
+  expect(measuredOf(project)).toMatchObject({ all: due.length, waiting: due.length, known: [], unknown: [] });
   let stop = watchMatches();
   await expect.poll(() => due.filter((id) => !matches.has(id)), { timeout: 60_000 }).toEqual([]);
   stop();
+  expect(measuredOf(project)).toMatchObject({ all: due.length, waiting: 0 });
+  expect([...matches.values()].every((m) => m.left !== undefined)).toBe(true);
   // The tracks play BandLab's renders, so the clips they were compared with aren't needed any more.
   const needed = neededAssets(project);
   await expect.poll(() => Object.keys(project.assets).filter((id) => ui.session.audio.has(id) && !needed.includes(id))).toEqual([]);
@@ -147,6 +184,13 @@ test('an imported song measures every track with a sound of ours, once, and is s
   stop();
   expect(matches).toEqual(kept);
   const saved = localStorage.getItem('openlab:matches')!;
+  // Remembered before there was `left`, one still counts for the sound, but is measured again.
+  matches.set(due[0]!, { ...matches.get(due[0]!)!, left: undefined });
+  expect(measuredOf(project).waiting).toBe(1);
+  stop = watchMatches();
+  await expect.poll(() => measuredOf(project).waiting, { timeout: 60_000 }).toBe(0);
+  stop();
+  expect(matches.get(due[0]!)).toEqual(kept.get(due[0]!));
   matches.clear();
   for (const damaged of [saved.replace(`"mixer":${MIXER}`, '"mixer":0'), '{"mixer":', 'null']) {
     localStorage.setItem('openlab:matches', damaged);
