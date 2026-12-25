@@ -425,7 +425,7 @@ class Strip {
   }
 
   /** Play a key by hand. A track that plays its original render only gets an instrument when this asks for it. */
-  keyDown(pitch: number, velocity: number): ((at: number) => void) | null {
+  keyDown(pitch: number, velocity: number, at = this.graph.ctx.currentTime, duration: number | null = null): ((at: number) => void) | null {
     if (this.track.kind === 'audio') return null;
     const create = (into: AudioNode) => {
       const match = this.match();
@@ -433,8 +433,11 @@ class Strip {
       return this.newInstrument(match?.input ?? into);
     };
     const instrument = this.own ? this.keys ??= create(this.late ?? this.render) : this.instrument ??= create(this.input);
-    return instrument.play(pitch, velocity, this.graph.ctx.currentTime, null);
+    return instrument.play(pitch, velocity, at, duration);
   }
+
+  /** How long after a moment of the song is scheduled a key has to go down to be heard with it. */
+  get keyWait(): number { return this.wait + (this.own ? this.renderAfter + (this.guide?.latency ?? 0) : 0); }
 
   bend(semitones: number): void {
     (this.own ? this.keys : this.instrument)?.set('bend', semitones);
