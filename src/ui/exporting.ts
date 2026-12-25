@@ -27,7 +27,7 @@ export interface ExportOptions {
   trackIds?: string[];
   trackFormat?: StemFormat;
 }
-export interface Exported { blob: Blob; ext: string; name?: string; /** How many times quieter than the song it is, so that nothing is cut off; 1 when it isn't. */ lowered?: number }
+export interface Exported { blob: Blob; ext: string; name?: string; /** How long an MP3 or M4A plays. */ seconds?: number; /** How many times quieter than the song it is, so that nothing is cut off; 1 when it isn't. */ lowered?: number }
 
 class Cancelled extends Error {}
 export const wasCancelled = (e: unknown): boolean => e instanceof Cancelled;
@@ -98,8 +98,8 @@ export async function exportSong(project: Project, options: ExportOptions, signa
     scale(buffer, level);
     const lowered = normalise ? 1 : 1 / level;
     const encoding = (f: number) => { if (!signal.aborted) onProgress(share + f * (1 - share)); };
-    if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, encoding, signal), ext: 'mp3', lowered };
-    if (kind === 'm4a') return { blob: await (await import('../export/m4a.ts')).encodeM4a(buffer, m4aKbps, encoding, signal), ext: 'm4a', lowered };
+    if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, encoding, signal), ext: 'mp3', lowered, seconds: buffer.duration };
+    if (kind === 'm4a') return { blob: await (await import('../export/m4a.ts')).encodeM4a(buffer, m4aKbps, encoding, signal), ext: 'm4a', lowered, seconds: buffer.duration };
     return { blob: encodeWav(buffer, bits, { dither: bits === 16 }), ext: 'wav', lowered };
   };
   try {

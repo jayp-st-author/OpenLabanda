@@ -1,5 +1,6 @@
 /** Putting the open song online, and who may do what with it. */
 import { useEffect, useState } from 'react';
+import { moveToBand } from '../../online/bands.ts';
 import { removeMember, setRole, type SongPerson } from '../../online/songs.ts';
 import { room as onlineRoom } from '../../online/sounds.ts';
 import { useStudio } from '../../model/store.ts';
@@ -11,7 +12,7 @@ import { toast, toastError } from '../toast.ts';
 import { Face, Failed, useJob } from './bits.tsx';
 import { ACCESS, InvitePeople } from './Invite.tsx';
 import { endSharing, putOnline, sizeOf, tryAgain } from './room.ts';
-import { refreshQuietly, withAccount } from './session.ts';
+import { refreshLists, refreshQuietly, withAccount } from './session.ts';
 import { colorsOf, type Room, stuckText, useOnline } from './state.ts';
 
 const ROLE = { owner: 'Owner', editor: 'Can edit', listener: 'Can listen' };
@@ -56,7 +57,7 @@ function Shared({ room }: { room: Room }) {
   const leave = () => {
     const go = () => { endSharing(room.song, room.role).then(() => { refreshQuietly(); toast({ text: owner ? 'The song is no longer online. It is still on this computer.' : 'You left the song. Your copy is still on this computer.' }); }).catch(toastError); };
     askSure(owner
-      ? { title: 'Stop sharing this song?', text: 'It goes offline for everyone, with its messages and online versions. Everyone keeps the copy on their own computer.', action: 'Stop sharing', done: go }
+      ? { title: 'Stop sharing this song?', text: 'It goes offline for everyone, with its messages and online versions, and out of its band. If you published it, that is taken down too. Everyone keeps the copy on their own computer.', action: 'Stop sharing', done: go }
       : { title: 'Leave this song?', text: 'You no longer see what the others change. Your copy stays on this computer. To come back you need a new invitation.', action: 'Leave song', done: go });
   };
   return (
@@ -67,9 +68,30 @@ function Shared({ room }: { room: Room }) {
         <ul className="rows">{room.people.map((p) => <PersonRow key={p.id} person={p} room={room} owner={owner} />)}</ul>
         {!room.people.length && <p className="dim">Who is in the song shows once there is a connection.</p>}
       </section>
-      {owner && <InvitePeople song={room.song} people={room.people} />}
+      {owner && <InvitePeople to={{ song: room.song }} people={room.people} />}
+      {owner && <BandAndPublish song={room.song} />}
       <div className="online-links"><button type="button" onClick={leave}>{owner ? 'Stop sharing' : 'Leave song'}</button></div>
     </div>
+  );
+}
+
+/** Which band the song is in, and whether a mix of it is out. */
+function BandAndPublish({ song: id }: { song: string }) {
+  const bands = useOnline((s) => s.bands);
+  const online = useOnline((s) => s.songs?.find((x) => x.id === id));
+  const { busy, error, run } = useJob();
+  const publish = () => void run(async () => { (await import('./Publish.tsx')).openPublish(id, online?.listen); });
+  const move = (to: string) => void run(async () => { await moveToBand(id, to || null); await refreshLists(); });
+  return (
+    <section className="online-part">
+      {bands.length > 0 && <Select label="Band" value={online?.band ?? ''} disabled={busy || !online} options={[{ value: '', label: 'In no band' }, ...bands.map((b) => ({ value: b.id, label: b.name }))]} onChange={move} />}
+      {online?.band && <p className="dim">Everyone in the band can work on this song, also people who join later.</p>}
+      <div className="online-head">
+        <Button disabled={busy || !online} onClick={publish}>{online?.listen ? 'Change what is published' : 'Publish'}</Button>
+        <span className="dim">{online?.listen ? 'A mix of this song is on your profile.' : 'Puts a finished mix on your profile. The song itself stays private.'}</span>
+      </div>
+      <Failed>{error}</Failed>
+    </section>
   );
 }
 
@@ -105,7 +127,7 @@ function PersonRow({ person: p, room, owner }: { person: SongPerson; room: Room;
     <li>
       <Face person={p} color={colorsOf(room.people).get(p.id)} />
       <span className="rows-main">{p.name}{me && ' (you)'}<Failed>{error}</Failed></span>
-      {owner && p.role !== 'owner' ? (
+      {p.band ? <span className="dim">Can edit, through the band</span> : owner && p.role !== 'owner' ? (
         <>
           <Select hideLabel label={`What ${p.name} may do`} value={p.role} disabled={busy} options={ACCESS} onChange={(to) => change(async () => { const { links } = await setRole(room.song, p.id, to); if (to === 'listener') warn('can only listen now', links); })} />
           <IconButton icon="close" label={`Remove ${p.name}`} disabled={busy} onClick={() => change(async () => warn('is out', (await removeMember(room.song, p.id)).links))} />

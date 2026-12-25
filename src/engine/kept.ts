@@ -33,7 +33,8 @@ const RING = 3;
 const SHORT = 0.1;
 const BRIEF = new Set<string | undefined>(['eq', 'drive', 'modulation', 'utility']);
 export const ringOf = (t: Track, effects: Effect[]): number => (
-  t.kind !== 'audio' || effects.some((e) => !BRIEF.has(effectById(e.type)?.category)) ? RING : SHORT
+  // A character of the tuning may bring a hall or an echo.
+  t.kind !== 'audio' || [...effects, ...(t.autoPitch?.bypass ? [] : t.autoPitch?.colour ?? [])].some((e) => !BRIEF.has(effectById(e.type)?.category)) ? RING : SHORT
 );
 /** With this much silence before it, a clip has little left in it of what rang before. */
 const QUIET = 1;

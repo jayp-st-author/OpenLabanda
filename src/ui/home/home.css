@@ -11,6 +11,10 @@
 .home-side nav button[aria-current] { background: var(--raised); color: var(--text); }
 .home-side nav svg { flex: none; }
 .home-side hr { width: 100%; margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
+/* The bands. Their pictures take the place of the icons. */
+.home-side nav h2 { padding: 12px 12px 4px; color: var(--dim); font-family: inherit; font-size: 13px; font-weight: 500; }
+.home-side .band-links { gap: 2px; }
+.home-side .band-links button > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .home-count { margin-left: auto; font-weight: 400; }
 .home-side p { padding: 0 12px; }
 
@@ -58,6 +62,9 @@ html[data-size='phone'] {
   .home-side { display: contents; }
   .home-side nav { order: 0; flex: none; flex-direction: row; gap: 4px; margin: 0 -12px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; }
   .home-side nav button { flex: none; min-height: 44px; }
+  .home-side nav h2 { flex: none; align-self: center; padding: 0 4px 0 12px; }
+  .home-side .band-links { flex: none; flex-direction: row; gap: 4px; }
+  .home-side .band-links button { max-width: 200px; }
   .home-side hr { flex: none; width: 1px; margin: 8px 4px; border: 0; background: var(--line); }
   .home-main { order: 1; min-width: 0; }
   .home-side p { order: 2; padding: 0; }

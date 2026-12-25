@@ -21,7 +21,7 @@ function song(): Project {
   const tuning = { bypass: false, tonic: 11, scale: [0, 2, 4], strength: 1, mix: 1 };
   const render = { assetId: 'r' };
   return [
-    track('audio', 'Voice', { regions: [{ ...newAudioRegion('a', 0, 2, 'v'), pitchShift: 0.1 }], autoPitch: tuning, effects: [{ id: 'e', type: 'vocal-harmonizer', bypass: false, params: { tonic: '10' } }] }),
+    track('audio', 'Voice', { regions: [{ ...newAudioRegion('a', 0, 2, 'v'), pitchShift: 0.1 }], autoPitch: { ...tuning, character: 'basement', before: tuning }, effects: [{ id: 'e', type: 'vocal-harmonizer', bypass: false, params: { tonic: '10' } }] }),
     track('instrument', 'Keys', { regions: [note(60)] }),
     track('drums', 'Drums', { regions: [note(36)] }),
     track('instrument', 'Pads', { regions: [note(40)], instrument: pads('pads') }),
@@ -42,7 +42,7 @@ it('transposes everything but the drums, in one step, and keeps the sound of Exa
   fire(host.get('Transpose the song to E♭'), 'onClick');
   const { key, tracks } = studio().project;
   expect(key).toBe('Eb');
-  expect(tracks[0]).toMatchObject({ regions: [{ pitchShift: 3.1, duration: 2 }], autoPitch: { tonic: 2, scale: [0, 2, 4] }, effects: [{ params: { tonic: '1' } }] });
+  expect(tracks[0]).toMatchObject({ regions: [{ pitchShift: 3.1, duration: 2 }], autoPitch: { tonic: 2, scale: [0, 2, 4], before: { tonic: 2 } }, effects: [{ params: { tonic: '1' } }] });
   expect([1, 2, 3, 4].map(pitch)).toEqual([63, 36, 40, 43]);
   expect(tracks[5]).toMatchObject({ kind: 'audio', playback: 'editable' });
   expect((tracks[5]!.regions as AudioRegion[]).map((r) => [r.assetId, r.start, r.offset, r.pitchShift])).toEqual([['r', 0, 0, 3], ['r', 2, 2, 3]]);

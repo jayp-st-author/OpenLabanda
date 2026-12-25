@@ -36,7 +36,7 @@ export async function unpack(file: Blob, type: string): Promise<Blob> {
   }
 }
 
-const fingerprint = async (file: Blob): Promise<string> => (
+export const fingerprint = async (file: Blob): Promise<string> => (
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map((x) => x.toString(16).padStart(2, '0')).join('')
 );
 
@@ -71,8 +71,9 @@ export async function upload(song: string, asset: string, file: Blob, progress?:
   await ask('finish', { song, asset });
 }
 
-export async function download(song: string, asset: string, progress?: Progress): Promise<Blob> {
-  const { bytes, type, packed, sha, links } = await ask<{ bytes: number; type: string; packed: boolean; sha: string; links: string[] }>('link', { song, asset });
+export const download = async (song: string, asset: string, progress?: Progress): Promise<Blob> => fetchParts(await ask<Links>('link', { song, asset }), progress);
+export interface Links { bytes: number; type: string; packed: boolean; sha: string; links: string[] }
+export async function fetchParts({ bytes, type, packed, sha, links }: Links, progress?: Progress): Promise<Blob> {
   const parts: Blob[] = [];
   let done = 0;
   for (const link of links) {

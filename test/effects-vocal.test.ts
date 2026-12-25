@@ -1,12 +1,8 @@
 import { resolveObjectURL } from 'node:buffer';
 import { prepareWorklets } from '../src/engine/worklet.ts';
 import { expect, test } from 'vitest';
-import { buildChain } from '../src/effects/chain.ts';
 import { random } from '../src/effects/kit.ts';
-import { resolveParams } from '../src/effects/registry.ts';
-import { compareMixes } from '../src/engine/compare.ts';
-import { presets } from '../src/ui/dock/presets.ts';
-import { bin, db, def, fx, near, render, samples, sine, SR } from './effects-helpers.ts';
+import { bin, db, fx, near, render, samples, sine, SR } from './effects-helpers.ts';
 
 const rms = (x: Float32Array, start = 0, end = x.length / SR) => {
   const data = x.subarray(Math.round(start * SR), Math.round(end * SR));
@@ -86,40 +82,7 @@ test('the vocoder plays the requested chord, follows a sung pitch and releases i
   expect(bin(sung![0]!, 246.94, Math.round(SR*1.4))).toBeGreaterThan(10 * bin(sung![0]!, 220, Math.round(SR*1.4)));
 });
 
-function spoken() {
-  const rand = random(41);
-  let phase = 0;
-  return samples(2, (t) => {
-    const syllable = t * 3, u = syllable % 1;
-    phase += (155 + 42 * Math.sin(7*t) + 20 * u) / SR;
-    let v = 0;
-    for (let j = 1; j <= 22; j++) v += wave(j, phase) * (1 + 2 * Math.exp(-((j-4)**2)/3) + Math.exp(-((j-12)**2)/8)) / j;
-    return t < 0.18 || t > 1.91 ? 0 : (u < 0.14 ? 0.065 * rand() : 0.12 * v * Math.sin(Math.PI * u) ** 2);
-  });
-}
-
-const audio = (channels: Float32Array[]) => {
-  const b = new AudioBuffer({ numberOfChannels: channels.length, sampleRate: SR, length: channels[0]!.length });
-  channels.forEach((ch, i) => b.getChannelData(i).set(ch));
-  return b;
-};
-
-test('all vocal chains have valid settings, similar weighted loudness and headroom', async () => {
-  const x = spoken(), reference = audio([x]);
-  const vocals = presets.filter((p) => p.group === 'Vocals');
-  expect(vocals.length).toBeGreaterThanOrEqual(12);
-  const result = await render([x], ...vocals.map((p) => (ctx: BaseAudioContext) => {
-    for (const { type, params } of p.effects) expect(resolveParams(def(type), params)).toMatchObject(params);
-    return buildChain(ctx, p.effects.map((e, i) => ({ id: String(i), bypass: false, ...e })), p.fxMix, { bpm: 120 });
-  }));
-  for (const [i, out] of result.entries()) {
-    const name = vocals[i]!.name;
-    const { loudnessDifferenceDb } = await compareMixes(audio(out), reference);
-    const top = Math.max(...out.map(peak));
-    expect.soft(top, name).toBeLessThan(1);
-    expect.soft(Math.abs(loudnessDifferenceDb), name).toBeLessThan(2);
-  }
-}, 30000);
+// All vocal chains are measured in presets-voice-1 and -2.
 
 test('silence stays silent on both channels', async () => {
   const result = await render([samples(0.25, () => 0)], ...ids.map((id) => fx(id)));
@@ -210,10 +173,10 @@ test('processor CPU per second of stereo sound, excluding graph and context setu
   const x = samples(1, (t) => 0.1 * wave(196, t) + 0.08 * wave(392, t));
   const blocks = Array.from({ length: Math.floor(SR/128) }, (_, i) => [[x.subarray(128*i, 128*i+128), x.subarray(128*i, 128*i+128)]]);
   const out = [[new Float32Array(128), new Float32Array(128)]];
-  for (const name of ['ol-autopitch', 'ol-shift', 'ol-noise', 'ol-harmony', 'ol-vocoder']) {
+  for (const name of ['ol-autopitch', 'ol-shift', 'ol-noise', 'ol-cleaner', 'ol-harmony', 'ol-vocoder']) {
     const Worklet = found.get(name)!, node = new Worklet();
     const settings = Object.fromEntries(Worklet.parameterDescriptors.map((p) => [p.name, [p.defaultValue]]));
-    Object.assign(settings, { ratio: [1.5], scale: [2741], level2: [0.5], level3: [0.5], level4: [0.5], bands: [40], mode: [1] });
+    Object.assign(settings, { ratio: [1.5], scale: [2741], level2: [0.5], level3: [0.5], level4: [0.5], bands: [40], mode: [1], echo: [1], tone: [1] });
     const run = () => blocks.forEach((b, i) => { Object.assign(globalThis, { currentFrame: i * 128 }); node.process(b, out, settings); });
     run();
     const usage = process.threadCpuUsage ?? process.cpuUsage;

@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { onlineAvailable } from '../../online/config.ts';
 import { run } from '../actions.ts';
 import { Button, Menu, type MenuItem, topDialog } from '../controls.tsx';
-import { showDialog } from '../dialogs/ask.tsx';
+import { closeDialog, showDialog } from '../dialogs/ask.tsx';
 import { openBandlabDialog } from '../dialogs/ImportDialogs.tsx';
 import { MasterFilesDialog } from '../dialogs/MasterFilesDialog.tsx';
 import { chooseFiles } from '../files.ts';
@@ -18,6 +18,7 @@ import { Invitations, useLinks } from '../online/Songs.tsx';
 import { useOnline } from '../online/state.ts';
 import { useView } from '../session.ts';
 import { newSong, useApp } from '../song.ts';
+import { showBand, useBand } from './address.ts';
 import { Deleted } from './Deleted.tsx';
 import { Invitation } from './Invitation.tsx';
 import { playOrPause, stopListening, useListening } from './listen.ts';
@@ -49,6 +50,13 @@ function useSpace(songs: unknown): number | undefined {
   return space;
 }
 
+/** The bands' screens, fetched once there is a band to show. Null until then, and without a connection. */
+function useBandScreens(wanted: boolean): typeof import('../online/Bands.tsx') | null {
+  const [screens, setScreens] = useState<typeof import('../online/Bands.tsx') | null>(null);
+  useEffect(() => { if (wanted) import('../online/Bands.tsx').then(setScreens, console.debug); }, [wanted]);
+  return screens;
+}
+
 export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   const { songs, bin, refresh } = useSongs();
   const { view: chosen, sort, search } = useHome();
@@ -57,9 +65,13 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   const me = useOnline((s) => s.me);
   const online = useOnline((s) => s.songs);
   const links = useLinks();
+  const bands = useOnline((s) => s.bands.length > 0);
   const space = useSpace(songs);
   const signedIn = onlineAvailable && !!me;
   const view = signedIn || !ONLINE_PLACES.some((p) => p.view === chosen) ? chosen : 'all';
+  const asked = useBand((s) => s.id);
+  const band = signedIn ? asked : null;
+  const screens = useBandScreens(signedIn && (bands || !!band));
   const entries = useMemo(() => songs && entriesOf(songs, online ?? [], links), [songs, online, links]);
   const shown = useMemo(() => entries && arrange(entries, view, sort, search), [entries, view, sort, search]);
   const then = useCallback((job: Promise<unknown>) => run(job.finally(refresh)), [refresh]);
@@ -85,7 +97,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   const sortItems = (): MenuItem[] => (Object.keys(SORTS) as Sort[]).map((s) => ({ label: SORTS[s], checked: s === sort, run: () => useHome.setState({ sort: s }) }));
   const create = <Button primary icon="plus" className="home-new" onClick={() => run(newSong())}>New song</Button>;
   const link = ({ view: to, name, icon }: Place, count?: number) => (
-    <button key={to} type="button" aria-current={to === view ? 'page' : undefined} onClick={() => useHome.setState({ view: to })}>
+    <button key={to} type="button" aria-current={to === view && !band ? 'page' : undefined} onClick={() => { useHome.setState({ view: to }); showBand(null); }}>
       {icon}<span>{name}</span>{!!count && <span className="home-count num">{count}</span>}
     </button>
   );
@@ -103,6 +115,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           <nav aria-label="Library">
             {PLACES.map((p) => link(p))}
             {signedIn && ONLINE_PLACES.map((p) => link(p))}
+            {signedIn && bands && screens && <><h2>Bands</h2><screens.BandLinks open={showBand} current={band} /></>}
             <hr />
             {link({ view: 'deleted', name: 'Deleted songs', icon: <Icon name="trash" /> }, bin.songs.length)}
           </nav>
@@ -115,7 +128,11 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           {notice && <p className="notice" role="alert">{notice}</p>}
           {LIBRARY_READY && <LibraryLine songs={songs} changed={refresh} />}
           {signedIn && <Invitations />}
-          {view === 'deleted' ? <Deleted {...bin} then={then} refresh={refresh} /> : (
+          {band ? (
+            <section aria-label="Band">
+              {screens ? <screens.BandPage id={band} left={() => showBand(null)} edited={closeDialog} /> : <p role="status">The band shows once there is a connection.</p>}
+            </section>
+          ) : view === 'deleted' ? <Deleted {...bin} then={then} refresh={refresh} /> : (
             <section aria-label={[...PLACES, ...ONLINE_PLACES].find((p) => p.view === view)!.name}>
               <div className="home-tools">
                 {!isEmpty && <Menu className="ctl-button" label={`Sort by: ${SORTS[sort]}`} items={sortItems}><span>{SORTS[sort]}</span><Icon name="chevron" size={12} /></Menu>}
