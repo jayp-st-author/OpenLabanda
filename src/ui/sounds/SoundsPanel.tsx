@@ -21,19 +21,26 @@ import {
 import '../notes.css';
 import './sounds.css';
 
-const VIEWS = ['Packs', 'Loops', 'Single sounds', 'Favourites', 'Collections', 'Your sounds', 'Recently used'] as const;
+const VIEWS = ['Beats', 'Packs', 'Loops', 'Single sounds', 'Favourites', 'Collections', 'Your sounds', 'Recently used'] as const;
 type View = (typeof VIEWS)[number];
 const loops = packs.flatMap((p) => p.sounds);
 const instruments = [...new Set(ours.map(instrumentName))].sort();
 const any = (label: string, values: readonly string[]) => [{ value: '', label }, ...values.map((value) => ({ value, label: value }))];
 
 const EMPTY: Record<View, string> = {
-  Packs: '', Loops: '', 'Single sounds': '',
+  Beats: '', Packs: '', Loops: '', 'Single sounds': '',
   Favourites: 'Sounds you give a heart are here.',
   Collections: 'This collection is empty. Add sounds with the three dots beside them.',
   'Your sounds': 'Add sound files of your own. They stay in this browser, for all your songs.',
   'Recently used': 'Sounds you put into a song are here, the last one first.',
 };
+
+/** Fetched when their tab opens: nobody else needs the arrangements. Null until then. */
+function useBeatsTab(wanted: boolean): typeof import('./Beats.tsx') | null {
+  const [tab, setTab] = useState<typeof import('./Beats.tsx') | null>(null);
+  useEffect(() => { if (wanted) import('./Beats.tsx').then(setTab, toastError); }, [wanted]);
+  return tab;
+}
 
 export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   const { width, volume, listening, favourites, collections, recent } = useSounds();
@@ -50,6 +57,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   const [filter, setFilter] = useState<Filter>(ANY);
   const [filtering, setFiltering] = useState(false);
   const [ghost, setGhost] = useState<Ghost | null>(null);
+  const inBeats = view === 'Beats', beats = useBeatsTab(inBeats);
   const box = useRef<HTMLElement>(null);
   const place = useRef(placeOf);
   place.current = placeOf;
@@ -67,7 +75,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   const on = filtersOn(filter), looking = on > 0 || filter.words.trim() !== '';
   // Packs and collections are searched through together until one of them is open.
   const from: readonly Sound[] = pack ? pack.sounds : collection ? known(collection.sounds) : {
-    Packs: everything, Loops: loops, 'Single sounds': singles, Favourites: known(favourites),
+    Beats: [], Packs: everything, Loops: loops, 'Single sounds': singles, Favourites: known(favourites),
     Collections: known([...new Set(collections.flatMap((c) => c.sounds))]), 'Your sounds': mine, 'Recently used': known(recent),
   }[view];
   const found = useMemo(() => search(from, filter), [view, inside, filter, everything, favourites, collections, recent]);
@@ -93,14 +101,14 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
         <h2>Sounds</h2>
         <IconButton icon="close" label="Close sounds" shortcut="L" onClick={closeSounds} />
       </header>
-      <div className="sounds-find">
+      {!inBeats && <div className="sounds-find">
         <input
           type="search" className="ctl-input" aria-label="Search sounds" placeholder="Search by name, genre, instrument or mood" value={filter.words}
           onChange={(e) => change({ words: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); } }}
         />
         <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>{on ? `Filters (${on})` : 'Filters'}</Button>
-      </div>
-      {filtering && (
+      </div>}
+      {filtering && !inBeats && (
         <div className="sounds-filters" role="group" aria-label="Filters">
           <Select label="Kind" value={filter.kind} options={any('Any kind', KINDS)} onChange={(kind) => change({ kind: kind as Kind | '' })} />
           <Select label="Genre" value={filter.genre} options={any('Any genre', genres)} onChange={(genre) => change({ genre })} />
@@ -140,8 +148,9 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
             <Button icon="plus" onClick={() => askText({ title: 'New collection', label: 'Name', value: '', action: 'Create', done: (name) => go('Collections', addCollection(name)) })}>New collection</Button>
           </div>
         )}
-        {looking && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
-        {!shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? 'Nothing fits. Try fewer words or clear the filters.' : EMPTY[view]} /> : view === 'Packs' ? (
+        {inBeats && (beats ? <beats.Beats /> : <p className="sounds-empty dim" role="status">Getting the beats</p>)}
+        {looking && !inBeats && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
+        {inBeats ? null : !shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? 'Nothing fits. Try fewer words or clear the filters.' : EMPTY[view]} /> : view === 'Packs' ? (
           <ul className="sounds-shelf">
             {packs.map((p) => (
               <li key={p.id}><button type="button" onClick={() => go('Packs', p.id)}><b>{p.name}</b><small>{[p.genre, `${p.bpm} bpm`, ...(p.key ? [keyName(p.key)] : [])].join(', ')}</small></button></li>
@@ -156,10 +165,10 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
         ) : <p className="sounds-empty dim">Collections keep sounds together that you want to find again, such as all for one song.</p>}
       </div>
       <footer>
-        {meter !== '4/4' && <p>This song is in {meter}. The loops are in 4/4, so their bars don't line up with it.</p>}
-        <p className="dim">{bare ? `The first loop you add sets the tempo${songKey ? '' : ' and key'} of this song.` : songKey ? `You hear them in ${keyName(songKey)} at ${Math.round(bpm)} bpm, like the song.` : `You hear them at ${Math.round(bpm)} bpm, like the song. ${pitched ? 'It has no key yet, so each keeps its own.' : 'The first loop with a key sets the key of this song.'}`}</p>
+        {!inBeats && meter !== '4/4' && <p>This song is in {meter}. The loops are in 4/4, so their bars don't line up with it.</p>}
+        {!inBeats && <p className="dim">{bare ? `The first loop you add sets the tempo${songKey ? '' : ' and key'} of this song.` : songKey ? `You hear them in ${keyName(songKey)} at ${Math.round(bpm)} bpm, like the song.` : `You hear them at ${Math.round(bpm)} bpm, like the song. ${pitched ? 'It has no key yet, so each keeps its own.' : 'The first loop with a key sets the key of this song.'}`}</p>}
         <div>
-          <Switch label="Play while moving through the list" checked={listening} onChange={setListening} />
+          {!inBeats && <Switch label="Play while moving through the list" checked={listening} onChange={setListening} />}
           <Fader label="Volume of what you hear here" value={volume} min={0} max={1} defaultValue={0.8} format={formatPercent} onChange={setVolume} />
         </div>
       </footer>

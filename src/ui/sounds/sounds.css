@@ -32,6 +32,21 @@
 .sounds-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
 .sounds-shelf button { width: 100%; min-height: 52px; padding: 8px; background: none; border: 1px solid var(--line); border-radius: 4px; text-align: left; }
 
+.sounds-beats { margin: 0; padding: 0; list-style: none; }
+.sounds-beats li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 52px; padding: 6px 8px; border-radius: 4px; }
+.sounds-beats li:hover { background: var(--raised); }
+.sounds-beats li.on { background: var(--raised); box-shadow: inset 2px 0 0 var(--lamp); }
+.sounds-beats .on > .ctl-icon:first-child { color: var(--lamp); }
+.sounds-beats li > div:nth-child(2) { flex: 1; min-width: 0; }
+.sounds-beats b, .sounds-beats small { display: block; }
+.sounds-beats b { font-weight: 600; }
+.sounds-beats small { color: var(--dim); font-size: 12px; }
+.sounds-beats p { flex-basis: 100%; padding: 0 8px 4px; }
+.sounds-beat-time { display: flex; flex-basis: 100%; align-items: center; gap: 10px; padding: 0 8px; color: var(--dim); }
+.sounds-beat-time input { flex: 1; min-width: 0; margin: 0; }
+/* As wide as the longest name, or the slider would change its length while it plays. */
+.sounds-beat-part { width: 52px; }
+
 .sounds footer { padding: 8px 16px; border-top: 1px solid var(--line); }
 .sounds footer > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding-top: 4px; }
 .sounds-form { display: flex; flex-direction: column; gap: 12px; }
@@ -41,6 +56,7 @@
 @media (pointer: coarse) {
   .sounds-list [role='row'] { min-height: 52px; }
   .sounds-list .ctl-icon { width: 44px; height: 44px; }
-  .sounds-views button { height: 44px; }
+  .sounds-views button, .sounds-beats .ctl-button, .sounds-beat-time input { height: 44px; }
+  .sounds-beats .ctl-icon { width: 44px; height: 44px; }
   .sounds-find .ctl-input, .sounds-find .ctl-button { height: 44px; }
 }
