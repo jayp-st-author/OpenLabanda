@@ -1,0 +1,46 @@
+/* Laid out like the lyrics panel (notes.css), which it takes turns with. */
+/* It gets the focus when it opens. */
+.sounds:focus-visible { outline: none; }
+.sounds-find { display: flex; gap: 8px; padding: 0 16px 8px; }
+.sounds-find input { flex: 1; min-width: 0; }
+.sounds-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); align-items: end; gap: 8px; padding: 0 16px 8px; }
+.sounds-filters .ctl-select, .sounds-filters .ctl-input { width: 100% !important; }
+.sounds-views { display: flex; flex: none; gap: 2px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+.sounds-views button { flex: none; height: 32px; padding: 0 8px; background: none; border: 0; color: var(--dim); }
+.sounds-views button:hover { color: var(--text); }
+.sounds-views button[aria-current] { color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--lamp); }
+.sounds-views button:focus-visible { outline-offset: -2px; }
+.sounds-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px; }
+.sounds-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 8px 8px; }
+.sounds-head h3 { flex: 1; font-size: 16px; }
+.sounds-head p { flex-basis: 100%; }
+.sounds-count, .sounds-empty { padding: 4px 8px 8px; }
+
+.sounds-list [role='row'] { display: flex; align-items: center; min-height: 44px; border-radius: 4px; cursor: grab; content-visibility: auto; contain-intrinsic-height: 44px; }
+.sounds-list [role='row']:hover, .sounds-shelf button:hover { background: var(--raised); }
+.sounds-list [role='row']:focus-visible, .sounds-shelf button:focus-visible { outline-offset: -2px; }
+.sounds-list [role='row'].on { background: var(--raised); box-shadow: inset 2px 0 0 var(--lamp); }
+.sounds-list .on .sounds-name svg { color: var(--lamp); }
+.sounds-list [role='gridcell'] { display: flex; align-items: center; flex: none; }
+.sounds-list .sounds-name { flex: 1; min-width: 0; gap: 10px; padding: 4px 8px; }
+.sounds-name svg { flex: none; color: var(--dim); }
+.sounds-name span { min-width: 0; }
+.sounds-list b, .sounds-list small, .sounds-shelf b, .sounds-shelf small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sounds-list b, .sounds-shelf b { font-weight: 600; }
+.sounds-list small, .sounds-shelf small { color: var(--dim); font-size: 12px; }
+
+.sounds-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
+.sounds-shelf button { width: 100%; min-height: 52px; padding: 8px; background: none; border: 1px solid var(--line); border-radius: 4px; text-align: left; }
+
+.sounds footer { padding: 8px 16px; border-top: 1px solid var(--line); }
+.sounds footer > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding-top: 4px; }
+.sounds-form { display: flex; flex-direction: column; gap: 12px; }
+.sounds-ghost { position: fixed; z-index: 5; pointer-events: none; background: color-mix(in srgb, var(--lamp) 25%, transparent); border: 1px solid var(--lamp); border-radius: 3px; }
+.dock-grid-row.over { background: var(--raised); }
+
+@media (pointer: coarse) {
+  .sounds-list [role='row'] { min-height: 52px; }
+  .sounds-list .ctl-icon { width: 44px; height: 44px; }
+  .sounds-views button { height: 44px; }
+  .sounds-find .ctl-input, .sounds-find .ctl-button { height: 44px; }
+}

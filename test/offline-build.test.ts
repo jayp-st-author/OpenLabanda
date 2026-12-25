@@ -29,5 +29,5 @@ it('leaves the online library out when no server is configured', async () => {
 
 it('names everything the app is built with in the licences that come with it', () => {
   const text = readFileSync(new URL('../public/licenses.txt', import.meta.url), 'utf8');
-  for (const name of [...Object.keys(dependencies), 'LAME 3.100']) expect(text).toContain(name);
+  for (const name of [...Object.keys(dependencies), 'LAME 3.100', 'Basic Pitch']) expect(text).toContain(name);
 });

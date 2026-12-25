@@ -1,4 +1,4 @@
-/** What the top bar and the start screen show of the online studio. Nothing at all where it isn't set up. */
+/** What the top bar and the Library show of the online studio. Nothing at all where it isn't set up. */
 import { onlineAvailable } from '../../online/config.ts';
 import { Button, Menu, type MenuItem, Tooltip } from '../controls.tsx';
 import { showDialog } from '../dialogs/ask.tsx';
@@ -14,10 +14,15 @@ import { SongsDialog } from './Songs.tsx';
 import { colorsOf, lineText, unread, useOnline } from './state.ts';
 import './online.css';
 
+// Fetched when someone opens them, because most of the time nobody does.
+const openBands = () => { import('./Bands.tsx').then((x) => showDialog(<x.BandsDialog />)).catch(toastError); };
+const openProfile = () => { import('./Profile.tsx').then((x) => showDialog(<x.ProfileDialog />)).catch(toastError); };
 Object.assign(screens, {
   signIn: (about) => showDialog(<SignInDialog about={about} />),
   notInvited: () => showDialog(<NotInvitedDialog />),
   name: () => showDialog(<NameDialog first />),
+  band: (id) => { import('./Bands.tsx').then((x) => x.openBand(id)).catch(toastError); },
+  listen: (id) => { import('./Listen.tsx').then((x) => showDialog(<x.ListenDialog id={id} />)).catch(toastError); },
 } satisfies typeof screens);
 watchRefusals();
 
@@ -29,7 +34,9 @@ export function accountItems(): MenuItem[] {
   if (!me.invited) return [{ label: 'Why nothing is online yet', icon: 'info', run: screens.notInvited }, 'line', out];
   if (!me.name) return [{ label: 'Tell us your name', icon: 'pencil', run: screens.name }, 'line', out];
   return [
+    { label: 'Your profile', icon: 'info', run: openProfile },
     { label: 'Change your name', icon: 'pencil', run: () => showDialog(<NameDialog />) },
+    { label: 'Bands', icon: 'group', run: openBands },
     { label: `Online songs${invites.length ? ` (${invites.length} new)` : ''}`, icon: 'folder', run: () => showDialog(<SongsDialog />) },
     'line', out,
   ];

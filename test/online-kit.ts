@@ -97,7 +97,7 @@ class Line {
 const load = async () => ({
   auth: await import('../src/online/auth.ts'), config: await import('../src/online/config.ts'), invites: await import('../src/online/invites.ts'),
   songs: await import('../src/online/songs.ts'), api: await import('../src/online/client.ts'), people: await import('../src/online/people.ts'),
-  chat: await import('../src/online/chat.ts'), files: await import('../src/online/sounds.ts'),
+  chat: await import('../src/online/chat.ts'), files: await import('../src/online/sounds.ts'), bands: await import('../src/online/bands.ts'), published: await import('../src/online/published.ts'),
   session: await import('../src/ui/online/session.ts'), room: await import('../src/ui/online/room.ts'), online: await import('../src/ui/online/state.ts'),
   keep: await import('../src/ui/online/keep.ts'), song: await import('../src/ui/song.ts'), studio: await import('../src/ui/session.ts'),
   store: await import('../src/model/store.ts'), sounds: await import('../src/ui/sounds.ts'), toast: await import('../src/ui/toast.ts'),

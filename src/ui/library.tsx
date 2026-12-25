@@ -1,4 +1,4 @@
-/** Many songs coming over from BandLab: their screen, and the lines on the start screen after a stop. */
+/** Many songs coming over from BandLab: their screen, and the lines in the Library after a stop. */
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { FULL, isReceiving, LIBRARY_LOCK, type LibrarySong, makeSong, receiveLibrary } from '../import/library.ts';
@@ -11,15 +11,15 @@ import { db, toastError } from './session.ts';
 import { useApp } from './song.ts';
 import './library.css';
 
-/** Off until the exporter can list the songs of a library; see LIST_SONGS in exporter/panel.js. */
-export const LIBRARY_READY: boolean = false;
+/** Whether songs of a whole library can come over. The exporter lists them on BandLab's Library page. */
+export const LIBRARY_READY: boolean = true;
 
-/** The songs of a transfer that hasn't got to its end, for the start screen. */
+/** The songs of a transfer that hasn't got to its end, for the Library. */
 const UNFINISHED = 'openlab:library';
 
 /** The exporter opened this page at #receive-library and sends songs from BandLab's tab, which are all kept as they come. */
 export async function receiveSongs(win: Window = window): Promise<void> {
-  // Dropped at once, so a reload shows the start screen and what is here.
+  // Dropped at once, so a reload shows the Library and what is here.
   win.history.replaceState(null, '', win.location.pathname + win.location.search);
   const control = new AbortController();
   const stop = () => control.abort();
@@ -47,7 +47,7 @@ export function LibraryScreen() {
   if (!library) return null;
   const { songs, at, fraction, isEnding, stop } = library;
   const ready = songs.filter((s) => s.state === 'ready').length;
-  const now = !songs.length ? 'Waiting for BandLab\'s tab' : isEnding ? 'Finishing the songs that came over'
+  const now = !songs.length ? 'Waiting for BandLab\'s tab, which looks up your songs first' : isEnding ? 'Finishing the songs that came over'
     : at < 0 ? 'Looking at what is already here' : `Song ${at + 1} of ${songs.length}: ${songs[at]!.title}`;
   return (
     <main className="library" aria-labelledby="library-title">
@@ -95,7 +95,7 @@ async function unfinished(): Promise<string> {
 
 type Left = Awaited<ReturnType<typeof db.songless>>;
 
-/** On the start screen after a stop or a reload. `changed` hears of every new song, and `songs` is new after every look at them. */
+/** In the Library after a stop or a reload. `changed` hears of every new song, and `songs` is new after every look at them. */
 export function LibraryLine({ songs, changed }: { songs: unknown; changed(): void }) {
   const [isElsewhere, setElsewhere] = useState<boolean>();
   const [text, setText] = useState('');
@@ -165,8 +165,8 @@ export function LibraryLine({ songs, changed }: { songs: unknown; changed(): voi
 const usePause = create(() => ({ on: false }));
 
 /**
- * Makes the songs that came over but weren't made yet when the studio was closed, one at a time. Only on the start
- * screen, because it is hard work for the computer and could be heard in a song that plays.
+ * Makes the songs that came over but weren't made yet when the studio was closed, one at a time. Only in the
+ * Library, because it is hard work for the computer and could be heard in a song that plays.
  */
 function Making({ changed, fail }: { changed(): void; fail(original: Original): void }) {
   const isPaused = usePause((s) => s.on);

@@ -7,15 +7,16 @@ import type { Access } from './invites.ts';
 import type { Person } from './people.ts';
 
 export type Role = 'owner' | Access;
-/** `at`: when it was last changed, in ms. */
-export interface OnlineSong { id: string; name: string; owner: string; role: Role; at: number }
-export type SongPerson = Person & { role: Role };
+/** `at`: when it was last changed, in ms. `listen`: where it is published. `from`: what it is a copy of. */
+export interface OnlineSong { id: string; name: string; owner: string; role: Role; at: number; band?: string; listen?: string; from?: { name: string; by: string } }
+/** `band`: in the song because of its band. */
+export type SongPerson = Person & { role: Role; band?: boolean };
 export interface OnlineVersion { id: string; name: string | null; number: number; author: string; at: number }
 
 const ROLES = ['owner', 'editor', 'listener'];
 /** The owner first, then by name. */
-export const peopleOf = (rows: Record<string, { role: Role; name: string }> | null): SongPerson[] => Object.entries(rows ?? {})
-  .filter(([, m]) => ROLES.includes(m?.role)).map(([id, { role, name }]) => ({ id, role, name: String(name) }))
+export const peopleOf = (rows: Record<string, { role: Role; name: string; band?: string }> | null): SongPerson[] => Object.entries(rows ?? {})
+  .filter(([, m]) => ROLES.includes(m?.role)).map(([id, { role, name, band }]) => ({ id, role, name: String(name), ...(band ? { band: true } : {}) }))
   .sort((a, b) => Number(b.role === 'owner') - Number(a.role === 'owner') || a.name.localeCompare(b.name));
 export const songPeople = async (song: string) => peopleOf(await read(`members/${song}`));
 
@@ -23,8 +24,8 @@ export async function songs(): Promise<OnlineSong[]> {
   const mine = Object.entries(await read<Record<string, Role>>(`mine/${(await person()).uid}`) ?? {});
   const all = await Promise.all(mine.map(async ([id, role]): Promise<OnlineSong[]> => {
     try {
-      const [song, at] = await Promise.all([read<{ title: string; by: string }>(`songs/${id}`), read<number>(`edits/${id}/at`)]);
-      return song ? [{ id, role, name: song.title, owner: song.by, at: at ?? 0 }] : [];
+      const [song, at] = await Promise.all([read<{ title: string; by: string; band?: string; listen?: string; from?: { name: string; by: string } }>(`songs/${id}`), read<number>(`edits/${id}/at`)]);
+      return song ? [{ id, role, name: song.title, owner: song.by, at: at ?? 0, band: song.band, listen: song.listen, from: song.from }] : [];
     } catch (e) {
       // Taken out of it just now.
       if (e instanceof Refused && e.status === 403) return [];

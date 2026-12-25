@@ -309,7 +309,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
         {twins > 1 && <Switch label={`Change all ${twins} clips with this pattern`} checked={linked} onChange={setLinked} />}
       </div>
       <div className="dock-grid-scroll">
-        {pads.length === 0 ? <p className="dim dock-pad">Choose a drum kit in the Sound tab to get pads here.</p> : live ? <PadGrid track={liveTrack} pads={pads} /> : start ? (
+        {pads.length === 0 ? <p className="dim dock-pad">Choose a drum kit for this track to get pads here.</p> : live ? <PadGrid track={liveTrack} pads={pads} /> : start ? (
           <div className="dock-start">
             <div className="dock-row">
               <h3>Start with a pattern</h3>

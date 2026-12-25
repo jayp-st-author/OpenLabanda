@@ -587,6 +587,13 @@ export async function endSharing(s: string, role: Role): Promise<void> {
 async function keepVersion(title: string): Promise<void> {
   if (now?.live.connected && now.live.song.settled) await saveVersion(now.link.song, now.live.song.confirmed, title.slice(0, 256));
 }
+/** The song as everyone has it, saved for those who open a copy of what is published. */
+export async function saveForCopies(): Promise<void> {
+  if (!now?.live.connected || !now.live.song.settled) throw new Error('Your last changes aren\'t online yet. Wait a moment and try again.');
+  const { song: s } = now.link;
+  await saveVersion(s, now.live.song.confirmed);
+  await dropOldVersions(s);
+}
 /** An older state becomes a new edit, for everyone. */
 function goBack(old: Project): void {
   void keepVersion('Before going back').catch(quietly);
@@ -601,7 +608,7 @@ export function watchRoom(): void {
   const own = stored = db.asset.bind(db);
   // Everything that reads sounds comes through here: the player, exporting, copying.
   db.asset = async (id) => await own(id) ?? await fetchSound(id);
-  // The start screen knows nothing of the shared song. The name in the storage can't tell, because it may simply be older.
+  // The Library knows nothing of the shared song. The name in the storage can't tell, because it may simply be older.
   const rename = db.rename.bind(db);
   db.rename = async (id, name) => { await rename(id, name); await keep.rename(id, name); };
   Object.assign(sharing, { load, opened, closing, keepVersion: (title: string) => keepVersion(title).catch(toastError), goBack: (p: Project) => { if (!now) return false; goBack(p); return true; } } satisfies typeof sharing);

@@ -1,4 +1,4 @@
-/** Ready-made patterns, choosing and clearing them, a sound for each drum, and the Add track menu. */
+/** Ready-made patterns, choosing and clearing them, a sound for each drum, and what a new track can be. */
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { closeAll, fire, refresh, show, type Shown } from './dock-kit.ts';
 import type { MidiRegion, Note, Project } from '../src/model/types.ts';
@@ -234,17 +234,17 @@ describe('a sound for every drum', () => {
   });
 });
 
-describe('the Add track menu', () => {
+describe('a new track', () => {
   const run = (name: string) => { studio().open(newProject()); item(name, addTrackMenu()).run(); return track(); };
   test('has everything, in order, each with a line about it', () => {
-    const items = addTrackMenu() as Action[];
-    expect(items.map((i) => i.label)).toEqual(['Voice or audio', 'Guitar', 'Bass', 'Instrument', 'Drum machine', 'Sampler', 'Import a file']);
+    const items = addTrackMenu();
+    expect(items.map((i) => i.label)).toEqual(['Voice or audio', 'Drum machine', 'Guitar', 'Instrument', 'Sampler', 'Bass', 'Import a file', 'Sounds']);
     expect(items.every((i) => i.about)).toBe(true);
   });
   test('makes the right track in one undo step', () => {
     const made = (name: string) => { const t = run(name); expect(studio().past, name).toHaveLength(1); return [t.name, t.kind, t.instrument?.id, t.effects.map((e) => effectById(e.type)?.category), t.regions.length, session.useView.getState().dockTab]; };
     session.useView.setState({ dockTab: 'clip' });
-    expect(made('Voice or audio')).toEqual(['Audio', 'audio', undefined, [], 0, 'clip']);
+    expect(made('Voice or audio')).toEqual(['Audio', 'audio', undefined, [], 0, 'sound']);
     expect(made('Guitar')).toEqual(['Guitar', 'audio', undefined, ['amp', 'amp'], 0, 'effects']);
     expect(made('Bass')).toEqual(['Bass', 'audio', undefined, ['amp', 'amp'], 0, 'effects']);
     expect(made('Instrument')).toEqual(['Instrument', 'instrument', 'grand-piano', [], 0, 'sound']);

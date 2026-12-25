@@ -8,9 +8,11 @@
  *   pieces    their sound, a few seconds each, under `<take>/<number>`
  *   kits      the user's own sampler kits, each with its sounds, so that they don't depend on any song
  *   originals BandLab's own version of songs that came with a whole library, under its revision id
+ *   sounds    audio files the user added to the Sounds panel, for all songs
  */
 import type { Asset, Id, InstrumentRef, Project, SamplerPad } from '../model/types.ts';
 import { isAsImported } from '../model/ops.ts';
+import { aboutOf, type SongAbout } from './about.ts';
 import { usedAssets } from './validate.ts';
 
 export interface ProjectInfo {
@@ -18,6 +20,9 @@ export interface ProjectInfo {
   name: string;
   /** Milliseconds since 1970. */
   savedAt: number;
+  /** When it first was in this browser. Like `about`, songs from before the Library had them get theirs from `fillAbout`. */
+  createdAt?: number;
+  about?: SongAbout;
 }
 
 export interface VersionInfo extends ProjectInfo {
@@ -92,6 +97,26 @@ export interface MyKit {
   sounds: { asset: Asset; file: Blob }[];
 }
 
+/** An audio file of the user's own in the Sounds panel. */
+export interface MySound {
+  id: Id;
+  name: string;
+  tags: string[];
+  /** Quarter notes a minute; null when it has none, or nobody knows. */
+  bpm: number | null;
+  /** Such as "F#m". */
+  key: string | null;
+  /** Whether it is moved to the key of the song. Absent means yes, as soon as its own is known. */
+  follows?: boolean;
+  /** Seconds. */
+  duration: number;
+  /** File extension without the dot. */
+  ext: string;
+  /** Milliseconds since 1970. */
+  addedAt: number;
+  file: Blob;
+}
+
 /** A piece of a recording, in whatever form the recorder hands it out. */
 type Piece = object;
 
@@ -106,13 +131,16 @@ export interface TakeCopy {
   drop(): void;
 }
 
-type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces' | 'kits' | 'originals';
+type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces' | 'kits' | 'originals' | 'sounds';
 type Stores = (name: StoreName) => IDBObjectStore;
 const SONGS: StoreName[] = ['info', 'projects', 'assets', 'originals'];
 const TAKES: StoreName[] = ['takes', 'pieces'];
 const KITS: StoreName[] = ['kits'];
+const SOUNDS: StoreName[] = ['sounds'];
+/** For what the Library shows of old songs. Every tab fills that in for itself, so the others needn't hear of it. */
+const ABOUT: StoreName[] = ['info', 'projects'];
 /** What each version of the storage added. */
-const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, KITS, ['originals']];
+const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, KITS, ['originals'], SOUNDS];
 const DAY = 86_400_000;
 
 const newId = (): Id => crypto.randomUUID();
@@ -164,7 +192,7 @@ export class ProjectDb {
   private asked = false;
   /** Copies of recordings made in this tab that aren't saved in a song yet. */
   private readonly copies = new Map<Id, TakeCopy>();
-  /** Tells other tabs that the stored songs or kits changed. */
+  /** Tells other tabs that the stored songs, kits or sounds changed. */
   private readonly channel: BroadcastChannel | null;
 
   constructor(name = 'openlab-studio') {
@@ -172,7 +200,7 @@ export class ProjectDb {
     this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(name);
   }
 
-  /** Calls `changed` when another tab changed the stored songs or kits. Returns a function that stops it. */
+  /** Calls `changed` when another tab changed the stored songs, kits or sounds. Returns a function that stops it. */
   watch(changed: () => void): () => void {
     this.channel?.addEventListener('message', changed);
     return () => this.channel?.removeEventListener('message', changed);
@@ -213,10 +241,11 @@ export class ProjectDb {
       value = await work((name) => tx.objectStore(name));
     } catch (e) {
       try { tx.abort(); } catch { /* It already ended. */ }
-      throw e instanceof DOMException || !(e instanceof Error) ? explain(e) : e;
+      // What was still being read when it ended only knows that it did. The transaction knows why.
+      throw e instanceof DOMException || !(e instanceof Error) ? explain(tx.error ?? e) : e;
     }
     await done.catch((e) => { throw explain(e); });
-    if (mode === 'readwrite' && stores !== TAKES) this.channel?.postMessage(null);
+    if (mode === 'readwrite' && stores !== TAKES && stores !== ABOUT) this.channel?.postMessage(null);
     return value;
   }
 
@@ -227,7 +256,7 @@ export class ProjectDb {
   /** Projects, the last saved first. */
   async list(): Promise<ProjectInfo[]> {
     const all = await this.transact('readonly', (s) => this.infos(s));
-    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt }) => ({ id, name, savedAt }));
+    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt, createdAt, about }) => ({ id, name, savedAt, createdAt, about }));
   }
 
   /** Deleted songs that can still come back, the last deleted first, and the bytes of audio only they use. */
@@ -270,8 +299,8 @@ export class ProjectDb {
     this.askToStay();
     const lost = await this.transact('readwrite', async (s) => {
       const stored = new Set(await result(s('assets').getAllKeys()));
+      await this.write(s, project, null, '');
       for (const [id, blob] of assets) s('assets').put(blob, id);
-      this.write(s, project, null, '');
       return [...usedAssets(project)].filter((id) => !stored.has(id) && !assets.has(id)).flatMap((id) => project.assets[id] ?? []);
     });
     // Recordings that are now part of the song need no copy any more.
@@ -283,8 +312,14 @@ export class ProjectDb {
   }
 
   /** Returns when it was saved, as the lists show it. */
-  private write(s: Stores, project: Project, of: Id | null, label: string, id = project.id): number {
-    const info: Info = { id, name: project.name, savedAt: Date.now(), of, label, assets: Object.keys(project.assets) };
+  private async write(s: Stores, project: Project, of: Id | null, label: string, id = project.id, asCame?: boolean): Promise<number> {
+    const savedAt = Date.now();
+    const info: Info = { id, name: project.name, savedAt, of, label, assets: Object.keys(project.assets) };
+    if (of === null) {
+      const old = await result(s('info').get(id)) as Info | undefined;
+      // Of a song from before that was noted, when it was saved last is the oldest that is known here.
+      Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project, asCame) } satisfies Partial<Info>);
+    }
     s('info').put(info, id);
     s('projects').put(project, id);
     return info.savedAt;
@@ -299,13 +334,48 @@ export class ProjectDb {
     });
   }
 
+  /** Give a song a picture, or none. As with its name, that isn't a change of the song that would move it up in the list. */
+  async setCover(id: Id, cover: string | undefined): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      const [info, old] = await Promise.all([result(s('info').get(id)), result(s('projects').get(id))]) as [Info?, Project?];
+      if (!info || !old) throw gone();
+      const { cover: _, ...bare } = old;
+      const project: Project = cover ? { ...bare, cover } : bare;
+      s('info').put({ ...info, about: aboutOf(project, info.about && info.about.cameAt !== undefined) }, id);
+      s('projects').put(project, id);
+    });
+  }
+
+  /**
+   * Look into songs saved before the list knew more than their names, one at a time, and keep what it shows of them.
+   * `filled` hears of each. When they were saved stays as it is.
+   */
+  async fillAbout(filled: () => void, signal?: AbortSignal): Promise<void> {
+    const all = await this.transact('readonly', (s) => this.infos(s), ABOUT);
+    for (const { id } of all.filter((i) => i.of === null && !i.deletedAt && !i.about)) {
+      if (signal?.aborted) return;
+      try {
+        await this.transact('readwrite', async (s) => {
+          const [info, project] = await Promise.all([result(s('info').get(id)), result(s('projects').get(id))]) as [Info?, Project?];
+          if (!info || !project || info.about) return;
+          const traces = [info.savedAt, Date.parse(project.origin?.importedAt ?? ''), ...all.filter((i) => i.of === id).map((i) => i.savedAt)];
+          s('info').put({ ...info, createdAt: Math.min(...traces.filter((t) => !Number.isNaN(t))), about: aboutOf(project) }, id);
+        }, ABOUT);
+      } catch (e) {
+        // A damaged song keeps its place in the list, and doesn't stop the others.
+        console.error(e);
+      }
+      filled();
+    }
+  }
+
   /** Copy a project. Its versions stay with the original. */
   duplicate(id: Id, name?: string): Promise<Project> {
     return this.transact('readwrite', async (s) => {
       const project = await result(s('projects').get(id)) as Project | undefined;
       if (!project) throw gone();
       const copy = { ...project, id: newId(), name: name ?? `${project.name} copy` };
-      this.write(s, copy, null, '');
+      await this.write(s, copy, null, '');
       return copy;
     });
   }
@@ -382,7 +452,7 @@ export class ProjectDb {
       const project = await result(s('projects').get(id)) as Project | undefined;
       if (!project) throw gone();
       const version = newId();
-      this.write(s, project, id, label, version);
+      await this.write(s, project, id, label, version);
       return { id: version, name: project.name, savedAt: Date.now(), label };
     });
   }
@@ -399,8 +469,8 @@ export class ProjectDb {
       const [info, project] = await Promise.all([result(s('info').get(versionId)), result(s('projects').get(versionId))]) as [Info?, Project?];
       if (!info?.of || !project) throw new Error('This version is no longer stored in this browser.');
       const current = await result(s('projects').get(info.of)) as Project | undefined;
-      if (current) this.write(s, current, info.of, `Before going back to "${info.label}"`, newId());
-      this.write(s, project, null, '');
+      if (current) await this.write(s, current, info.of, `Before going back to "${info.label}"`, newId());
+      await this.write(s, project, null, '');
       return project;
     });
   }
@@ -498,8 +568,9 @@ export class ProjectDb {
       const [now, info] = await Promise.all([result(s('originals').get(original.revisionId)), result(s('info').get(project.id))]) as [Original?, Info?];
       // Looked at again, because another tab may have been quicker.
       if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return;
-      // Giving it another name on the start screen doesn't count as a change.
-      const madeAt = this.write(s, { ...project, name: info?.name ?? project.name }, null, '');
+      // Giving it another name or picture in the Library doesn't count as a change.
+      const cover = info?.about?.cover ?? project.cover;
+      const madeAt = await this.write(s, { ...project, name: info?.name ?? project.name, ...(cover && { cover }) }, null, '', project.id, true);
       s('originals').put({ ...now, project: project.id, madeAt, due: now.received !== original.received }, now.revisionId);
     });
   }
@@ -530,6 +601,26 @@ export class ProjectDb {
 
   /** Songs that use it have copies of its sounds. */
   deleteKit = (id: Id): Promise<void> => this.transact('readwrite', async (s) => { s('kits').delete(id); }, KITS);
+
+  // --- The user's own sounds ------------------------------------------------------------------
+
+  /** The last added first. The files stay on the disk until they are read. */
+  async sounds(): Promise<MySound[]> {
+    const all = await this.transact('readonly', (s) => result(s('sounds').getAll()), SOUNDS) as MySound[];
+    return all.sort((a, b) => b.addedAt - a.addedAt);
+  }
+
+  /** Add it, or change what is written about it. */
+  async saveSound(sound: MySound): Promise<void> {
+    this.askToStay();
+    await this.transact('readwrite', async (s) => { s('sounds').put(sound, sound.id); }, SOUNDS).catch((e: Error) => {
+      if (!isFull(e)) throw e;
+      throw new Error(`There is no room left for “${sound.name}”, so it was not saved. Your songs and your other sounds are as they were. Delete sounds or songs you don't need, then add it again.`, { cause: e.cause });
+    });
+  }
+
+  /** Songs that use it have a copy of their own. */
+  deleteSound = (id: Id): Promise<void> => this.transact('readwrite', async (s) => { s('sounds').delete(id); }, SOUNDS);
 
   // --- Recordings that aren't safe yet --------------------------------------------------------
 

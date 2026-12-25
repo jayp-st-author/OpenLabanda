@@ -42,7 +42,7 @@ beforeEach(async () => {
     [`songs/${song}`]: { title: 'Ours', owner: 'olga0', by: 'Olga', created: 1 },
     [`members/${song}`]: { olga0: { role: 'owner', name: 'Olga' }, ed0: { role: 'editor', name: 'Ed' }, lisa0: { role: 'listener', name: 'Lisa' } },
     [`mine/ed0/${song}`]: 'editor', [`edits/${song}`]: { last: 0, at: 1 }, [`sounds/${song}/a`]: { file: 'f', bytes: 1, ready: true },
-    'invites/x': { song, mail: 'nina@example.test' }, 'files/f': { key: 'k' }, store: { used: 1 }, bucket: 'its id', look: { at: 1 },
+    'invites/x': { song, mail: 'nina@example.test' }, 'published/p': { by: 'olga0', name: 'Out' }, 'pictures/p': 'data:', 'pictures/ed0': 'data:', 'masters/p': { k: '{}' }, 'names/ed': { id: 'ed0' }, 'bandsongs/b': { x: 'olga0' }, 'files/f': { key: 'k' }, store: { used: 1 }, bucket: 'its id', look: { at: 1 },
   });
 });
 
@@ -56,7 +56,7 @@ const send = (b: Batch, more: Json = {}) => write(b.who === undefined ? ed : b.w
 
 test('members read their song and nothing else; nobody else reads anything', async () => {
   const places = [`songs/${song}`, `members/${song}`, `sounds/${song}`, `edits/${song}`, `saves/${song}`, `messages/${song}`, `here/${song}`];
-  const closed = ['', 'songs', 'members', 'edits', 'mine', 'passes', 'passes/ed@example,test', 'invites', 'invites/x', 'files', 'files/f', 'store', 'bucket', 'look', 'people', 'people/ed0', 'sounds', 'messages', 'here', 'saves'];
+  const closed = ['', 'songs', 'members', 'edits', 'mine', 'passes', 'passes/ed@example,test', 'invites', 'invites/x', 'files', 'files/f', 'store', 'bucket', 'look', 'people', 'people/ed0', 'sounds', 'messages', 'here', 'saves', 'published', 'published/p', 'pictures', 'pictures/p', 'pictures/ed0', 'masters', 'masters/p', 'names', 'names/ed', 'bands', 'crew', 'talk', 'mybands', 'bandsongs', 'bandsongs/b'];
   for (const who of [olga, ed, lisa]) for (const place of places) expect((await request(who, 'GET', place)).ok, `${who.uid} ${place}`).toBe(true);
   for (const [name, who] of outsiders) for (const place of places) expect((await request(who, 'GET', place)).ok, `${name}: ${place}`).toBe(false);
   for (const who of [olga, ed, stan, null]) for (const place of closed) expect((await request(who, 'GET', place)).ok, `${place}`).toBe(false);
@@ -69,7 +69,8 @@ test('nobody writes what only the doorman may, not even the owner', async () => 
   const values: Json = {
     'passes/nina@example,test': { at: 1 }, [`members/${song}/ed0/role`]: 'owner', [`members/${song}/nina0`]: { role: 'editor', name: 'Nina' }, [`members/${song}/lisa0`]: null, [`songs/${song}/owner`]: 'ed0', [`songs/${song}`]: null,
     [`songs/${randomUUID()}`]: { title: 'x', owner: 'ed0' }, [`mine/ed0/${song}`]: 'owner', [`sounds/${song}/b`]: { file: 'f', bytes: 1, ready: true }, [`sounds/${song}/a`]: null, 'files/f/gone': true, store: null, 'store/used': 0, bucket: 'other',
-    'invites/y': { song, role: 'owner' }, 'invites/x': null, 'people/ed0/name': 'Olga', [`edits/${song}`]: null, [`edits/${song}/list`]: null, [`edits/${song}/clients`]: null, [`saves/${song}`]: null, [`messages/${song}`]: null,
+    'invites/y': { song, role: 'owner' }, 'invites/x': null, 'people/ed0/name': 'Olga', 'people/ed0/handle': 'olga', 'names/ed': null, 'names/new': { id: 'ed0' }, 'published/p': null, 'published/q': { by: 'ed0' }, 'published/p/copy': true, 'pictures/p': null, 'pictures/ed0': 'x', 'masters/p/k': '[]',
+    [`songs/${song}/band`]: 'b', [`songs/${song}/listen`]: 'p', [`members/${song}/ed0/own`]: 'owner', [`members/${song}/stan0`]: { role: 'editor', name: 'Stan', band: 'b' }, 'bands/b': { name: 'Mine', owner: 'ed0' }, 'crew/b/ed0': { role: 'owner', name: 'Ed' }, 'mybands/ed0/b': 'owner', 'bandsongs/b': null, [`edits/${song}`]: null, [`edits/${song}/list`]: null, [`edits/${song}/clients`]: null, [`saves/${song}`]: null, [`messages/${song}`]: null,
     [`here/${song}`]: null, [`here/${song}/lisa0`]: null, 'something/else': 1, [`edits/${song}/more`]: 1,
   };
   for (const who of [olga, ed, stan, nina, null]) for (const [place, value] of Object.entries(values)) expect(await write(who, { [place]: value }), `${who?.uid} ${place}`).toBe(false);
@@ -200,4 +201,50 @@ test('new people start from what the owner saved, whatever an editor saves', asy
   for (const place of Object.keys(remove(named))) expect(await write(olga, { [place]: null }), 'half').toBe(false);
   for (const key of [named, start]) expect(await write(olga, remove(key))).toBe(true);
   expect(Object.keys((await at(`saves/${song}`)).songs)).toEqual([newer]);
+});
+
+/** A band with Olga and Stan in it. The song is Olga's, and Stan is in it through the band only. */
+async function band(): Promise<string> {
+  const id = randomUUID();
+  await server({
+    [`bands/${id}`]: { name: 'Band', owner: 'olga0', created: 1 }, [`pictures/${id}`]: 'data:', [`crew/${id}`]: { olga0: { role: 'owner', name: 'Olga' }, stan0: { role: 'member', name: 'Stan' } }, [`mybands/stan0/${id}`]: 'member',
+    [`bandsongs/${id}/${song}`]: 'olga0', [`songs/${song}/band`]: id, [`members/${song}/stan0`]: { role: 'editor', name: 'Stan', band: id }, [`members/${song}/lisa0`]: { role: 'editor', name: 'Lisa', own: 'listener', band: id },
+  });
+  return id;
+}
+const hello = (id: string, who: Who, change: Json = {}, key: string = randomUUID()): Json => ({ [`talk/${id}/${key}`]: { by: who.uid, name: { olga0: 'Olga', stan0: 'Stan' }[who.uid] ?? 'X', text: 'Hello', at: NOW, ...change } });
+
+test('a band\'s people read it and write its messages, and nobody else does', async () => {
+  const id = await band();
+  const inside = ['bands', 'crew', 'talk', 'pictures'];
+  for (const place of inside) for (const who of [olga, stan]) expect((await request(who, 'GET', `${place}/${id}`)).ok, place).toBe(true);
+  const strangers = outsiders.filter(([name]) => name !== 'with a pass, but not in the song');
+  for (const place of inside) for (const [name, who] of [...strangers, ['in the song only', ed] as const]) expect((await request(who, 'GET', `${place}/${id}`)).ok, `${name}: ${place}`).toBe(false);
+  expect([(await request(stan, 'GET', 'mybands/stan0')).body, (await request(olga, 'GET', 'mybands/stan0')).ok, (await request(stan, 'GET', `bandsongs/${id}`)).ok]).toEqual([{ [id]: 'member' }, false, false]);
+  const key = randomUUID();
+  expect(await write(stan, hello(id, stan, {}, key))).toBe(true);
+  expect(await write(olga, hello(id, olga))).toBe(true);
+  for (const [name, who] of [...strangers, ['in the song only', ed] as const]) expect(await write(who, hello(id, typeof who === 'object' && who ? who : stan)), name).toBe(false);
+  for (const change of [{ by: 'olga0' }, { name: 'Olga' }, { text: ' ' }, { text: 'x'.repeat(2001) }, { at: 5 }, { kind: 'joined' }]) expect(await write(stan, hello(id, stan, change)), JSON.stringify(change).slice(0, 40)).toBe(false);
+  for (const value of [hello(id, stan, { text: 'Changed' }, key), { [`talk/${id}/${key}`]: null }, { [`talk/${id}`]: null }, { [`crew/${id}/stan0/role`]: 'owner' }, { [`crew/${id}/ed0`]: { role: 'member', name: 'Ed' } }, { [`bands/${id}/owner`]: 'stan0' }, { [`pictures/${id}`]: 'x' }]) for (const who of [stan, olga]) expect(await write(who, value)).toBe(false);
+  await server({ [`crew/${id}/stan0`]: null });
+  for (const place of inside) expect((await request(stan, 'GET', `${place}/${id}`)).ok, place).toBe(false);
+  expect(await write(stan, hello(id, stan))).toBe(false);
+});
+
+test('a way in through a band ends with the band, whatever is left behind', async () => {
+  const id = await band();
+  const places = ['songs', 'members', 'sounds', 'edits', 'saves', 'messages', 'here'];
+  const reads = async (who: Who) => new Set(await Promise.all(places.map(async (x) => (await request(who, 'GET', `${x}/${song}`)).ok)));
+  const writes = async (who: Who, number: number) => [await send({ who, number }), await write(who, { [`messages/${song}/${randomUUID()}`]: { by: who.uid, name: who === stan ? 'Stan' : 'Lisa', text: 'Hello', at: NOW } }), await write(who, { [`here/${song}/${who.uid}/a`]: { who: '{}', at: NOW } })];
+  expect([[...await reads(stan)], await writes(stan, 1)]).toEqual([[true], [true, true, true]]);
+  const line = await at(`crew/${id}/stan0`);
+  for (const left of [{ [`crew/${id}/stan0`]: null }, { [`songs/${song}/band`]: null }, { [`songs/${song}/band`]: randomUUID() }]) {
+    await server({ [`crew/${id}/stan0`]: line, [`songs/${song}/band`]: id });
+    expect([...await reads(stan)]).toEqual([true]);
+    await server(left);
+    expect([[...await reads(stan)], await writes(stan, 2)], JSON.stringify(left)).toEqual([[false], [false, false, false]]);
+  }
+  // Lisa isn't in the band, but in the song by name: to listen.
+  expect([[...await reads(lisa)], await writes(lisa, 2)]).toEqual([[true], [false, true, true]]);
 });

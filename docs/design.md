@@ -20,7 +20,7 @@ People arrive here from BandLab, many of them on a cheap laptop, with a song the
 | `--rec` | `#ff5a45` | Recording and clipping, nothing else |
 | `--ok` | `#9db55c` | Finished well |
 
-Type: **Barlow Semi Condensed** (400, 500, 600) for the interface, 13px base, tabular figures for time and values. **Jost** (300, 500) for the wordmark, dialog titles and the start screen. Both are bundled, not fetched.
+Type: **Barlow Semi Condensed** (400, 500, 600) for the interface, 13px base, tabular figures for time and values. **Jost** (300, 500) for the wordmark, dialog titles and the Library. Both are bundled, not fetched.
 
 Corners 4px on clips and controls, 8px on dialogs. No shadows except under menus and dialogs. No gradients except the fade shapes on clips. Motion is only for things that move for a reason: playhead, meters, panel height, and the logo while a song loads. Respect `prefers-reduced-motion`.
 
@@ -32,21 +32,31 @@ A flower of five guitar picks, one of them cream: the one in your hand. The gaps
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ ◐ Song name ▾  Saved   │ ⏮ ▶ ● ⟳  1.1.00  0:00.0 │ 120 4/4 Am ♪ │ ↶ ↷  ▮▮ Export│
+│ ☰ ◐ BandLab's mix ▾            Song name            Last saved  ☺  Export │
+│ ↶ ↷ ⌨ ♩ 120 4/4 Am   ⏮ ▶ ● ⟳  1.1.00  0:00.0   Mastering  ▮▮▮  Tuner     │
 ├───────────────┬──────────────────────────────────────────────────────────┤
-│ + Track       │ ruler, markers, loop range                                │
+│ + Add track   │ ruler, markers, loop range              snap follow zoom  │
+│ AutoMix       ├──────────────────────────────────────────────────────────┤
 │ track head    │ clips                                                     │
 │ track head    │ clips                                                     │
 ├───────────────┴──────────────────────────────────────────────────────────┤
-│ Dock:  Clip · Sound · Effects · Mixer                     (resizable)     │
+│ Dock, one panel at a time                                  (resizable)    │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Tuning · Effects · Editor · Mixer       Lyrics and notes · Sounds · Keys  │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Top bar**, 48px. Position reads as bars.beats first, minutes second; click to swap.
-- **Track heads**, 248px: colour, name, mute, solo, arm, volume, pan, meter, and for imported tracks the Exact/Editable switch.
+Arranged like BandLab's studio, so that nobody has to look for anything.
+
+- **Two rows at the top**, 44px each. Above, the song: its menu, the logo (which leads to the Library), its name (edited where it stands), when it was last saved, the people and Export. Below, what plays it: undo, notes with the letter keys, metronome and tempo, key, transport and position, mastering, master volume and tuner. Position reads as bars.beats first, minutes second; click to swap.
+- **Track heads**, 280px, 248 in small windows: icon in the track's colour, number, name, mute, solo, effects, arm, volume, pan, meter, and for imported tracks the Exact/Editable switch. The arrow folds a track to a line of 32px. Folding belongs to this browser, not to the song.
+- **AutoMix** is the first row above the tracks.
+- **The bar at the bottom**, 44px, is always there and opens the panels: what a track is made of at the left (Tuning, Instrument or Drum kit), then Effects, Editor and Mixer, and at the right what belongs to the whole song. Every panel of a track has its volume, meter and pan at the right.
+- **Sounds** opens at the right (L, or Sounds at the bottom): packs, loops, single sounds, favourites, collections, recently used and your own files. The first loop sets a song's tempo. The first loop with a key sets the key, as long as only drums are in the song. New tracks for loops start at about -9 dB, so that all parts of a pack fit together.
+- **New track** is one dialog, which also comes up with a new song. Below the last track a dashed field says what can be dropped.
 - **Timeline** is drawn on canvas and stays smooth with 32 tracks and 1,000 clips.
-- **Dock** follows the selection. *Clip*: piano roll for notes, step grid for drum patterns, waveform with pitch, speed, gain, fades and reverse for audio. *Sound*: instrument and its controls, sampler pads, vocal tuning. *Effects*: the chain, left to right, in signal order. *Mixer*: every track as a strip, plus buses and master.
-- From 700 to 1100 px with a mouse, tracks keep their names. The top bar puts extra settings under More controls.
+- **Dock** follows the selection. *Editor*: piano roll for notes, step grid for drum patterns, waveform with pitch, speed, gain, fades and reverse for audio, and Turn into notes with Melody, Chords and Drums. *Instrument*, *Drum kit* or *Tuning*: instrument and its controls, sampler pads, or vocal tuning with its characters at the left, one large knob for the strength in the middle, key, scale and notes at the right, and the harmonies after that. *Effects*: the chain, left to right, in signal order. *Mixer*: every track as a strip, plus buses and master.
+- From 700 to 1100 px with a mouse the arrangement stays. What doesn't fit is under More controls.
 - Below 700 px, and up to 1100 px on a touch screen or when the window is under 500 px high, track names sit in the lanes. Tap a name to open its controls. Tap a clip to select it and place the playhead, then drag to move it. One finger scrolls and two zoom.
 - On a phone, playback and recording stay at the bottom. One panel opens above the tabs. In landscape below 500 px high and at least 640 px wide, the controls move to the top and the panel opens beside the timeline.
 
@@ -70,16 +80,20 @@ A change to the tuning, to the instrument or to an effect that changes the pitch
 
 After an import, the report opens once: how close the song is to BandLab's mixdown, in words first ("Matches BandLab's mix") with the numbers under it, then notes grouped by track. It stays available from the song menu, with a Copy button.
 
-## Start screen
+## Library
 
-Shown when no song is open: **New song**, **Bring a song from BandLab**, **Open a file**, and recent songs. The BandLab choice explains both ways in, in three steps each, and says plainly that BandLab's free accounts lose Studio on January 22, 2027, so projects should be exported before then.
+The home page, and where the logo leads from everywhere. At the left All songs, From BandLab, your bands (once working together is switched on) and Deleted songs; on phones these are a row above the list. Each song is one row: its picture, or its tracks drawn small when it has none, the name, and below it where it comes from, the people, the last change, length, tempo and key. A click opens it, the button on the picture plays it, and the three dots hold everything else. The song changed last comes first; one that came from BandLab keeps BandLab's date until you change it. No feed, no trends, nobody else's songs.
+
+With no songs yet the page shows how to bring them over, in three steps, and says plainly that BandLab's free accounts lose Studio on January 22, 2027.
+
+Every song has an address of its own (`#song/…`), and so has each part of the Library. A band's page sits between the Library and a song in the browser's history.
 
 ## Words
 
 - Say what happens: "Export WAV", then "Exported". Buttons use the same word all the way through.
 - Musicians' words: song, track, clip, notes, beat, effects. Not project entity, region, asset or buffer.
 - Errors say what went wrong and what to do. No apologies, no blame.
-- Every destructive action can be undone, so there are few "Are you sure?" dialogs. A deleted song goes to Deleted songs on the start screen for 30 days. Only deleting it for good asks.
+- Every destructive action can be undone, so there are few "Are you sure?" dialogs. A deleted song goes to Deleted songs in the Library for 30 days. Only deleting it for good asks.
 
 ## Keyboard
 

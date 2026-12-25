@@ -91,6 +91,23 @@ export const CHORDS = [
 
 export const chordById = (id: string): readonly number[] => (CHORDS.find((c) => c.id === id) ?? CHORDS[0]).steps;
 
+/** The names of the chords that are held at the same time, in order: "Am", "F". What has no name is left out. */
+export function chordNames(notes: readonly Note[]): string[] {
+  const names: string[] = [];
+  const sorted = sortNotes(notes);
+  for (let i = 0; i < sorted.length; i++) {
+    // Once every note that begins here has begun; strings are struck one after the other.
+    const at = sorted[i]!.start + 0.1;
+    if (sorted[i + 1] && sorted[i + 1]!.start < at) continue;
+    const held = sorted.filter((n) => n.start <= at && n.start + n.duration > at).map((n) => n.pitch).sort((a, b) => a - b);
+    const classes = new Set(held.map(mod12));
+    const named = held.flatMap((root) => CHORDS.filter((c) => c.steps.length === classes.size && c.steps.every((s) => classes.has(mod12(root + s))))
+      .map((c) => tonics(c.steps[1] === 3 ? 'minor' : 'major')[mod12(root)]! + c.suffix));
+    if (named[0] && named[0] !== names.at(-1)) names.push(named[0]);
+  }
+  return names;
+}
+
 /** The triad on each note of a seven-note scale, e.g. C, Dm, Em, F, G, Am, Bdim in C major. */
 export function diatonicChords(tonic: number, steps: readonly number[]): { name: string; root: number; steps: number[] }[] {
   if (steps.length !== 7) return [];

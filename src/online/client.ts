@@ -24,6 +24,19 @@ export async function person(): Promise<User> {
   return auth.currentUser;
 }
 
+let lines = 0;
+/** Only a hundred lines may be open at a time, so none stays open when neither a song nor a band needs it. Returns what lets go of it. */
+export function holdLine({ fb, db }: Client): () => void {
+  lines++;
+  fb.goOnline(db);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    if (!--lines) fb.goOffline(db);
+  };
+}
+
 /** What a request came back with when it wasn't what was asked for. */
 export class Refused extends Error {
   constructor(message: string, readonly status: number) { super(message); }

@@ -734,12 +734,14 @@ const GRID = Math.ceil(sampleRate / 8820), CELLS = 268, LAGS = CELLS / 2, HOP = 
 // Frames that a jump takes: of a whole period, and back home.
 const QUICK = Math.round(sampleRate * 0.00073), SLOW = Math.round(sampleRate * 0.004);
 registerProcessor('ol-autopitch', class extends PitchTracker {
-  static get parameterDescriptors() { return clocked({ tonic: 0, scale: 4095, strength: 0.5, mix: 1 }); }
+  static get parameterDescriptors() { return clocked({ tonic: 0, scale: 4095, strength: 0.5, mix: 1, way: 0, vibrato: 0 }); }
   constructor() {
     super();
     this.center = ${AUTOPITCH_FRAMES};
     this.s = new Splicer(this.center);
     this.next = 0; this.last = 0; this.lost = 0; this.speed = 1;
+    // Where the voice is on the whole, without its vibrato: \`mid\` for the note, \`steady\` and \`slower\` to tell a slide.
+    this.mid = this.steady = this.slower = this.held = 0; this.pulls = false;
     this.cells = new Float64Array(CELLS); this.alike = new Float64Array(LAGS + 1);
   }
   resetPitch() {
@@ -794,15 +796,37 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
     const bend = before - 2 * least + after;
     return best > low && best < high && bend > 0 ? best + (before - after) / (2 * bend) : best;
   }
+  /**
+   * Semitones to go when some vibrato stays or only clear mistakes count. The vibrato is what the pitch does around its
+   * average of the last 0.12 s. A new note begins where it was sung, and is brought to its place as that average forms.
+   */
+  milder(want, midi, begins, gentle, vibrato) {
+    const note = midi + want, part = begins ? 1 : 1 - Math.exp(-(this.n - this.last) / (sampleRate * 0.12));
+    if (begins) this.steady = this.slower = midi;
+    if (begins || this.note !== this.held) { this.mid = note; this.held = this.note; this.pulls = false; }
+    this.mid += (midi - this.mid) * (begins ? 0 : part);
+    if (!gentle) return want + (note - this.mid - want) * vibrato;
+    this.steady += (midi - this.steady) * part;
+    this.slower += (this.steady - this.slower) * part;
+    // On the way to another note, or sliding faster than two semitones a second.
+    if (Math.abs(midi - this.steady) > 0.7 || Math.abs(this.steady - this.slower) > 0.25) { this.pulls = false; return 0; }
+    const off = note - this.steady;
+    // Once it helps, it does so until the note is right.
+    this.pulls = Math.abs(off) > (this.pulls ? 0.1 : 0.3);
+    return this.pulls ? off : 0;
+  }
   /** Once a period, or every 15 ms while there is none. */
-  update(tonic, scale, strength) {
-    const s = this.s;
+  update(tonic, scale, strength, way, vibrato) {
+    const s = this.s, was = this.voiced;
     let period = this.voiced ? this.followOn(this.period) : 0;
     if (period < 6 * GRID || period > HOP * 1.1) period = this.search();
     this.voiced = period > 0;
     if (this.voiced) {
       this.period = period; this.lost = 0;
-      const want = this.correction(period, tonic, scale, 0.4), slow = 0.25 * (1 - strength) ** 2;
+      let want = this.correction(period, tonic, scale, 0.4), slow = 0.25 * (1 - strength) ** 2;
+      if (way === 1) slow *= 0.08;
+      if (way === 2) slow += 0.05;
+      if (way === 2 || vibrato > 0) want = this.milder(want, 69 + 12 * Math.log2(sampleRate / period / 440), !was, way === 2, vibrato);
       this.shift += (want - this.shift) * (slow > 0 ? 1 - Math.exp(-(this.n - this.last) / (sampleRate * slow)) : 1);
       this.speed = Math.pow(2, this.shift / 12);
     } else {
@@ -823,6 +847,7 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
     const s = this.s, goal = p.mix[0], frames = out[0].length;
     if (this.mix < 0) this.mix = goal;
     const strength = Math.min(1, Math.max(0, p.strength[0])), tonic = Math.round(p.tonic[0]), scale = Math.round(p.scale[0]);
+    const way = Math.round(p.way[0]), vibrato = p.vibrato[0];
     // Once everything a search or a tap can reach is silent and all has settled, only the clock goes on.
     let loud = false;
     for (let c = 0; c < main.length && !loud; c++) for (let i = 0; i < frames; i++) if (main[c][i] !== 0) { loud = true; break; }
@@ -835,7 +860,7 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
       const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
       s.push(a, b);
       if (goal === 0) { this.voiced = false; this.shift = 0; this.speed = 1; if (this.mix === 0) { s.d = this.center; s.fade = 0; } }
-      else if (this.n >= this.next) this.update(tonic, scale, strength);
+      else if (this.n >= this.next) this.update(tonic, scale, strength, way, vibrato);
       if (this.voiced && s.fade <= 0) {
         const lag = s.d - this.center;
         s.seam = QUICK;

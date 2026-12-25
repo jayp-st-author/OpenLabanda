@@ -4,6 +4,8 @@ import { slopeOf } from '../../engine/regions.ts';
 import { regionEnd } from '../../model/ops.ts';
 
 export const TRACK_HEIGHT = 72;
+/** A folded track: its name in one line, and clips just high enough to see where they are. */
+export const FOLDED_HEIGHT = 32;
 export const GROUP_HEIGHT = 32;
 export const LANE_HEIGHT = 56;
 /** On phones each track's name stands above its clips, and the clips are a little lower. */
@@ -27,18 +29,19 @@ export type TrackRow = Extract<Row, { type: 'track' }>;
 /**
  * Tracks in song order. A group's header goes above its first track and its other tracks follow it,
  * so a group always reads as one block even if its tracks are apart in the song. `open` is how many takes
- * each track shows.
+ * each track shows. On phones nothing is folded.
  */
-export function layoutRows(p: Project, rowScale: number, automation: boolean, phone = false, open: Readonly<Record<Id, number>> = {}): Row[] {
+export function layoutRows(p: Project, rowScale: number, automation: boolean, phone = false, open: Readonly<Record<Id, number>> = {}, folded?: ReadonlySet<Id>): Row[] {
   const rows: Row[] = [];
   const done = new Set<Id>();
-  const clipHeight = Math.round((phone ? PHONE.track : TRACK_HEIGHT) * rowScale);
-  const takesTop = clipHeight + (automation ? LANE_HEIGHT : 0);
+  const full = Math.round((phone ? PHONE.track : TRACK_HEIGHT) * rowScale);
   const takeHeight = phone ? PHONE.take : TAKE_HEIGHT;
   let y = 0;
   const groupHeight = phone ? PHONE.group : GROUP_HEIGHT;
   const push = (track: Track, inGroup: boolean) => {
     if (phone) y += NAME_HEIGHT;
+    const clipHeight = !phone && folded?.has(track.id) ? Math.min(FOLDED_HEIGHT, full) : full;
+    const takesTop = clipHeight + (automation ? LANE_HEIGHT : 0);
     const takes = open[track.id] ?? 0;
     const height = takesTop + (takes ? takes * takeHeight + (phone ? PHONE.foot : TAKES_FOOT) : 0);
     rows.push({ type: 'track', track, index: p.tracks.indexOf(track), y, height, clipHeight, inGroup, takes, takesTop, takeHeight });

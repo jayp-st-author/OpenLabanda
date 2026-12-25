@@ -149,6 +149,13 @@ export function Pop({ label, icon, children, title, on, bare }: {
     const below = box.bottom + 4;
     el.style.top = `${Math.max(4, below + el.offsetHeight < innerHeight ? below : box.top - el.offsetHeight - 4)}px`;
   };
+  // Also when what is in it grows, or it could reach past the edge of the window.
+  useEffect(() => {
+    if (!open) return;
+    const watch = new ResizeObserver(place);
+    watch.observe(panel.current!);
+    return () => watch.disconnect();
+  }, [open]);
   return (
     <>
       <button
@@ -159,7 +166,7 @@ export function Pop({ label, icon, children, title, on, bare }: {
       </button>
       <div
         ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dock-pop"
-        onToggle={(e) => { const now = e.newState === 'open'; setOpen(now); if (now) requestAnimationFrame(place); }}
+        onToggle={(e) => setOpen(e.newState === 'open')}
       >
         {open && (typeof children === 'function' ? children(() => panel.current?.hidePopover()) : children)}
       </div>

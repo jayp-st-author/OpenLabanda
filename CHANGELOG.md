@@ -6,7 +6,16 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
-- Whole-library import from BandLab: bring over your whole library in one run, with resume after a reload or interruption and originals kept alongside the studio's projects.
+- Sounds panel (L, or Sounds at the bottom): 16 packs of 128 loops and 201 single sounds, plus your own sound files kept in this browser. Search and filter by kind, genre, instrument, major or minor and tempo, keep favourites and collections, hear loops in the song's key and tempo, and drag or double-click them into the song, onto a sampler pad or onto a drum row. The first loop in an empty song sets its tempo, and the first loop with a key sets its key while only drums are there. Your own sounds follow the song's key and tempo.
+- The Library is the home page. It shows your songs with their picture, length, tempo, key, last change and people, the one changed last first. You can search and sort them, play one without opening it, give it a picture, and rename, copy, export or delete it from its menu. Songs from BandLab are marked. Each song has an address of its own, so Back and reloading work, and the logo leads home.
+- Bring your whole BandLab Library over: press the bookmark on BandLab's Library page and choose the songs, and they come one after the other. Songs keep their picture, date and the names of the people on them. After a stop or a reload it goes on where it was. Measured with three real songs of up to 19 tracks: each is as close to BandLab's mix as when it comes alone.
+- The studio is arranged like BandLab's: two rows at the top, foldable tracks, a bar with every panel at the bottom, and a New track dialog.
+- AutoMix: one press balances all tracks, with level, side, EQ, compression and a little room. Four styles, an amount, Before and After at the same loudness, and Remove. Tracks that play BandLab's own sound keep it.
+- Vocal tuning has 24 characters, three ways of tuning, up to two harmonies and Find the key.
+- Voice Cleaner, a new effect against noise and room echo, which also evens out the tone.
+- 140 effect presets in groups, with a search: 63 for voice, 25 for guitar, 15 for bass, and more for drums, keys and whole mixes.
+- Turn into notes also works for chords: piano, guitar, synth or choir. It says how many notes it found, how sure it is, and the names of the chords.
+- Online, not switched on yet: bands that share songs and a chat, profiles with a username, publishing a finished mix, and opening your own copy where its owner allows it.
 - Imported songs become ready for edits faster (measuring BandLab's sound alongside the mix and saving while sounds load) and the rest of BandLab's mix joins a playing song without a jump.
 - Export and mastering upgrades: export one track directly from its menu or pick individual tracks in Export; export stems as WAV, MP3 or M4A; set mastering input level automatically to -18 LUFS; match mastering tone and loudness to a reference song file (storing only its curve and name); and batch master finished audio files into a single file or ZIP.
 - Phone and touch editing: choose several clips at once to merge, move, copy or delete together; tap automation lines to add points, drag them with 44-pixel touch targets or tap a point to inspect and delete it; stretch clips and pick grid sizes in the phone controls; move tracks up or down from the track menu on any screen size; and loop MIDI and drum clips from the Clip tab.

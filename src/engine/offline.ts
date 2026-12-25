@@ -3,6 +3,7 @@ import type { Id, Project, Track } from '../model/types.ts';
 import { addedTo, isAudible, isGuided, isOn, soundSignature } from '../model/ops.ts';
 import { isMeasured, measureLeft } from './added.ts';
 import type { EffectCategory } from '../effects/types.ts';
+import { tuningShape } from '../effects/autopitch.ts';
 import { effectById } from '../effects/registry.ts';
 import { createGraph, hearing, heardBuses, heardMix, isPlain, keepCopies, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
@@ -61,7 +62,9 @@ function workOf(t: Track): number {
   if (isPlain(t)) return 0;
   // A changed effect is compared with how it was.
   const effects = (isWhole(t) ? addedTo(t) : isGuided(t) ? [...t.effects, ...t.exact!.was!.effects] : t.effects).filter(isOn).map((e) => WORK[effectById(e.type)?.category ?? 'utility']);
-  return effects.reduce((a, b) => a + b, isWhole(t) ? 0 : (isGuided(t) ? 4 : 0) + (t.autoPitch && !t.autoPitch.bypass ? 10 : 0) + (t.kind === 'audio' ? 0 : 8));
+  const tuning = t.autoPitch?.bypass ? null : t.autoPitch;
+  if (tuning && !isWhole(t)) effects.push(10, ...(tuningShape(tuning) ? [12] : []), ...(tuning.colour ?? []).map((e) => WORK[effectById(e.type)?.category ?? 'utility']));
+  return effects.reduce((a, b) => a + b, isWhole(t) ? 0 : (isGuided(t) ? 4 : 0) + (t.kind === 'audio' ? 0 : 8));
 }
 
 /**
@@ -69,7 +72,7 @@ function workOf(t: Track): number {
  * elsewhere. Browsers that don't tell how much memory there is count as a computer, or with a touch screen
  * as a phone with 4 GB.
  */
-function room(): number {
+export function room(): number {
   const { maxTouchPoints, deviceMemory = maxTouchPoints > 0 ? 4 : 8 } = navigator as Navigator & { deviceMemory?: number };
   return (Math.min(8, deviceMemory) / 8) * 2 ** 30;
 }

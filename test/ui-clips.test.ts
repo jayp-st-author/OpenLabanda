@@ -500,13 +500,13 @@ describe('turning a recording into notes', () => {
     return shown.mock.lastCall![1].filter((i): i is Item => i !== 'line' && 'label' in i);
   };
 
-  it('asks for melody or drums, the likely one first, and puts drums on a new drum track below', async () => {
+  it('asks for melody, chords or drums, the likely one first, and puts drums on a new drum track below', async () => {
     ui.session.audio.put('beat', beat());
     const clip = newAudioRegion('beat', 6, 4, 'Loop');
     studio().edit('add', (p) => addRegion({ ...p, assets: { ...p.assets, beat: { id: 'beat', name: 'beat', kind: 'audio', ext: 'wav', duration: 4 } } }, p.tracks[1]!.id, clip));
     const before = studio().project;
     const steps = studio().past.length;
-    expect((await kinds('One')).map((i) => i.label)).toEqual(['Melody', 'Drums']);
+    expect((await kinds('One')).map((i) => i.label)).toEqual(['Melody', 'Chords', 'Drums']);
     const [first] = await kinds('Loop');
     expect(first!.label).toBe('Drums');
     first!.run();

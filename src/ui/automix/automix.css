@@ -1,0 +1,24 @@
+.automix-row { position: relative; flex: none; width: 100%; }
+.automix-row > .dock-pop-button { display: flex; width: 100%; justify-content: flex-start; }
+.automix-row > .dock-pop-button > svg:last-child { margin-left: auto; }
+.automix-row > .ctl-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
+
+.strip .automix-row > .dock-pop-button > svg:first-child { display: none; }
+
+/* A row of its own between the tools and the tracks. The timeline shares the rows, so its clips begin lower too. The ruler stays at the top, as in BandLab. */
+.studio-main > .automix-row { grid-area: 2 / 1; background: var(--panel); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.studio-main > .automix-row > .dock-pop-button { height: 29px; padding: 0 10px; border: 0; border-radius: 0; background: none; font-weight: 500; }
+.studio-main > .automix-row > .dock-pop-button:hover { background: var(--raised); }
+.studio-main > .automix-row > .dock-pop-button.on > svg:first-child { color: var(--lamp); }
+.studio-main > .automix-row > .dock-pop-button > svg:last-child { transform: rotate(-90deg); }
+
+.automix { display: flex; flex-direction: column; gap: 10px; width: 460px; max-width: 100%; }
+.automix-line { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.automix-line:not(:has(.ctl-field)) { align-items: center; }
+.automix-line .ctl-progress { flex: 1; min-width: 80px; }
+.automix-tracks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.automix-tracks li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.automix-tracks p { grid-column: 2 / 4; }
+.automix-tracks p > span { display: block; font-size: 12px; }
+.automix-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+:root[data-size='phone'] .automix-tracks input { width: 24px; height: 24px; margin: 10px; }

@@ -654,7 +654,7 @@ test('a database of version 2 gets a place for kits and originals and loses noth
   const db = newTab();
   expect(await db.originals()).toEqual([]);
   await db.collect();
-  expect([fake.version, await db.list(), await (await db.asset('x'))!.text(), fake.stores.get('takes')!.size, await db.kits()]).toEqual([4, [{ id: 'a', name: 'Old', savedAt: 5 }], 'x', 1, []]);
+  expect([fake.version, await db.list(), await (await db.asset('x'))!.text(), fake.stores.get('takes')!.size, await db.kits()]).toEqual([5, [{ id: 'a', name: 'Old', savedAt: 5 }], 'x', 1, []]);
   await transfer(bandlab(), { db }).received;
   expect((await db.list()).length).toBe(4);
 });
@@ -664,7 +664,7 @@ test('a database of version 3 with kits gets a place for originals and loses not
   fake.version = 3;
   fake.stores.get('kits')!.set('k1', { id: 'k1', name: 'Mine', params: { mode: 'pads' }, pads: [], sounds: [] });
   const db = newTab();
-  expect([await db.originals(), (await db.kits()).map((k) => k.name), fake.version]).toEqual([[], ['Mine'], 4]);
+  expect([await db.originals(), (await db.kits()).map((k) => k.name), fake.version]).toEqual([[], ['Mine'], 5]);
 });
 
 const library = { type: 'library', songs: SONGS };
@@ -715,6 +715,45 @@ test('it listens to nobody but the BandLab tab that opened it, and says when the
   stop.abort();
   expect(await over).toBe('');
   expect(await receiveLibrary({ opener: null } as Window, newTab(), deps, () => {}, new AbortController().signal)).toContain('can\'t be reached');
+});
+
+test('a library is looked up, its pictures arrive, and one that somebody chose stays in round two', async () => {
+  const site = bandlab();
+  const { fetch: answer } = site.settings;
+  const png = new Uint8Array([0x89, ...new TextEncoder().encode('PNG'), 1]);
+  let pictures = 0;
+  site.settings.fetch = async (...args) => {
+    const url = new URL(String(args[0]));
+    if (url.hostname === 'images.test') { pictures++; return new Response(png); }
+    const n = /\/songs\/song-(\d)$/.exec(url.pathname)?.[1];
+    if (!n) return answer(...args);
+    await answer(...args);
+    return Response.json({ modifiedOn: '2026-11-02T10:00:00Z', author: { name: 'Ana' }, picture: { url: `https://images.test/${n}/` }, revision: { id: `made-up-${n}` } });
+  };
+  const db = newTab();
+  const cover = 'data:image/png;base64,AAAA';
+  const mine = 'data:image/png;base64,BBBB';
+  const t = twoTabs();
+  const received = receiveLibrary(t.openlab.self as unknown as Window, db, { ...deps, coverFrom: async () => cover }, () => {}, new AbortController().signal);
+  let hold: Promise<void> | undefined;
+  const { fetch: next } = site.settings;
+  site.settings.fetch = async (...args) => { await hold; return next(...args); };
+  t.onPost((data) => {
+    if (data.type !== 'saved' || data.revisionId !== 'made-up-2' || hold) return;
+    hold = (async () => {
+      await expect.poll(async () => (await db.list()).length, { interval: 5 }).toBe(2);
+      await new Promise((r) => setTimeout(r, 5));
+      const p = await db.load((await db.originals())[0]!.project!);
+      expect([p.cover, p.origin]).toMatchObject([cover, { modifiedAt: '2026-11-02T10:00:00Z', people: ['Ana'] }]);
+      await db.save({ ...p, cover: mine });
+    })();
+  });
+  const songs = [1, 2].map((n) => ({ id: `song-${n}`, title: `Tune ${n}` }));
+  const sent = await exportLibrary({ songs, sink: tabSink(t.bandlab.self, t.openlabHandle, `${OPENLAB}/`, new AbortController(), undefined, () => 0), ...site.settings });
+  expect([sent, await received]).toEqual([{ came: 2, stopped: null, failed: [] }, null]);
+  const made = await Promise.all((await db.originals()).map((o) => db.load(o.project!)));
+  expect(made.map((p) => [p.cover, p.tracks.filter((x) => x.exact).length, 'cover' in p.exactMix!.untouched!])).toEqual([[mine, 2, false], [cover, 2, false]]);
+  expect(pictures).toBe(2);
 });
 
 test('the export of a single song makes the calls it always made', async () => {

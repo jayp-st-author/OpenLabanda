@@ -1,4 +1,6 @@
 /** Finding the key, tempo and notes of a recording in the background, and pitches live. */
+import type { measureSound } from './automix.ts';
+import type { soundToChords } from './chords.ts';
 import type { soundToDrums } from './drums.ts';
 import type { Job } from './jobs.ts';
 import type { detectKey } from './key.ts';
@@ -23,6 +25,15 @@ export const findNotes = (channels: Float32Array[], sampleRate: number, options:
 
 export const findDrums = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToDrums> => (
   analyse({ kind: 'drums', channels, sampleRate }, signal) as Result<typeof soundToDrums>);
+
+/** Several notes at a time. What it has learned to hear is only fetched here, because few songs need it. */
+export async function findChords(channels: Float32Array[], sampleRate: number, signal?: AbortSignal, tell?: (fraction: number) => void): Promise<ReturnType<typeof soundToChords>> {
+  const { weights } = await import('./basic-pitch/weights.ts');
+  return analyse({ kind: 'chords', channels, sampleRate, weights: weights() }, signal, tell) as Result<typeof soundToChords>;
+}
+/** What AutoMix needs to know of a track. */
+export const listenToTrack = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof measureSound> => (
+  analyse({ kind: 'mix', channels, sampleRate }, signal) as Result<typeof measureSound>);
 
 const findSung = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToSung> => (
   analyse({ kind: 'sung', channels, sampleRate }, signal) as Result<typeof soundToSung>);
@@ -60,21 +71,21 @@ export function sungIn(source: AudioBuffer, from: number, to: number, signal?: A
 }
 
 /** Rejects with the signal's reason when cancelled. */
-async function analyse(job: Job, signal?: AbortSignal): Promise<unknown> {
+async function analyse(job: Job, signal?: AbortSignal, tell?: (fraction: number) => void): Promise<unknown> {
   signal?.throwIfAborted();
-  if (typeof Worker !== 'undefined') return inWorker(job, signal);
+  if (typeof Worker !== 'undefined') return inWorker(job, signal, tell);
   const { run } = await import('./jobs.ts');
   signal?.throwIfAborted();
-  return run(job);
+  return run(job, tell);
 }
 
-function inWorker(job: Job, signal?: AbortSignal): Promise<unknown> {
+function inWorker(job: Job, signal?: AbortSignal, tell?: (fraction: number) => void): Promise<unknown> {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   let cancel = () => {};
   return new Promise((resolve, reject) => {
     cancel = () => reject(signal!.reason);
     signal?.addEventListener('abort', cancel);
-    worker.onmessage = (e) => resolve(e.data);
+    worker.onmessage = (e) => { if (typeof e.data === 'number') tell?.(e.data); else resolve(e.data); };
     worker.onerror = () => reject(new Error('Listening to this recording failed. Try a shorter part of it, or reload the page.'));
     // Copied, not handed over: the song still needs its audio.
     worker.postMessage(job);

@@ -189,7 +189,7 @@ describe('files', () => {
 });
 
 describe('saving', () => {
-  it('saves by itself a second after an edit, says when it can\'t, and reopens the last song', async () => {
+  it('saves by itself a second after an edit, says when it can\'t, and opens it again', async () => {
     await ui.song.newSong();
     const { id } = studio().project;
     expect(disk.songs.has(id)).toBe(true);
@@ -215,7 +215,7 @@ describe('saving', () => {
 
     ui.song.useApp.setState({ screen: 'start' });
     studio().open(newProject());
-    await ui.song.reopenLast();
+    await ui.song.openSaved(id);
     expect(studio().project.id).toBe(id);
     expect(studio().project.tracks).toHaveLength(2);
   });
@@ -258,7 +258,7 @@ describe('screens', () => {
     for (const name of ['Vocals', 'Guitar', 'Keys']) expect(heads).toContain(`aria-label="Volume of ${name}"`);
     expect(html(createElement(ui.mixer.Mixer))).toContain('aria-label="Master"');
     expect(html(createElement(ui.timeline.Timeline))).toContain('Playhead');
-    expect(html(createElement(ui.start.StartScreen, { openFiles: noop }))).toContain('Bring a song from BandLab');
+    expect(html(createElement(ui.home.Home, { openFiles: noop }))).toContain('From BandLab');
     expect(html(createElement(ui.exportDialog.ExportDialog))).toContain('Export WAV');
     expect(html(createElement(ui.report.ReportDialog))).toContain('Import report');
     expect(html(createElement(ui.keys.ShortcutsDialog))).toContain('Quantize');

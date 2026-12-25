@@ -1,0 +1,162 @@
+/** The Library: your songs, whenever none is open. */
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { create } from 'zustand';
+import { onlineAvailable } from '../../online/config.ts';
+import { run } from '../actions.ts';
+import { Button, Menu, type MenuItem, topDialog } from '../controls.tsx';
+import { closeDialog, showDialog } from '../dialogs/ask.tsx';
+import { openBandlabDialog } from '../dialogs/ImportDialogs.tsx';
+import { MasterFilesDialog } from '../dialogs/MasterFilesDialog.tsx';
+import { chooseFiles } from '../files.ts';
+import { formatSize, plural } from '../format.ts';
+import { Icon, Mark } from '../icons.tsx';
+import { LIBRARY_READY, LibraryLine } from '../library.tsx';
+import { AccountButton } from '../online/Account.tsx';
+import { Glyph } from '../online/bits.tsx';
+import { refreshQuietly } from '../online/session.ts';
+import { Invitations, useLinks } from '../online/Songs.tsx';
+import { useOnline } from '../online/state.ts';
+import { useView } from '../session.ts';
+import { newSong, useApp } from '../song.ts';
+import { showBand, useBand } from './address.ts';
+import { Deleted } from './Deleted.tsx';
+import { Invitation } from './Invitation.tsx';
+import { playOrPause, stopListening, useListening } from './listen.ts';
+import { PlayerBar } from './PlayerBar.tsx';
+import { Row } from './Row.tsx';
+import { arrange, entriesOf, type Sort, useSongs, type View } from './songs.ts';
+import './home.css';
+
+/** Stays as it is while a song is open in between. */
+export const useHome = create<{ view: View; sort: Sort; search: string }>(() => ({ view: 'all', sort: 'changed', search: '' }));
+
+const SORTS: Record<Sort, string> = { changed: 'Last changed', name: 'Name', newest: 'Newest' };
+interface Place { view: View; name: string; icon: ReactNode }
+/** The links on the left. More kinds of songs, or other pages, go in here. */
+const PLACES: Place[] = [{ view: 'all', name: 'All songs', icon: <Icon name="wave" /> }, { view: 'bandlab', name: 'From BandLab', icon: <Icon name="bring" /> }];
+const ONLINE_PLACES: Place[] = [{ view: 'shared', name: 'Shared with me', icon: <Glyph name="person" /> }, { view: 'together', name: 'Collaborations', icon: <Glyph name="share" /> }];
+const WHOLE = 'Bring my whole library';
+const NONE: Record<View, string> = {
+  all: 'No songs yet.', bandlab: 'No songs from BandLab yet. Import brings them here.', shared: 'Nobody has shared a song with you yet.',
+  together: 'Nothing yet. Open a song, press Share, and it shows here on every device you sign in on.', deleted: '',
+};
+
+const isBusy = (el: Element | null): boolean => !!topDialog() || !!el?.closest?.('button, input, select, textarea, a, summary, [popover]');
+
+/** Bytes this site takes in the browser. Undefined where the browser doesn't say. */
+function useSpace(songs: unknown): number | undefined {
+  const [space, setSpace] = useState<number>();
+  useEffect(() => { globalThis.navigator?.storage?.estimate?.().then(({ usage }) => setSpace(usage), console.debug); }, [songs]);
+  return space;
+}
+
+/** The bands' screens, fetched once there is a band to show. Null until then, and without a connection. */
+function useBandScreens(wanted: boolean): typeof import('../online/Bands.tsx') | null {
+  const [screens, setScreens] = useState<typeof import('../online/Bands.tsx') | null>(null);
+  useEffect(() => { if (wanted) import('../online/Bands.tsx').then(setScreens, console.debug); }, [wanted]);
+  return screens;
+}
+
+export function Home({ openFiles }: { openFiles(files: File[]): void }) {
+  const { songs, bin, refresh } = useSongs();
+  const { view: chosen, sort, search } = useHome();
+  const notice = useApp((s) => s.notice);
+  const phone = useView((v) => v.size === 'phone');
+  const me = useOnline((s) => s.me);
+  const online = useOnline((s) => s.songs);
+  const links = useLinks();
+  const bands = useOnline((s) => s.bands.length > 0);
+  const space = useSpace(songs);
+  const signedIn = onlineAvailable && !!me;
+  const view = signedIn || !ONLINE_PLACES.some((p) => p.view === chosen) ? chosen : 'all';
+  const asked = useBand((s) => s.id);
+  const band = signedIn ? asked : null;
+  const screens = useBandScreens(signedIn && (bands || !!band));
+  const entries = useMemo(() => songs && entriesOf(songs, online ?? [], links), [songs, online, links]);
+  const shown = useMemo(() => entries && arrange(entries, view, sort, search), [entries, view, sort, search]);
+  const then = useCallback((job: Promise<unknown>) => run(job.finally(refresh)), [refresh]);
+
+  useEffect(() => {
+    refreshQuietly();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== ' ' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !useListening.getState().song || isBusy(e.target as Element | null)) return;
+      e.preventDefault();
+      if (!e.repeat) playOrPause();
+    };
+    window.addEventListener('keydown', onKey);
+    // This screen goes when a song opens.
+    return () => { window.removeEventListener('keydown', onKey); stopListening(); };
+  }, []);
+
+  const importItems = (): MenuItem[] => [
+    ...(LIBRARY_READY ? [{ label: WHOLE, icon: 'bring', run: openBandlabDialog } satisfies MenuItem] : []),
+    { label: 'Bring songs from BandLab', icon: 'bring', run: openBandlabDialog },
+    { label: 'Open a file', icon: 'folder', ...(!phone && { about: 'Or drop it anywhere: songs, BandLab exports, audio and MIDI' }), run: () => void chooseFiles().then(openFiles) },
+    { label: 'Master finished files', icon: 'effects', run: () => showDialog(<MasterFilesDialog />) },
+  ];
+  const sortItems = (): MenuItem[] => (Object.keys(SORTS) as Sort[]).map((s) => ({ label: SORTS[s], checked: s === sort, run: () => useHome.setState({ sort: s }) }));
+  const create = <Button primary icon="plus" className="home-new" onClick={() => run(newSong())}>New song</Button>;
+  const link = ({ view: to, name, icon }: Place, count?: number) => (
+    <button key={to} type="button" aria-current={to === view && !band ? 'page' : undefined} onClick={() => { useHome.setState({ view: to }); showBand(null); }}>
+      {icon}<span>{name}</span>{!!count && <span className="home-count num">{count}</span>}
+    </button>
+  );
+  const isEmpty = !entries?.length;
+  const whole = LIBRARY_READY && !!songs && isEmpty && <Button icon="bring" className="home-new" onClick={openBandlabDialog}>{WHOLE}</Button>;
+
+  return (
+    <div className="home">
+      <header className="home-head">
+        <h1><Mark size={32} /><span>OpenLa<b>banda</b><span className="sr-only">, Library</span></span></h1>
+        {onlineAvailable && <AccountButton words />}
+      </header>
+      <div className="home-body">
+        <div className="home-side">
+          <nav aria-label="Library">
+            {PLACES.map((p) => link(p))}
+            {signedIn && ONLINE_PLACES.map((p) => link(p))}
+            {signedIn && bands && screens && <><h2>Bands</h2><screens.BandLinks open={showBand} current={band} /></>}
+            <hr />
+            {link({ view: 'deleted', name: 'Deleted songs', icon: <Icon name="trash" /> }, bin.songs.length)}
+          </nav>
+          <p className="dim">
+            {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
+            Songs stay in this browser, on this {phone ? 'device' : 'computer'}. {onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'}
+          </p>
+        </div>
+        <main className="home-main">
+          {notice && <p className="notice" role="alert">{notice}</p>}
+          {LIBRARY_READY && <LibraryLine songs={songs} changed={refresh} />}
+          {signedIn && <Invitations />}
+          {band ? (
+            <section aria-label="Band">
+              {screens ? <screens.BandPage id={band} left={() => showBand(null)} edited={closeDialog} /> : <p role="status">The band shows once there is a connection.</p>}
+            </section>
+          ) : view === 'deleted' ? <Deleted {...bin} then={then} refresh={refresh} /> : (
+            <section aria-label={[...PLACES, ...ONLINE_PLACES].find((p) => p.view === view)!.name}>
+              <div className="home-tools">
+                {!isEmpty && <Menu className="ctl-button" label={`Sort by: ${SORTS[sort]}`} items={sortItems}><span>{SORTS[sort]}</span><Icon name="chevron" size={12} /></Menu>}
+                <span className="home-tools-gap" />
+                <Menu className="ctl-button" label="Import" items={importItems}><Icon name="bring" /><span>Import</span></Menu>
+                {!phone && whole}
+                {!phone && create}
+              </div>
+              {!isEmpty && (
+                <label className="home-search">
+                  <Icon name="search" />
+                  <input className="ctl-input" type="search" aria-label="Search songs and people" placeholder="Search songs and people" value={search} onChange={(e) => useHome.setState({ search: e.target.value })} />
+                </label>
+              )}
+              {songs?.length === 0 && isEmpty && !signedIn && <Invitation />}
+              {shown?.length === 0 && (!isEmpty || signedIn) && <p className="dim home-none">{search.trim() && !isEmpty ? `Nothing here matches "${search.trim()}".` : NONE[view]}</p>}
+              <ul className="home-songs" aria-label="Songs">{shown?.map((s) => <Row key={s.key} song={s} then={then} />)}</ul>
+              {signedIn && me.invited && !online && <p className="dim" role="status">Your online songs show once there is a connection. Those you have opened here open without one.</p>}
+              {search.trim() && <p className="sr-only" role="status">{plural(shown?.length ?? 0, 'song')} found</p>}
+            </section>
+          )}
+        </main>
+      </div>
+      <footer className="home-foot"><PlayerBar />{phone && whole}{phone && create}</footer>
+    </div>
+  );
+}

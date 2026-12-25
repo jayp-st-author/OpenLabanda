@@ -1,72 +1,153 @@
-/** The panel under the timeline: tabs, height, and whichever tab is open. */
+/** The bar at the bottom, and the panel it opens under the timeline. On phones the tabs belong to the panel itself. */
 import { useRef } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { clamp } from '../model/ops.ts';
-import { IconButton } from './controls.tsx';
+import { useStudio } from '../model/store.ts';
+import type { TrackKind } from '../model/types.ts';
+import { IconButton, Tooltip } from './controls.tsx';
+import { InputColumn } from './dialogs/InputDialog.tsx';
 import { Dock } from './dock/Dock.tsx';
+import { useFxBus } from './dock/fxBus.ts';
+import { useDockTrack } from './dock/shared.tsx';
 import { Icon, type IconName } from './icons.tsx';
-import { Mixer } from './Mixer.tsx';
+import { showKeys } from './keys.ts';
+import { Mixer, TrackLevel } from './Mixer.tsx';
+import { hasNewText, toggleNotes, useNotes } from './notes.ts';
 import { TrackSheet } from './phone/TrackSheet.tsx';
+import { openers } from './shortcuts.ts';
+import { KIND_ICON } from './TrackHeads.tsx';
+import { toggleSounds, useSounds } from './sounds/state.ts';
 import { type DockTab, showDock, useView } from './view.ts';
 import './dockframe.css';
 
-const TRACK = { id: 'track', label: 'Track', icon: 'wave' } as const;
-const TABS: { id: DockTab; label: string; icon: IconName }[] = [
-  { id: 'clip', label: 'Clip', icon: 'pencil' }, { id: 'sound', label: 'Sound', icon: 'keys' },
-  { id: 'effects', label: 'Effects', icon: 'effects' }, { id: 'mixer', label: 'Mixer', icon: 'mixer' },
+interface Tab { id: DockTab; label: string; icon: IconName; tip: string }
+const PHONE_TABS: Tab[] = [
+  { id: 'track', label: 'Track', icon: 'wave', tip: '' }, { id: 'clip', label: 'Clip', icon: 'pencil', tip: '' }, { id: 'sound', label: 'Sound', icon: 'keys', tip: '' },
+  { id: 'effects', label: 'Effects', icon: 'effects', tip: '' }, { id: 'mixer', label: 'Mixer', icon: 'mixer', tip: '' },
+];
+/** What makes the sound of each kind of track. */
+const SOUND: Record<TrackKind, Omit<Tab, 'id'>> = {
+  audio: { label: 'Tuning', icon: 'mic', tip: 'The input and tuning of this track' },
+  instrument: { label: 'Instrument', icon: 'keys', tip: 'Choose the instrument of this track' },
+  drums: { label: 'Drum kit', icon: 'drums', tip: 'Choose the drum kit of this track' },
+};
+const tabsOf = (kind: TrackKind): Tab[] => [
+  { id: 'sound', ...SOUND[kind] }, { id: 'effects', label: 'Effects', icon: 'effects', tip: 'The effects of this track' },
+  { id: 'clip', label: 'Editor', icon: 'pencil', tip: 'Edit the selected clip' }, { id: 'mixer', label: 'Mixer', icon: 'mixer', tip: 'Every track side by side' },
 ];
 const MIN = 160;
-const most = () => Math.max(MIN, innerHeight - 260);
+const most = () => Math.max(MIN, innerHeight - 300);
+const close = () => useView.setState({ dockOpen: false });
 
-export function DockFrame() {
-  const { shown, phone, dockOpen, dockHeight } = useView(useShallow((v) => ({ shown: v.dockTab, phone: v.size === 'phone', dockOpen: v.dockOpen, dockHeight: v.dockHeight })));
-  const tabs = phone ? [TRACK, ...TABS] : TABS;
-  // The window may have grown since.
-  const dockTab = shown === 'track' && !phone ? 'clip' : shown;
-  const drag = useRef<{ y: number; height: number } | null>(null);
-  const resize = (height: number) => useView.setState({ dockHeight: clamp(height, MIN, most()) });
-  const onTabKey = (e: KeyboardEvent) => {
+/** The tabs, and the arrow keys between them. Pressing the open one closes the panel. */
+function Tabs({ tabs, label, disabled = () => false }: { tabs: Tab[]; label: string; disabled?(tab: DockTab): boolean }) {
+  const { shown: last, open, phone } = useView(useShallow((v) => ({ shown: v.dockTab, open: v.dockOpen, phone: v.size === 'phone' })));
+  // A window that was as small as a phone may have left it on the tab only phones have.
+  const shown = last === 'track' && !phone ? 'clip' : last;
+  const free = tabs.filter((t) => !disabled(t.id));
+  // The Tab key reaches one of them, which has to be one that can be pressed.
+  const stop = free.some((t) => t.id === shown) ? shown : free[0]!.id;
+  const onKeyDown = (e: KeyboardEvent) => {
     const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!by) return;
     e.preventDefault();
-    const next = tabs[(tabs.findIndex((t) => t.id === dockTab) + by + tabs.length) % tabs.length]!;
+    const next = free[(free.findIndex((t) => t.id === stop) + by + free.length) % free.length]!;
     showDock(next.id);
     document.getElementById(`dock-tab-${next.id}`)?.focus();
   };
   return (
-    <section className={`dock${dockOpen ? ' open' : ''}`} aria-label="Dock">
-      {dockOpen && (
-        <div
-          className="dock-resize" role="separator" aria-orientation="horizontal" aria-label="Dock height" tabIndex={0}
-          aria-valuenow={Math.round(dockHeight)} aria-valuemin={MIN} aria-valuemax={most()}
-          onPointerDown={(e: PointerEvent<HTMLElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { y: e.clientY, height: dockHeight }; }}
-          onPointerMove={(e) => { if (drag.current) resize(drag.current.height + drag.current.y - e.clientY); }}
-          onPointerUp={() => { drag.current = null; }}
-          onKeyDown={(e) => {
-            const by = e.key === 'ArrowUp' ? 20 : e.key === 'ArrowDown' ? -20 : 0;
-            if (by) { e.preventDefault(); resize(dockHeight + by); }
-          }}
-        />
-      )}
-      <div className="dock-bar">
-        <div role="tablist" aria-label="Dock" onKeyDown={onTabKey}>
-          {tabs.map((t) => (
-            <button
-              key={t.id} id={`dock-tab-${t.id}`} type="button" role="tab" aria-selected={dockOpen && dockTab === t.id} aria-controls="dock-panel"
-              tabIndex={dockTab === t.id ? 0 : -1} onClick={() => (dockOpen && dockTab === t.id ? useView.setState({ dockOpen: false }) : showDock(t.id))}
-            >
-              <Icon name={t.icon} size={phone ? 18 : 14} />{t.label}
-            </button>
-          ))}
-        </div>
-        <IconButton small icon="chevron" className={dockOpen ? '' : 'dock-up'} label={dockOpen ? 'Close the dock' : 'Open the dock'} onClick={() => useView.setState({ dockOpen: !dockOpen })} />
+    <div role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+      {tabs.map((t) => {
+        const on = open && shown === t.id;
+        const button = (
+          <button
+            key={t.id} id={`dock-tab-${t.id}`} type="button" role="tab" aria-selected={on} aria-controls="dock-panel" disabled={disabled(t.id)}
+            tabIndex={stop === t.id ? 0 : -1} onClick={() => (on ? close() : showDock(t.id))}
+          >
+            <Icon name={t.icon} size={phone ? 18 : 16} />{t.label}
+          </button>
+        );
+        return t.tip ? <Tooltip key={t.id} text={disabled(t.id) ? 'Select a track first' : t.tip}>{button}</Tooltip> : button;
+      })}
+    </div>
+  );
+}
+
+/** Along the bottom of the window: the panels of the selected track, then what belongs to the whole song. */
+export function BottomBar() {
+  const track = useDockTrack();
+  const bus = useFxBus();
+  const notes = useNotes((s) => s.open);
+  const seen = useNotes((s) => s.seen);
+  const sounds = useSounds((s) => s.open);
+  const news = useStudio((s) => hasNewText(s.project, seen));
+  const nothing = (tab: DockTab) => tab !== 'mixer' && !track && !(tab === 'effects' && bus);
+  return (
+    <footer className="bottom" aria-label="Panels">
+      <Tabs label="Panels" tabs={tabsOf(track?.kind ?? 'audio')} disabled={nothing} />
+      <div className="bottom-end">
+        <Tooltip text="Lyrics and notes" shortcut="Shift+N"><button type="button" className={news ? 'bar-dot' : ''} aria-label={`Lyrics and notes${news ? '. The import brought some' : ''}`} aria-pressed={notes} onClick={toggleNotes}><Icon name="file" size={16} />Lyrics and notes</button></Tooltip>
+        <Tooltip text="Loops and single sounds" shortcut="L"><button type="button" aria-pressed={sounds} onClick={toggleSounds}><Icon name="note" size={16} />Sounds</button></Tooltip>
+        <Tooltip text="Keyboard shortcuts" shortcut={showKeys('Ctrl+/')}><button type="button" onClick={() => openers.shortcuts()}><Icon name="info" size={16} />Shortcuts</button></Tooltip>
       </div>
-      {dockOpen && (
-        <div id="dock-panel" className="dock-panel" role="tabpanel" aria-labelledby={`dock-tab-${dockTab}`} style={{ height: dockHeight }}>
-          {dockTab === 'mixer' ? <Mixer /> : dockTab === 'track' ? <TrackSheet /> : <Dock tab={dockTab} onTab={showDock} />}
+    </footer>
+  );
+}
+
+export function DockFrame() {
+  const { shown, phone, open, height } = useView(useShallow((v) => ({ shown: v.dockTab, phone: v.size === 'phone', open: v.dockOpen, height: v.dockHeight })));
+  // The window may have grown since.
+  const tab = shown === 'track' && !phone ? 'clip' : shown;
+  if (!phone) return open ? <Panel tab={tab} height={height} /> : null;
+  return (
+    <section className={`dock${open ? ' open' : ''}`} aria-label="Dock">
+      <div className="dock-bar">
+        <Tabs label="Dock" tabs={PHONE_TABS} />
+        <IconButton small icon="chevron" className={open ? '' : 'dock-up'} label={open ? 'Close the dock' : 'Open the dock'} onClick={() => useView.setState({ dockOpen: !open })} />
+      </div>
+      {open && (
+        <div id="dock-panel" className="dock-panel" role="tabpanel" aria-labelledby={`dock-tab-${tab}`} style={{ height }}>
+          {tab === 'mixer' ? <Mixer /> : tab === 'track' ? <TrackSheet /> : <Dock tab={tab} onTab={showDock} />}
         </div>
       )}
+    </section>
+  );
+}
+
+function Panel({ tab, height }: { tab: DockTab; height: number }) {
+  const track = useDockTrack();
+  const bus = useFxBus();
+  const drag = useRef<{ y: number; height: number } | null>(null);
+  const resize = (to: number) => useView.setState({ dockHeight: clamp(to, MIN, most()) });
+  const own = tab === 'mixer' || (tab === 'effects' && bus) ? null : track;
+  const { label, icon } = tabsOf(track?.kind ?? 'audio').find((t) => t.id === tab)!;
+  return (
+    <section className="dock open" aria-label="Dock">
+      <div
+        className="dock-resize" role="separator" aria-orientation="horizontal" aria-label="Dock height" tabIndex={0}
+        aria-valuenow={Math.round(height)} aria-valuemin={MIN} aria-valuemax={most()}
+        onPointerDown={(e: PointerEvent<HTMLElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { y: e.clientY, height }; }}
+        onPointerMove={(e) => { if (drag.current) resize(drag.current.height + drag.current.y - e.clientY); }}
+        onPointerUp={() => { drag.current = null; }}
+        onKeyDown={(e) => {
+          const by = e.key === 'ArrowUp' ? 20 : e.key === 'ArrowDown' ? -20 : 0;
+          if (by) { e.preventDefault(); resize(height + by); }
+        }}
+      />
+      <header className="dock-head">
+        <IconButton small icon="close" label="Close the dock" onClick={close} />
+        <span style={own ? { color: own.color } : undefined}><Icon name={own ? KIND_ICON[own.kind] : icon} size={16} /></span>
+        <h3>{own ? own.name : tab === 'effects' && bus ? bus.name : label}</h3>
+        {own && <span className="dim">{label}</span>}
+      </header>
+      <div className="dock-body" style={{ height }}>
+        {tab === 'sound' && own?.kind === 'audio' && <InputColumn key={own.id} trackId={own.id} />}
+        <div id="dock-panel" className="dock-panel" role="tabpanel" aria-labelledby={`dock-tab-${tab}`}>
+          {tab === 'mixer' ? <Mixer /> : tab !== 'track' && <Dock tab={tab} onTab={showDock} />}
+        </div>
+        {own && <section className="dock-side" aria-label={`Level of ${own.name}`}><TrackLevel track={own} /></section>}
+      </div>
     </section>
   );
 }

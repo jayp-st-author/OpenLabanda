@@ -24,8 +24,8 @@ export async function storeSound(id: Id, name: string, buffer: AudioBuffer): Pro
 
 const VIDEO = /\.(mp4|m4v|mov|3gp|webm)$/i;
 
-/** Read an audio file someone chose, or the sound of a video. Add the returned asset to the song's `assets`. */
-export async function readSound(file: File): Promise<Asset> {
+/** Read an audio file someone chose, or the sound of a video, without keeping it for the open song. */
+export async function openSound(file: File): Promise<{ asset: Asset; blob: Blob; sound: AudioBuffer }> {
   const id = crypto.randomUUID();
   audio.put(id, file);
   const video = VIDEO.test(file.name) || file.type.startsWith('video/');
@@ -38,9 +38,14 @@ export async function readSound(file: File): Promise<Asset> {
     throw new Error(`"${file.name}" can't be read as sound. Convert it to WAV or MP3 and add it again.`);
   }
   // The pictures of a video would only fill the storage.
-  if (video && sound.length * sound.numberOfChannels * 4 < file.size) return storeSound(id, file.name.replace(/\.\w+$/, ''), sound);
-  const { duration } = sound;
-  unsaved.set(id, file);
+  const small = video && sound.length * sound.numberOfChannels * 4 < file.size;
   const [, name = file.name, ext = 'wav'] = /^(.*)\.([a-z0-9]{1,8})$/i.exec(file.name) ?? [];
-  return { id, name, kind: 'audio', ext: ext.toLowerCase(), duration };
+  return { asset: { id, name, kind: 'audio', ext: small ? 'wav' : ext.toLowerCase(), duration: sound.duration }, blob: small ? encodeWav(sound, 32) : file, sound };
+}
+/** The same for the open song. Add the returned asset to its `assets`. */
+export async function readSound(file: File): Promise<Asset> {
+  const { asset, blob, sound } = await openSound(file);
+  if (blob !== file) return storeSound(asset.id, asset.name, sound);
+  unsaved.set(asset.id, file);
+  return asset;
 }

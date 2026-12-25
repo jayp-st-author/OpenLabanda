@@ -6,6 +6,22 @@
 .bar-name svg { flex: none; color: var(--dim); }
 .bar-save { color: var(--dim); white-space: nowrap; }
 .bar-save.failed { height: 28px; padding: 0 8px; background: none; border: 1px solid var(--rec); border-radius: 4px; color: var(--text); }
+/* On a computer, two rows: the song above, what plays and records it below. */
+.bar.two { display: block; padding: 0; }
+.bar-row { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; }
+.bar-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.bar-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bar-side.end { justify-content: flex-end; }
+.bar-side .bar-save { overflow: hidden; text-overflow: ellipsis; }
+.bar-side .bar-save b { font-weight: 400; color: var(--text); }
+.bar-title { field-sizing: content; min-width: 90px; max-width: 38vw; height: 30px; padding: 0 10px; background: none; border: 1px solid transparent; border-radius: 4px; text-align: center; text-overflow: ellipsis; font-size: 16px; font-weight: 600; }
+.bar-title:hover { border-color: var(--line); }
+.bar-title:focus { background: var(--bg); border-color: var(--lamp); }
+/* It fits; should a long preset name or large letters say otherwise, it scrolls instead of being cut off. */
+.bar-play-row { overflow-x: auto; scrollbar-width: none; }
+.bar-play-row > * { flex: none; }
+.bar-mastering { display: flex; align-items: center; gap: 6px; }
+.bar-mastering .dock-pop-button { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar-group { display: flex; align-items: center; gap: 2px; flex: none; }
 .bar-group .ctl-input { text-align: center; background: var(--raised); }
 .bar-group .ctl-input, .bar-group .ctl-select, .bar-tap { margin-right: 4px; }
@@ -16,8 +32,11 @@
 .bar-record.ctl-icon.on { background: var(--rec); color: var(--ink); }
 .bar-position { display: flex; align-items: baseline; gap: 10px; flex: none; width: 146px; height: 32px; padding: 0 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; line-height: 30px; }
 .bar-position span:first-child { font-size: 18px; font-weight: 500; flex: 1; text-align: left; }
-.bar-master { display: flex; flex-direction: column; gap: 1px; flex: none; width: 110px; }
-.bar-master .ctl-fader { flex: none; height: 18px; }
+.bar-master { display: flex; align-items: center; gap: 8px; }
+.bar-master > svg { color: var(--dim); }
+.bar-master .ctl-fader { flex: none; width: 96px; }
+.bar-master .ctl-value { width: 46px; }
+.bar-master .ctl-meter { flex: none; width: 60px; }
 .bar-mix { line-height: 0; }
 .bar-mix .dock-pop-button { height: 18px; padding: 0; background: none; border: 0; color: var(--dim); font-size: 12px; font-weight: 400; }
 .bar-mix .dock-pop-button:hover, .bar-mix .dock-pop-button[aria-expanded='true'] { color: var(--text); background: none; }
@@ -28,14 +47,20 @@
   position: absolute; z-index: 4; top: calc(100% + 1px); right: 8px; max-width: calc(100% - 16px); padding: 3px 8px; box-sizing: border-box;
   background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 4px 4px; color: var(--dim); font-size: 12px; pointer-events: none;
 }
+/* On a computer there is room for it beside the badge. */
+.bar-side .bar-learning { position: static; display: flex; gap: 5px; min-width: 0; max-width: none; margin: 0; padding: 0; background: none; border: 0; white-space: nowrap; }
+.bar-side .bar-learning span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.bar-side .bar-learning .num { flex: none; }
 
 .tools { display: flex; align-items: center; gap: 2px; padding: 0 6px 0 8px; background: var(--panel); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; }
-.tools-add { margin-right: auto; height: 26px; }
+.tools-add.ctl-button { margin-right: auto; height: 28px; padding: 0 14px 0 10px; border-radius: 14px; }
 
-@media (max-width: 1180px) {
-  .bar { gap: 8px; padding: 0 8px; }
-  .bar-master { width: 76px; }
-  .bar-mix .dock-pop-button svg { display: none; }
+@media (width < 1300px) {
+  .bar-row { gap: 8px; padding: 0 8px; }
+  .bar-play-row .bar-position { width: 92px; }
+  .bar-play-row .bar-position .dim { display: none; }
+  .bar-master .ctl-fader { width: 70px; }
+  .bar-master .ctl-meter { width: 40px; }
 }
 .more { display: flex; flex-direction: column; gap: 14px; }
 .more section { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
@@ -43,19 +68,12 @@
 .more-master .ctl-meter { width: 200px; }
 
 /* Small windows on a computer: what doesn't fit is behind the three dots. */
+html[data-size='narrow'] { --heads: 248px; }
 html[data-size='narrow'] .more-master { display: none; }
 @media (width < 900px) {
   html[data-size='narrow'] .more-master { display: flex; }
-  html[data-size='narrow'] .bar-master { width: auto; }
-  html[data-size='narrow'] .bar-master > :not(.bar-mix) { display: none; }
-  /* The gap of an empty box would still show. */
-  html[data-size='narrow'] .bar-master:not(:has(.bar-mix)) { display: none; }
-}
-@media (width < 800px) {
-  html[data-size='narrow'] .bar { gap: 4px; }
-  html[data-size='narrow'] .bar-song > .mark, html[data-size='narrow'] .bar-save:not(.failed) { display: none; }
-  html[data-size='narrow'] .bar-position { width: 92px; }
-  html[data-size='narrow'] .bar-position .dim { display: none; }
+  html[data-size='narrow'] .bar-master { display: none; }
+  html[data-size='narrow'] .bar-side .mark { display: none; }
 }
 .click-settings { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .click-accents { display: flex; gap: 4px; }

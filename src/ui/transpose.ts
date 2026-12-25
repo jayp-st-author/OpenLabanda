@@ -58,6 +58,8 @@ const moveRegion = (r: Region, semitones: number): Region => (r.type === 'midi'
   ? { ...r, notes: r.notes.map((n) => ({ ...n, pitch: movedNote(n.pitch, semitones) ?? n.pitch })) }
   : { ...r, pitchShift: movedClip(r.pitchShift, semitones) ?? r.pitchShift });
 
+const moveTuning = <T extends { tonic: number }>(a: T, semitones: number): T => ({ ...a, tonic: mod12(a.tonic + semitones) });
+
 /**
  * Every note and sound but the drums. What plays the original app's render keeps that sound, as clips that can be
  * shifted, unless its clips have been edited: then the clips are shifted.
@@ -73,7 +75,9 @@ export function transposeSong(p: Project, semitones: number, key: string): Proje
       ...t,
       playback: 'editable',
       regions: t.regions.map((r) => moveRegion(r, semitones)),
-      autoPitch: t.autoPitch && { ...t.autoPitch, tonic: mod12(t.autoPitch.tonic + semitones) },
+      autoPitch: t.autoPitch && {
+        ...moveTuning(t.autoPitch, semitones), ...(t.autoPitch.before && { before: moveTuning(t.autoPitch.before, semitones) }),
+      },
       effects: t.effects.map((e) => moveEffect(e, semitones)),
     })),
   };

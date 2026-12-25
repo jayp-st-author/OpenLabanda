@@ -14,18 +14,18 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 
 | Section | ✅ | 🟡 | ⬜ | ➖ | Total |
 |---|--:|--:|--:|--:|--:|
-| [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
+| [Bringing your songs over](#bringing-your-songs-over) | 9 | 2 | 0 | 0 | 11 |
 | [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
-| [Notes and drums](#notes-and-drums) | 23 | 1 | 0 | 3 | 27 |
-| [Instruments and sounds](#instruments-and-sounds) | 11 | 2 | 6 | 4 | 23 |
-| [Effects](#effects) | 31 | 7 | 3 | 1 | 42 |
-| [Mixing and mastering](#mixing-and-mastering) | 10 | 0 | 4 | 0 | 14 |
+| [Notes and drums](#notes-and-drums) | 24 | 0 | 0 | 3 | 27 |
+| [Instruments and sounds](#instruments-and-sounds) | 15 | 3 | 1 | 4 | 23 |
+| [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
+| [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
-| [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
-| [Phones](#phones) | 3 | 0 | 3 | 0 | 6 |
+| [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
+| [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 135 | 18 | 25 | 9 | 187 |
+| **All** | 145 | 21 | 14 | 9 | 189 |
 
 ## Milestones
 
@@ -51,6 +51,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Bring a whole BandLab project over with one press | 🟡 | Works on a computer with the bookmark or the extension. A phone can't run them, but it can open the finished file. Sign in to BandLab first. Tests; three songs of up to 19 tracks and 409 MB brought over by hand. |
+| Bring your whole BandLab library over in one go | ✅ | On a computer. Press the bookmark on BandLab's Library page and choose the songs; they keep their picture, date and people, and it goes on after a stop. Tests; three songs of up to 19 tracks brought over by hand in one go, each as close to BandLab's mix as when it came alone. |
 | Tempo, time signature, key, tracks, clips, fades and mixer settings come along | ✅ | Tests; checked by hand. |
 | Notes and drum patterns come along | ✅ | Tests; checked by hand. |
 | Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
@@ -140,7 +141,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Fixed velocity, and a display of the note you play | ✅ | Tests. |
 | Control the studio with MIDI knobs and faders | ✅ | Remembered in this browser. Not on iPhone or iPad. Tests. |
 | Play with the letter keys | ✅ | As a piano, or with every letter a step of the song's key. Hold Tab for sustain. For computers. Tests. |
-| Turn a voice, an instrument or drums into notes ◆ | 🟡 | One melody at a time, or drums. No chords. |
+| Turn a voice, an instrument or drums into notes ◆ | ✅ | Melodies, chords and drums. Organs and some pads come out badly. Tests. |
 | Export the notes of one track as MIDI | ✅ | One track, or the whole song. Tests; checked by hand. |
 
 ## Instruments and sounds
@@ -161,11 +162,11 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Starter kits for the sampler | ✅ | Six kits of 16 pads in different styles, made from our own drums and instruments when you choose one. Tests. |
 | Make a drum kit with AI | ➖ | We don't make music or sounds with AI. |
 | Play one sound across the keyboard | ✅ | With loop, normalise and reverse. It takes your own files, which BandLab's doesn't. Tests. |
-| Library of free loops and single sounds | ⬜ | Planned, from public sources with clear licences. BandLab's own library stays with BandLab. |
-| Packs, favourites and collections | ⬜ | Comes with the library. |
-| Find sounds by genre, instrument, tempo and key | ⬜ | Comes with the library. |
-| Listen to sounds and drag them into the song | ⬜ | Comes with the library. The L key opens the instruments for now. |
-| Your own sounds online, with tags ◆ | ⬜ | For now, add files to each song. |
+| Library of free loops and single sounds | ✅ | 16 packs of 128 loops and 201 single sounds made from our own instruments and kits, plus your own files. BandLab's own library stays with BandLab. Tests. |
+| Packs, favourites and collections | ✅ | 16 packs, hearts for favourites, named collections and recently used sounds, kept in this browser. Tests. |
+| Find sounds by genre, instrument, tempo and key | ✅ | Search by name, pack, genre, instrument or mood, and filter by kind, genre, instrument, major or minor, and tempo range. Tests. |
+| Listen to sounds and drag them into the song | ✅ | Hear loops in the song's key and tempo, and drag or double-click them into the song or onto a sampler pad or drum row. Press L to open. Tests. |
+| Your own sounds online, with tags ◆ | 🟡 | Add your own files with tempo, key, genre and mood, and have them follow the song's key and tempo. Kept in this browser, not synced online yet. Tests. |
 | Finished beats to sing or rap over | ⬜ | You can import a beat you have. |
 | Weekly limits on sounds | ➖ | We have no paid plans, so there is nothing to limit. |
 | SongStarter | ➖ | It makes song ideas for you. Our tools work on what you made. |
@@ -206,16 +207,16 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Warm overdrive and vibrato pedals | ✅ | Tests. |
 | Wah, distortion, fuzz, phaser, flanger and tremolo | ✅ | Flanger, pedal mode on Auto Wah, plus distortion, fuzz, phaser and tremolo. Tests. |
 | Guitar and bass amps with speaker cabinets | ✅ | Eight guitar and bass amp characters in one effect with matched or chosen cabinets, plus standalone amp heads and cabinets. Tests. |
-| Presets for voice, guitar and bass | 🟡 | 14 for voice, 8 for guitar and 5 for bass. BandLab has more than 110. |
+| Presets for voice, guitar and bass | ✅ | 63 for voice, 25 for guitar and 15 for bass, in groups with a search. Tests. |
 | Save your own presets and share them | 🟡 | Saving works. You share them as a file, not with a link. |
 | Describe a sound and get a preset ◆ | ⬜ |  |
 | Improve your effects with AI ◆ | ⬜ |  |
-| 24 named vocal tuning effects ◆ | 🟡 | Tuning works, and some vocal presets use it. None of the 24 characters. |
+| 24 named vocal tuning effects ◆ | ✅ | 24 characters of our own, in four groups, and three ways of tuning. Tests. |
 | Tune a voice to a key and scale, also while you record | ✅ | The key can be found from a clip. Tests; controls checked by hand. |
 | Choose the notes to tune to ◆ | ✅ | Tests; controls checked by hand. |
-| Choose how the tuning works ◆ | ⬜ | There is one way of tuning, no choice. |
-| Harmonies mixed in with the tuned voice ◆ | 🟡 | With the Harmonizer effect on the same track, not in the tuning itself. |
-| Voice Cleaner: noise, room echo and tone ◆ | 🟡 | Removes noise. Nothing yet takes away room echo or sets the EQ for you. |
+| Choose how the tuning works ◆ | ✅ | Natural, Tight and Gentle. Tests. |
+| Harmonies mixed in with the tuned voice ◆ | ✅ | Up to two extra voices in the song's scale, with level and side. Tests. |
+| Voice Cleaner: noise, room echo and tone ◆ | ✅ | Made for rooms. In a hall that rings for more than about a second it helps little. Tests. |
 | Voice Changer ◆ | ➖ | Not now, and probably never: an AI voice in place of your own. |
 | Harmonizer ◆ | 🟡 | Up to four voices with their own level, side and interval, made from your own voice. None of BandLab's eight AI singers. |
 | Move single sung notes ◆ | 🟡 | Move, slice, join, steady and reset notes. The voice always keeps its colour: no mode that changes it, and no solo button in the editor. |
@@ -233,8 +234,8 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Low, mid and high in the mastering ◆ | ✅ | Tests; checked by hand. |
 | Master a song to sound like another one ◆ | ✅ | Choose a reference audio file to measure a smoothed tone curve and loudness match (only the curve and name are kept), or keep BandLab's learned mastering. Tests. |
 | Input level before mastering, set by hand or by itself | ✅ | Manual input knob plus Auto button calibrated to -18 LUFS. Tests. |
-| Master finished files, several at once | ✅ | Master files dialog on the start screen and song menu processes one file at a time into one file or one ZIP. Tests. |
-| AutoMix ◆ | ⬜ | Planned. |
+| Master finished files, several at once | ✅ | Master files dialog in the Library and song menu processes one file at a time into one file or one ZIP. Tests. |
+| AutoMix ◆ | 🟡 | One press sets level, side, EQ, compression and a little room for every track, in four styles, with Before and After and a way back. Tests. Nobody has judged it by ear on real songs yet. |
 | Split a song into voice, drums, bass and the rest | ⬜ | Planned. |
 | Split into seven parts, strings and backing vocals ◆ | ⬜ |  |
 | 360 Reality Audio | ⬜ |  |
@@ -253,29 +254,30 @@ Most of our effects do the same job as BandLab's and have the same main controls
 
 ## Sharing and working together
 
-Working on a song together is written on Firebase, Backblaze B2 and a small Vercel function, and tested against local emulators. It isn't switched on in the public studio yet.
+Working on songs together is written on Firebase, Backblaze B2 and a small Vercel function, and tested against local emulators. It isn't switched on in the public studio yet.
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
+| The Library: all your projects on the home page | ✅ | With pictures, length, tempo, key and people, search, sorting, playing without opening, versions, copies and deleted songs. Your songs only, no feed. Tests; checked by hand at the size of a computer and of a phone. |
 | Keep versions of a song and go back to them | ✅ | Tests; checked by hand. |
 | Saved by itself | ✅ | In your browser. Tests; checked by hand. |
 | Get a deleted song back for 30 days | ✅ | Tests; checked by hand. |
 | Lyrics and notes next to the song | ✅ | Others see them too once working together is switched on. Tests; checked by hand. |
 | Work without internet | ✅ | After the first visit, with everything in the studio. Tests; checked by hand. |
-| Invite people by name, email or link | 🟡 | Email and link are built on Firebase, not switched on in the public studio yet. No invites by username. |
+| Invite people by name, email or link | 🟡 | All three are built on Firebase and tested on emulators, not switched on in the public studio yet. |
 | Work on a song at the same time | 🟡 | Built on Firebase and tested on emulators, not switched on in the public studio yet. |
-| Share songs with a band | ⬜ | Not rebuilt on Firebase yet. |
-| Publish a song | ⬜ | Not rebuilt on Firebase yet. |
-| Let others make their own copy of your song | ⬜ | Not rebuilt on Firebase yet. |
+| Share songs with a band | 🟡 | Songs, a chat and roles for a group, with a page in the Library. Built on Firebase and tested on emulators, not switched on yet. |
+| Publish a song | 🟡 | A finished mix with a page of its own, for people with an account. Built on Firebase and tested on emulators, not switched on yet. |
+| Let others make their own copy of your song | 🟡 | You decide for each song you publish. Built on Firebase and tested on emulators, not switched on yet. |
 | Chat inside a song | 🟡 | Built on Firebase and tested on emulators, not switched on in the public studio yet. |
-| Profiles | ⬜ | Not rebuilt on Firebase yet. |
+| Profiles | 🟡 | A name, a username, a picture, a text and your published songs. Built on Firebase and tested on emulators, not switched on yet. |
 
 ## Phones
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| Listen, record and make small edits on a phone | ✅ | Tests; phone layout checked in browser, not yet on a real phone. |
-| The full editor on a phone | ✅ | Tests; phone layout checked in browser, not yet on a real phone. |
+| Listen, record and make small edits on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
+| The full editor on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
 | Automation on a phone | ✅ | Arm a track while playing, or tap the line to add points, drag to move and tap a point to see its value or delete it. Tests. |
 | Looper | ⬜ |  |
 | Performance effects for the looper: filter and gate pads, stutter, tape stop | ⬜ |  |

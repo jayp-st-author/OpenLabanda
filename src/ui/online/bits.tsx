@@ -66,6 +66,7 @@ export function CopyField({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
+export const listenLink = (id: string): string => `${new URL('.', location.href).href}#listen/${id}`;
 export const inviteLink = (code: string): string => `${new URL('.', location.href).href}#invite=${encodeURIComponent(code)}`;
 
 export function Text({ label, value, onChange, note, ...rest }: {

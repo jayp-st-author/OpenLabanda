@@ -18,8 +18,11 @@ export function editChain(p: Project, id: Id, run: (p: Project) => Project): Pro
 export interface ChainItem { type: string; params: Record<string, ParamValue>; bypass?: boolean }
 export interface Chain { effects: ChainItem[]; fxMix: number }
 
+/** The setting by which AutoMix knows its own effects; see src/ui/automix/apply.ts. */
+export const AUTOMIX = 'automix';
 export const toChain = (t: Track): Chain => ({
-  fxMix: t.fxMix, effects: t.effects.map(({ type, params, bypass }) => ({ type, params: { ...params }, bypass })),
+  // On another track it would be an effect like any other, and not say what this one was like.
+  fxMix: t.fxMix, effects: t.effects.map(({ type, params: { [AUTOMIX]: _, ...params }, bypass }) => ({ type, params, bypass })),
 });
 
 /** Settings a chain leaves out get their usual values, so a saved chain keeps its sound if defaults change later. */
