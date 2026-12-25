@@ -259,7 +259,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| The Library: all your projects on the home page | 🟡 | With pictures, length, tempo, key and people, search, sorting, playing without opening, versions, copies and deleted songs. Your songs only, no feed. Works on a computer. On a phone, once the songs fill more than the screen, the newest ones, the search and the Import button can't be reached. You can't export a song's mix from here. Tests; tried by hand. |
+| The Library: all your projects on the home page | 🟡 | With pictures, length, tempo, key and people, search, sorting, playing without opening, versions, copies and deleted songs. Your songs only, no feed. On computers and phones. You can't export a song's mix from here. Tests; tried by hand. |
 | Keep versions of a song and go back to them | ✅ | Tests; checked by hand. |
 | Saved by itself | ✅ | In your browser. Tests; checked by hand. |
 | Get a deleted song back for 30 days | ✅ | Tests; checked by hand. |

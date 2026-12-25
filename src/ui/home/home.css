@@ -58,7 +58,7 @@
 /* The phone's own: the links on top, and what the thumb needs below. */
 html[data-size='phone'] {
   .home-head { height: calc(56px + var(--up)); padding: var(--up) calc(12px + var(--right)) 0 calc(16px + var(--left)); }
-  .home-body { display: flex; flex-direction: column; align-items: stretch; gap: 16px; padding: 0 calc(12px + var(--right)) 16px calc(12px + var(--left)); }
+  .home-body { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 16px; padding: 0 calc(12px + var(--right)) 16px calc(12px + var(--left)); }
   .home-side { display: contents; }
   .home-side nav { order: 0; flex: none; flex-direction: row; gap: 4px; margin: 0 -12px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; }
   .home-side nav button { flex: none; min-height: 44px; }
@@ -66,7 +66,7 @@ html[data-size='phone'] {
   .home-side .band-links { flex: none; flex-direction: row; gap: 4px; }
   .home-side .band-links button { max-width: 200px; }
   .home-side hr { flex: none; width: 1px; margin: 8px 4px; border: 0; background: var(--line); }
-  .home-main { order: 1; min-width: 0; }
+  .home-main { order: 1; flex: none; min-width: 0; }
   .home-side p { order: 2; padding: 0; }
   .home-search input { height: 44px; font-size: 16px; }
   .home-song { gap: 4px 12px; }

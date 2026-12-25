@@ -107,6 +107,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- On a phone, the Library starts at the top however many songs there are. Before, the search and the links were out of reach once the list was longer than the screen.
+- All seven tabs of the Sounds panel are visible in every window. Before, the last two were cut off without a hint.
 - Changing or switching off a chorus, an ensemble or a phaser that is in BandLab's sound no longer makes the track too loud. On four instruments with a chorus and an overdrive, against a version whose right answer is known, the clip was 3.5 to 5.2 dB too loud, 4.3 on average, and is now 0.6 off on average and 1.3 at most. In the worst second it was up to 7.4 dB, and is 2.5. 66 other changes, on 23 tracks of three real songs, stay within 0.2 dB of what they were or come nearer.
 - Clips that play backwards begin where BandLab plays them once a track plays OpenLabanda.Studio's own sound. The five such clips of seven real songs were 16 to 28 ms early and are now at most 5 ms off, because BandLab counts from the end of the file with the silence that fills it up. This goes for songs imported from now on.
 - Messages at the bottom of the screen, such as the one about a new version, can be pressed, reached with Tab and read out while a dialog is open, for example the import report. Until now they lay behind it, or on top of it without reacting. "Reload to update" waits for an import from BandLab's downloads, an export, freezing and noise removal, which a reload would have stopped.
