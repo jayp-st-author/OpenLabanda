@@ -1,6 +1,7 @@
 /** The column beside the timeline: one head per track, one bar per group. Scrolls with the clips. */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
+import { isFarOff } from '../engine/match.ts';
 import { defaultInstrumentParams } from '../instruments/registry.ts';
 import { sampler } from '../instruments/sampler.ts';
 import type { Id, Track, TrackKind } from '../model/types.ts';
@@ -31,6 +32,7 @@ import { Icon } from './icons.tsx';
 import { inputLevel } from './inputs.ts';
 import { lanesOf, shownLane } from './lanes.ts';
 import { useLongPress } from './long-press.ts';
+import { useMeasured } from './match-watch.ts';
 import { Others } from './online/Others.tsx';
 import { keyboardLabel } from './keyboards.ts';
 import { arm, useInput } from './recording.ts';
@@ -125,24 +127,30 @@ export function trackMenu(t: Track): MenuItem[] {
   ];
 }
 
+export const FAR_OFF = 'Our version of this track is far off from BandLab\'s';
 export function PlaybackSwitch({ track }: { track: Track }) {
   const fits = useStudio((s) => fitsTempo(track, s.project.bpm));
+  const id = useId();
+  // What is known about the track comes while it is on screen.
+  useMeasured();
   if (isFrozen(track)) return <IconButton small icon="snowflake" label={`Unfreeze ${track.name}`} onClick={() => unfreezeTrack(track.id)} />;
   if (!track.exact) return null;
   const set = (playback: Track['playback']) => { if (playback !== track.playback) edit(playback === 'exact' ? 'Play Exact' : 'Play Editable', (p) => setPlayback(p, track.id, playback)); };
   const options = [
     ['exact', 'Exact', fits && playsClips(track) ? 'No effects are on, so the track plays its own clips. BandLab\'s sound comes back when you turn them on again' : fits ? `BandLab\'s own sound${track.exact.made ? '. Only what isn\'t in it plays with OpenLabanda.Studio\'s effects' : ' of this track'}` : 'BandLab\'s own sound only fits the tempo the song had'],
-    ['editable', 'Editable', 'All of your clips with OpenLabanda.Studio\'s effects'],
+    ['editable', 'Editable', `All of your clips with OpenLabanda.Studio\'s effects${isFarOff(track) ? `. ${FAR_OFF}` : ''}`],
   ] as const;
   return (
     <div className="head-switch" role="radiogroup" aria-label={`How ${track.name} plays`}>
       {options.map(([value, text, tip]) => (
         <Tooltip key={value} text={tip}>
-          <button type="button" role="radio" aria-checked={track.playback === value} disabled={value === 'exact' && !fits} onClick={() => set(value)}>
+          <button type="button" role="radio" aria-checked={track.playback === value} aria-describedby={`${id}${value}`} disabled={value === 'exact' && !fits} onClick={() => set(value)}>
             {value === 'exact' && <Icon name="lock" size={11} />}{text}
           </button>
         </Tooltip>
       ))}
+      {/* The tooltip only exists while it is shown. */}
+      {options.map(([value, , tip]) => <span key={value} id={`${id}${value}`} hidden>{tip}</span>)}
     </div>
   );
 }
