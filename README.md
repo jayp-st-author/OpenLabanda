@@ -52,7 +52,7 @@ Every track arrives in two forms at once:
 
 Tracks with effects or instruments start in Exact. Plain recordings start in Editable, where they need nothing re-created.
 
-You can edit clips in Exact too. A clip you move or copy takes BandLab's sound along. When you change a beat or a melody, each note is taken from another place in BandLab's recording where the same one plays. Only what isn't in there, such as a note the track never had, plays with OpenLabanda.Studio's effects and instruments, and the rest of the track stays BandLab's. New effects play on top of BandLab's sound. Change the tempo, and drums and notes keep BandLab's sound too. Change an effect that is already in it, and BandLab's sound takes on just the difference your change makes. Only another instrument, vocal tuning or an effect that changes the pitch makes that one track Editable, at the loudness and tone it had.
+You can edit clips in Exact too. A clip you move or copy takes BandLab's sound along. When you change a beat or a melody, each note is taken from another place in BandLab's recording where the same one plays. Only what isn't in there, such as a note the track never had, plays with OpenLabanda.Studio's effects and instruments, and the rest of the track stays BandLab's. New effects play on top of BandLab's sound. Change the tempo, and drums and notes keep BandLab's sound too. Change an effect that is already in it, and BandLab's sound takes on just the difference your change makes. Turn all of them off, and a track of recordings plays its own clips. Only another instrument, vocal tuning or an effect that changes the pitch makes that one track Editable, at the loudness and tone it had.
 
 ```mermaid
 flowchart LR

@@ -106,14 +106,18 @@ own dry sound +                                         +-> guide -> effects add
 ```
 
 - `src/engine/guide.ts` compares *then* and *now* in windows of 2,048 frames, 512 apart, for each side. The render is filtered by the difference in loudness at every frequency. Where nothing differs the gain is 1, and the render comes out as it went in.
-- A gain goes up to 4. What is still missing, such as the longer tail of a reverb, comes from *now* itself.
+- An equaliser also shifts the phase, and a drive can turn the sound upside down. So the render is turned by the angle between *then* and *now* too, as far as they match: fully where they are the same sound, not at all where they have nothing in common, as with a chorus or most of a reverb.
+- A gain goes up to 4. What is still missing, such as the longer tail of a reverb, comes from *now* itself, as much as makes both together as loud as they should be.
 - Both chains, the guide and the render have different delays. The strip starts the render later, and the guide holds back whatever is early by whole samples (`waits`).
+- A render plays the effects before the first changed one only once, for both chains. While listening that isn't done, because the next knob may be one of those.
 - Turning a knob only moves the effect in the *now* chain. The strip is built anew when a track begins or ends being guided, and when effects come, go, move or are turned on or off.
 - Both chains need the clips and the instrument, so a guided track counts as edited (`isPieced`), and its recordings are loaded. Until they are there, it plays the render without the change. Where one of its clips plays our own sound, that is *now*.
 - Effects that change the pitch (`TUNING`) are left out, because no filter turns one note into another. If they are set as before, the others can be changed.
 - `was` counts towards `MOST_MADE`. Songs that knew their effects before there was `was` only get it from the untouched song. If a track in one had been changed and set back to Exact, it doesn't get any: its changes weren't heard, and still aren't.
-- A gain leaves phases alone. So a change that takes away most of a reverb or an echo makes the render softer where they ring, but doesn't make it dry. After an equaliser or an overdrive is turned off, the turn it gave the waves is still there. Neither changes how loud any frequency is.
-- Measured against a known truth, on 23 tracks of three real songs: 43 changed knobs are off by 0.8 dB in loudness on average and 98.7 % similar, where our own effects are off by 4.4 dB and 84 % similar. Of 23 effects turned off, the loudness is off by 1.8 dB instead of 3.8, but the similarity is 79 % instead of 85, because of those phases.
+- No filter takes a reverb out of a sound. A change that takes away most of one makes the render softer where it rings, but doesn't make it dry.
+- Measured against a known truth, on 23 tracks of three real songs: 43 changed knobs are off by 0.8 dB in loudness on average and 98.8 % similar, where our own effects are off by 4.4 dB and 84 % similar. Of 23 effects turned off, the loudness is off by 1.8 dB instead of 3.8, and the similarity is 97.5 % instead of 84. Below 90 % are a reverb turned off (81 %) and the release of a gate in front of a chorus (86 %).
+
+With no effect of the render left on, an audio track without vocal tuning plays its own clips instead (`playsClips`), without a guide or an equaliser. They are BandLab's recordings, and 25 clips in seven songs are 100.0 % similar to BandLab's render of a track without effects. That doesn't go for clips at another speed or pitch (`isRecorded`): there the two programs stretch differently, and the similarity is near 0 % although the loudness fits. Such a track stays guided. The rest treats both kinds of track the same.
 
 ### Our own sound of an imported track
 
