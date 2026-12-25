@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import type { ExactMix, Id, MixRest, Project } from '../model/types.ts';
 import { AudioStore } from '../engine/audio-store.ts';
+import { isNoMemory } from '../engine/memory.ts';
 import { isCurrent } from '../engine/rest.ts';
 import { isFrozen, thaw, usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
@@ -68,7 +69,8 @@ export async function withRest(project: Project, sounds: AudioStore, signal: Abo
     return add(project);
   } catch (e) {
     signal.throwIfAborted();
-    // As in the open song, which then plays without it.
+    if (isNoMemory(e)) throw e;
+    // As in the open song, which then plays without it. `mixClosed` tells.
     console.error(e);
     return project;
   }

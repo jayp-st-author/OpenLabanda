@@ -3,8 +3,11 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { makeSong } from './fixtures/make-song.ts';
+import { measured } from '../src/engine/added.ts';
+import { matches } from '../src/engine/match.ts';
 import { MIXER, restFits } from '../src/engine/rest.ts';
-import { soundSignature } from '../src/model/ops.ts';
+import { isOn, renderOf, soundSignature } from '../src/model/ops.ts';
+import { measuredOf, watchMatches } from '../src/ui/match-watch.ts';
 import { isLearning, useRestFailed, useRestProgress, watchRest } from '../src/ui/rest-watch.ts';
 import { studio, ui } from './ui-kit.ts';
 
@@ -193,6 +196,45 @@ describe('a song from BandLab', () => {
     expect(restFits(studio().project)).toBe(true);
     expect(await same(closed, await exportSong(studio().project, options(), signal, () => {}))).toBe(true);
   }, 60_000);
+  it('measures how loud our own sound has to be before the Library mixes it, only where it is heard, and gives what the studio gives', async () => {
+    const forget = () => { matches.clear(); measured.clear(); localStorage.removeItem('openlab:matches'); };
+    const { zip } = await makeSong({ seconds: 2 });
+    await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+    const { bestQuality, exportClosed, exportSong } = ui.exporting;
+    const { dryMixes } = await import('../src/import/finish.ts');
+    dryMixes.delete(studio().project.exactMix!.untouched!);
+    const named = (name: string) => studio().project.tracks.find((t) => t.name === name)!;
+    const [guitar, piano, silent] = [named('Rhythm "L"'), named('Grand Piano'), named('Muted idea')];
+    expect([guitar.effects.some(isOn), piano.regions.length > 0, silent.muted]).toEqual([true, true, true]);
+    studio().edit('Change', (p) => ({
+      ...p, tracks: p.tracks.map((t) => (t.id === guitar.id || t.id === silent.id ? { ...t, playback: 'editable' as const }
+        : t.id === piano.id ? { ...t, regions: t.regions.map((r) => (r.type === 'midi' ? { ...r, notes: r.notes.map((n) => ({ ...n, pitch: n.pitch + 5 })) } : r)) } : t)),
+    }));
+    const changed = studio().project;
+    const signal = new AbortController().signal;
+    forget();
+    const told: number[] = [];
+    const closed = await exportClosed(changed, 'wav', signal, (f) => told.push(f));
+    expect([...matches.keys()].sort()).toEqual([renderOf(guitar), renderOf(piano)].sort());
+    expect([...matches.values()].every((m) => m.gains.some((g) => Math.abs(g) > 0.1))).toBe(true);
+    expect([told.toSorted((a, b) => a - b), told.at(-1), closed.live, studio().project === changed]).toEqual([told, 1, false, true]);
+
+    forget();
+    const stop = [watchRest(), watchMatches()];
+    try {
+      await expect.poll(() => isLearning(studio().project) || measuredOf(studio().project).waiting, { timeout: 60_000 }).toBe(0);
+    } finally { stop.forEach((off) => off()); }
+    const open = await exportSong(studio().project, { kind: 'wav', ...bestQuality(changed), range: 'song', normalise: false, fader: 'post' }, signal, () => {});
+    expect(Buffer.from(await closed.blob.arrayBuffer()).equals(Buffer.from(await open.blob.arrayBuffer()))).toBe(true);
+
+    // Stopped while it measures, it leaves nothing half done.
+    forget();
+    const control = new AbortController();
+    const { exactMix } = studio().project;
+    const cancelled = exportClosed({ ...changed, exactMix }, 'wav', control.signal, (f) => { if (f >= 0.2) control.abort(new Error('Cancelled.')); });
+    await expect(cancelled).rejects.toThrow('Cancelled.');
+    expect(matches.size).toBe(0);
+  }, 120_000);
   it('the report compares only once the first edit is ready', async () => {
     const { zip } = await makeSong({ seconds: 4 });
     await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});

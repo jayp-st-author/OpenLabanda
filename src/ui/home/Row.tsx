@@ -35,7 +35,7 @@ async function downloadMix({ name, about }: Entry, id: string, kind: 'wav' | 'mp
   });
   if (!made) return;
   download(made.blob, fileName(name, made.ext));
-  toast({ text: `${name}: ${exportedText(made.lowered)}` });
+  toast({ text: `${name}: ${exportedText(made.lowered, made.live)}` });
 }
 
 /** `then` does something and looks at the list again. */

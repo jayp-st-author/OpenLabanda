@@ -312,6 +312,24 @@ describe('downloading the mix', () => {
     expect(got!.getChannelData(1).every((v, i) => v === mix!.getChannelData(0)[i])).toBe(true);
   });
 
+  it('says when BandLab\'s sound couldn\'t be kept, and makes no file when the memory is full', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const p = { ...imported('Café'), masterVolume: 0.5 };
+    p.tracks = p.tracks.map((t) => ({ ...t, volume: 0.5 }));
+    await db.save(p, new Map([['x', tone(0.5)], ['mix', tone(0.3)]]));
+    const measuring = vi.spyOn(await import('../src/import/rest.ts'), 'measureRest');
+    const s = await home();
+    measuring.mockRejectedValueOnce(new RangeError('Array buffer allocation failed'));
+    choose(menu(s, 'More for Café'), 'Download mix as WAV');
+    await until(() => said()).toEqual([expect.stringMatching(/^There isn't enough free memory to export this, so no file was made\./)]);
+    expect(saved).toEqual([]);
+    useToasts.setState({ toasts: [] });
+    measuring.mockRejectedValueOnce(new Error('Something else'));
+    choose(menu(s, 'More for Café'), 'Download mix as WAV');
+    await until(() => said()).toEqual(['Café: Exported. The file has OpenLabanda.Studio\'s live mix, not BandLab\'s sound.']);
+    expect([saved.length, measuring.mock.calls.length]).toEqual([1, 2]);
+  });
+
   it('can be cancelled, and says when a song is empty or a sound is missing', async () => {
     const broken = song('Broken');
     await db.save(broken);

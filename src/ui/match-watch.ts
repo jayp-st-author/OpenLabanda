@@ -5,12 +5,13 @@
  */
 import { create } from 'zustand';
 import type { Id, Project, Track } from '../model/types.ts';
-import { neededAssets } from '../engine/audio-store.ts';
-import { isWhole } from '../engine/kept.ts';
+import { type AudioStore, neededAssets } from '../engine/audio-store.ts';
+import { isWhole, needsOurs } from '../engine/kept.ts';
 import { apartOf, isComparable, type Left, type Match, matches } from '../engine/match.ts';
+import { isNoMemory } from '../engine/memory.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { MIXER } from '../engine/rest.ts';
-import { alone, isFrozen, isOn, isRecorded, renderOf, thawed } from '../model/ops.ts';
+import { alone, isAudible, isFrozen, isOn, isRecorded, renderOf, thawed } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { isLearning, useRestFailed } from './rest-watch.ts';
 import { audio, syncPlayer, useTransportState } from './session.ts';
@@ -82,8 +83,8 @@ export function measuredOf(p: Project): Measured {
   return out;
 }
 
-async function measure({ exactMix }: Project, t: Track, signal: AbortSignal): Promise<void> {
-  const render = renderOf(t)!;
+/** Measures one track with the sounds in `audio`, and remembers it. */
+async function learn({ exactMix }: Project, t: Track, audio: AudioStore, signal: AbortSignal): Promise<void> {
   const untouched = exactMix!.untouched!;
   try {
     // Held here, because the song may let go of them meanwhile, or no longer have them.
@@ -96,17 +97,46 @@ async function measure({ exactMix }: Project, t: Track, signal: AbortSignal): Pr
     }
     const { matchTrack } = await import('../import/match.ts');
     const source: AudioSource = { ...held, get: (id) => sounds.get(id) ?? held.get(id), clip: (id) => (sounds.has(id) ? undefined : held.clip!(id)) };
-    matches.set(render, { instrument: instrumentOf(t), ...await matchTrack({ ...untouched, exactMix }, t, source, signal) });
+    matches.set(renderOf(t)!, { instrument: instrumentOf(t), ...await matchTrack({ ...untouched, exactMix }, t, source, signal) });
     remember();
     useMeasured.setState((s) => ({ failed: new Set(s.failed) }));
+  } finally {
+    // The clips of all tracks together can take more memory than the song itself.
+    audio.tidy();
+  }
+}
+
+/** Measures what the mix of a song that isn't open needs and nobody has measured yet. `sounds` has the song loaded. */
+export async function learnMatches(p: Project, sounds: AudioStore, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<void> {
+  const due = dueOf(p).filter((t) => {
+    const render = renderOf(t)!;
+    // Recordings without effects play without the equaliser.
+    return !matches.has(render) && (t.kind !== 'audio' || t.effects.some(isOn))
+      && p.tracks.some((x) => renderOf(x) === render && isAudible(p, x) && needsOurs(x) && isComparable(x, { instrument: instrumentOf(t), gains: [] }));
+  });
+  for (const [i, t] of due.entries()) {
+    onProgress(i / due.length);
+    try {
+      await learn(p, t, sounds, signal);
+    } catch (e) {
+      signal.throwIfAborted();
+      if (isNoMemory(e)) throw e;
+      // As in the open song, which then plays it as it is.
+      console.error(e);
+    }
+    onProgress((i + 1) / due.length);
+  }
+}
+
+async function measure(p: Project, t: Track, signal: AbortSignal): Promise<void> {
+  const render = renderOf(t)!;
+  try {
+    await learn(p, t, audio, signal);
     if (useStudio.getState().project.tracks.some((x) => renderOf(x) === render && !isWhole(x))) void syncPlayer(true);
   } catch (e) {
     if (signal.aborted) return;
     console.error(e);
     useMeasured.setState((s) => ({ failed: new Set(s.failed).add(render) }));
-  } finally {
-    // The clips of all tracks together can take more memory than the song itself.
-    audio.tidy();
   }
 }
 

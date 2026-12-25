@@ -356,6 +356,14 @@ export function oursOfNote(t: Track, from: number, to: number): Span[] {
     return [{ from: Math.max(from, Math.min(free, p.from)), to: Math.min(to, p.to) }];
   });
 }
+/** Whether anything of our own sound of a track is heard, or needed to tell what a changed effect does to the render. */
+export function needsOurs(t: Track): boolean {
+  const ours = oursOf(t);
+  return isGuided(t) || (ours.length > 0 && t.regions.some((r) => !r.muted && (r.type === 'audio'
+    // It may still ring when ours takes over.
+    ? ours.some((p) => r.start < p.to && regionEnd(r) + RING > p.from)
+    : noteSounds(r, t.kind === 'drums').some((n) => oursOfNote(t, n.from, n.to).length))));
+}
 /** Whether our own sound of the clips runs along: to be heard in some places, or to tell what a changed effect does to the render. */
 export const isPieced = (t: Track): boolean => t.playback === 'exact' && !!t.exact && !isWhole(t);
 

@@ -5,6 +5,7 @@ import { useStudio } from '../model/store.ts';
 import { AudioStore } from '../engine/audio-store.ts';
 import { inWords, isNoMemory, letGo } from '../engine/memory.ts';
 import { renderProject } from '../engine/offline.ts';
+import { restFits } from '../engine/rest.ts';
 import { exportMidi } from '../export/midi.ts';
 import type { M4aBitrate } from '../export/m4a.ts';
 import { encodeMp3, type Mp3Bitrate } from '../export/mp3.ts';
@@ -12,6 +13,7 @@ import { exportStems } from '../export/stems.ts';
 import type { StemFormat } from '../export/stems.ts';
 import { encodeWav, type WavBits } from '../export/wav.ts';
 import { formatDb } from './format.ts';
+import { learnMatches } from './match-watch.ts';
 import { restMeasured, withRest } from './rest-watch.ts';
 import { audio, db, syncPlayer } from './session.ts';
 
@@ -28,7 +30,7 @@ export interface ExportOptions {
   trackIds?: string[];
   trackFormat?: StemFormat;
 }
-export interface Exported { blob: Blob; ext: string; name?: string; /** How long an MP3 or M4A plays. */ seconds?: number; /** How many times quieter than the song it is, so that nothing is cut off; 1 when it isn't. */ lowered?: number }
+export interface Exported { blob: Blob; ext: string; name?: string; /** How long an MP3 or M4A plays. */ seconds?: number; /** How many times quieter than the song it is, so that nothing is cut off; 1 when it isn't. */ lowered?: number; /** Whether an imported song has our live mix in it, and nothing keeps BandLab's sound. */ live?: boolean }
 
 /** How a whole mix is written to a file. */
 type MixFormat = Pick<ExportOptions, 'bits' | 'kbps' | 'm4aKbps'> & { kind: 'wav' | 'mp3' | 'm4a'; normalise?: boolean };
@@ -70,8 +72,9 @@ async function mixFile(buffer: AudioBuffer, { kind, bits, kbps, m4aKbps = 128, n
 
 /** What Export offers first: BandLab's finished mix as it is, and ours at 24 bits. */
 export const bestQuality = (p: Project) => ({ bits: usableMix(p) ? 32 : 24, kbps: 320 }) as const;
-export const exportedText = (lowered = 1): string => (
-  lowered > 1.0005 ? `Exported, ${formatDb(lowered)} quieter than here so that no loud moment is cut off.` : 'Exported.'
+export const exportedText = (lowered = 1, live = false): string => (
+  (lowered > 1.0005 ? `Exported, ${formatDb(lowered)} quieter than here so that no loud moment is cut off.` : 'Exported.')
+  + (live ? ' The file has OpenLabanda.Studio\'s live mix, not BandLab\'s sound.' : '')
 );
 
 /** Mixes a song that isn't open. `learn` also measures what opening it would, which takes as long as several mixes. */
@@ -79,26 +82,35 @@ async function mixClosed(project: Project, format: MixFormat, learn: boolean, si
   let song = withOriginals(project);
   // Not the studio's own, which would hand everything over to whichever song opens next.
   const sounds = new AudioStore((id) => db.asset(id));
-  let from = 0;
-  if (learn) song = await withRest(song, sounds, signal, (f) => onProgress(from = f / 2));
-  const tell = (start: number, share: number) => (f: number) => { if (!signal.aborted) onProgress(from + (1 - from) * (start + share * f)); };
+  let at = 0;
+  /** Progress of the next step, which takes this share of what is left. One that has nothing to do takes nothing. */
+  const step = (share: number) => {
+    let start: number | undefined;
+    return (f: number) => { if (!signal.aborted) onProgress(at = (start ??= at) + (1 - start) * share * f); };
+  };
+  if (learn) song = await withRest(song, sounds, signal, step(0.5));
+  const loading = step(0.2);
   const load = (p: Project) => sounds.loadProject(p, (done, total) => {
     signal.throwIfAborted();
-    tell(0, 0.2)(total ? done / total : 1);
+    loading(total ? done / total : 1);
   });
   const mix = usableMix(song);
   let missing: unknown;
   // The finished mix needs none of the tracks. If it can't be read, they play, as in the studio.
-  if (mix && mix.masterVolume > 0) await load({ ...song, tracks: [], exactMix: { ...mix, rest: null } }).catch((e) => { signal.throwIfAborted(); console.error(e); });
-  if (!mix || !(mix.masterVolume > 0) || !sounds.has(mix.assetId)) {
+  if (mix && mix.masterVolume > 0) await load({ ...song, tracks: [], exactMix: { ...mix, rest: null } }).catch((e) => { signal.throwIfAborted(); if (isNoMemory(e)) throw e; console.error(e); });
+  const finished = !!mix && mix.masterVolume > 0 && sounds.has(mix.assetId);
+  if (!finished) {
     // Sounds of muted tracks may be missing. If one that is heard is, the render fails.
     await load(song).catch((e) => { if (isNoMemory(e)) throw e; missing = e; });
+    signal.throwIfAborted();
+    if (learn) await learnMatches(song, sounds, signal, step(0.5));
   }
   signal.throwIfAborted();
-  const share = format.kind === 'wav' ? 0.8 : 0.5;
-  const buffer = await renderProject(song, sounds, { signal, onProgress: tell(0.2, share) }).catch((e) => { throw missing ?? e; });
+  const rest = song.exactMix?.rest;
+  const live = !!song.exactMix && !finished && !(rest && restFits(song) && sounds.has(rest.assetId));
+  const buffer = await renderProject(song, sounds, { signal, onProgress: step(format.kind === 'wav' ? 1 : 0.6) }).catch((e) => { throw missing ?? e; });
   try {
-    return await mixFile(buffer, format, signal, tell(0.2 + share, 0.8 - share));
+    return { ...await mixFile(buffer, format, signal, step(1)), live };
   } finally { letGo(buffer); }
 }
 
