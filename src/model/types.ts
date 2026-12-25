@@ -428,10 +428,15 @@ export interface AutoPitch {
   colour?: { type: string; params: Record<string, ParamValue> }[];
   /** Which character all this came from. Only for showing it; the sound is in the settings. */
   character?: string;
+  /** What the track had before its first character, null for no tuning at all. Only there while it has one. */
+  before?: Omit<AutoPitch, 'character' | 'before'> | null;
 }
 
 export interface TuningVoice {
-  /** Steps of the scale, -12..12. Two make a third. */
+  /**
+   * Steps of the scale, -12..12. Two make a third. Unless the scale has seven notes, they are those of a major scale,
+   * moved to the nearest note of this one.
+   */
   interval: number;
   level: number;
   /** -1..1 */

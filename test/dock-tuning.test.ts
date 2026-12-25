@@ -50,6 +50,75 @@ test('a character is one undo step, keeps the key, and None brings back what was
   expect(tuning()).toEqual(mine);
 });
 
+test('None gives back a voice and a way that were set by hand, also after a second character', () => {
+  const mine: AutoPitch = { ...plain, way: 'gentle', vibrato: 0.4, voices: [{ interval: 4, level: 0.3, pan: 0.1 }], formant: 1 };
+  const ui = open(mine);
+  for (const name of ['First Take', 'Basement', 'None']) fire(ui.get(name), 'onClick');
+  expect(tuning()).toEqual(mine);
+  expect(studio().past).toHaveLength(3);
+});
+
+test('None does nothing when no character is chosen', () => {
+  for (const mine of [{ ...plain, way: 'tight', octave: { up: true, level: 0.5 } } as AutoPitch, null]) {
+    const ui = open(mine), before = studio().project;
+    fire(ui.get('None'), 'onClick');
+    expect(studio().project).toBe(before);
+    closeAll();
+  }
+});
+
+test('None takes the tuning away again where there was none', () => {
+  const ui = open(null);
+  fire(ui.get('Basement'), 'onClick');
+  expect(tuning()).toMatchObject({ bypass: false, character: 'basement', before: null });
+  fire(ui.get('None'), 'onClick');
+  expect(tuning()).toBeNull();
+});
+
+test('None leaves tuning off that was off', () => {
+  const mine = { ...plain, bypass: true }, ui = open(mine);
+  fire(ui.get('Basement'), 'onClick');
+  expect(tuning()!.bypass).toBe(false);
+  fire(ui.get('None'), 'onClick');
+  expect(tuning()).toEqual(mine);
+});
+
+test('harmonies without a key sound right away and look for the key by themselves, also when the panel closes', async () => {
+  const ui = open(null);
+  fire(ui.get('Together'), 'onClick');
+  fire(ui.get('Upstairs'), 'onClick');
+  expect(tuning()).toMatchObject({ character: 'upstairs', scale: { length: 12 } });
+  expect(ui.text()).toContain('Listening');
+  expect(ui.text()).toContain('Third above');
+  closeAll();
+  await vi.waitFor(() => expect(tuning()).toMatchObject({ character: 'upstairs', tonic: 9, scale: [0, 2, 3, 5, 7, 8, 10], before: null }), 10_000);
+  expect(studio().past).toHaveLength(2);
+});
+
+test('it does not listen by itself with a key, and changes nothing when the harmonies are gone or no key is found', async () => {
+  const start = (autoPitch: AutoPitch | null, key: string | null, asset = 'tune') => {
+    const ui = open(autoPitch, asset);
+    if (key) { studio().edit('Key', (p) => ({ ...p, key })); refresh(); }
+    fire(ui.get('Together'), 'onClick');
+    fire(ui.get('Upstairs'), 'onClick');
+    return ui;
+  };
+  expect(start(plain, null).text()).not.toContain('Listening');
+  closeAll();
+  expect(start(null, 'D').text()).not.toContain('Listening');
+  expect(tuning()).toMatchObject({ tonic: 2, scale: plain.scale });
+  closeAll();
+  const gone = start(null, null);
+  fire(gone.get('None'), 'onClick');
+  await vi.waitFor(() => { refresh(); expect(gone.text()).not.toContain('Listening'); }, 10_000);
+  expect(tuning()).toBeNull();
+  closeAll();
+  const nothing = start(null, null, 'nothing');
+  await vi.waitFor(() => { refresh(); expect(nothing.text()).toContain('No key was found'); }, 10_000);
+  expect(tuning()!.scale).toHaveLength(12);
+  expect(studio().past).toHaveLength(1);
+});
+
 test('ways of tuning say what they do, and harmonies come and go', () => {
   const ui = open(plain);
   fire(ui.get('Gentle'), 'onClick');

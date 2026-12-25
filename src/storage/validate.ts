@@ -87,16 +87,18 @@ const exact: Check = (v, path) => {
   if (clipWork(made?.regions ?? []) + (was ? chainWork(was) : 0) >= MOST_MADE) fail(`${path}.made`);
 };
 
+const absent = when((v) => v === undefined);
+const tuning = {
+  bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str),
+  way: optional(oneOf('natural', 'tight', 'gentle')), vibrato: optional(between(0, 1)), formant: optional(between(-5, 5)),
+  voices: optional(upTo(2, object({ interval: whole(-12, 12), level: between(0, 1), pan: between(-1, 1) }))),
+  octave: optional(object({ up: bool, level: between(0, 1) })), colour: optional(upTo(8, object({ type: str, params }))),
+};
 const track = object({
   id: str, name: str, kind: oneOf('audio', 'instrument', 'drums'), volume, pan: num, muted: bool, solo: bool,
   groupId: orNull(str), regions: list(region), instrument: orNull(object({ id: str, params, pads: optional(list(pad)), importedName: optional(str) })),
   sparePatterns: optional(list(object({ name: str, duration: positive, notes }))),
-  autoPitch: orNull(object({
-    bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str),
-    way: optional(oneOf('natural', 'tight', 'gentle')), vibrato: optional(between(0, 1)), formant: optional(between(-5, 5)), character: optional(str),
-    voices: optional(upTo(2, object({ interval: whole(-12, 12), level: between(0, 1), pan: between(-1, 1) }))),
-    octave: optional(object({ up: bool, level: between(0, 1) })), colour: optional(upTo(8, object({ type: str, params }))),
-  })),
+  autoPitch: orNull(object({ ...tuning, character: optional(str), before: optional(orNull(object({ ...tuning, character: absent, before: absent }))) })),
   effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
   playback: oneOf('exact', 'editable'), exact: orNull(exact),
 });

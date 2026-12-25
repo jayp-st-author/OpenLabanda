@@ -58,8 +58,11 @@ export const characters: Character[] = [
   }),
 ];
 
-/** The tuning with this character, or plain again without one. */
-export function withCharacter(tuning: AutoPitch, character: Character | null): AutoPitch {
-  const { way: _w, vibrato: _v, voices: _o, octave: _u, formant: _f, colour: _c, character: _n, ...plain } = tuning;
-  return character ? { ...plain, bypass: false, ...structuredClone(character.settings), character: character.id } : plain;
+/** The tuning with this character. It remembers what the track had before the first one, null for no tuning at all. */
+export function withCharacter(tuning: AutoPitch, character: Character, had: AutoPitch | null = tuning): AutoPitch {
+  const { way: _w, vibrato: _v, voices: _o, octave: _u, formant: _f, colour: _c, character: worn, before = null, ...plain } = tuning;
+  return { ...plain, bypass: false, ...structuredClone(character.settings), character: character.id, before: worn ? before : had };
 }
+
+/** Exactly what the track had before its first character. Without one nothing changes. */
+export const withoutCharacter = (tuning: AutoPitch | null): AutoPitch | null => (tuning?.character ? tuning.before ?? null : tuning);

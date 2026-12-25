@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { findKey } from '../../analysis/index.ts';
 import type { AudioRegion, AutoPitch, Track, TuningVoice } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
-import { CHARACTER_GROUPS, type CharacterGroup, characters, withCharacter } from '../../effects/characters.ts';
+import { CHARACTER_GROUPS, type Character, type CharacterGroup, characters, withCharacter, withoutCharacter } from '../../effects/characters.ts';
 import { clipSamples } from '../clip-work.ts';
 import { formatPan, formatPercent } from '../format.ts';
 import { Button, Knob, Select, Switch } from '../controls.tsx';
@@ -53,12 +53,13 @@ async function soundOf(track: Track, signal: AbortSignal): Promise<{ channels: F
   return { channels: [all], sampleRate: rate };
 }
 
-const STEP_NAMES: Record<number, string> = { 2: 'A third', 3: 'A fourth', 4: 'A fifth', 5: 'A sixth', 7: 'An octave' };
-/** "A third above" in a scale of seven notes, where that is what two steps make. */
-const intervalName = (steps: number, notes: number): string => (
-  `${(notes === 7 && STEP_NAMES[Math.abs(steps)]) || `${Math.abs(steps)} ${Math.abs(steps) === 1 ? 'note' : 'notes'} of the scale`} ${steps < 0 ? 'below' : 'above'}`
-);
+const STEP_NAMES = ['Same note', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Octave', 'Ninth', 'Tenth', 'Eleventh', 'Twelfth', 'Thirteenth'];
+/** "Third above" for two steps. */
+const intervalName = (steps: number): string => `${STEP_NAMES[Math.abs(steps)]}${steps ? (steps < 0 ? ' below' : ' above') : ''}`;
 const INTERVALS = [2, 3, 4, 5, 7, -2, -3, -4, -5, -7];
+
+/** Whether every note is allowed, so that nobody has said which key it is in. */
+const isKeyless = (a: AutoPitch): boolean => a.scale.length === 0 || a.scale.length === 12;
 
 /** What a track gets when somebody chooses to have a second voice. */
 const newVoice = (interval: number, second: boolean): TuningVoice => ({ interval, level: 0.5, pan: second ? 0.5 : -0.5 });
@@ -70,8 +71,9 @@ export function VocalTuning({ track }: { track: Track }) {
   const chosen = characters.find((c) => c.id === tuning.character);
   const [group, setGroup] = useState<CharacterGroup>(chosen?.group ?? CHARACTER_GROUPS[0]);
   const [heard, setHeard] = useState<string | null>(null);
-  const listening = useRef<AbortController | null>(null);
-  useEffect(() => { setHeard(null); return () => { listening.current?.abort(); listening.current = null; }; }, [track.id]);
+  const listening = useRef<{ stop: AbortController; byItself: boolean } | null>(null);
+  // What started by itself goes on when the panel closes, because the harmonies wait for it.
+  useEffect(() => { setHeard(null); return () => { if (!listening.current?.byItself) listening.current?.stop.abort(); listening.current = null; }; }, [track.id]);
 
   const change = (label: string, run: (a: AutoPitch) => AutoPitch, drag?: string) => (
     changeTrack(label, track.id, (t) => ({ ...t, autoPitch: run(t.autoPitch ?? tuningFor(key)) }), drag && `tuning-${drag}-${track.id}`)
@@ -85,23 +87,38 @@ export function VocalTuning({ track }: { track: Track }) {
   }, drag);
 
   const hasSound = track.regions.some((r) => r.type === 'audio' && !r.muted);
-  const listen = async () => {
-    const { signal } = listening.current = new AbortController();
-    setHeard('Listening…');
+  const listen = async (byItself = false) => {
+    const run = listening.current = { stop: new AbortController(), byItself }, { signal } = run.stop;
+    const say = (text: string | null) => { if (listening.current === run) setHeard(text); };
+    // Meanwhile somebody may have chosen a key, or taken the harmonies away again.
+    const isWanted = () => {
+      const now = useStudio.getState().project.tracks.find((t) => t.id === track.id)?.autoPitch;
+      return !!now?.character && !!now.voices?.length && isKeyless(now);
+    };
+    say('Listening…');
     try {
       const sound = await soundOf(track, signal);
       const found = sound && await findKey(sound.channels, sound.sampleRate, signal);
       signal.throwIfAborted();
+      if (byItself && !isWanted()) { say(null); return; }
       const read = found && parseKey(found.key);
-      if (!read) { setHeard('No key was found. Try it with more singing on the track.'); return; }
+      if (!read) { say('No key was found. Try it with more singing on the track.'); return; }
       change('Find the key', (a) => ({ ...a, tonic: read.tonic, scale: [...scaleById(read.scale)] }));
       const name = `${tonics(read.scale)[read.tonic]} ${read.scale}`;
-      setHeard(found.confidence < 0.5 ? `Probably ${name}, but it isn’t sure. Change it if notes go to the wrong place.` : `Found ${name}.`);
+      say(found.confidence < 0.5 ? `Probably ${name}, but it isn’t sure. Change it if notes go to the wrong place.` : `Found ${name}.`);
     } catch (error) {
-      if (!signal.aborted) setHeard(messageOf(error));
+      if (!signal.aborted) say(messageOf(error));
     } finally {
-      if (listening.current?.signal === signal) listening.current = null;
+      if (listening.current === run) listening.current = null;
     }
+  };
+
+  const choose = (c: Character) => {
+    changeTrack(`Use ${c.name}`, track.id, (t) => ({ ...t, autoPitch: withCharacter(t.autoPitch ?? tuningFor(key), c, t.autoPitch) }));
+    if (c.settings.voices && hasSound && !parseKey(key) && isKeyless(tuning) && !listening.current) void listen(true);
+  };
+  const chooseNone = () => {
+    if (tuning.character) changeTrack('Use no character', track.id, (t) => ({ ...t, autoPitch: withoutCharacter(t.autoPitch) }));
   };
 
   const named = scaleName(tuning.scale);
@@ -116,11 +133,11 @@ export function VocalTuning({ track }: { track: Track }) {
         <Choice<CharacterGroup> label="Kind of character" value={group} options={CHARACTER_GROUPS.map((g) => ({ value: g, label: g }))} onChange={setGroup} />
         <div className="dock-tiles" role="group" aria-label="Character">
           {characters.filter((c) => c.group === group).map((c) => (
-            <button key={c.id} type="button" aria-pressed={c === chosen} title={c.about} onClick={() => change(`Use ${c.name}`, (a) => withCharacter(a, c))}>{c.name}</button>
+            <button key={c.id} type="button" aria-pressed={c === chosen} title={c.about} onClick={() => choose(c)}>{c.name}</button>
           ))}
-          <button type="button" className="none" aria-pressed={!chosen} title="Only tuning, nothing added" onClick={() => change('Use no character', (a) => withCharacter(a, null))}>None</button>
+          <button type="button" className="none" aria-pressed={!tuning.character} title="What this track had before you chose a character" onClick={chooseNone}>None</button>
         </div>
-        <p className="dim">{chosen ? `${chosen.name}: ${chosen.about}` : 'Only tuning, nothing added.'}</p>
+        <p className="dim">{chosen ? `${chosen.name}: ${chosen.about}` : 'Your own settings, nothing added.'}</p>
       </section>
 
       <section className="dock-stack dock-strength" aria-label="Strength">
@@ -181,7 +198,7 @@ export function VocalTuning({ track }: { track: Track }) {
             <div key={i} className="dock-row" role="group" aria-label={`Harmony ${i + 1}`}>
               <Select
                 label={label} value={voice ? String(voice.interval) : 'off'}
-                options={[{ value: 'off', label: 'Off' }, ...steps.map((n) => ({ value: String(n), label: intervalName(n, tuning.scale.length) }))]}
+                options={[{ value: 'off', label: 'Off' }, ...steps.map((n) => ({ value: String(n), label: intervalName(n) }))]}
                 onChange={(v) => (v === 'off' ? setVoice('Remove harmony', i, null) : setVoice(voice ? 'Change harmony' : 'Add harmony', i, { interval: Number(v) }))}
               />
               {voice && <>
@@ -197,7 +214,7 @@ export function VocalTuning({ track }: { track: Track }) {
             </div>
           );
         })}
-        <p className="dim">Other voices sing along in the key you chose.</p>
+        <p className="dim">Other voices sing along, on notes of the scale you chose.</p>
       </section>
     </div>
   );

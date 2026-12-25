@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { createAutoPitch } from '../src/effects/autopitch.ts';
-import { CHARACTER_GROUPS, characters, withCharacter } from '../src/effects/characters.ts';
+import { CHARACTER_GROUPS, characters, withCharacter, withoutCharacter } from '../src/effects/characters.ts';
 import { effectById, resolveParams } from '../src/effects/registry.ts';
 import { fft, twiddles } from '../src/engine/fft.ts';
 import { newProject, newTrack } from '../src/model/ops.ts';
@@ -15,7 +15,7 @@ test('there are 24, six in each group, made of real effects, and a song keeps th
   for (const c of characters) for (const { type, params } of c.settings.colour ?? []) expect(resolveParams(effectById(type)!, params), c.name).toMatchObject(params);
   const song = { ...newProject(), tracks: characters.map((c) => ({ ...newTrack('audio', c.name), autoPitch: withCharacter(plain, c) })) };
   expect(() => validateProject(JSON.parse(JSON.stringify(song)))).not.toThrow();
-  for (const bad of [{ way: 'odd' }, { formant: 40 }, { voices: [1, 2, 3] }, { octave: { up: 1, level: 0 } }]) {
+  for (const bad of [{ way: 'odd' }, { formant: 40 }, { voices: [1, 2, 3] }, { octave: { up: 1, level: 0 } }, { before: {} }, { before: { ...plain, formant: 40 } }, { before: withCharacter(plain, characters[0]!) }]) {
     expect(() => validateProject({ ...song, tracks: [{ ...song.tracks[0]!, autoPitch: { ...plain, ...bad } }] } as never)).toThrow();
   }
 });
@@ -25,7 +25,7 @@ test('a character keeps key, scale, strength and mix, and none gives back exactl
   for (const c of characters) {
     const dressed = withCharacter(mine, c);
     expect(dressed).toMatchObject(mine);
-    expect(withCharacter(dressed, null)).toEqual(mine);
+    expect(withoutCharacter(dressed)).toEqual(mine);
     expect(withCharacter(withCharacter(mine, characters[8]!), c)).toEqual(dressed);
   }
 });
@@ -49,7 +49,7 @@ function spectra(a: Float32Array, b: Float32Array): number {
 // A few share a context, because starting one takes longer than rendering.
 test.each([0, 6, 12, 18])('characters from %i on can be told from plain tuning, are about as loud, and keep silence', async (from) => {
   const x = line(), some = characters.slice(from, from + 6), late: number[] = [];
-  const graphs = [null, ...some].map((c, i) => (ctx: BaseAudioContext) => { const n = createAutoPitch(ctx, withCharacter(plain, c)); late[i] = Math.round(n.latency * SR); return n; });
+  const graphs = [null, ...some].map((c, i) => (ctx: BaseAudioContext) => { const n = createAutoPitch(ctx, c ? withCharacter(plain, c) : plain); late[i] = Math.round(n.latency * SR); return n; });
   const [[none], ...outs] = (await render([x], ...graphs)) as [Float32Array[], ...Float32Array[][]];
   const quiet = await render([samples(0.3, () => 0)], ...graphs.slice(1));
   outs.forEach((out, i) => {
