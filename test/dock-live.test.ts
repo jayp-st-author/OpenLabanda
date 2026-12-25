@@ -9,14 +9,14 @@ import { encodeWav } from '../src/export/wav.ts';
 import { effectById } from '../src/effects/registry.ts';
 
 const now = vi.hoisted(() => ({
-  position: 0, on: [] as number[], off: [] as number[], menu: [] as { label: string; run(): void }[],
+  position: 0, on: [] as number[], off: [] as number[], previews: [] as unknown[], menu: [] as { label: string; run(): void }[],
   mic: { isOpen: false, recording: false, takes: 0, closed: 0, refusals: 0, unfinished: false, allow: null as null | (() => void), armedId: null as string | null },
 }));
 vi.mock('../src/ui/session.ts', async (load) => {
   const real = await load<typeof import('../src/ui/session.ts')>();
   return {
     ...real, syncPlayer: async () => {}, noteOn: (_: string, pitch: number) => now.on.push(pitch), noteOff: (_: string, pitch: number) => now.off.push(pitch),
-    player: { noteOn() {}, noteOff() {}, preview() {} }, transport: { ...real.transport, position: () => now.position },
+    player: { noteOn() {}, noteOff() {}, preview(b: unknown) { now.previews.push(b); } }, transport: { ...real.transport, position: () => now.position },
   };
 });
 vi.mock('../src/ui/controls.tsx', async (load) => ({ ...await load<object>(), openMenu: (_: unknown, items: typeof now.menu) => { now.menu = items; } }));
@@ -128,6 +128,16 @@ describe('recording a pad', () => {
     ui.close();
     await settle();
     expect(now.mic).toMatchObject({ isOpen: true, recording: false, takes: 1, closed: 0 });
+  });
+  test('stops any running preview when recording starts', async () => {
+    now.mic.isOpen = true;
+    now.previews.length = 0;
+    const ui = sampler();
+    fire(ui.get('Record'), 'onClick');
+    expect(now.previews).toEqual([null]);
+    await settle();
+    ui.close();
+    await settle();
   });
   test.each([[false, 1, false], [true, 0, true]])('an audio track armed since keeps its input; song recording: %s', async (song, takes, recording) => {
     const ui = sampler();

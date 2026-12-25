@@ -181,7 +181,7 @@ describe('a sound for every drum', () => {
       expect(values).not.toContain(`${kit.id}/${pitch}`);
       expect(values.every(drumSound)).toBe(true);
     }
-    expect(soundsFor('studio-kit', 36)[0]).toMatchObject({ drum: 'Kick', sounds: { length: 8 } });
+    expect(soundsFor('studio-kit', 36)[0]).toMatchObject({ drum: 'Kick', sounds: { length: 18 } });
   });
 
   const kit = instrumentById('studio-kit')!;

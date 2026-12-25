@@ -1,5 +1,5 @@
 /** Recording with a made-up microphone and a player clock that jumps like the real one. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderProject } from '../src/engine/offline.ts';
 import { findTrack, updateTrack } from '../src/model/ops.ts';
 import type { LostTake } from '../src/storage/db.ts';
@@ -61,6 +61,15 @@ it('puts what was played where it was played', async () => {
   expect(r).toMatchObject({ start: 0 });
   expect(r!.duration).toBeCloseTo(3);
   expect(heard(r!)).toEqual([0.5]);
+});
+it('stops any running preview when recording starts', async () => {
+  const preview = vi.spyOn(ui.session.player, 'preview');
+  try {
+    await record([0.5], 1);
+    expect(preview).toHaveBeenCalledWith(null);
+  } finally {
+    preview.mockRestore();
+  }
 });
 it('cuts a recording over the loop into takes that line up', async () => {
   const [r] = await record([0.5, 2 + 1.5], 4, { loop: { start: 0, end: 2 }, jumps: [[2, 0]] });

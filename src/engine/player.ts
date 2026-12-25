@@ -159,6 +159,7 @@ export class Player {
   /** Start from a timeline position, by default where it stands. `countIn` is in bars. */
   async play(from = this.position, { countIn = 0 } = {}): Promise<void> {
     if (!this.project) return;
+    this.preview(null);
     const request = ++this.request;
     this.starting = true;
     this.from = Math.max(0, from);

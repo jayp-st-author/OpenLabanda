@@ -34,6 +34,12 @@ export const rms = ([l, r]: Sound) => Math.sqrt(l.reduce((a, v, i) => a + v * v 
 export const peak = ([l, r]: Sound) => l.reduce((a, v, i) => Math.max(a, Math.abs(v), Math.abs(r[i]!)), 0);
 export const jump = ([l, r]: Sound) => l.reduce((a, _, i) => (i ? Math.max(a, Math.abs(l[i]! - l[i - 1]!), Math.abs(r[i]! - r[i - 1]!)) : a), 0);
 
+/** Share of the sound's energy in fast movement: rises with brightness, whatever the level. */
+export const brightness = (s: Sound) => {
+  const d = s.map((c) => c.map((v, i) => (i ? v - c[i - 1]! : 0))) as Sound;
+  return rms(d) / rms(s);
+};
+
 /** Level and phase of one frequency, seen through a Hann window. */
 export function probe(x: Float32Array, hz: number, from: number, length: number): { level: number; phase: number } {
   let re = 0, im = 0;

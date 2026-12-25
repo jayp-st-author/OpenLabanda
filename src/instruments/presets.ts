@@ -1,15 +1,19 @@
 /** The melodic sounds: settings for the engines in synth-worklet.ts, and which of them are knobs. */
-import type { NumberParam } from '../effects/types.ts';
+import type { NumberParam, ParamDef } from '../effects/types.ts';
 import type { InstrumentCategory } from './types.ts';
 
-type Wave = 'saw' | 'pulse' | 'tri' | 'sine';
+/** A list draws a wave of its own: the level of each harmonic. */
+type Wave = 'saw' | 'pulse' | 'tri' | 'sine' | number[];
+type Kind = 'sub' | 'fm' | 'modal' | 'pluck';
 
 export interface Preset {
   id: string;
   name: string;
   category: InstrumentCategory;
-  kind: 'sub' | 'fm' | 'modal' | 'pluck';
-  /** Keys of `knobs` below; each one starts at the preset's own value. */
+  /** More words to find it by. */
+  words?: string;
+  kind: Kind;
+  /** Keys of `knobs` below; each one starts at the preset's own value. Those that every instrument has are added in `defsOf`. */
   macros: string;
   /** Output level. Measured, so that every instrument is equally loud; SOUND_TABLE=<id pattern> makes test/instruments.test.ts print it. */
   gain: number;
@@ -46,6 +50,26 @@ export interface Preset {
   body?: [number, number, number][];
   resonance?: number;
   dry?: number;
+  /** Takes away what is below, Hz. */
+  lowcut?: number;
+  /** Everything above is softened, Hz. */
+  tone?: number;
+  /** Width for sounds that are the same on both sides. */
+  widen?: number;
+  /** Pitch that goes up and down by this many semitones, so many times a second. */
+  siren?: number;
+  sirenrate?: number;
+  /** One voice at a time. */
+  mono?: boolean;
+  /** A pattern each note plays by itself: [semitones, level] for each step, steps in a beat, and how much of a step sounds. */
+  arp?: [number, number][];
+  arprate?: number;
+  arpgate?: number;
+  /** How fast a step dies away: 0 stays, 1 falls evenly, more falls sooner. */
+  arpfall?: number;
+  /** More voices for the same note: these settings instead of the preset's own. `blend` is how much of them. */
+  layers?: (Partial<Preset> & { semis?: number; level?: number })[];
+  blend?: number;
 
   // Subtractive. Oscillators are [wave, semitones, level, pulse width].
   oscs?: [Wave, number, number, number?][];
@@ -120,28 +144,56 @@ export const knobs = Object.fromEntries([
   knob('grit', 'Pluck noise', 0, 1),
   knob('wah', 'Movement', 0, 3, 'oct'),
   knob('pwm', 'Pulse movement', 0, 1),
+  knob('wahrate', 'Movement speed', 0.05, 12, 'Hz', 'log'),
+  knob('blend', 'Second layer', 0, 1.5),
+  knob('arprate', 'Steps in a beat', 0, 8),
+  knob('arpgate', 'Step length', 0.1, 0.98),
+  knob('siren', 'Pitch swing', 0, 12, 'st'),
+  knob('sirenrate', 'Swing speed', 0.1, 12, 'Hz', 'log'),
+  knob('tone', 'Tone', 200, 20000, 'Hz', 'log'),
+  knob('widen', 'Stereo width', 0, 1),
+  knob('octave', 'Octave', -2, 2),
 ].map((k) => [k.key, k]));
 
+const ALONE: InstrumentCategory[] = ['bass', 'synth', 'brass', 'wind', 'chip'];
+
+/**
+ * The knobs of an instrument: first its own, then those every instrument has, as far as they aren't among them.
+ * Until they are turned, the added ones leave the sound as it is.
+ */
+export function defsOf(preset: Preset): { own: number; usual: Record<string, number | boolean>; defs: ParamDef[] } {
+  const own = preset.macros.split(' '), has = (key: string) => own.includes(key);
+  const alone = has('glide') || ALONE.includes(preset.category);
+  const wide = preset.kind === 'sub' && (preset.unison ?? 1) > 1 && !!preset.width;
+  const more = ['attack', 'release', ...(has('cutoff') ? [] : ['tone']), ...(alone ? ['glide'] : []), 'vibrato', ...(has('width') ? [] : [wide ? 'width' : 'widen']), 'octave'].filter((key) => !has(key));
+  const usual: Record<string, number | boolean> = { attack: 0.001, glide: 0, vibrato: 0, widen: 0, octave: 0, tone: 20000, mono: false };
+  for (const key of [...own, ...more, 'mono']) usual[key] = (preset[key as 'attack'] ?? usual[key]) || 0;
+  const defs: ParamDef[] = [...own, ...more].map((key) => ({ ...knobs[key]!, default: usual[key] as number }));
+  if (alone) defs.push({ type: 'switch', key: 'mono', label: 'One voice at a time', default: !!usual.mono });
+  // Only for the added ones: a preset's own knob without a value here never had one, and songs were saved with it like that.
+  return { own: own.length, usual: Object.fromEntries(defs.slice(own.length).map((d) => [d.key, usual[d.key]!])), defs };
+}
+
 /** Organ stops 16', 5 1/3', 8', 4', 2 2/3', 2', 1 3/5', 1 1/3', 1' at 0..8. */
-const drawbars = (...levels: number[]): [number, number, number][] =>
+export const drawbars = (...levels: number[]): [number, number, number][] =>
   levels.map((v, i) => [[0.5, 1.5, 1, 2, 3, 4, 5, 6, 8][i]!, v / 8, 0] as [number, number, number]).filter((m) => m[1] > 0);
 
-const wood: [number, number, number][] = [[95, 1.2, 0.5], [205, 2, 0.7], [410, 2, 0.35]];
-const violin: [number, number, number][] = [[280, 3, 0.7], [470, 3, 0.8], [1100, 2, 0.4], [2700, 1.5, 0.6]];
+export const wood: [number, number, number][] = [[95, 1.2, 0.5], [205, 2, 0.7], [410, 2, 0.35]];
+export const violin: [number, number, number][] = [[280, 3, 0.7], [470, 3, 0.8], [1100, 2, 0.4], [2700, 1.5, 0.6]];
 
-const piano = { category: 'keys', kind: 'modal', inharm: 0.0004, strike: 0.12, tilt: 0.75, damp: 0.9, knockhz: 160, knocktime: 0.05, body: [[110, 1, 0.3], [240, 1.4, 0.3]], macros: 'bright decay release knock width resonance' } satisfies Partial<Preset>;
-const organ = { category: 'keys', kind: 'modal', sustained: true, attack: 0.005, bright: 0.5, velb: 0.9, macros: 'bright attack release chorus trem tremrate drive' } satisfies Partial<Preset>;
-const mallet = { category: 'keys', kind: 'modal', macros: 'bright decay release knock trem tremrate width', knocktime: 0.02, trem: 0, tremrate: 5 } satisfies Partial<Preset>;
-const lead = { category: 'synth', kind: 'sub', macros: 'cutoff res attack release detune glide vibrato chorus', glide: 0, vibdelay: 0.25, vibrato: 0, chorus: 0, res: 0.1, detune: 0 } satisfies Partial<Preset>;
-const pad = { category: 'pad', kind: 'sub', macros: 'cutoff res attack release detune wah width chorus', res: 0.1, wah: 0, width: 0.9, chorus: 0.4 } satisfies Partial<Preset>;
-const pluckSynth = { category: 'pluck', kind: 'sub', macros: 'cutoff res envamt fdecay decay release detune chorus', sustain: 0, chorus: 0 } satisfies Partial<Preset>;
-const bass = { category: 'bass', kind: 'sub', macros: 'cutoff res envamt fdecay decay release glide drive', glide: 0, drive: 0 } satisfies Partial<Preset>;
-const bowed = { category: 'strings', kind: 'sub', macros: 'cutoff attack release detune vibrato width resonance', body: violin, dry: 0.7, resonance: 1 } satisfies Partial<Preset>;
-const horn = { category: 'brass', kind: 'sub', macros: 'cutoff envamt attack release detune vibrato noise chorus', chorus: 0, noise: 0.01 } satisfies Partial<Preset>;
-const wind = { category: 'brass', kind: 'sub', macros: 'cutoff attack release vibrato noise glide resonance', glide: 0, resonance: 1 } satisfies Partial<Preset>;
-const guitar = { category: 'guitar', kind: 'pluck', macros: 'bright decay release pick grit resonance chorus', chorus: 0, resonance: 1 } satisfies Partial<Preset>;
-const amped = { category: 'guitar', kind: 'pluck', macros: 'bright decay release pick drive chorus trem', chorus: 0, trem: 0, tremrate: 5, grit: 0.1 } satisfies Partial<Preset>;
-const stringBass = { category: 'bass', kind: 'pluck', macros: 'bright decay release pick grit glide drive', glide: 0, drive: 0, grit: 0.05 } satisfies Partial<Preset>;
+export const piano = { category: 'keys', kind: 'modal', inharm: 0.0004, strike: 0.12, tilt: 0.75, damp: 0.9, knockhz: 160, knocktime: 0.05, body: [[110, 1, 0.3], [240, 1.4, 0.3]], macros: 'bright decay release knock width resonance' } satisfies Partial<Preset>;
+export const organ = { category: 'organ', kind: 'modal', sustained: true, attack: 0.005, bright: 0.5, velb: 0.9, macros: 'bright attack release chorus trem tremrate drive' } satisfies Partial<Preset>;
+export const mallet = { category: 'mallet', kind: 'modal', macros: 'bright decay release knock trem tremrate width', knocktime: 0.02, trem: 0, tremrate: 5 } satisfies Partial<Preset>;
+export const lead = { category: 'synth', kind: 'sub', macros: 'cutoff res attack release detune glide vibrato chorus', glide: 0, vibdelay: 0.25, vibrato: 0, chorus: 0, res: 0.1, detune: 0 } satisfies Partial<Preset>;
+export const pad = { category: 'pad', kind: 'sub', macros: 'cutoff res attack release detune wah width chorus', res: 0.1, wah: 0, width: 0.9, chorus: 0.4 } satisfies Partial<Preset>;
+export const pluckSynth = { category: 'pluck', kind: 'sub', macros: 'cutoff res envamt fdecay decay release detune chorus', sustain: 0, chorus: 0 } satisfies Partial<Preset>;
+export const bass = { category: 'bass', kind: 'sub', macros: 'cutoff res envamt fdecay decay release glide drive', glide: 0, drive: 0 } satisfies Partial<Preset>;
+export const bowed = { category: 'strings', kind: 'sub', macros: 'cutoff attack release detune vibrato width resonance', body: violin, dry: 0.7, resonance: 1 } satisfies Partial<Preset>;
+export const horn = { category: 'brass', kind: 'sub', macros: 'cutoff envamt attack release detune vibrato noise chorus', chorus: 0, noise: 0.01 } satisfies Partial<Preset>;
+export const wind = { category: 'wind', kind: 'sub', macros: 'cutoff attack release vibrato noise glide resonance', glide: 0, resonance: 1 } satisfies Partial<Preset>;
+export const guitar = { category: 'guitar', kind: 'pluck', macros: 'bright decay release pick grit resonance chorus', chorus: 0, resonance: 1 } satisfies Partial<Preset>;
+export const amped = { category: 'guitar', kind: 'pluck', macros: 'bright decay release pick drive chorus trem', chorus: 0, trem: 0, tremrate: 5, grit: 0.1 } satisfies Partial<Preset>;
+export const stringBass = { category: 'bass', kind: 'pluck', macros: 'bright decay release pick grit glide drive', glide: 0, drive: 0, grit: 0.05 } satisfies Partial<Preset>;
 
 export const presets: Preset[] = [
   // Pianos and electric pianos
@@ -175,14 +227,14 @@ export const presets: Preset[] = [
   { ...mallet, id: 'kalimba', name: 'Thumb Piano', gain: 0.233, modes: [[1, 1, 1], [5.9, 0.16, 0.12], [2, 0.08, 0.7], [11, 0.06, 0.06]], bright: 0.45, decay: 1.8, release: 0.4, knock: 0.7, knockhz: 380, knocktime: 0.025, width: 0.2 },
   { ...mallet, id: 'tubular-bells', name: 'Tubular Bells', gain: 0.118, modes: [[0.5, 0.18, 1], [1, 1, 1], [1.505, 0.65, 0.75], [2.1, 0.5, 0.6], [2.8, 0.38, 0.45], [3.6, 0.25, 0.3], [4.5, 0.18, 0.2]], twin: 2.5, bright: 0.5, decay: 6, release: 2, knock: 0.2, knockhz: 1500, width: 0.6 },
   { ...mallet, id: 'steel-pan', name: 'Steel Pan', gain: 0.191, modes: [[1, 1, 1], [2.003, 0.75, 0.6], [3.01, 0.4, 0.4], [4.02, 0.25, 0.3], [5.2, 0.1, 0.2]], twin: 4, bright: 0.5, decay: 1.6, release: 0.5, knock: 0.3, knockhz: 900, width: 0.4 },
-  { id: 'glass-bell', name: 'Glass Bell', category: 'pluck', kind: 'fm', gain: 0.203, macros: 'bright decay release drive chorus trem tremrate', bright: 0.5, decay: 1, release: 1.5, drive: 0, chorus: 0.4, trem: 0, tremrate: 3,
+  { id: 'glass-bell', name: 'Glass Bell', category: 'mallet', kind: 'fm', gain: 0.203, macros: 'bright decay release drive chorus trem tremrate', bright: 0.5, decay: 1, release: 1.5, drive: 0, chorus: 0.4, trem: 0, tremrate: 3,
     ops: [[3.5, 1.3, 3, 0, 1, 1.2], [1, 0.8, 6, 0, -1, 0], [7.02, 0.6, 1, 0, 3, 1.2], [2.003, 0.3, 3, 0, -1, 0]] },
 
   // Leads
   { ...lead, id: 'saw-lead', name: 'Saw Lead', gain: 0.117, oscs: [['saw', 0, 1]], unison: 2, detune: 9, width: 0.4, cutoff: 4500, res: 0.15, envamt: 0.8, fdecay: 0.4, attack: 0.004, release: 0.18, vibrato: 12, chorus: 0.2 },
   { ...lead, id: 'stacked-lead', name: 'Stacked Saw Lead', gain: 0.0993, oscs: [['saw', 0, 1], ['saw', 12, 0.3]], unison: 7, detune: 22, width: 1, cutoff: 9000, attack: 0.004, release: 0.3 },
   { ...lead, id: 'square-lead', name: 'Square Lead', gain: 0.0865, oscs: [['pulse', 0, 0.8, 0.5]], cutoff: 3500, attack: 0.004, release: 0.12, vibrato: 14, chorus: 0.15 },
-  { ...lead, id: 'chip-lead', name: 'Chip Lead', gain: 0.096, oscs: [['pulse', 0, 0.8, 0.25]], cutoff: 14000, attack: 0.001, release: 0.04, vibrato: 0, velf: 3 },
+  { ...lead, id: 'chip-lead', name: 'Chip Lead', category: 'chip', gain: 0.096, oscs: [['pulse', 0, 0.8, 0.25]], cutoff: 14000, attack: 0.001, release: 0.04, vibrato: 0, velf: 3 },
   { ...lead, id: 'soft-lead', name: 'Soft Lead', gain: 0.104, oscs: [['tri', 0, 1], ['saw', 0, 0.2]], cutoff: 1200, velf: 3.5, attack: 0.015, release: 0.2, vibrato: 18, chorus: 0.25, glide: 0.04 },
   { ...lead, id: 'whistle-lead', name: 'Whistle Lead', gain: 0.0896, oscs: [['sine', 0, 1], ['tri', 12, 0.25]], cutoff: 800, velf: 4, track: 1, noise: 0.02, attack: 0.02, release: 0.12, vibrato: 25, glide: 0.06 },
   { ...lead, id: 'hollow-lead', name: 'Hollow Lead', gain: 0.0916, oscs: [['pulse', 0, 0.7, 0.35], ['pulse', 7.02, 0.2, 0.5]], unison: 2, detune: 7, width: 0.5, pwm: 0.8, cutoff: 2600, res: 0.35, envamt: 1.2, fdecay: 0.5, attack: 0.006, release: 0.25, chorus: 0.4 },
@@ -192,7 +244,7 @@ export const presets: Preset[] = [
   { ...pluckSynth, id: 'soft-pluck', name: 'Soft Pluck', gain: 0.348, oscs: [['tri', 0, 1], ['pulse', 12, 0.15, 0.5]], detune: 0, cutoff: 400, res: 0.1, envamt: 3, fdecay: 0.35, decay: 1.2, release: 0.35, chorus: 0.3 },
   { ...pluckSynth, id: 'square-pluck', name: 'Hollow Pluck', gain: 0.21, oscs: [['pulse', 0, 0.8, 0.5]], detune: 0, cutoff: 300, res: 0.4, envamt: 4, fdecay: 0.3, decay: 1, release: 0.2, chorus: 0.2 },
   { ...guitar, id: 'harp', name: 'Harp', category: 'pluck', gain: 0.0993, bright: 0.45, decay: 5, release: 0.9, damp: 0.1, pick: 0.42, hard: 2600, grit: 0.05, body: [[180, 1.5, 0.4], [420, 1.5, 0.4]] },
-  { ...guitar, id: 'zither', name: 'Zither', category: 'pluck', gain: 0.11, bright: 0.65, decay: 3, release: 0.6, damp: 0.09, pick: 0.07, hard: 7000, grit: 0.25, sweep: 0.35, sweeptime: 0.05, body: [[350, 2, 0.8], [800, 2, 0.5]] },
+  { ...guitar, id: 'zither', name: 'Zither', category: 'world', gain: 0.11, bright: 0.65, decay: 3, release: 0.6, damp: 0.09, pick: 0.07, hard: 7000, grit: 0.25, sweep: 0.35, sweeptime: 0.05, body: [[350, 2, 0.8], [800, 2, 0.5]] },
 
   // Pads and voices
   { ...pad, id: 'warm-pad', name: 'Warm Pad', gain: 0.129, oscs: [['saw', 0, 1], ['tri', -12, 0.35]], unison: 4, detune: 12, cutoff: 750, attack: 0.35, release: 1.4, wah: 0.25, wahrate: 0.15 },
@@ -201,8 +253,8 @@ export const presets: Preset[] = [
   { ...pad, id: 'sweep-pad', name: 'Sweep Pad', gain: 0.0533, oscs: [['saw', 0, 1], ['pulse', 0.05, 0.5, 0.3]], unison: 4, detune: 14, pwm: 0.5, cutoff: 900, res: 0.5, attack: 0.3, release: 1.8, wah: 1.5, wahrate: 0.22 },
   { ...pad, id: 'glass-pad', name: 'Glass Pad', gain: 0.127, oscs: [['sine', 0, 0.8], ['tri', 12, 0.4], ['tri', 19.02, 0.2], ['tri', 24, 0.15]], unison: 3, detune: 8, cutoff: 1100, velf: 4.5, attack: 0.3, release: 2.2, chorus: 0.7 },
   { ...pad, id: 'air-pad', name: 'Air Pad', gain: 0.171, macros: 'cutoff res attack release detune noise width chorus', oscs: [['tri', 0, 0.7], ['saw', 12, 0.12]], unison: 4, detune: 14, noise: 0.35, noisetrack: 4, noiseq: 2.5, cutoff: 5000, attack: 0.45, release: 2 },
-  { ...pad, id: 'choir', name: 'Choir Aahs', gain: 0.333, macros: 'cutoff attack release detune vibrato noise width chorus', oscs: [['saw', 0, 1]], unison: 5, detune: 17, noise: 0.06, noisetrack: 3, cutoff: 2400, velf: 3.5, attack: 0.18, release: 0.7, vibrato: 14, vibrate: 5, body: [[750, 6, 1], [1150, 7, 0.6], [2850, 9, 0.35], [3700, 9, 0.18], [260, 1.5, 0.25]], dry: 0.03, chorus: 0.4 },
-  { ...pad, id: 'choir-ooh', name: 'Choir Oohs', gain: 0.173, macros: 'cutoff attack release detune vibrato noise width chorus', oscs: [['saw', 0, 1]], unison: 5, detune: 15, noise: 0.05, noisetrack: 2, cutoff: 1500, velf: 3.5, attack: 0.22, release: 0.8, vibrato: 12, vibrate: 4.8, body: [[340, 3, 1], [820, 7, 0.4], [2600, 9, 0.06]], dry: 0.05, chorus: 0.4 },
+  { ...pad, id: 'choir', name: 'Choir Aahs', category: 'voice', gain: 0.333, macros: 'cutoff attack release detune vibrato noise width chorus', oscs: [['saw', 0, 1]], unison: 5, detune: 17, noise: 0.06, noisetrack: 3, cutoff: 2400, velf: 3.5, attack: 0.18, release: 0.7, vibrato: 14, vibrate: 5, body: [[750, 6, 1], [1150, 7, 0.6], [2850, 9, 0.35], [3700, 9, 0.18], [260, 1.5, 0.25]], dry: 0.03, chorus: 0.4 },
+  { ...pad, id: 'choir-ooh', name: 'Choir Oohs', category: 'voice', gain: 0.173, macros: 'cutoff attack release detune vibrato noise width chorus', oscs: [['saw', 0, 1]], unison: 5, detune: 15, noise: 0.05, noisetrack: 2, cutoff: 1500, velf: 3.5, attack: 0.22, release: 0.8, vibrato: 12, vibrate: 4.8, body: [[340, 3, 1], [820, 7, 0.4], [2600, 9, 0.06]], dry: 0.05, chorus: 0.4 },
 
   // Basses
   { ...bass, id: 'sub-bass', name: 'Sub Bass', gain: 0.0679, macros: 'cutoff attack release glide drive vibrato', oscs: [['sine', 0, 1], ['tri', 0, 0.5]], cutoff: 450, velf: 4.5, attack: 0.006, release: 0.12, drive: 0.15, vibrato: 0 },

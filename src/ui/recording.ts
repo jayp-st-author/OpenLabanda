@@ -7,6 +7,7 @@ import type { LostTake, TakeCopy } from '../storage/db.ts';
 import { createTrack, currentTrack, edit, song } from './actions.ts';
 import { askSure } from './dialogs/ask.tsx';
 import { newPad, setPad } from './dock/padEdits.ts';
+import { stopPreview } from './dock/preview.ts';
 import { familyOf, takeAssetId } from './edits.ts';
 import { plural } from './format.ts';
 import { arm, armedTracks, closeInputs, inputLevel, openInput, recorder, recorders, setArmed, sourceOf, useInput } from './inputs.ts';
@@ -83,6 +84,7 @@ async function tracksToRecord(): Promise<Track[]> {
 
 async function start(): Promise<void> {
   if (recorders().some((r) => r.recording || r.unfinished)) throw new Error('Finish the recording on the sampler pad first.');
+  stopPreview();
   const tracks = await tracksToRecord();
   if (!tracks.length) return;
   if (useTransportState.getState().playing) transport.stop();

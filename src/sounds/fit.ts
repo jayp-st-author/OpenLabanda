@@ -8,7 +8,7 @@ import type { Loop, Recording, Single, Sound } from './types.ts';
 
 /** Lowest and highest note that still sounds like the instrument. */
 export const RANGE: Partial<Record<InstrumentCategory, readonly [number, number]>> = {
-  bass: [24, 67], guitar: [36, 90], keys: [28, 108], pad: [36, 96], strings: [36, 96], brass: [40, 91], synth: [36, 100], pluck: [36, 100],
+  bass: [24, 67], guitar: [36, 90], keys: [28, 108], organ: [28, 108], mallet: [28, 108], pad: [36, 96], strings: [36, 96], brass: [40, 91], synth: [36, 100], pluck: [36, 100],
 };
 export const rangeOf = (on: string): readonly [number, number] => RANGE[instrumentById(on)?.category ?? 'keys'] ?? [0, 127];
 

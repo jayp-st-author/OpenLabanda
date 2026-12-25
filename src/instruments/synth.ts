@@ -21,6 +21,8 @@ export interface SynthOptions {
   /** Fixed settings of the sound; macros of the same name override them. */
   preset: object;
   defs: ParamDef[];
+  /** How many of `defs` are the preset's own knobs; the rest change nothing until they are turned. All, when left out. */
+  own?: number;
   params: Record<string, ParamValue>;
   pads?: SamplerPad[];
   audio?: Record<string, Clip>;
@@ -35,16 +37,20 @@ const number = (def: ParamDef, value: ParamValue | undefined): number => {
     const n = typeof value === 'number' && Number.isFinite(value) ? value : def.default;
     return Math.min(def.max, Math.max(def.min, n));
   }
-  if (def.type === 'switch') return Number(value ?? def.default);
+  if (def.type === 'switch') {
+    if (typeof value === 'boolean') return value ? 1 : 0;
+    if (typeof value === 'number' && Number.isFinite(value)) return value >= 0.5 ? 1 : 0;
+    return def.default ? 1 : 0;
+  }
   return Math.max(0, def.options.findIndex((o) => o.value === (value ?? def.default)));
 };
 
 export function createSynth(ctx: BaseAudioContext, options: SynthOptions): InstrumentNode {
-  const { preset, defs, params, pads, audio, map, oneShot } = options;
+  const { preset, defs, own, params, pads, audio, map, oneShot } = options;
   const node = new AudioWorkletNode(ctx, 'openlabanda-synth', {
     numberOfInputs: 0,
     outputChannelCount: [2],
-    processorOptions: { preset, keys: defs.map((d) => d.key), pads, audio },
+    processorOptions: { preset, keys: defs.map((d) => d.key), own, pads, audio },
     parameterData: Object.fromEntries(defs.map((d, i) => [`m${i}`, number(d, params[d.key])])),
   });
   const param = (name: string) => node.parameters.get(name)!;
