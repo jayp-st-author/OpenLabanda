@@ -12,6 +12,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - Original effect values and vocal tuning preset names stay in the project when the editor uses different settings.
 - A new name, OpenLabanda, with a new logo and lavender in place of amber. It was called OpenLab Studio. Songs, `.olab` files and presets from before open as always.
 - Project page, licence, roadmap and contribution guide.
+- A progress wiki with every feature, what is missing and the milestones, made from the roadmap each time a new version goes online.
 - Project format, version 1.
 - Editing core: split, trim, loop, stretch, move and duplicate clips; quantize, swing, humanize, legato and transpose notes; automation; tempo changes; undo and redo.
 - 64 effects with an effect chain, wet/dry mix, automation and presets; vocal tuning by key and scale.

@@ -6,6 +6,7 @@
   <a href="https://jayp-st-author.github.io/openlab-studio/"><b>Open the studio</b></a> ·
   <a href="#bring-your-bandlab-songs">Import from BandLab</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="https://openlabanda.studio/progress-wiki/">Progress</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
