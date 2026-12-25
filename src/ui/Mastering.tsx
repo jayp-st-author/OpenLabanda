@@ -7,7 +7,7 @@ import { autoMasteringInput, BANDS, MASTERING_PRESETS, measureReference } from '
 import { letGo } from '../engine/memory.ts';
 import { renderProject } from '../engine/offline.ts';
 import { edit, endGesture, song } from './actions.ts';
-import { Button, Knob, Select, Switch } from './controls.tsx';
+import { Button, Knob, Select, Switch, Tooltip } from './controls.tsx';
 import { Pop } from './dock/shared.tsx';
 import { chooseFiles } from './files.ts';
 import { formatDb, formatPercent, signed } from './format.ts';
@@ -24,14 +24,15 @@ const referenceOf = (m: Mastering | null) => (m?.reference?.curve.length === BAN
 /** Downloads don't say what the mastering was called; the import then names it after the app. */
 const learnedName = (name: string) => (name === 'BandLab' ? 'BandLab\'s mastering' : `BandLab: ${name}`);
 
-function presetName(m: Mastering | null): string {
-  if (!m || m.bypass) return 'Off';
+/** What was chosen, also while it is switched off. */
+function chosenName(m: Mastering): string {
   const learned = learnedOf(m);
   if (m.preset === 'learned' && learned) return learnedName(learned.name);
   const ref = referenceOf(m);
   if (m.preset === 'reference' && ref) return `Like ${ref.name}`;
   return MASTERING_PRESETS.find((p) => p.id === m.preset)?.name ?? MASTERING_PRESETS[0]!.name;
 }
+const presetName = (m: Mastering | null): string => (!m || m.bypass ? 'Off' : chosenName(m));
 
 export const choosePreset = (preset: string): void => edit('Change mastering', (p) => {
   const m = p.mastering;
@@ -146,6 +147,23 @@ export function MasteringPanel() {
       </div>
       <Switch label="Bypass" checked={!!m?.bypass} disabled={!m} onChange={(bypass) => change({ bypass })} />
       <p className="dim">Switch Bypass on and off while the song plays to hear before and after.</p>
+    </div>
+  );
+}
+
+/** On or off, keeping what was chosen. The first time it starts with the preset that suits most songs. */
+const switchMastering = (on: boolean): void => edit(on ? 'Turn mastering on' : 'Turn mastering off', (p) => (
+  { ...p, mastering: { ...(p.mastering ?? newMastering(MASTERING_PRESETS[0]!.id)), bypass: !on } }
+));
+
+/** In the top bar: the preset's name opens the panel, and the switch beside it turns it on and off. */
+export function MasteringSwitch() {
+  const m = useStudio((s) => s.project.mastering);
+  const on = !!m && !m.bypass;
+  return (
+    <div className="bar-mastering" role="group" aria-label="Mastering">
+      <Pop label={m ? chosenName(m) : 'Mastering'} title={`Mastering: ${presetName(m)}`} on={on}><MasteringPanel /></Pop>
+      <Tooltip text={on ? 'Turn mastering off' : 'Turn mastering on'}><Switch label={<span className="sr-only">Mastering</span>} checked={on} onChange={switchMastering} /></Tooltip>
     </div>
   );
 }

@@ -1,5 +1,7 @@
 /** Choose and check where a track records from, and how you hear yourself. */
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { InputDevice } from '../../engine/recorder.ts';
 import type { Track } from '../../model/types.ts';
 import { findTrack } from '../../model/ops.ts';
@@ -108,13 +110,17 @@ export function HearYourself({ trackId }: { trackId: string }) {
   );
 }
 
-export function InputDialog({ trackId }: { trackId: string }) {
-  const all = useInput();
-  const input = inputOf(trackId, all);
+/** The inputs there are, what went wrong with them, and the microphone itself for as long as `listening` is on. */
+function useInputs(trackId: string, listening: boolean) {
   const [devices, setDevices] = useState<InputDevice[]>([]);
   const [error, setError] = useState('');
   const check = (job: Promise<void>) => { setError(''); job.catch((e) => setError(messageOf(e))); };
   useEffect(() => {
+    if (!listening) {
+      // Without the browser's permission the names stay unknown, which is no reason to ask for it here.
+      void recorder.devices().then(setDevices, () => {});
+      return undefined;
+    }
     holdMicrophone(true);
     check((async () => {
       await lookAt(trackId);
@@ -122,19 +128,52 @@ export function InputDialog({ trackId }: { trackId: string }) {
       setDevices(await recorder.devices());
     })());
     return () => { void lookAt(null).catch(() => {}); holdMicrophone(false); };
-  }, [trackId]);
+  }, [trackId, listening]);
+  return { devices, error, check };
+}
+
+/** Where a track records from, how loud that is, and how you hear yourself. */
+function InputFields({ trackId, devices, check, children }: { trackId: string; devices: InputDevice[]; check(job: Promise<void>): void; children?: ReactNode }) {
+  const input = useInput(useShallow((s) => inputOf(trackId, s)));
   const set = (change: Partial<TrackInput>) => check(setTrackInput(trackId, { deviceId: input.deviceId, channels: input.channels, ...change }));
+  return (
+    <>
+      <Select label="Input" value={input.deviceId} onChange={(deviceId) => set({ deviceId, channels: [0] })} options={deviceChoices(devices)} />
+      <Select
+        label="Channel" value={key(input.channels)} onChange={(value) => set({ channels: value.split(',').map(Number) })}
+        options={choicesFor(input, devices).map((c) => ({ value: key(c.channels), label: c.label }))}
+      />
+      <Meter read={() => inputLevel(trackId)} label="Input level" />
+      {children}
+      <HearYourself trackId={trackId} />
+    </>
+  );
+}
+
+/** Beside a voice's tuning. The microphone stays closed until the track is armed or its level is asked for. */
+export function InputColumn({ trackId }: { trackId: string }) {
+  const armed = useInput((s) => s.armed.includes(trackId));
+  const [listening, setListening] = useState(false);
+  const { devices, error, check } = useInputs(trackId, listening);
+  return (
+    <section className="dock-input form" aria-label="Input">
+      <InputFields trackId={trackId} devices={devices} check={check}>
+        {(!armed || listening) && <Switch label="Check the level" checked={listening} onChange={setListening} />}
+      </InputFields>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+export function InputDialog({ trackId }: { trackId: string }) {
+  const all = useInput();
+  const input = inputOf(trackId, all);
+  const { devices, error, check } = useInputs(trackId, true);
   const correct = (value: number) => check(setInput({ calibration: { ...all.calibration, [input.deviceId]: value / 1000 } }));
   return (
     <Dialog title={`Input of ${findTrack(song(), trackId)?.name ?? 'the track'}`} onClose={closeDialog}>
       <div className="form">
-        <Select label="Input" value={input.deviceId} onChange={(deviceId) => set({ deviceId, channels: [0] })} options={deviceChoices(devices)} />
-        <Select
-          label="Channel" value={key(input.channels)} onChange={(value) => set({ channels: value.split(',').map(Number) })}
-          options={choicesFor(input, devices).map((c) => ({ value: key(c.channels), label: c.label }))}
-        />
-        <Meter read={() => inputLevel(trackId)} label="Input level" />
-        <HearYourself trackId={trackId} />
+        <InputFields trackId={trackId} devices={devices} check={check} />
         <Switch label="Record several tracks at once" checked={all.several} onChange={(several) => check(setInput({ several }))} />
         <p className="dim">{all.several ? 'Arming a track leaves the others armed.' : 'Arming a track lets go of the others, unless you hold Ctrl or Cmd, or hold your finger on the button.'}</p>
         <NumberField label="Timing correction" value={correctionOf(input.deviceId, all) * 1000} min={-200} max={750} digits={0} unit="ms" onChange={correct} />

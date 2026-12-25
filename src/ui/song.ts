@@ -14,12 +14,15 @@ import { audio, db, player, syncPlayer, toast, toastError, transport, useView } 
 import { keepFile, soundFile, soundsSaved, unsavedSounds } from './sounds.ts';
 import { choosePoints } from './timeline/points.ts';
 import { during } from './toast.ts';
+import { foldedOf } from './view.ts';
 
 export type SaveState = 'saved' | 'waiting' | 'saving' | 'failed';
 interface App {
   screen: 'start' | 'studio';
   interrupted: LostRecording[];
   save: SaveState;
+  /** When the open song was last written to this browser. Null until that is known. */
+  savedAt: number | null;
   /** Something long is going on: what, and how far (0..1). With `cancel` it takes the whole screen. */
   busy: { text: string; fraction: number; cancel?(): void } | null;
   /** Shown on the start screen until a song opens: why the one on its way isn't here. */
@@ -27,7 +30,7 @@ interface App {
   /** Many songs are coming from BandLab, or just have. It takes the whole screen until it is closed. */
   library: (LibraryState & { isOver: boolean; stop(): void }) | null;
 }
-export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], save: 'saved', busy: null, notice: '', library: null }));
+export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], save: 'saved', savedAt: null, busy: null, notice: '', library: null }));
 
 /** Filled in by src/ui/online. A song that is also online has its newest state there, with edits that weren't sent yet. */
 export const sharing = {
@@ -80,6 +83,7 @@ async function write(): Promise<void> {
       });
       return;
     }
+    useApp.setState({ savedAt: Date.now() });
     soundsSaved(sounds);
     useStudio.getState().markSaved(project);
   }
@@ -178,8 +182,10 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
   sharing.opened(project);
   for (const [id, blob] of sounds ?? []) keepFile(id, blob);
   if (decoded) audio.adopt(decoded, [...sounds?.keys() ?? []].map((id) => [id, id]));
-  useView.setState({ scrollX: 0, scrollY: 0, automation: false, armedAutomation: new Set(), automationLane: {} });
-  useApp.setState({ screen: 'studio', interrupted: [], save: 'saved', busy: null, notice: '' });
+  useView.setState((v) => ({
+    scrollX: 0, scrollY: 0, automation: false, armedAutomation: new Set(), automationLane: {}, folded: foldedOf(project.id), dockOpen: v.size === 'phone' && v.dockOpen,
+  }));
+  useApp.setState({ screen: 'studio', interrupted: [], save: 'saved', savedAt: null, busy: null, notice: '' });
   useStudio.getState().selectTrack(project.tracks[0]?.id ?? null);
   localStorage.setItem(LAST, project.id);
   lock(project.id);
@@ -188,7 +194,12 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
   await Promise.all([sounds && saveNow(), syncPlayer()]);
 }
 
-export const newSong = (): Promise<void> => openProject(newProject(), new Map());
+/** What comes right after an empty song has opened. Filled in by the app: the question what to begin with. */
+export const beginning = { ask: (): void => {} };
+export async function newSong(): Promise<void> {
+  await openProject(newProject(), new Map());
+  beginning.ask();
+}
 export async function openSaved(id: Id): Promise<void> {
   const project = await sharing.load(id) ?? await db.load(id);
   await openProject(project);

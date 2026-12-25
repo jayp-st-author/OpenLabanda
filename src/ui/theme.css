@@ -9,8 +9,10 @@
   --rec: #ff5a45;
   --ok: #9db55c;
   --ink: #171412;
-  --heads: 248px;
-  --topbar: 48px;
+  --heads: 280px;
+  /* Two rows of 44, and the line below them. */
+  --topbar: 89px;
+  --bottom: 44px;
   --ui: 'Barlow Semi Condensed', system-ui, sans-serif;
   --display: 'Jost Variable', 'Barlow Semi Condensed', system-ui, sans-serif;
   color-scheme: dark;

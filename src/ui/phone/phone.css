@@ -6,6 +6,7 @@
 .clipbar, .track-sheet { display: flex; }
 
 html[data-size='phone'] {
+  --topbar: 48px;
   --up: env(safe-area-inset-top, 0px);
   --down: env(safe-area-inset-bottom, 0px);
   --left: env(safe-area-inset-left, 0px);
@@ -91,11 +92,9 @@ html[data-size='phone'] {
   .more-master .ctl-value { align-self: flex-end; margin-top: -8px; }
 
   .studio-main { position: relative; grid-area: main; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0 var(--right) 0 var(--left); }
-  .studio-main > .tl { grid-area: 1 / 1; }
-  .tl { grid-template-rows: 44px minmax(0, 1fr); }
+  .studio-main > .tl { grid-area: 1 / 1; grid-template-rows: 44px minmax(0, 1fr); }
   .tl-ruler { height: 44px; }
   .tl-playhead { top: 18px; }
-  .tl-zoom { display: none; }
 
   .lanes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
   .lanes > div { position: relative; }

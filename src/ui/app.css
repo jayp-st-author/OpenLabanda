@@ -1,9 +1,15 @@
 .app { height: 100%; }
-.studio { display: grid; grid-template-rows: var(--topbar) minmax(0, 1fr) auto; height: 100%; }
-.studio-main { display: grid; grid-template: 40px minmax(0, 1fr) / var(--heads) minmax(0, 1fr); min-height: 0; }
+.studio { display: grid; grid-template-rows: var(--topbar) minmax(0, 1fr) auto var(--bottom); height: 100%; }
+html:not([data-size='phone']) .studio {
+  > .studio-main { grid-row: 2; }
+  > .dock { grid-row: 3; }
+  > .bottom { grid-area: 4 / 1 / 5 / -1; }
+}
+.studio-main { display: grid; grid-template: 40px auto minmax(0, 1fr) / var(--heads) minmax(0, 1fr); min-height: 0; }
 .studio-main > .tools { grid-area: 1 / 1; }
-.studio-main > .heads { grid-area: 2 / 1; }
-.studio-main > .tl { grid-area: 1 / 2 / 3 / 3; }
+.studio-main > .heads { grid-area: 3 / 1; }
+/* The same rows as the column of tracks, so a row put above the tracks moves the lanes down with them. */
+.studio-main > .tl { grid-area: 1 / 2 / 4 / 3; grid-template-rows: subgrid; }
 .app-drop { position: fixed; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--lamp); border-radius: 8px; background: #171412c0; pointer-events: none; font: 300 28px var(--display); }
 .app-busy { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: #0c0a09b8; }
 .app-busy > div { width: min(380px, 80vw); padding: 24px; background: var(--panel); border: 1px solid #4a423b; border-radius: 8px; font-size: 15px; }
