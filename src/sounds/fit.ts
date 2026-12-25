@@ -1,5 +1,5 @@
 /** Bringing a sound into the key and tempo of a song. */
-import type { AudioRegion, Note, Project } from '../model/types.ts';
+import type { AudioRegion, Note, Project, Track } from '../model/types.ts';
 import { newAudioRegion } from '../model/ops.ts';
 import type { InstrumentCategory } from '../instruments/types.ts';
 import { instrumentById } from '../instruments/registry.ts';
@@ -15,14 +15,17 @@ export const rangeOf = (on: string): readonly [number, number] => RANGE[instrume
 const KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
 /**
- * Key and tempo of the song once the sound is in it. The first loop of a song without clips brings its own tempo, and its key
- * unless the song has one. Everything after that follows the song.
+ * Key and tempo of the song once the sound is in it. The first loop of a song without clips brings its own tempo. The
+ * first one with a key brings that too, unless the song has one or something with a pitch in it. Everything after that follows the song.
  */
 export function settingFor(sound: Sound, { bpm, key, tracks }: Project): Pick<Project, 'bpm' | 'key'> {
-  if (sound.type !== 'loop' || !isBare(tracks)) return { bpm, key };
-  return { bpm: sound.bpm, key: key ?? sound.key };
+  if (sound.type !== 'loop') return { bpm, key };
+  return { bpm: isBare(tracks) ? sound.bpm : bpm, key: key ?? (hasPitch(tracks) ? null : sound.key) };
 }
-export const isBare = (tracks: Project['tracks']): boolean => !tracks.some((t) => t.regions.length || t.exact);
+const isUsed = (t: Track): boolean => t.regions.length > 0 || !!t.exact;
+export const isBare = (tracks: readonly Track[]): boolean => !tracks.some(isUsed);
+/** Whether anything but drums is in the song. */
+export const hasPitch = (tracks: readonly Track[]): boolean => tracks.some((t) => t.kind !== 'drums' && isUsed(t));
 
 /**
  * The key a loop is played in. A major loop in a minor song goes to the major key with the same notes, and the other way round,

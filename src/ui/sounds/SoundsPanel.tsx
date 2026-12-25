@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '../../model/store.ts';
 import { genres, instrumentName, ours, packs, singles } from '../../sounds/catalogue.ts';
 import { ANY, type Filter, filtersOn, search, TEMPO } from '../../sounds/search.ts';
-import { isBare } from '../../sounds/fit.ts';
+import { hasPitch, isBare } from '../../sounds/fit.ts';
 import { type Kind, KINDS, type Sound } from '../../sounds/types.ts';
 import { Button, Fader, IconButton, NumberField, openMenu, Select, Switch } from '../controls.tsx';
 import { askText } from '../dialogs/ask.tsx';
@@ -43,6 +43,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   const bpm = useStudio((s) => s.project.bpm);
   const meter = useStudio((s) => s.project.timeSignature.join('/'));
   const bare = useStudio((s) => isBare(s.project.tracks));
+  const pitched = useStudio((s) => hasPitch(s.project.tracks));
   const [view, setView] = useState<View>('Packs');
   /** The pack or collection that is open. */
   const [inside, setInside] = useState<string | null>(null);
@@ -156,7 +157,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
       </div>
       <footer>
         {meter !== '4/4' && <p>This song is in {meter}. The loops are in 4/4, so their bars don't line up with it.</p>}
-        <p className="dim">{bare ? `The first loop you add sets the tempo${songKey ? '' : ' and key'} of this song.` : songKey ? `You hear them in ${keyName(songKey)} at ${Math.round(bpm)} bpm, like the song.` : `You hear them at ${Math.round(bpm)} bpm, like the song. It has no key yet, so each keeps its own.`}</p>
+        <p className="dim">{bare ? `The first loop you add sets the tempo${songKey ? '' : ' and key'} of this song.` : songKey ? `You hear them in ${keyName(songKey)} at ${Math.round(bpm)} bpm, like the song.` : `You hear them at ${Math.round(bpm)} bpm, like the song. ${pitched ? 'It has no key yet, so each keeps its own.' : 'The first loop with a key sets the key of this song.'}`}</p>
         <div>
           <Switch label="Play while moving through the list" checked={listening} onChange={setListening} />
           <Fader label="Volume of what you hear here" value={volume} min={0} max={1} defaultValue={0.8} format={formatPercent} onChange={setVolume} />

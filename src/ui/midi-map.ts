@@ -189,7 +189,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Everything turned until all knobs rest is one undo step, so two hands on two knobs don't fill the history. */
 function set(control: Control, position: number): void {
-  inOneStep(STEP, () => control.set(fromPosition(position, control)));
+  inOneStep(() => control.set(fromPosition(position, control)), STEP);
   clearTimeout(timer);
   // Unless something else is being dragged by then.
   timer = setTimeout(() => { if (useStudio.getState().mergeKey === STEP) endGesture(); }, REST);

@@ -51,9 +51,9 @@ export async function addFiles(files: File[]): Promise<number> {
         const found = await guess(sound, signal).catch((e: unknown) => { signal.throwIfAborted(); console.error(e); return { bpm: null, key: null }; });
         await db.saveSound({ id, name, tags: [], ...found, duration: sound.duration, ext, addedAt: Date.now(), file: blob });
         added++;
-      } catch (e) { signal.throwIfAborted(); toastError(e); }
+      } catch (e) { signal.throwIfAborted(); toastError(e); } finally { audio.tidy(); }
     }
-  }).finally(() => { audio.tidy(); return readMine(); });
+  }).finally(readMine);
   if (added) toast({ text: `${plural(added, 'sound')} added for all your songs. Tempo and key are guessed; you can change them.` });
   return added;
 }

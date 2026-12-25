@@ -4,6 +4,7 @@ import { prepareWorklets } from '../../engine/worklet.ts';
 import { defaultInstrumentParams, instrumentById } from '../../instruments/registry.ts';
 import { isBare, loopLength, loopNotes, recordingClip, settingFor, singleNote } from '../../sounds/fit.ts';
 import type { Recording, Sound } from '../../sounds/types.ts';
+import { useStudio } from '../../model/store.ts';
 import { song } from '../actions.ts';
 import { clipSamples } from '../clip-work.ts';
 import { audio, player, useTransportState } from '../session.ts';
@@ -43,6 +44,10 @@ export function stopListening(): void {
   stop = null;
   if (useListening.getState().id) useListening.setState({ id: null });
 }
+/** Of the song or for a sampler pad: the microphone would hear what is played here. */
+const isRecording = (): boolean => { const { recording, padTake } = useTransportState.getState(); return recording || !!padTake; };
+useTransportState.subscribe(() => { if (isRecording()) stopListening(); });
+useStudio.subscribe((s, old) => { if (s.project.id !== old.project.id) stopListening(); });
 
 /**
  * When a loop begins and how far into it. While the song plays that is on the song's next beat, at the same beat of the bar,
@@ -57,11 +62,11 @@ export function entry(now: number, songTime: number | null, beat: number, bar: n
 /** What a running loop depends on. `phase` jumps when the song starts, is moved, or its own loop goes back. */
 function surroundings(sound: Sound) {
   const { bpm, key } = settingFor(sound, song());
-  const { playing: runs, recording } = useTransportState.getState();
+  const { playing: runs } = useTransportState.getState();
   // A song without clips has no beat to join yet: the loop will bring it.
   const playing = runs && !(sound.type === 'loop' && isBare(song().tracks));
   const now = player.ctx.currentTime;
-  return { bpm, key, playing, recording, phase: playing ? mod(player.timeAt(now) - now, 240 / bpm) : 0 };
+  return { bpm, key, playing, phase: playing ? mod(player.timeAt(now) - now, 240 / bpm) : 0 };
 }
 type Surroundings = ReturnType<typeof surroundings>;
 function same(a: Surroundings, b: Surroundings): boolean {
@@ -110,8 +115,7 @@ async function playRecording(sound: Recording, { bpm, key }: Surroundings, signa
 export async function listen(sound: Sound): Promise<void> {
   stopListening();
   const mine = ++request;
-  // The microphone would hear it.
-  if (useTransportState.getState().recording) return;
+  if (isRecording()) return;
   useListening.setState({ id: sound.id });
   const cancel = new AbortController();
   stop = () => cancel.abort(new Error('Cancelled.'));
@@ -128,7 +132,7 @@ export async function listen(sound: Sound): Promise<void> {
     if (mine !== request) return sounding.stop();
     const timer = setInterval(() => {
       const next = surroundings(sound);
-      if (next.recording || player.ctx.currentTime > sounding.ends) stopListening();
+      if (player.ctx.currentTime > sounding.ends) stopListening();
       else if (sounding.ends === Infinity && !same(now, next)) void listen(sound);
       else sounding.more();
     }, TICK_MS);

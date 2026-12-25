@@ -24,9 +24,9 @@ import {
 const studio = () => useStudio.getState();
 let together: string | undefined;
 export const edit = (label: string, change: (p: Project) => Project, mergeKey?: string): void => studio().edit(label, change, together ?? mergeKey);
-/** Whatever `run` edits goes on with the undo step of this name, also when it is several things. */
-export function inOneStep(name: string, run: () => void): void {
-  together = name;
+/** Whatever `run` edits is one undo step, also when it is several things. Calls that give the same `mergeKey` go on with one step. */
+export function inOneStep(run: () => void, mergeKey: string = newId()): void {
+  together = mergeKey;
   try { run(); } finally { together = undefined; }
 }
 export const endGesture = (): void => studio().endGesture();

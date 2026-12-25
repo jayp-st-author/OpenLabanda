@@ -27,9 +27,9 @@ export function facts(s: Sound): string {
 }
 
 async function add(sound: Sound): Promise<void> {
-  const { start } = await addSound(sound);
+  const clip = await addSound(sound);
   // On a phone the panel covers the song.
-  if (useView.getState().size === 'phone') toast({ text: `“${sound.name}” added at bar ${Math.floor(start / barLength(song()) + 1e-6) + 1}` });
+  if (clip && useView.getState().size === 'phone') toast({ text: `“${sound.name}” added at bar ${Math.floor(clip.start / barLength(song()) + 1e-6) + 1}` });
 }
 const newCollection = (sound: Sound) => askText({ title: 'New collection', label: 'Name', value: '', action: 'Create', done: (name) => { addCollection(name, [sound.id]); } });
 

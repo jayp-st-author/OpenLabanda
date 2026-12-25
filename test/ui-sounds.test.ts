@@ -8,7 +8,7 @@ import type { AudioRegion, MidiRegion, Project } from '../src/model/types.ts';
 import { encodeWav } from '../src/export/wav.ts';
 import { instrumentById } from '../src/instruments/registry.ts';
 import { loopNotes } from '../src/sounds/fit.ts';
-import type { Loop } from '../src/sounds/types.ts';
+import type { Loop, Sound } from '../src/sounds/types.ts';
 
 const fake = new FakeDb();
 vi.stubGlobal('indexedDB', openFake(fake));
@@ -18,7 +18,8 @@ const { addSound, soundToDrum, soundToPad } = await import('../src/ui/sounds/put
 const { entry, useListening } = await import('../src/ui/sounds/listen.ts');
 const { addFiles, changeSound, deleteSound, readMine, useMine } = await import('../src/ui/sounds/mine.ts');
 const { ours, packs } = await import('../src/sounds/catalogue.ts');
-const { transport, db, player } = await import('../src/ui/session.ts');
+const { audio, transport, db, player, useTransportState } = await import('../src/ui/session.ts');
+const { useInput } = await import('../src/ui/inputs.ts');
 const { useNotes, toggleNotes } = await import('../src/ui/notes.ts');
 const { unsavedSounds } = await import('../src/ui/sounds.ts');
 const { useToasts } = await import('../src/ui/toast.ts');
@@ -48,7 +49,7 @@ beforeEach(() => {
   open();
   useSounds.setState({ open: true, favourites: [], collections: [], recent: [], listening: true });
 });
-afterEach(() => { closeAll(); vi.restoreAllMocks(); });
+afterEach(() => { closeAll(); useTransportState.setState({ recording: false, padTake: null }); useInput.setState({ armed: [] }); vi.restoreAllMocks(); });
 
 describe('into the song', () => {
   it('goes to the bar of the playhead on a new track, in the key and tempo of the song, as one step', async () => {
@@ -70,7 +71,7 @@ describe('into the song', () => {
     const seek = vi.spyOn(transport, 'seek').mockImplementation(() => {});
     studio().open({ ...newProject('Song'), bpm: 120, key: null });
     at = 5.3;
-    const { start } = await addSound(bass);
+    const { start } = (await addSound(bass))!;
     const bar = 240 / bass.bpm!;
     expect([song().bpm, song().key, studio().past.length]).toEqual([bass.bpm, 'Dm', 1]);
     // Clip and playhead stay in the third bar.
@@ -83,6 +84,62 @@ describe('into the song', () => {
     open();
     await addSound(bass);
     expect([song().bpm, song().key]).toEqual([bass.bpm, 'Em']);
+  });
+  it('the same loop twice is two steps', async () => {
+    vi.spyOn(transport, 'seek').mockImplementation(() => {});
+    studio().open({ ...newProject('Song'), bpm: 120, key: null });
+    await addSound(bass);
+    const after = song();
+    await addSound(bass);
+    expect([song().tracks.length, studio().past.length]).toEqual([2, 2]);
+    studio().undo();
+    expect(song()).toBe(after);
+    expect([song().tracks.length, song().bpm, song().key]).toEqual([1, bass.bpm, 'Dm']);
+  });
+  it('the first loop with a key sets it while there are only drums, and leaves the tempo', async () => {
+    vi.spyOn(transport, 'seek').mockImplementation(() => {});
+    studio().open({ ...newProject('Song'), bpm: 120, key: null });
+    await addSound(beat);
+    expect([song().bpm, song().key]).toEqual([beat.bpm, null]);
+    studio().edit('Tempo', (p) => ({ ...p, bpm: 100 }));
+    const before = song();
+    await addSound(bass);
+    expect([song().bpm, song().key, studio().past.length]).toEqual([100, 'Dm', 3]);
+    studio().undo();
+    expect(song()).toBe(before);
+    // Something with a pitch is there, and nobody knows its key.
+    studio().open({ ...addTrack(newProject('Song'), begun()), key: null });
+    await addSound(bass);
+    expect(song().key).toBeNull();
+  });
+  it('leaves the instrument that is being recorded alone', async () => {
+    open(track('grand-piano'), track('grand-piano'), { ...track('sampler', 'drums'), instrument: { id: 'sampler', params: {}, pads: [] } });
+    const [armed, other, sampler] = song().tracks.map((t) => t.id);
+    useInput.setState({ armed: [armed!] });
+    useTransportState.setState({ recording: true });
+    await addSound(bass, { time: 0, trackId: armed! });
+    await addSound(bass, { time: 0, trackId: other! });
+    useTransportState.setState({ recording: false, padTake: async () => {} });
+    await addSound(beat, { time: 0, trackId: sampler! });
+    expect(song().tracks.map((t) => [t.instrument!.id, t.regions.length])).toEqual([['grand-piano', 0], ['upright-bass', 1], ['sampler', 0], ['upright-bass', 1], ['dusty-kit', 1]]);
+  });
+  it('does nothing when another song is open by the time the sound is ready', async () => {
+    const sampler = { ...track('sampler', 'drums'), instrument: { id: 'sampler', params: {}, pads: [] } };
+    const clap = sound('hit/house-kit/39') as Parameters<typeof soundToPad>[0];
+    const own: Sound = { type: 'audio', id: 'own', name: 'Own', pack: '', kind: null, genres: [], moods: [], bpm: null, key: null, follows: false, seconds: 1, ext: 'wav', file: async () => wav(1, 'own.wav') };
+    const kept = unsavedSounds().size;
+    for (const put of [
+      () => soundToPad(clap, song().tracks[0]!.id, 40), () => soundToDrum(sound('note/grand-piano') as typeof clap, song().tracks[1]!.id, 38), () => addSound(own),
+    ]) {
+      open(sampler, track('rock-kit', 'drums'));
+      const waiting = put();
+      // The same tracks, as in a copy of the song.
+      studio().open({ ...song(), id: 'another' });
+      const now = song();
+      await waiting;
+      expect(song()).toBe(now);
+    }
+    expect(unsavedSounds().size).toBe(kept);
   });
   it('goes on the chosen track with its instrument while there is room, and else on a new one', async () => {
     open(track('upright-bass'), begun());
@@ -182,6 +239,22 @@ describe('the panel', () => {
     expect([useListening.getState().id, calls.at(-1)]).toEqual([null, 'stop']);
     expect(useToasts.getState().toasts.filter((t) => t.tone === 'error')).toEqual([]);
   });
+  it('goes quiet when another song opens or a recording begins, and stays quiet while it runs', () => {
+    const p = panel();
+    fire(p.get(/^Nodding Off/), 'onClick');
+    const click = () => { fire(rows(p)[0]!, 'onClick'); return useListening.getState().id; };
+    const id = packs[0]!.sounds[0]!.id;
+    expect(click()).toBe(id);
+    open();
+    expect(useListening.getState().id).toBeNull();
+    for (const [on, off] of [[{ padTake: async () => {} }, { padTake: null }], [{ recording: true }, { recording: false }]]) {
+      expect(click()).toBe(id);
+      useTransportState.setState(on!);
+      expect(useListening.getState().id).toBeNull();
+      expect(click()).toBeNull();
+      useTransportState.setState(off!);
+    }
+  });
   it('is the only panel beside the song, and L opens it', () => {
     toggleNotes();
     if (!useNotes.getState().open) toggleNotes();
@@ -213,6 +286,14 @@ describe('what the browser remembers', () => {
 });
 
 describe('own sounds', () => {
+  it('do not stay in memory while the next ones are read', async () => {
+    await audio.loadProject(song());
+    const put = vi.spyOn(audio, 'put'), save = db.saveSound.bind(db), loaded: number[] = [];
+    vi.spyOn(db, 'saveSound').mockImplementation((s) => { loaded.push(put.mock.calls.filter(([id]) => audio.has(id)).length); return save(s); });
+    expect(await addFiles([wav(1, 'a.wav'), wav(1, 'b.wav'), wav(1, 'c.wav')])).toBe(3);
+    expect([loaded, put.mock.calls.some(([id]) => audio.has(id))]).toEqual([[1, 1, 1], false]);
+    for (const { id } of await db.sounds()) await db.deleteSound(id);
+  });
   it('are kept, found, changed, put in at the tempo of the song, and come back after deleting', async () => {
     expect(await addFiles([wav(1, 'Door slam.wav'), new File(['no sound'], 'notes.wav')])).toBe(1);
     const texts = useToasts.getState().toasts.map((t) => t.text).join(' ');
