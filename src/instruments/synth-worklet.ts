@@ -19,6 +19,8 @@ const SR = sampleRate, TAU = Math.PI * 2, SIZE = 4096, MASK = SIZE - 1;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 /** Per-sample factor that falls 60 dB in t seconds. */
 const fall = (t) => Math.exp(-6.9078 / (Math.max(t, 0.001) * SR));
+/** Counting numbers, spread evenly over 0..1. */
+const spread = (n) => (n * 0.618034) % 1;
 const random = (seed) => () => { seed = (Math.imul(seed, 1664525) + 1013904223) | 0; return (seed >>> 0) / 4294967296; };
 
 // Band-limited wavetables, two per octave, so nothing folds back above Nyquist.
@@ -95,7 +97,7 @@ class Voice {
     this.up = 1 / (Math.max(p.attack || 0, 0.0015) * SR);
     this.dk = p.sustain === undefined ? 1 : fall(p.decay);
     this.s = p.sustain === undefined ? 1 : p.sustain;
-    this.vph = rnd() * TAU;
+    this.vph = spread(pitch) * TAU;
     this.burst = p.knock ? { v: p.knock * vel * 1.6, k: fall(p.knocktime || 0.04), f: new Filter() } : null;
     if (this.burst) this.burst.f.set(p.knockhz || 200, 0.8);
   }
@@ -160,7 +162,7 @@ class Subtractive extends Voice {
         const pos = count > 1 ? (2 * u) / (count - 1) - 1 : 0;
         this.units.push({
           t: waves[wave], r: 2 ** (semis / 12), g: gain / Math.sqrt(count), w: wave === 'pulse' ? width || 0.5 : 0,
-          pos: pos + (count > 2 ? (rnd() - 0.5) * 0.15 : 0), pan: pos * (u & 1 ? -1 : 1), ph: n > 1 ? rnd() : 0,
+          pos: pos + (count > 2 ? (rnd() - 0.5) * 0.15 : 0), pan: pos * (u & 1 ? -1 : 1), ph: n > 1 ? spread(this.units.length) : 0,
         });
       }
     }
@@ -199,11 +201,12 @@ class Subtractive extends Voice {
     }
     if (p.cutoff) {
       const fa = p.fattack || 0.001, fs = p.fsustain || 0;
-      const fe = t < fa ? t / fa : fs + (1 - fs) * Math.exp((-6.9 * (t - fa)) / (p.fdecay || 1));
+      // Where the filter should be at the end of the step, however long that is: blocks cut the steps differently each time.
+      const t = this.age / SR, fe = t < fa ? t / fa : fs + (1 - fs) * Math.exp((-6.9 * (t - fa)) / (p.fdecay || 1));
       const track = p.track === undefined ? 0.5 : p.track, velf = p.velf === undefined ? 2 : p.velf;
       const oct = Math.log2(p.cutoff) + (track * (this.cur - 60)) / 12 + (p.envamt || 0) * fe + velf * (this.vel - 0.6)
         + (p.wah ? p.wah * Math.sin(TAU * (p.wahrate || 0.2) * t + this.vph) : 0);
-      this.cut = this.cut ? this.cut + (oct - this.cut) * 0.6 : oct;
+      this.cut = this.cut ? oct + (this.cut - oct) * 0.4 ** ((e - s) / CHUNK) : oct;
       const fc = clamp(2 ** this.cut, 30, 18000), q = 0.7 + (p.res || 0) ** 2 * 14, f = this.f;
       for (let c = 0; c < (st ? 2 : 1); c++) {
         const b = c ? tr : tl;
@@ -413,20 +416,21 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       ...macroNames.map((name) => ({ name, defaultValue: 0, automationRate: 'k-rate' })),
       { name: 'bend', defaultValue: 0, automationRate: 'k-rate' },
       { name: 'kill', defaultValue: 0, automationRate: 'a-rate' },
+      { name: 'song', defaultValue: 0, automationRate: 'k-rate' },
     ];
   }
   constructor({ processorOptions: o }) {
     super();
     this.p = { ...o.preset, bend: 0 }; this.keys = o.keys; this.Kind = kinds[o.preset.kind];
     this.pads = o.pads || []; this.audio = o.audio || {};
-    this.rnd = random(12345); this.voices = []; this.held = []; this.events = [];
+    this.voices = []; this.held = []; this.events = [];
     this.last = new Float32Array(LANES); this.killed = 0; this.quiet = 1e9; this.first = true; this.dead = false;
     this.L = new Float64Array(128); this.R = new Float64Array(128);
     this.drive = [new Drive(), new Drive()]; this.cab = [new Filter(), new Filter()];
     this.body = (this.p.body || []).map(([hz, q, gain]) => {
       const f = [new Filter(), new Filter()]; f.forEach((x) => x.set(hz, q)); return { f, gain: gain / q };
     });
-    this.line = new Float32Array(4096); this.w = 0; this.t = 0;
+    this.line = new Float32Array(4096); this.w = 0; this.song = 0;
     this.port.onmessage = ({ data }) => {
       if (data.dispose) { this.dead = true; this.voices = []; } else Object.assign(this.audio, data.audio);
     };
@@ -449,7 +453,9 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     }
     const live = this.voices.filter((v) => !v.killed);
     if (live.length >= MAX_VOICES) (live.find((v) => !v.held) || live[0]).kill();
-    const v = new this.Kind(p, pitch, vel, this.rnd, pad, audio);
+    // Chance of its own for each note: the same note sounds the same wherever playing started and whatever
+    // was played before it. What our sound is missing from an imported song was measured against it.
+    const v = new this.Kind(p, pitch, vel, random(Math.imul(pitch, 0x9e3779b1)), pad, audio);
     v.lane = lane;
     this.voices.push(v);
   }
@@ -464,8 +470,10 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     }
   }
   render(s, end) {
-    for (; s < end; s += CHUNK) {
-      const e = Math.min(end, s + CHUNK);
+    // In steps counted from the start of the song, or a note would sound a little different wherever playing starts.
+    const step = Math.round(currentFrame + this.song * SR);
+    for (let e; s < end; s = e) {
+      e = Math.min(end, s + CHUNK - ((((step + s) % CHUNK) + CHUNK) % CHUNK));
       for (const v of this.voices) v.render(this.L, this.R, s, e);
       if (this.voices.some((v) => v.done)) this.voices = this.voices.filter((v) => !v.done);
     }
@@ -488,7 +496,7 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     const ch = p.chorus || 0, tm = p.trem || 0, W = this.line, rate = p.chorusrate || 0.6;
     for (let i = 0; i < n; i++) {
       let l = this.L[i], r = this.R[i];
-      const t = this.t++ / SR;
+      const t = (currentFrame + i) / SR + this.song;
       if (ch) {
         W[this.w] = (l + r) * 0.5;
         const m = Math.sin(TAU * rate * t), q = Math.cos(TAU * rate * t), depth = p.chorusdepth || 1.8;
@@ -525,6 +533,8 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     const k = params.kill;
     for (let i = 0; i < k.length; i++) if (k[i] !== this.killed) { this.killed = k[i]; events.push({ i, l: -1, v: -1 }); }
     if (!events.length && !this.voices.length && this.quiet > 0.15 * SR) return true;
+    // Not while something rings: chorus and tremolo would jump.
+    if (!this.voices.length) this.song = params.song[0];
     this.L.fill(0); this.R.fill(0);
     let at = 0;
     if (events.length) {

@@ -13,6 +13,8 @@ export interface InstrumentNode {
   play(pitch: number, velocity: number, at: number, duration: number | null): (at: number) => void;
   /** No value is the usual one. */
   set(key: string, value: ParamValue | undefined): void;
+  /** Song second `songTime` sounds at context time `at`: chorus and tremolo move in step with the song. */
+  sync(at: number, songTime: number): void;
   /** Silence everything immediately. */
   stopAll(): void;
   dispose(): void;
