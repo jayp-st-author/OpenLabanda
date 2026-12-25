@@ -379,15 +379,27 @@ export function addRegion(p: Project, trackId: Id, region: Region): Project {
 
 export const removeRegions = (p: Project, ids: ReadonlySet<Id>): Project => mapRegions(p, ids, () => []);
 
+/** A region with other fades. What is cut off of them is only written down where there is something. */
+export function withFades<R extends Region>(r: R, fadeIn: number, fadeOut: number, inCut = 0, outCut = 0): R {
+  const { fadeInCut: _in, fadeOutCut: _out, ...rest } = r;
+  return {
+    ...rest, fadeIn, fadeOut, ...(fadeIn > 0 && inCut > 1e-9 && { fadeInCut: inCut }), ...(fadeOut > 0 && outCut > 1e-9 && { fadeOutCut: outCut }),
+  } as R;
+}
+
 /** The part of a region between two timeline positions, sounding exactly as it did inside the whole. */
 export function sliceRegion(r: Region, from: number, to: number): Region[] {
   const a = Math.max(from, r.start);
   const b = Math.min(to, regionEnd(r));
   if (b - a < MIN_LENGTH) return [];
-  const piece = (start: number, end: number, offset: number, loopLength: number): Region => ({
-    ...r, id: newId(), start, duration: end - start, offset, loopLength, fadeIn: 0, fadeOut: 0,
-  });
-  let out: Region[];
+  const piece = (start: number, end: number, offset: number, loopLength: number): Region => {
+    const [inCut, outCut] = [(r.fadeInCut ?? 0) + start - r.start, (r.fadeOutCut ?? 0) + regionEnd(r) - end];
+    // A note that is held across the cut keeps the loudness it began with, so notes need a fade-in that is over, too.
+    const fadeIn = r.type === 'audio' && inCut > r.fadeIn - 1e-9 ? 0 : r.fadeIn;
+    const fadeOut = outCut > r.fadeOut - 1e-9 ? 0 : r.fadeOut;
+    return withFades({ ...r, id: newId(), start, duration: end - start, offset, loopLength }, fadeIn, fadeOut, inCut, outCut);
+  };
+  const out: Region[] = [];
   const into = a - r.start;
   if (r.loopLength > 0) {
     let repeat = Math.floor(into / r.loopLength + 1e-9);
@@ -395,16 +407,12 @@ export function sliceRegion(r: Region, from: number, to: number): Region[] {
     if (phase < 1e-9) phase = 0;
     // Starting mid-repeat: that partial repeat becomes its own piece, the rest keeps looping.
     const partialEnd = phase ? Math.min(b, r.start + ++repeat * r.loopLength) : a;
-    out = [];
-    if (partialEnd - a >= MIN_LENGTH) out.push(piece(a, partialEnd, r.offset + phase * rateOf(r), 0));
-    if (b - partialEnd >= MIN_LENGTH) out.push(piece(partialEnd, b, r.offset, r.loopLength));
+    // However short they are, without them there would be a hole.
+    if (partialEnd - a > 1e-6) out.push(piece(a, partialEnd, r.offset + phase * rateOf(r), 0));
+    if (b - partialEnd > 1e-6) out.push(piece(partialEnd, b, r.offset, r.loopLength));
   } else {
-    out = [piece(a, b, r.offset + into * rateOf(r), 0)];
+    out.push(piece(a, b, r.offset + into * rateOf(r), 0));
   }
-  const first = out[0];
-  const last = out.at(-1);
-  if (first && a === r.start) first.fadeIn = Math.min(r.fadeIn, first.duration);
-  if (last && b === regionEnd(r)) last.fadeOut = Math.min(r.fadeOut, last.duration);
   return out;
 }
 
@@ -449,19 +457,29 @@ export function duplicateRegions(p: Project, ids: ReadonlySet<Id>, seconds?: num
   return { project, ids: made };
 }
 
-/** Drag a region's left edge. The sound stays where it is on the timeline. */
+/** A fade after a trim. It gets shorter with the clip, unless a cut already made it reach beyond the clip. */
+const trimmed = (fade: number, cut: number, was: number, now: number): number => (cut || fade > was + 1e-9 ? fade : Math.min(fade, now));
+
+/** Drag a region's left edge. The sound stays where it is on the timeline, and the fade begins at the new edge. */
 export function trimStart(r: Region, to: number): Region {
   const end = regionEnd(r);
   const start = clamp(to, 0, end - MIN_LENGTH);
+  if (Math.abs(start - r.start) < 1e-9) return r;
+  const { fadeInCut = 0, fadeOutCut = 0 } = r;
   const offset = r.offset + (start - r.start) * rateOf(r);
   const duration = end - start;
   // A looped region begins its first repeat at the new edge.
-  return { ...r, start, duration, offset: r.loopLength ? r.offset : offset, fadeIn: Math.min(r.fadeIn, duration), fadeOut: Math.min(r.fadeOut, duration) };
+  return withFades(
+    { ...r, start, duration, offset: r.loopLength ? r.offset : offset },
+    fadeInCut >= r.fadeIn ? 0 : trimmed(r.fadeIn, 0, r.duration, duration), trimmed(r.fadeOut, fadeOutCut, r.duration, duration), 0, fadeOutCut,
+  );
 }
 
 export function trimEnd(r: Region, to: number): Region {
   const duration = Math.max(MIN_LENGTH, to - r.start);
-  return { ...r, duration, fadeIn: Math.min(r.fadeIn, duration), fadeOut: Math.min(r.fadeOut, duration) };
+  if (Math.abs(duration - r.duration) < 1e-9) return r;
+  const { fadeInCut = 0 } = r;
+  return withFades({ ...r, duration }, trimmed(r.fadeIn, fadeInCut, r.duration, duration), trimmed(r.fadeOut, 0, r.duration, duration), fadeInCut);
 }
 
 /** Drag the loop handle: repeat what the region holds now until `to`. */
@@ -475,7 +493,10 @@ export function loopTo(r: Region, to: number): Region {
 export function stretchTo(r: Region, duration: number): Region {
   const length = Math.max(MIN_LENGTH, duration);
   const k = length / r.duration;
-  const common = { duration: length, loopLength: loopOf(r.loopLength * k), fadeIn: r.fadeIn * k, fadeOut: r.fadeOut * k };
+  const common = {
+    duration: length, loopLength: loopOf(r.loopLength * k), fadeIn: r.fadeIn * k, fadeOut: r.fadeOut * k,
+    ...(r.fadeInCut && { fadeInCut: r.fadeInCut * k }), ...(r.fadeOutCut && { fadeOutCut: r.fadeOutCut * k }),
+  };
   if (r.type === 'midi') return { ...r, ...common, offset: r.offset * k, notes: scaleNotes(r.notes, k) };
   const rate = r.playbackRate / k;
   // Back at its own speed, a recording plays as it is, not stretched by next to nothing.

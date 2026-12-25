@@ -5,8 +5,8 @@
  * between two processing blocks with fractional arithmetic, which changes the last bits of the sound;
  * doing it here gives the same samples everywhere, live and in an export.
  */
-import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit } from '../model/types.ts';
-import { regionEnd } from '../model/ops.ts';
+import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit, Region } from '../model/types.ts';
+import { clamp, regionEnd } from '../model/ops.ts';
 import type { Shares } from './mastering.ts';
 
 /** Audio with long silences left out. Everything outside the segments is silent. */
@@ -120,12 +120,29 @@ export function addClip(
   });
 }
 
+export type Faded = Pick<Region, 'start' | 'duration' | 'gain' | 'fadeIn' | 'fadeOut' | 'fadeInCut' | 'fadeOutCut'>;
+/** Where a clip's fade-in begins and its fade-out ends: outside of it, if it was cut inside of them. */
+export const silentAt = ({ start, duration, fadeInCut = 0, fadeOutCut = 0 }: Faded): [number, number] => [start - fadeInCut, start + duration + fadeOutCut];
+
 /** Straight fades. Where they overlap, the quieter one counts. */
-export function envelope(r: AudioRegion | MidiRegion): ((t: number) => number) | undefined {
-  const { start, duration, gain, fadeIn, fadeOut } = r;
+export function envelope(r: Faded): ((t: number) => number) | undefined {
+  const { gain, fadeIn, fadeOut } = r;
   if (!(fadeIn > 0) && !(fadeOut > 0)) return gain === 1 ? undefined : () => gain;
-  return (t) => gain * Math.max(0, Math.min(1, fadeIn > 0 ? (t - start) / fadeIn : 1, fadeOut > 0 ? (start + duration - t) / fadeOut : 1));
+  const [begin, end] = silentAt(r);
+  return (t) => gain * Math.max(0, Math.min(1, fadeIn > 0 ? (t - begin) / fadeIn : 1, fadeOut > 0 ? (end - t) / fadeOut : 1));
 }
+
+/** What shows of one fade: how many seconds it reaches into the clip, and how open it is at the clip's edge and there. */
+export interface Slope { reach: number; low: number; high: number }
+export function slopeOf(r: Faded, side: 'in' | 'out'): Slope {
+  const isIn = side === 'in';
+  const reach = clamp(isIn ? r.fadeIn - (r.fadeInCut ?? 0) : r.fadeOut - (r.fadeOutCut ?? 0), 0, r.duration);
+  const level = envelope({ ...r, gain: 1, [isIn ? 'fadeOut' : 'fadeIn']: 0 });
+  const at = (into: number) => level?.(isIn ? r.start + into : r.start + r.duration - into) ?? 1;
+  return { reach, low: at(0), high: at(reach) };
+}
+/** Notes don't fade, they are as loud as the clip was where they began, also when it has been cut since. */
+export const struckAt = (r: MidiRegion, start: number, begin: number): number => (begin < r.start ? begin : start);
 
 /** An automation lane as one value for each timeline frame of a window. */
 export function laneValues(points: AutomationPoint[], from: number, frames: number, sampleRate: number): Float32Array {
