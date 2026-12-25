@@ -106,19 +106,21 @@ describe('processors on their own', () => {
     type Processor = { process(inputs: Float32Array[][], outputs: Float32Array[][], params: Record<string, number[]>): boolean };
     const found = new Map<string, (new (o: object) => Processor) & { parameterDescriptors: { name: string; defaultValue: number }[] }>();
     new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', source)(class { port = {}; }, (name: string, c: never) => found.set(name, c), SR);
-    const Dynamics = found.get('ol-dynamics')!;
-    const params = Object.fromEntries(Dynamics.parameterDescriptors.map((p) => [p.name, [p.defaultValue]]));
-    Object.assign(params, { thr: [-30], slope: [1] });
     const loud = new Float32Array(128).fill(0.5);
-    const run = (key: Float32Array[][]) => {
-      const node = new Dynamics({ processorOptions: {} });
-      const out = [new Float32Array(128), new Float32Array(128)];
-      for (let i = 0; i < 100; i++) node.process([[loud], ...key], [out], params);
-      return out[0]![127]!;
-    };
-    expect(run([[]])).toBeCloseTo(0.5, 5);
-    // With one input it listens to the sound itself.
-    expect(run([])).toBeLessThan(0.05);
+    for (const id of ['ol-dynamics', 'ol-squeeze']) {
+      const Proc = found.get(id)!;
+      const params = Object.fromEntries(Proc.parameterDescriptors.map((p) => [p.name, [p.defaultValue]]));
+      Object.assign(params, { thr: [-30], slope: [1] });
+      const run = (key: Float32Array[][]) => {
+        const node = new Proc({ processorOptions: {} });
+        const out = [new Float32Array(128), new Float32Array(128)];
+        for (let i = 0; i < 100; i++) node.process([[loud], ...key], [out], params);
+        return out[0]![127]!;
+      };
+      expect(run([[]]), id).toBeCloseTo(0.5, 5);
+      // With one input it listens to the sound itself.
+      expect(run([]), id).toBeLessThan(0.05);
+    }
   });
 
   test('the level follower smooths like a native low-pass, also far below hearing', async () => {

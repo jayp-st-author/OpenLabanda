@@ -1,4 +1,4 @@
-import { barLength, clamp, MIN_LOOP, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, sortNotes, TRACK_COLORS } from '../../model/ops.ts';
+import { automationAt, barLength, clamp, MIN_LOOP, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, sortNotes, TRACK_COLORS } from '../../model/ops.ts';
 import { lane } from '../../model/types.ts';
 import type {
   Asset, AutomationPoint, AutoPitch, Bus, Effect, Id, ImportNote, InstrumentRef, Mastering, ParamValue, Project,
@@ -32,6 +32,33 @@ const maybe = (v: unknown): number | undefined => {
 };
 const num = (v: unknown, fallback: number, min = -Infinity, max = Infinity) =>
   clamp(maybe(v) ?? fallback, min, max);
+
+/**
+ * A lane put through `f`. Where `f` isn't a straight line, points in between keep it right on the way from one to the next.
+ */
+function translate(points: AutomationPoint[], f: (value: number) => number, tolerance: number): AutomationPoint[] {
+  const way = (a: AutomationPoint, b: AutomationPoint, depth: number): AutomationPoint[] => {
+    const from = f(a.value), to = f(b.value);
+    const isStraight = [0.25, 0.5, 0.75].every((u) => Math.abs(f(a.value + (b.value - a.value) * u) - from - (to - from) * u) <= tolerance);
+    if (isStraight || !depth || b.time - a.time < 0.01) return [{ time: b.time, value: to }];
+    const middle = { time: (a.time + b.time) / 2, value: (a.value + b.value) / 2 };
+    return [...way(a, middle, depth - 1), ...way(middle, b, depth - 1)];
+  };
+  return points.flatMap((p, i) => (i ? way(points[i - 1]!, p, 6) : [{ time: p.time, value: f(p.value) }]));
+}
+
+/** Lane `a` minus lane `b`, at the points of both. */
+function difference(a: AutomationPoint[], b: AutomationPoint[]): AutomationPoint[] {
+  const mirrored = (points: AutomationPoint[]) => points.map((p) => ({ time: -p.time, value: p.value })).reverse();
+  const [backA, backB] = [mirrored(a), mirrored(b)];
+  return [...new Set([...a, ...b].map((p) => p.time))].sort((x, y) => x - y).flatMap((time) => {
+    const before = automationAt(backA, -time)! - automationAt(backB, -time)!;
+    const value = automationAt(a, time)! - automationAt(b, time)!;
+    // A jump is two points at the same time.
+    return Math.abs(before - value) > 1e-9 ? [{ time, value: before }, { time, value }] : [{ time, value }];
+  });
+}
+
 /**
  * What some kinds of vocal tuning do besides tuning, as effects at the start of the chain. Measured. 'natural' evens out
  * a little; 'modernRap' puts a copy one octave lower under the voice and evens out a lot.
@@ -203,28 +230,36 @@ export function parseRevision(
           case 'tapeSimulator.level': return 2 * v;
           // 1 lets the dry sound through about 3 dB quieter.
           case 'ddelayPlus.dry': case 'ddelayPlus2.dry': return v * Math.SQRT1_2;
-          // What the threshold takes away comes back at the end, so the loudest peaks reach full scale.
-          case 'cleanLimiter.input': return v - num(given.threshold, 0, -60, 0);
-          case 'cleanLimiter.threshold': return 0;
           // Its tails last 0.5 s at 2, 0.92 s at 6.2 and 2 s at 8.8: a straight line in 1/time.
           case 'reverbHybrid.roomSize': return Math.min(12, 1 / Math.max(0.083, 2.435 - 0.2205 * v));
           default: return v;
         }
       };
-      for (const [key, value] of Object.entries(obj(raw.automation))) {
+      const lanes = new Map(Object.entries(obj(raw.automation)).filter(([, v]) => list(v).length).map(([key, v]) => [key, points(v, (x) => x)]));
+      // What this one's threshold takes away comes back at the end, so the loudest peaks reach full scale. Here that is
+      // a higher input under a ceiling that stays at 0, and either of the two may move.
+      const isLimiter = slug === 'cleanLimiter';
+      const limiter = { input: num(given.input, 0), threshold: num(given.threshold, 0, -60, 0) };
+      const [input, threshold] = [lanes.get('input'), lanes.get('threshold')];
+      const first = threshold?.[0] ?? input?.[0];
+      if (isLimiter && first) {
+        const still = (value: number) => [{ time: first.time, value }];
+        lanes.set('input', difference(input?.length ? input : still(limiter.input), threshold?.length ? threshold : still(limiter.threshold)));
+        lanes.delete('threshold');
+      }
+      for (const [key, given] of lanes) {
         const def = match?.def.params.find((p) => p.key === key);
         let isCut = false;
-        const found = points(value, (v) => {
-          if (def?.type !== 'number') return v;
+        const found = def?.type !== 'number' ? given : translate(given, (v) => {
           const converted = convert(key, v);
           const kept = clamp(converted, def.min, def.max);
           isCut ||= kept !== converted;
           return kept;
-        });
-        if (!found.length) continue;
-        if (match && (!trackId || !def || def.type === 'choice')) {
+        }, (def.max - def.min) / 1000);
+        // Moving choices hold names instead of numbers, so nothing is found in them.
+        if (match && (!trackId || !def || def.type === 'choice' || !found.length)) {
           if (!bypass) note('missing', trackId, `One moving setting of ${match.def.name} on ${where} has no equivalent here and stays still${when}.`);
-        } else {
+        } else if (found.length) {
           automation[lane.effect(id, key)] = found;
           if (match && isCut && !bypass) changed.add(match.def.name);
         }
@@ -232,7 +267,7 @@ export function parseRevision(
       if (!match) return { id, type: `bandlab:${slug}`, bypass, params: given };
       const mapped = { ...given };
       for (const [key, v] of Object.entries(given)) if (typeof v === 'number') mapped[key] = convert(key, v);
-      if (slug === 'cleanLimiter' && given.type === 'none') mapped.type = 'neutral';
+      if (isLimiter) Object.assign(mapped, { input: limiter.input - limiter.threshold, threshold: 0 }, given.type === 'none' && { type: 'neutral' });
       if (slug === 'tubeScreamer' && given.mode === 'overdrive') mapped.mode = 'classic';
       if (!bypass && !fits(match.def, { ...obj(raw.params), ...mapped })) changed.add(match.def.name);
       const params = deps.resolveParams(match.def, { ...match.defaults, ...mapped });

@@ -94,7 +94,7 @@ export const presets: Preset[] = [
   keys('Grand Hall', curve([0, 'highpass', 45], [2, 'peaking', 300, -2]), fx('hybrid-reverb', { roomSize: 3.5, dryWetMix: 0.25 })),
   keys('Late Night Electric', fx('tremolo', { rate: 4.2, depth: 0.35, spread: 180 }), fx('overdrive', { amount: 1.5, tone: 6000, outputGain: 7.5 }), fx('spring-reverb', { intensity: 15 })),
   keys('Swirling Organ', fx('overdrive', { amount: 3, tone: 5000, outputGain: 4.5 }), fx('vibrato', { amount: 20, speed: 6.2 }), fx('auto-pan', { rateHz: 6.2, spread: 0.4 })),
-  keys('Dreamy Pad', fx('spatial-chorus', { preset: '03' }), fx('studio-reverb', { mix: 6, size: 8, color: 4 })),
+  keys('Dreamy Pad', fx('spatial-chorus', { preset: '03' }), fx('studio-reverb', { mix: 4.5, size: 8, color: 4 })),
   keys('Bouncing Pluck', fx('ping-pong-delay', { delayTimeBeats: 'eighthNoteDotted', feedback: 0.4, dryWetMix: 0.3 }), fx('stereo-widener', { upperIntensity: 0.6 })),
   keys('Dusty Piano', fx('tape', { drive: 3, wow: 60 }), curve([0, 'highpass', 120], [7, 'lowpass', 6500]), fx('quick-room', { intensity: 20 })),
 

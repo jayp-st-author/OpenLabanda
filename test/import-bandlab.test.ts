@@ -7,7 +7,7 @@ import { finishImport } from '../src/import/finish.ts';
 import { parseRevision } from '../src/import/bandlab/parse.ts';
 import type { ManifestFiles } from '../src/import/bandlab/parse.ts';
 import type { ImportResult } from '../src/import/types.ts';
-import { updateTrack, usableMix } from '../src/model/ops.ts';
+import { automationAt, updateTrack, usableMix } from '../src/model/ops.ts';
 import type { AudioRegion, MidiRegion } from '../src/model/types.ts';
 import { validateProject } from '../src/storage/validate.ts';
 import { makeSong, MIX_DELAY, midiFile, wavFile, zipOf } from './fixtures/make-song.ts';
@@ -19,20 +19,43 @@ const parse = (revision: unknown, f = files(), more = {}) => parseRevision(revis
 const texts = (p: { origin?: { notes: { text: string }[] } }) => p.origin!.notes.map((n) => n.text);
 
 test('settings that mean something else in BandLab are translated, in automation too', () => {
-  const effect = (slug: string, params: object, automation = {}) => parseRevision({ metronome: { bpm: 60 }, tracks: [{ id: 't', effects: [{ slug, params, automation }] }] }, files(), { ...deps, effectForBandlab, resolveParams })
-    .project.tracks[0]!;
+  const parsed = (slug: string, params: object, automation = {}) => parseRevision(
+    { metronome: { bpm: 60 }, tracks: [{ id: 't', effects: [{ slug, params, automation }] }] },
+    files(), { ...deps, effectForBandlab, resolveParams },
+  ).project;
+  const effect = (slug: string, params: object, automation = {}) => parsed(slug, params, automation).tracks[0]!;
   const params = (slug: string, given: object) => effect(slug, given).effects[0]!.params;
   // No echo sounds sooner than 0.106 s, and the level slider goes further than it says.
   expect(params('ddelay', { time: 0.018 })).toMatchObject({ time: 0.1057 });
   expect(params('ddelay', { time: 0.4 })).toMatchObject({ time: 0.4 });
   expect(params('bossGE7', { level: 9, gainAt100Hz: 3 })).toMatchObject({ level: 15, gainAt100Hz: 3 });
-  // What the threshold takes away comes back at the end.
+  // What the threshold takes away comes back at the end, also when input was omitted.
   expect(params('cleanLimiter', { input: 6, threshold: -9 })).toMatchObject({ input: 15, threshold: 0 });
+  expect(params('cleanLimiter', { threshold: -12 })).toMatchObject({ input: 12, threshold: 0 });
   // The size of this one is no length: 2 rings for half a second, 8.8 for two.
   expect(params('reverbHybrid', { roomSize: 2 }).roomSize).toBeCloseTo(0.5, 1);
   expect(params('reverbHybrid', { roomSize: 8.8 }).roomSize).toBeCloseTo(2, 0);
   const moved = effect('cleanLimiter', { input: 0, threshold: -9 }, { input: [{ position: 1, value: 3 }] });
   expect(Object.values(moved.automation)[0]).toMatchObject([{ value: 12 }]);
+  // Moving the limiter's threshold moves its input instead; both lanes combine, and clipping past 24 dB is noted.
+  const thrMoved = effect('cleanLimiter', { input: 0, threshold: -3 }, { threshold: [{ position: 0, value: -3 }, { position: 5, value: -20 }] });
+  expect(Object.keys(thrMoved.automation)).toEqual([`fx:${thrMoved.effects[0]!.id}:input`]);
+  expect(Object.values(thrMoved.automation)[0]).toEqual([{ time: 0, value: 3 }, { time: 5, value: 20 }]);
+  const both = parsed('cleanLimiter', { input: 0, threshold: -3 }, {
+    input: [{ position: 0, value: 0 }, { position: 4, value: 10 }],
+    threshold: [{ position: 0, value: -3 }, { position: 2, value: -10 }, { position: 4, value: -20 }],
+  });
+  const bothPts = Object.values(both.tracks[0]!.automation)[0]!;
+  expect(automationAt(bothPts, 0)).toBeCloseTo(3, 5);
+  expect(automationAt(bothPts, 2)).toBeCloseTo(15, 5);
+  expect(automationAt(bothPts, 4)).toBeCloseTo(24, 5);
+  expect(texts(both).join(' ')).toContain('Some settings of Clean Limiter');
+  // Curved translations add intermediate points so the middle matches instead of drifting along a straight line.
+  const curved = Object.values(effect('reverbHybrid', { roomSize: 2 }, { roomSize: [{ position: 0, value: 2 }, { position: 4, value: 8.8 }] }).automation)[0]!;
+  expect(curved.length).toBeGreaterThan(2);
+  expect(automationAt(curved, 2)).toBeCloseTo(1 / (2.435 - 0.2205 * 5.4), 2);
+  // A choice lane carries names rather than numbers and is noted as staying still.
+  expect(texts(parsed('la2aCompr', {}, { mode: [{ position: 0, value: 'limit' }] })).join(' ')).toContain('stays still');
 });
 
 test('song settings', () => {

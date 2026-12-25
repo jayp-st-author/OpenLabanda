@@ -183,7 +183,7 @@ const gate = effect({
 const deEsser = effect({
   id: 'de-esser', name: 'De-Esser', category: 'dynamics', match: 'measured', bandlab: ['deEsser'],
   about: 'Turns the voice down for a moment when an S is too sharp.',
-  params: [num('frequency', 'Listen Above', 1000, 16000, 5000, 'Hz', 'log'), num('threshold', 'Threshold', -60, 0, -25, 'dB')],
+  params: [num('frequency', 'Listen Above', 1000, 16000, 5000, 'Hz', 'log'), num('threshold', 'Threshold', -60, 0, -14, 'dB')],
   build(g) {
     const input = g.gain();
     // Measured: the leveler's own compressor without make-up, hearing only what is above the frequency.

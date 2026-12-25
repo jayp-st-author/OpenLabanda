@@ -145,7 +145,7 @@ describe('measured effects', () => {
     // Color takes the bass out and keeps the treble longer.
     const [dark, bright] = await render([impulse(1)], make({ color: 0 }), make({ color: 10 }));
     const band = (o: Float32Array, lo: number) => { let e = 0; for (let f = lo; f < lo * 1.3; f += 7) e += bin(o, f, 4410) ** 2; return 10 * Math.log10(e); };
-    near([150, 6000].map((hz) => band(bright![0]!, hz) - band(dark![0]!, hz)), [-16, 6], 4);
+    near([150, 6000].map((hz) => band(bright![0]!, hz) - band(dark![0]!, hz)), [-18.5, 6], 1.5);
   });
 
   test('tape: more drive is not louder, and slow tape keeps its highs', async () => {

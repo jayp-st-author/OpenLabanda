@@ -122,7 +122,8 @@ registerProcessor('ol-squeeze', class extends Base {
     const fall = 1 - Math.exp(-1 / (sampleRate * Math.max(1e-5, p.att[0]))), rise = 1 - Math.exp(-1 / (sampleRate * Math.max(1e-5, p.rel[0])));
     // Below this nothing happens, which spares the logarithm.
     const from = Math.pow(10, (thr - knee / 2) / 20);
-    const left = main[0], right = main[1], ear = side && side[0] ? side : main;
+    // As in ol-dynamics: a side input without channels is silence, not a missing input.
+    const left = main[0], right = main[1], ear = side || main, near = ear[0], far = ear[1] || near;
     if (this.out < 0) this.out = makeup;
     let loud = false;
     for (const x of [main, ear]) for (let c = 0; c < x.length && !loud; c++) for (let i = 0; i < frames; i++) if (x[c][i] !== 0) { loud = true; break; }
@@ -132,7 +133,7 @@ registerProcessor('ol-squeeze', class extends Base {
     let g = this.g;
     for (let i = 0; i < frames; i++) {
       const a = left ? ok(left[i]) : 0, b = right ? ok(right[i]) : a;
-      const heard = ear === main ? Math.max(Math.abs(a), Math.abs(b)) : Math.max(Math.abs(ok(ear[0][i])), Math.abs(ok((ear[1] || ear[0])[i])));
+      const heard = near ? Math.max(Math.abs(ok(near[i])), Math.abs(ok(far[i]))) : 0;
       const level = heard * (this.back ? g : 1);
       let want = 1;
       if (level > from) {
