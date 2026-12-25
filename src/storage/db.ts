@@ -498,8 +498,11 @@ export class ProjectDb {
       const [now, info] = await Promise.all([result(s('originals').get(original.revisionId)), result(s('info').get(project.id))]) as [Original?, Info?];
       // Looked at again, because another tab may have been quicker.
       if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return;
-      // Giving it another name on the start screen doesn't count as a change.
-      const madeAt = this.write(s, { ...project, name: info?.name ?? project.name }, null, '');
+      // Another name or picture doesn't count as a change, so they are carried over.
+      const { cover, ...rest } = project;
+      const old = info && info.savedAt !== now.madeAt ? await result(s('projects').get(project.id)) as Project | undefined : undefined;
+      const kept = old ? old.cover : cover;
+      const madeAt = this.write(s, { ...rest, ...(kept && { cover: kept }), name: info?.name ?? project.name }, null, '');
       s('originals').put({ ...now, project: project.id, madeAt, due: now.received !== original.received }, now.revisionId);
     });
   }
