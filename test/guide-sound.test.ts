@@ -151,6 +151,21 @@ describe('a changed effect of an imported track', () => {
     expect(begins(bare)).toBeLessThan(0.52);
   });
 
+  test.each([
+    ['all of them off', (q: Project) => ['chorus', 'drive'].reduce((x, id) => ops.updateEffect(x, 't', id, { bypass: true }), q)],
+    ['the chorus faster', (q: Project) => knob('chorus', { rate: 3.5 }, q)],
+  ] as const)('a chorus and an overdrive, %s: as loud as it should be', async (_name, edit) => {
+    const notes = Array.from({ length: 10 }, (_, i) => ({ start: i / 2, duration: 0.45, pitch: 52 + (i * 5) % 12, velocity: 0.8 }));
+    const keys = (off: number) => midiTrack('t', notes, { id: 'k', start: 0, duration: 5 }, {
+      effects: [fx('chorus', 'chorus', { rate: 0.4 + 0.06 * off, depth: 0.5 - 0.07 * off }), fx('drive', 'overdrive', { amount: 2 + 0.05 * off })],
+      instrument: { id: 'tine-piano', params: {}, pads: [] } as never,
+    });
+    const [truth, guided] = [await play(edit({ ...song(keys(1)), assets })), await play(edit(open(keys(0))), await renderOf(keys(1)))];
+    const level = (x: Sides, from = 0, to = 5) => 10 * Math.log10(x.reduce((sum, data) => sum + data.subarray(from * SR, to * SR).reduce((a, v) => a + v * v, 0), 0));
+    expect(Math.abs(level(guided) - level(truth))).toBeLessThan(1);
+    for (let s = 0; s < 5; s++) expect(Math.abs(level(guided, s, s + 1) - level(truth, s, s + 1)), `second ${s}`).toBeLessThan(2.5);
+  });
+
   test('at another tempo it goes on with what the render has of its clips', async () => {
     const notBeats = knob('eq', { highGain: -12 }, quick);
     const slow = ops.setTempo(notBeats, 100);

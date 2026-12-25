@@ -132,6 +132,24 @@ test('a negative speed plays the clip backwards, at that speed', () => {
   expect(of(0)).toMatchObject({ playbackRate: 1, reversed: false });
 });
 
+test('a backwards clip counts from the end of its file, with the silence that fills the last packet', () => {
+  const of = (playbackRate: number, frames: number) => (parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 0, endPosition: 2, sampleOffset: 0.5, playbackRate }] }] },
+    files({ samples: { s: 'samples/s.m4a' } }), { durations: new Map([['samples/s.m4a', frames / 44100]]) }).tracks[0]!.regions[0] as AudioRegion).offset * 44100;
+  // 283 packets hold 289,792 samples, of which 686 are silence.
+  expect(of(-1, 289_106)).toBeCloseTo(22050 - 686, 6);
+  expect(of(-0.6, 289_106) - of(-0.6, 289_792)).toBeCloseTo(-686, 6);
+  // A browser that leaves the silence in, and a clip that plays forwards.
+  expect(of(-1, 289_792)).toBeCloseTo(22050, 6);
+  expect(of(1, 289_106)).toBeCloseTo(22050, 6);
+});
+
+test('the import measures a sound that is played backwards', async () => {
+  const manifest = { format: 'openlab-bandlab-export', version: 1, files: { samples: { s: 'samples/s.wav' }, renders: {}, mixdown: null } };
+  const region = { sampleId: 's', startPosition: 0, endPosition: 0.01, sampleOffset: 0, playbackRate: -1 };
+  const { project } = await importBandlab(await zipOf({ 'manifest.json': manifest, 'revision.json': { samples: [{ id: 's' }], tracks: [{ id: 't', type: 'voice', regions: [region] }] } }, [['samples/s.wav', wavFile([new Float32Array(1500)])]]), deps);
+  expect((project.tracks[0]!.regions[0] as AudioRegion).offset * 44100).toBeCloseTo(1500 - 2048, 6);
+});
+
 test('clips with another speed or pitch stretch as BandLab does, from where they begin', () => {
   const clip = (more: object) => parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 1, endPosition: 3, sampleOffset: 1, ...more }] }] },
     files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0] as AudioRegion;

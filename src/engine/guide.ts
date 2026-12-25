@@ -10,6 +10,11 @@
  * between the two as well, as far as they clearly match. Where they don't, as with a chorus or a reverb, there is no
  * such angle, and it stays as it is.
  *
+ * What sweeps, like a chorus, cuts notches into the sound that wander. Where ours has one, "now" is far louder than "then",
+ * but the render has its own elsewhere and would get too loud. So over 0.7 seconds, an octave up and down and both sides
+ * together, the render only gets as much louder as ours does. What would be too much is taken from the frequencies that
+ * were made louder. A longer time would be a little more exact, but the sound would depend on where playing began.
+ *
  * A gain can't make sound where there is none, like a longer reverb after the render's has died away. So it only goes
  * up to MOST; what is still missing then comes from our own sound.
  */
@@ -24,6 +29,10 @@ type Pair = readonly [Float64Array, Float64Array];
 const REACH = 0.06;
 /** How much of the window before counts, for the same reason. */
 const MEMORY = 0.5;
+/** The bands in which the loudness is kept in balance: how many in an octave, to how many on each side, and for how many windows. */
+const BANDS = 3;
+const NEAR = 3;
+const LONG = 60;
 /** Of the peak, for the size of a bin that can't be heard any more. Two sounds below that count as the same. */
 const HUSH = 1e-5;
 /** What the peak falls by in a second, and to at the least. */
@@ -32,7 +41,7 @@ const LEAST = 1e-3;
 /** -140 dB. What rings on below that is silence, so that long tails cost nothing. */
 const SILENT = 1e-7;
 
-// Both are also pasted into the worklet as text, so they may only use what is inside them.
+// All four are also pasted into the worklet as text, so they may only use what is inside them.
 
 /**
  * What one side has in each bin, averaged into `sides`: the power then and now, and the two multiplied, whose angle is
@@ -90,11 +99,63 @@ function compare(sides: Float64Array, hush: number, most: number, change: Float6
   return any;
 }
 
+/**
+ * Add up one side of this window in bands, into `now`: five numbers for each, which are the power of our sound then and now,
+ * of the render, of what comes out, and as much of that as isn't made louder. `edges` are the first bins of the bands, and
+ * `sums` is what `follow` left there.
+ */
+function weigh(sums: Float64Array, [rr, ri]: Pair, right: boolean, change: Float64Array, edges: Int32Array, now: Float64Array): void {
+  const size = rr.length;
+  for (let b = 0, p = 0; p < now.length; b++, p += 5) {
+    const from = edges[b]!, to = edges[b + 1]!;
+    now[p]! += sums[to * 4]! - sums[from * 4]!;
+    now[p + 1]! += sums[to * 4 + 1]! - sums[from * 4 + 1]!;
+    for (let k = from; k < to; k++) {
+      const m = (size - k) % size, i = k * 4;
+      const x = right ? ri[k]! + ri[m]! : rr[k]! + rr[m]!, y = right ? rr[m]! - rr[k]! : ri[k]! - ri[m]!, power = (x * x + y * y) / 4;
+      const gain = change[i]! ** 2 + change[i + 1]! ** 2, out = gain * power + change[i + 2]! ** 2 * (sums[i + 5]! - sums[i + 1]!);
+      now[p + 2]! += power;
+      now[p + 3]! += out;
+      if (gain <= 1) now[p + 4]! += out;
+    }
+  }
+}
+
+/** Take back what makes the render louder than ours says. `past` has what `weigh` found in each of the last windows. */
+function balance(past: Float64Array, hush: number, edges: Int32Array, near: number, changes: Float64Array[]): void {
+  const bands = edges.length - 1, all = new Float64Array(bands * 5);
+  for (let i = 0; i < past.length; i++) all[i % all.length]! += past[i]!;
+  for (let b = 0; b < bands; b++) {
+    let then = hush, now = hush, render = hush, out = hush, rest = 0;
+    for (let i = Math.max(0, b - near) * 5; i < Math.min(bands, b + near + 1) * 5; i += 5) {
+      then += all[i]!;
+      now += all[i + 1]!;
+      render += all[i + 2]!;
+      out += all[i + 3]!;
+      rest += all[i + 4]!;
+    }
+    const meant = (render * now) / then;
+    if (meant >= out) continue;
+    const part = Math.sqrt(Math.max(0, meant - rest) / Math.max(hush, out - rest));
+    for (const change of changes) {
+      for (let i = edges[b]! * 4; i < edges[b + 1]! * 4; i += 4) {
+        const gain = change[i]! ** 2 + change[i + 1]! ** 2;
+        if (gain <= 1) continue;
+        // What was hardly made louder is hardly taken back either, or the change would reach where nothing was edited.
+        const by = Math.max(part, 1 / gain ** 2);
+        for (let j = 0; j < 3; j++) change[i + j]! *= by;
+      }
+    }
+  }
+}
+
 defineWorklet('ol-guide', `
 const fft = ${fft.toString()};
 const twiddles = ${twiddles.toString()};
 const follow = ${follow.toString()};
 const compare = ${compare.toString()};
+const weigh = ${weigh.toString()};
+const balance = ${balance.toString()};
 const SIZE = ${SIZE}, HOP = ${HOP}, HALF = SIZE / 2;
 registerProcessor('ol-guide', class extends AudioWorkletProcessor {
   /** How many frames after a multiple of HOP windows end. */
@@ -110,7 +171,14 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     this.t = twiddles(SIZE);
     this.window = wave().map((_, i) => Math.sin(Math.PI * i / SIZE));
     this.reach = new Int32Array(HALF + 1).map((_, k) => Math.max(1, Math.round(k * ${REACH})));
-    this.sums = new Float64Array((HALF + 2) * 4);
+    this.sums = stereo(() => new Float64Array((HALF + 2) * 4));
+    // Without what is below the third bin: it goes with that one.
+    const edges = [0];
+    for (let k = 3; k <= HALF; k++) if (Math.round(${BANDS} * Math.log2(k / 2)) > Math.round(${BANDS} * Math.log2((k - 1) / 2))) edges.push(k);
+    this.edges = Int32Array.from([...edges, HALF + 1]);
+    // For every band of the last windows, five numbers. This one has its place at \`turn\`.
+    this.past = new Float64Array(edges.length * 5 * ${LONG});
+    this.turn = 0;
     // The render, our own sound then and now, and as much of that as is heard by itself.
     this.in = waits.map(() => stereo(() => new Float64Array(ring)));
     this.out = stereo(() => new Float64Array(ring));
@@ -148,11 +216,14 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     let any = false;
     for (const c of [0, 1]) {
       if (!heard) { sides[c].fill(0); continue; }
-      follow(was, is, c === 1, reach, ${MEMORY}, sums, sides[c]);
+      follow(was, is, c === 1, reach, ${MEMORY}, sums[c], sides[c]);
       if (compare(sides[c], hush, ${MOST}, changes[c])) any = true;
     }
     const { got } = this;
     for (let i = 0; i < SIZE; i++) got[(end - SIZE + i) & mask] += window[i] * window[i];
+    const { edges, past } = this, row = past.length / ${LONG};
+    this.turn = (this.turn + 1) % ${LONG};
+    const weights = past.subarray(this.turn * row, (this.turn + 1) * row).fill(0);
     if (!any) {
       for (let i = 0; i < SIZE; i++) {
         const p = (end - SIZE + i) & mask, w = window[i] * window[i];
@@ -162,6 +233,8 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     }
     const [re, im] = this.spectra[0], [xr, xi] = is, [l, r] = changes;
     const there = this.read(0, end);
+    for (const c of [0, 1]) weigh(sums[c], this.spectra[0], c === 1, changes[c], edges, weights);
+    balance(past, hush, edges, ${NEAR}, changes);
     let lacks = false;
     for (let i = 2; i < l.length; i += 4) if (l[i] || r[i]) { lacks = true; break; }
     if (!there && !lacks) return;

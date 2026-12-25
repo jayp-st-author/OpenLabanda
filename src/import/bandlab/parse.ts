@@ -78,6 +78,8 @@ const DAY = 86_400;
 const MOST_REPEATS = 100_000;
 /** Samples per second of BandLab's songs. */
 const RATE = 44100;
+/** Samples in a packet of an M4A file. BandLab's encoder fills the last one with silence, which browsers cut off. */
+const PACKET = 1024;
 const and = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 /** BandLab's own name for a mastering preset where we know it, else its id made readable. */
@@ -441,6 +443,9 @@ export function parseRevision(
       // BandLab counts the offset in timeline seconds; we count it in the sound's own, and both from the end
       // of a sound played backwards. Notes are already on the timeline by the time they are placed.
       let offset = num(r.sampleOffset, 0, -DAY, DAY) * (midi ? 1 : rate);
+      // That end is the one of the file, silence and all. Without it, the clip would begin up to 23 ms too early.
+      const heard = speed < 0 && !midi ? Math.round((deps.durations?.get(path) ?? 0) * RATE) : 0;
+      offset -= (Math.ceil(heard / PACKET) * PACKET - heard) / RATE;
       // It rounds the start and the offset to samples one by one. We round their difference, which can come
       // out one sample off, enough to dull the treble against its own mix.
       const origin = Math.round(start * RATE) - Math.round(offset * RATE);

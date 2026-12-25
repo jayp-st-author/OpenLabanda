@@ -65,7 +65,7 @@ BandLab's own WAV of a track includes its instrument, tuning and effects, and is
 | `sampleOffset` | Seconds into the sample. Negative means silence first | Seen |
 | | Counted on the timeline: at speed 1.5, an offset of 2 begins 3 seconds into the sample | Measured |
 | `loopLength` | Seconds on the timeline; 0 means no loop | Seen |
-| `playbackRate`, `pitchShift` | Speed, semitones. The pitch stays when the speed changes. A negative speed plays the clip backwards, and `sampleOffset` then counts from the end of the sound. Checked against BandLab's track renders | Seen |
+| `playbackRate`, `pitchShift` | Speed, semitones. The pitch stays when the speed changes. A negative speed plays the clip backwards, and `sampleOffset` then counts from the end of the file, with the silence that fills its last packet of 1,024 samples; browsers cut that off. Checked against BandLab's track renders | Seen |
 | | BandLab's time stretching puts the sound (46.4 ms × (1 − speed) + 55 ms × (pitch ratio − 1)) ÷ speed early: 20 ms early at speed 0.7, 15 ms late at 1.5, 7 ms early two semitones up. It is a phase vocoder: windows of 4096 samples, 1024 apart, that lie on the song's timeline and not on the clip's, so the same clip sounds a little different elsewhere. A clip begins as the plain recording and repeats are one sound. `src/engine/stretch-frames.ts` does the same | Measured on 11 clips without effects in three songs: 94 to 100 % similar, wave by wave |
 | `gain` | Linear, and can be well above 1 | Measured |
 | `pitchTimeCorrection` | `true` or `null` keeps the pitch when the speed changes; only `false` lets it follow | Measured |
