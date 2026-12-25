@@ -1,0 +1,12 @@
+.new-track { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 8px; }
+.new-track button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 120px; padding: 14px; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; text-align: left; font-size: 13px; }
+.new-track button:hover { border-color: #5a5048; background: #342e29; }
+.new-track svg { margin-bottom: 6px; color: var(--dim); }
+.new-track button:hover svg, .new-track button:focus-visible svg { color: var(--lamp); }
+.new-track strong { font-size: 15px; font-weight: 600; }
+/* One below the other, each a line high enough for a finger, so all of them fit without scrolling far. */
+html[data-size='phone'] .new-track {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px;
+  button { display: grid; grid-template-columns: 24px 1fr; gap: 0 12px; align-items: center; min-height: 56px; padding: 8px 12px; }
+  svg { grid-row: 1 / 3; margin: 0; }
+}

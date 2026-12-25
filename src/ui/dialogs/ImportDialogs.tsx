@@ -1,4 +1,4 @@
-/** Bringing a song over from BandLab: the three ways, and what the downloads can't tell us. */
+/** Bringing songs over from BandLab: the three ways, and what the downloads can't tell us. */
 import { useState } from 'react';
 import { finishImport } from '../../import/finish.ts';
 import { importStems } from '../../import/stems.ts';
@@ -47,17 +47,17 @@ export const takeDownloads = (files: File[]): void => {
 
 export function BandlabDialog() {
   return (
-    <Dialog title="Bring a song from BandLab" wide onClose={closeDialog}>
+    <Dialog title="Bring songs from BandLab" wide onClose={closeDialog}>
       <p className="notice">{DEADLINE}</p>
       <div className="ways">
         <section className="way way-best">
-          <h3>Send it straight here</h3>
-          <p className="dim">Brings the sound of every track, and the clips, notes, effects and mixer settings behind it.</p>
+          <h3>Send them straight here</h3>
+          <p className="dim">One song, or all in your BandLab Library. Brings the sound of every track, and the clips, notes, effects and mixer settings behind it.</p>
           <SendToOpenLabanda />
         </section>
         <section className="way">
           <h3>Open a ZIP from the exporter</h3>
-          <p className="dim">Brings just as much. For when you chose "Save as a file instead" on BandLab's page.</p>
+          <p className="dim">Brings one song, with just as much. For when you chose "Save as a file instead" on BandLab's page.</p>
           <DropZone text="Drop the ZIP file here" action="Choose the file" accept=".zip" onFiles={take} />
         </section>
         <section className="way">

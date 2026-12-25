@@ -49,8 +49,8 @@ globalThis.addEventListener?.('storage', (e) => { if ((e as StorageEvent).key ==
 useNotes.subscribe((s) => { if (s.open) closeSounds(); });
 useOnline.subscribe((s) => { if (s.chat) closeSounds(); });
 export function closeSounds(): void { if (useSounds.getState().open) useSounds.setState({ open: false }); }
-export function toggleSounds(): void {
-  if (useSounds.getState().open) return closeSounds();
+export const toggleSounds = (): void => (useSounds.getState().open ? closeSounds() : showSounds());
+export function showSounds(): void {
   useNotes.setState({ open: false });
   if (useOnline.getState().chat) showChat(false);
   useSounds.setState({ open: true });

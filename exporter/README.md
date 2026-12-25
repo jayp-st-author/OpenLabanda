@@ -1,6 +1,6 @@
 # OpenLabanda.Studio exporter
 
-Brings one of your own BandLab projects to OpenLabanda.Studio, straight into its tab or as a ZIP file. It runs in your browser, on BandLab's page, while you are signed in there.
+Brings your own BandLab projects to OpenLabanda.Studio: one, straight into its tab or as a ZIP file, or as many as you choose from your Library. It runs in your browser, on BandLab's page, while you are signed in there.
 
 ## Before you use it
 
@@ -23,12 +23,14 @@ If you would rather not, download your stems, MIDI and mixdown with BandLab's ow
 
 ## Or paste it once
 
-1. Open your project on www.bandlab.com and press F12, then choose **Console**.
+1. Open your project or your Library on www.bandlab.com and press F12, then choose **Console**.
 2. Paste all of [`openlabanda-exporter.js`](openlabanda-exporter.js) and press Enter. The browser may ask you to confirm that you want to paste.
 
 Code pasted there can do anything you can do on that site. Only paste code from a source you trust, and never because a stranger asks you to.
 
 ## Use it
+
+### One song
 
 1. Open the project in BandLab's studio.
 2. Click the extension's button, or paste the file. A panel says what will happen.
@@ -42,21 +44,32 @@ You get the saved version that the page's address names when you press the butto
 
 For a sampler or drum machine, use the latest exporter. It includes pad recordings and saved patterns that have no clips. If a previous ZIP lacks the pad sounds, export the original project again. Keep your edited copy separately.
 
-**Cancel** stops at once and saves nothing. If single files fail, you still get the song, with a list of what is missing.
+### Your whole Library
+
+1. Open your Library on BandLab and click the button there, or paste the file. The window lists your songs, the last changed first, with the date and the people on each. Other people's songs that you may not edit are left out.
+2. Untick what you don't want, or choose **Mine** or **Collaborations**. Only the kind you chose comes over.
+3. Choose the button that brings the songs over. OpenLabanda.Studio opens in a new tab. The window first looks up the newest version of every song you chose, then the songs come over one after the other. Many songs take hours. Keep both tabs open.
+
+First every song comes over, then BandLab's WAV of every track. **Stop** keeps what is there, and the next time goes on from there. If the window doesn't know whose songs to list, open your Library, reload the page and press the button again.
+
+## If something goes wrong
+
+With one song, **Cancel** stops at once and saves nothing. If single files fail, you still get the song, with a list of what is missing.
 
 ## What it accesses
 
 - **It reads** the project's data, its clips, its finished mix and BandLab's WAV download of each track. BandLab prepares those WAV files on request, as it does when you use its download menu. It asks for the finished mix as WAV too, and takes BandLab's compressed file if that is refused.
+- **From your Library** it also reads the list of your songs as soon as the window opens there, and one more answer for each song you choose. The song's picture, its date and the names of the people on it come along. To know whose list to ask for, it looks for your user id in the addresses that BandLab's page has already asked for.
 - **It changes nothing** in your project or account.
 - **It sends the song** only to OpenLabanda.Studio's tab, inside your browser, or to a file on your disk. It is not uploaded.
-- **Your sign-in:** BandLab only answers requests that look like the page's own. The exporter copies four headers from one of those: your sign-in, the language, and the name and version of BandLab's app. It keeps them in memory while the export runs, and sends them only to BandLab's API. They are never saved, shown, or passed on with the song. It doesn't read cookies and never asks for a password.
-- **A hidden frame:** BandLab's studio makes its requests while it loads, so by the time you press a button there is usually none left to copy from. The exporter then opens the same project's studio page once more, in a frame you can't see. That page loads as it does in a tab and makes its own requests. As soon as one of them, there or on the visible page, shows the four headers, the frame is removed. That took less than a second when we measured it, and after 20 seconds the exporter gives up. The frame is also removed when you cancel. It opens only after you press a button, and once more if BandLab stops accepting your sign-in during the export.
-- **Its pace:** one request at a time, at least 1.2 seconds between API calls. When BandLab asks for fewer requests it waits, and stops if that keeps happening or if the pause would be longer than 5 minutes. After three failed tracks in a row it doesn't ask for the rest.
+- **Your sign-in:** BandLab only answers requests that look like the page's own. The exporter copies four headers from one of those: your sign-in, the language, and the name and version of BandLab's app. It keeps them in memory while its window is open, and sends them only to BandLab's API. They are never saved, shown, or passed on with the song. It doesn't read cookies and never asks for a password.
+- **A hidden frame:** BandLab's studio makes its requests while it loads, so by the time you press a button there is usually none left to copy from. The exporter then opens the same project's studio page once more, in a frame you can't see. That page loads as it does in a tab and makes its own requests. As soon as one of them, there or on the visible page, shows the four headers, the frame is removed. That took less than a second when we measured it, and after 20 seconds the exporter gives up. The frame is also removed when you cancel. For the list of your Library the frame shows the Library page instead, and opens together with the window. Otherwise it opens only after you press a button, and once more if BandLab stops accepting your sign-in during the export.
+- **Its pace:** one request at a time, at least 1.2 seconds between API calls. When BandLab asks for fewer requests it waits, and stops if that keeps happening or if the pause would be longer than 5 minutes. After three failed tracks in a row it doesn't ask for the rest, and after three failed songs in a row it stops.
 
 The extension may act only on the tab where you click its button, from that click on (`activeTab`, `scripting`). It has no standing access to any site, and does nothing until you click.
 
 ## The code
 
-[`core.js`](core.js) does the work and [`panel.js`](panel.js) is the window. They can also bring many songs one after the other, at the same pace and with one sign-in. That stays hidden until `LIST_SONGS` in `panel.js` knows how to list them. `openlabanda-exporter.js` is the two joined together, made with `node exporter/bundle.mjs`; a test checks that it matches. The bookmark holds a minified copy of it, which `vite.config.ts` makes. To send songs to your own copy of OpenLabanda.Studio, change `OPENLAB` at the top of `panel.js` and run that command.
+[`core.js`](core.js) does the work and [`panel.js`](panel.js) is the window. `openlabanda-exporter.js` is the two joined together, made with `node exporter/bundle.mjs`; a test checks that it matches. The bookmark holds a minified copy of it, which `vite.config.ts` makes. To send songs to your own copy of OpenLabanda.Studio, change `OPENLAB` at the top of `panel.js` and run that command.
 
 Not affiliated with or endorsed by BandLab.

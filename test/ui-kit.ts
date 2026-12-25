@@ -17,7 +17,7 @@ const load = async () => ({
   toast: await import('../src/ui/toast.ts'), exact: await import('../src/ui/exact-watch.ts'), lanes: await import('../src/ui/lanes.ts'),
   paint: await import('../src/ui/timeline/paint.ts'), exporting: await import('../src/ui/exporting.ts'), shortcuts: await import('../src/ui/shortcuts.ts'),
   heads: await import('../src/ui/TrackHeads.tsx'), mixer: await import('../src/ui/Mixer.tsx'), top: await import('../src/ui/TopBar.tsx'),
-  start: await import('../src/ui/StartScreen.tsx'), dock: await import('../src/ui/DockFrame.tsx'), timeline: await import('../src/ui/timeline/Timeline.tsx'),
+  home: await import('../src/ui/home/Home.tsx'), invitation: await import('../src/ui/home/Invitation.tsx'), dock: await import('../src/ui/DockFrame.tsx'), timeline: await import('../src/ui/timeline/Timeline.tsx'),
   exportDialog: await import('../src/ui/dialogs/ExportDialog.tsx'), report: await import('../src/ui/dialogs/ReportDialog.tsx'),
   recording: await import('../src/ui/recording.ts'), mix: await import('../src/ui/live-mix.tsx'), mastering: await import('../src/ui/Mastering.tsx'), comparison: await import('../src/ui/comparison.ts'), keys: await import('../src/ui/dialogs/ShortcutsDialog.tsx'),
   points: await import('../src/ui/timeline/points.ts'), ruler: await import('../src/ui/timeline/Ruler.tsx'),

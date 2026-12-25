@@ -1,14 +1,15 @@
 /** On phones the track heads have no room, so each track's name stands above its own clips. */
 import type { CSSProperties } from 'react';
 import { useStudio } from '../../model/store.ts';
-import { Menu, Meter } from '../controls.tsx';
+import { Button, Meter } from '../controls.tsx';
 import { Icon } from '../icons.tsx';
 import { inputLevel } from '../inputs.ts';
+import { openNewTrack } from '../NewTrack.tsx';
 import { useInput } from '../recording.ts';
 import { showDock, useView } from '../session.ts';
 import { NAME_HEIGHT, rowsHeight, type TrackRow } from '../timeline/layout.ts';
 import { useRows } from '../timeline/Timeline.tsx';
-import { addTrackMenu, chooseTrack, GroupHead } from '../TrackHeads.tsx';
+import { chooseTrack, GroupHead } from '../TrackHeads.tsx';
 
 function LaneName({ row }: { row: TrackRow }) {
   const t = row.track;
@@ -39,7 +40,7 @@ export function Lanes() {
           <div key={row.group.id} className="lane-group" style={{ top: row.y }}><GroupHead row={row} /></div>
         )))}
         <div className="lane-add" style={{ top: rowsHeight(rows) + 10 }}>
-          <Menu label="Add track" items={addTrackMenu} className="ctl-button"><Icon name="plus" />{rows.length ? 'Track' : 'Add a track to record on'}</Menu>
+          <Button icon="plus" aria-label="Add track" aria-haspopup="dialog" onClick={openNewTrack}>{rows.length ? 'Track' : 'Add a track to record on'}</Button>
         </div>
       </div>
     </div>
