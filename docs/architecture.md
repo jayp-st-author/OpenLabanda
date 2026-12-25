@@ -117,7 +117,7 @@ own dry sound +                                         +-> guide -> effects add
 - No filter takes a reverb out of a sound. A change that takes away most of one makes the render softer where it rings, but doesn't make it dry.
 - Measured against a known truth, on 23 tracks of three real songs: 43 changed knobs are off by 0.8 dB in loudness on average and 98.8 % similar, where our own effects are off by 4.4 dB and 84 % similar. Of 23 effects turned off, the loudness is off by 1.8 dB instead of 3.8, and the similarity is 97.5 % instead of 84. Below 90 % are a reverb turned off (81 %) and the release of a gate in front of a chorus (86 %).
 
-With no effect of the render left on, an audio track without vocal tuning plays its own clips instead (`playsClips`), without a guide or an equaliser. They are BandLab's recordings, and 25 clips in seven songs are 100.0 % similar to BandLab's render of a track without effects. That doesn't go for clips at another speed or pitch (`isRecorded`): there the two programs stretch differently, and the similarity is near 0 % although the loudness fits. Such a track stays guided. The rest treats both kinds of track the same.
+With no effect of the render left on, an audio track without vocal tuning plays its own clips instead (`playsClips`), without a guide or an equaliser. They are BandLab's recordings, and 25 clips in five songs are 100.0 % similar to BandLab's render of a track without effects. That doesn't go for clips at another speed or pitch (`isRecorded`): there the two programs stretch differently, and the similarity is near 0 % although the loudness fits. Such a track stays guided. The rest treats both kinds of track the same.
 
 ### Our own sound of an imported track
 

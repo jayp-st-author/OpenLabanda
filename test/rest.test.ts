@@ -168,35 +168,43 @@ describe.each([['with mastering', newMastering('punchy', 0.6)], ['without master
   });
 });
 
-test('a changed effect in a render takes as much of the rest along as of the track, and nothing else', async () => {
-  const made = await imported(null, { effects: [{ id: 'g', type: 'gain', bypass: false, params: { gain: 3 } }], playback: 'exact', exact: { assetId: 'render' } });
-  const s = { ...made, p: withOriginals(made.p) };
-  expect(usableMix(s.p)).toBeTruthy();
-  const turn = (gain: number, p = s.p) => updateEffect(p, 'c', 'g', { params: { gain } });
-  const softer = turn(-3.0206);
-  expect([isGuided(softer.tracks[2]!), usableMix(softer)]).toEqual([true, null]);
-  // Its recording is only needed now.
-  await s.store.loadProject(softer);
-  const out = await s.play(softer);
-  // Its fader does the same to the track and its part of the rest.
-  expect(left(out, await s.play(updateTrack(s.p, 'c', { volume: 0.35 })))).toBeLessThan(-50);
-  expect(left(out, s.mix, 0, 2.5)).toBeGreaterThan(-20);
-  // It is silent from the third second on.
-  expect(left(out, s.mix, 3.2)).toBeLessThan(-75);
-  expect(describeTrack(softer.tracks[2]!, softer, SR)).toEqual(describeTrack(s.p.tracks[2]!, s.p, SR));
-  // With the effect off its clips play, and the other tracks keep all of theirs.
-  const off = updateEffect(s.p, 'c', 'g', { bypass: true });
-  await s.store.loadProject(off);
-  const [all, clips] = [await s.play(off), await s.play(off, { onlyTracks: ['c'] })];
-  expect(playsClips(off.tracks[2]!)).toBe(true);
-  // They go on after the render has ended, so what is left without them is compared.
-  for (const c of [0, 1]) all.getChannelData(c).forEach((v, i, data) => { data[i] = v - (clips.getChannelData(c)[i] ?? 0); });
-  expect(left(all, s.mix, 3.2)).toBeLessThan(-75);
-  expect(describeTrack(off.tracks[2]!, off, SR)).toEqual(describeTrack(s.p.tracks[2]!, s.p, SR));
-  const back = turn(3, softer);
-  expect(usableMix(back)).toBeTruthy();
-  expect(await s.play(back).then((x) => left(x, s.mix))).toBeLessThan(-190);
-}, 30_000);
+describe('a track that plays a render with an effect in it', () => {
+  let s: Awaited<ReturnType<typeof imported>>;
+  beforeAll(async () => {
+    const made = await imported(null, { effects: [{ id: 'g', type: 'gain', bypass: false, params: { gain: 3 } }], playback: 'exact', exact: { assetId: 'render' } });
+    s = { ...made, p: withOriginals(made.p) };
+    expect(usableMix(s.p)).toBeTruthy();
+  }, 30_000);
+
+  test('a changed effect in a render takes as much of the rest along as of the track, and nothing else', async () => {
+    const turn = (gain: number, p = s.p) => updateEffect(p, 'c', 'g', { params: { gain } });
+    const softer = turn(-3.0206);
+    expect([isGuided(softer.tracks[2]!), usableMix(softer)]).toEqual([true, null]);
+    // Its recording is only needed now.
+    await s.store.loadProject(softer);
+    const out = await s.play(softer);
+    // Its fader does the same to the track and its part of the rest.
+    expect(left(out, await s.play(updateTrack(s.p, 'c', { volume: 0.35 })))).toBeLessThan(-50);
+    expect(left(out, s.mix, 0, 2.5)).toBeGreaterThan(-20);
+    // It is silent from the third second on.
+    expect(left(out, s.mix, 3.2)).toBeLessThan(-75);
+    expect(describeTrack(softer.tracks[2]!, softer, SR)).toEqual(describeTrack(s.p.tracks[2]!, s.p, SR));
+    const back = turn(3, softer);
+    expect(usableMix(back)).toBeTruthy();
+    expect(await s.play(back).then((x) => left(x, s.mix))).toBeLessThan(-190);
+  }, 30_000);
+
+  test('with the effect off, the other tracks keep all of theirs', async () => {
+    const off = updateEffect(s.p, 'c', 'g', { bypass: true });
+    await s.store.loadProject(off);
+    const [all, clips] = [await s.play(off), await s.play(off, { onlyTracks: ['c'] })];
+    expect(playsClips(off.tracks[2]!)).toBe(true);
+    // They go on after the render has ended, so what is left without them is compared.
+    for (const c of [0, 1]) all.getChannelData(c).forEach((v, i, data) => { data[i] = v - (clips.getChannelData(c)[i] ?? 0); });
+    expect(left(all, s.mix, 3.2)).toBeLessThan(-75);
+    expect(describeTrack(off.tracks[2]!, off, SR)).toEqual(describeTrack(s.p.tracks[2]!, s.p, SR));
+  }, 30_000);
+});
 
 test('what rings on in the finished mix after our tracks are silent goes with the last track that played', async () => {
   const [a, c] = [bursts(1, 5, 0, 2), bursts(3, 7, 0, 1)];
