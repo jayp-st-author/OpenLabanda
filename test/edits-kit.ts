@@ -446,8 +446,8 @@ export async function check(s: Imported, { p, truth }: Edited): Promise<Result> 
     const [theirs, meant] = [energy(mix, w) * k * k, energy(real, w)];
     if (!all && ![w - 1, w, w + 1].some((x) => heard(old, x) || heard(now, x))) {
       const left = energy(out, w, mix, k);
-      // The rest is a file of 16 bits, whose rounding nobody hears.
-      const off = left < 1e-9 ? -200 : db(left / Math.max(theirs, floor * k * k));
+      // The rest is a file of 16 bits, whose rounding nobody hears, not even where the mastering makes it louder: -84 dB.
+      const off = left < 4e-9 ? -200 : db(left / Math.max(theirs, floor * k * k));
       result.quiet++;
       result.still = Math.max(result.still, off);
       if (off > -60) findings.push({ what: 'changed where nothing was edited', at: w / 4, db: off });
