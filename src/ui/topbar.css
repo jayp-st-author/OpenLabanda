@@ -47,6 +47,10 @@
   position: absolute; z-index: 4; top: calc(100% + 1px); right: 8px; max-width: calc(100% - 16px); padding: 3px 8px; box-sizing: border-box;
   background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 4px 4px; color: var(--dim); font-size: 12px; pointer-events: none;
 }
+/* On a computer there is room for it beside the badge. */
+.bar-side .bar-learning { position: static; display: flex; gap: 5px; min-width: 0; max-width: none; margin: 0; padding: 0; background: none; border: 0; white-space: nowrap; }
+.bar-side .bar-learning span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.bar-side .bar-learning .num { flex: none; }
 
 .tools { display: flex; align-items: center; gap: 2px; padding: 0 6px 0 8px; background: var(--panel); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; }
 .tools-add.ctl-button { margin-right: auto; height: 28px; padding: 0 14px 0 10px; border-radius: 14px; }

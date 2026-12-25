@@ -294,6 +294,7 @@ function More({ phone }: { phone?: boolean }) {
             <Switch label="Stretch clips by their edges" checked={v.tool === 'stretch'} onChange={(on) => useView.setState({ tool: on ? 'stretch' : 'select' })} />
             <Switch label="Follow the playhead" checked={v.follow} onChange={(follow) => useView.setState({ follow })} />
             <Switch label="Automation" checked={v.automation} onChange={(automation) => useView.setState({ automation })} />
+            <TunerButton />
             <div className="dock-row">
               <Button icon="zoomOut" onClick={() => zoomTo(useView.getState().pps / 1.5)}>Zoom out</Button>
               <Button icon="zoomIn" onClick={() => zoomTo(useView.getState().pps * 1.5)}>Zoom in</Button>
@@ -342,7 +343,7 @@ function Learning() {
     <>
       {/* Read out without the number, or it would be read out again and again. */}
       <span className="sr-only" role="status">{text}</span>
-      {learning && <p className="bar-learning" aria-hidden="true">{text} <span className="num">{percent} %</span></p>}
+      {learning && <p className="bar-learning" aria-hidden="true"><span>{text}</span> <span className="num">{percent} %</span></p>}
     </>
   );
 }
@@ -362,7 +363,6 @@ export function TopBar({ openFiles }: { openFiles(files: File[]): void }) {
     return (
       <header className="bar">
         <div className="bar-song"><LibraryButton slow={slow} /><SongMenu phone openFiles={openFiles} /><SaveState slow={slow} /><Faces /></div>
-        <TunerButton />
         <MixIndicator />
         <Learning />
         <History />
@@ -380,6 +380,7 @@ export function TopBar({ openFiles }: { openFiles(files: File[]): void }) {
           <SongMenu openFiles={openFiles} />
           <LibraryButton slow={slow} />
           <MixIndicator />
+          <Learning />
         </div>
         <SongName />
         <div className="bar-side end">
@@ -402,7 +403,6 @@ export function TopBar({ openFiles }: { openFiles(files: File[]): void }) {
         <TunerButton />
         <MappingButton />
       </div>
-      <Learning />
     </header>
   );
 }
