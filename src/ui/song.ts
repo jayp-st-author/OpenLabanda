@@ -10,7 +10,7 @@ import { askSure } from './dialogs/ask.tsx';
 import { writeBundle } from '../storage/bundle.ts';
 import { songLock } from '../storage/db.ts';
 import { isRecording, type LostRecording, lostRecordings, releaseInput } from './recording.ts';
-import { audio, db, player, syncPlayer, toast, toastError, transport, useView } from './session.ts';
+import { audio, db, leaving, player, syncPlayer, toast, toastError, transport, useView } from './session.ts';
 import { keepFile, soundFile, soundsSaved, unsavedSounds } from './sounds.ts';
 import { choosePoints } from './timeline/points.ts';
 import { during } from './toast.ts';
@@ -41,9 +41,6 @@ export const sharing = {
   /** Going back to a version is an edit there, because others are in the song. False for other songs. */
   goBack: (_project: Project): boolean => false,
 };
-
-/** Filled in by the Looper: what is being recorded there goes into the song before the song is left. */
-export const leaving = { finish: (): void => {} };
 
 const AUTOSAVE_MS = 1000;
 

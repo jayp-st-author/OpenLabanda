@@ -13,8 +13,7 @@ import { isBare, settingFor } from '../../sounds/fit.ts';
 import type { Loop, Recording, Sound } from '../../sounds/types.ts';
 import { song } from '../actions.ts';
 import { controller } from '../midi-input.ts';
-import { instead, player, syncPlayer, toast, toastError, transport, useTransportState, useView } from '../session.ts';
-import { leaving } from '../song.ts';
+import { instead, leaving, player, syncPlayer, toast, toastError, transport, useTransportState, useView } from '../session.ts';
 import { stopListening } from '../sounds/listen.ts';
 import { addPlayed, type Played, roundFrom, roundsOf } from '../sounds/put.ts';
 import { showLooper, useLooper } from './state.ts';
@@ -40,9 +39,11 @@ interface State {
   pads: (Pad | null)[];
   states: Record<string, PadState>;
   recording: RecordState;
+  /** The tempo that is played, while the song says another one. */
+  bpm: number | null;
 }
 const padsOf = (packId: string): Pad[] => packs.find((p) => p.id === packId)!.sounds.slice(0, HALF).map((sound) => ({ id: `pack ${sound.id}`, sound: sound as Loop }));
-const atFirst = (): State => ({ packId: packs[0]!.id, pads: [...padsOf(packs[0]!.id), ...Array<null>(HALF).fill(null)], states: {}, recording: 'off' });
+const atFirst = (): State => ({ packId: packs[0]!.id, pads: [...padsOf(packs[0]!.id), ...Array<null>(HALF).fill(null)], states: {}, recording: 'off', bpm: null });
 export const usePads = create<State>(atFirst);
 
 /** What played before ends as if its pad had been pressed. */
@@ -51,7 +52,7 @@ function setPads(pads: (Pad | null)[], packId = usePads.getState().packId): void
   const gone = usePads.getState().pads.flatMap((p) => (p && !kept.has(p.id) ? [p.id] : []));
   usePads.setState({ pads, packId });
   for (const id of gone) pending.delete(id);
-  if (clock) plan(stopFrom(stretches, line(), gone));
+  if (clock) plan(stopFrom(stretches, line(), gone)); else rest();
 }
 export function choosePack(packId: string): void {
   if (packId !== usePads.getState().packId) setPads([...padsOf(packId), ...usePads.getState().pads.slice(HALF)], packId);
@@ -82,10 +83,17 @@ let clock: Clock | null = null;
 let stretches: Stretch[] = [];
 /** The tempo and key that are played: the song's, or for a song without clips those of the first loop. */
 let heard: Pick<Project, 'bpm' | 'key'> = { bpm: 120, key: null };
+/** What the song said when that was chosen. A tempo or key that somebody sets after that wins. */
+let said = heard;
+function hear(next: typeof heard): void {
+  const { bpm, key } = song();
+  heard = next;
+  said = { bpm, key };
+}
 const voices = new Map<string, Voice>();
 /** Voices that only ring out, and until which context time. */
 let ringing: { voice: Voice; until: number }[] = [];
-/** Pads whose sound is still being made ready. */
+/** Pads whose sound is still being made ready, the first one pressed first. */
 const pending = new Map<string, symbol>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -141,18 +149,21 @@ function follow(): void {
 
 /** Another tempo or key: everything stays at its beat and goes on in the new one. */
 function retune(): void {
-  const p = song();
-  const to = { bpm: isBare(p.tracks) ? heard.bpm : p.bpm, key: p.key ?? heard.key };
-  if (!clock || (to.bpm === heard.bpm && to.key === heard.key)) return;
-  const at = now() + LEAD, k = heard.bpm / to.bpm;
+  if (!clock) return;
+  const { bpm, key, tracks } = song(), old = heard;
+  hear({ bpm: isBare(tracks) && bpm === said.bpm ? old.bpm : bpm, key: key === said.key ? old.key : key });
+  if (heard.bpm === old.bpm && heard.key === old.key) return;
+  const at = now() + LEAD, k = old.bpm / heard.bpm;
   clock = { at, time: timeOf(clock, at) * k };
   stretches = moved(stretches, 0, k);
   if (rec) rec = { from: rec.from === null ? null : rec.from * k, to: rec.to * k, shift: rec.shift * k };
-  heard = to;
-  for (const [id, old] of [...voices]) {
-    old.cut(at);
+  for (const [id, was] of [...voices]) {
+    was.cut(at);
     retire(id);
-    if (stretches.some((s) => s.pad === id && s.to > clock!.time)) voice(id, old.sound).done = clock.time;
+    if (stretches.some((s) => s.pad === id && s.to > clock!.time)) {
+      // A recording is read again for this, and may be recorded before that is done.
+      Object.assign(voice(id, was.sound), { file: was.file, done: clock.time });
+    }
   }
   for (const [id, r] of recorded) recorded.set(id, { ...r, round: roundFrom(r.sound, playedSong()) });
 }
@@ -236,8 +247,9 @@ function show(): void {
   const ids = usePads.getState().pads.flatMap((p) => p?.id ?? []);
   const states = Object.fromEntries(ids.map((id) => [id, pending.has(id) ? 'waiting' : stateOf(stretches, id, t)]));
   const recording: RecordState = !rec ? 'off' : rec.from === null ? 'first pad' : t < rec.from ? 'waiting' : rec.to < Infinity ? 'stopping' : 'recording';
+  const bpm = clock && heard.bpm !== song().bpm ? heard.bpm : null;
   const old = usePads.getState();
-  if (recording !== old.recording || ids.length !== Object.keys(old.states).length || ids.some((id) => states[id] !== old.states[id])) usePads.setState({ states, recording });
+  if (recording !== old.recording || bpm !== old.bpm || ids.length !== Object.keys(old.states).length || ids.some((id) => states[id] !== old.states[id])) usePads.setState({ states, recording, bpm });
 }
 
 /** 0 to 1: how far into its round a pad is. Null when it doesn't sound. Cheap enough for every frame. */
@@ -271,6 +283,7 @@ export async function pressPad(index: number): Promise<void> {
   stopListening();
   const plays = stretches.some((s) => s.pad === pad.id && s.to === Infinity);
   if (!plays && !(clock && voices.get(pad.id)?.ready) && !await getReady(pad)) return;
+  pending.delete(pad.id);
   const first = !clock;
   if (first) startClock();
   const at = first && !follows() ? clock!.time : line();
@@ -281,15 +294,17 @@ export async function pressPad(index: number): Promise<void> {
   plan(press(stretches, pad.id, at, rivalsOf(pad)));
 }
 
-/** Everything that takes time comes before the clock is read. False when the pad was let go of meanwhile. */
+/** Everything that takes time comes before the clock is read. False when the pad was let go of meanwhile. True leaves it in `pending`, so that nobody takes its place as the first. */
 async function getReady({ id, sound }: Pad): Promise<boolean> {
   const mine = Symbol(id);
+  let ready = false;
   pending.set(id, mine);
   show();
   try {
     await Promise.all([player.unlock(), prepareWorklets(player.ctx)]);
-    // Two pads pressed together share what the first one brings.
-    if (!clock && pending.size === 1) heard = settingFor(sound, song());
+    if (pending.get(id) !== mine) return false;
+    // Pads pressed together share what the first one brings.
+    if (!clock && pending.keys().next().value === id) hear(settingFor(sound, song()));
     else heard = { ...heard, key: heard.key ?? settingFor(sound, song()).key };
     let made: Voice | undefined;
     // Again when another tempo or key came while a recording was read.
@@ -297,20 +312,24 @@ async function getReady({ id, sound }: Pad): Promise<boolean> {
       made = voice(id, sound);
       await made.loaded;
     }
-    return pending.get(id) === mine;
+    return ready = pending.get(id) === mine;
   } catch (e) {
     if (pending.get(id) !== mine) return false;
     throw e;
   } finally {
-    if (pending.get(id) === mine) pending.delete(id);
-    if (!clock) show();
+    if (!ready) {
+      if (pending.get(id) === mine) pending.delete(id);
+      // Kept, it would play in an old tempo the next time, or fail again.
+      rest();
+      show();
+    }
   }
 }
 
 export function stopAll(): void {
   pending.clear();
   if (clock) plan(stopFrom(stretches, line()));
-  else show();
+  else { rest(); show(); }
 }
 
 // --- Recording ------------------------------------------------------------------------------
@@ -337,7 +356,7 @@ export function recordOrStop(): void {
   if (!mayPlay()) return;
   stopListening();
   if (!clock && follows()) {
-    heard = { bpm: song().bpm, key: song().key };
+    hear({ bpm: song().bpm, key: song().key });
     startClock();
   }
   rec = { from: clock && line('bar'), to: Infinity, shift: 0 };
@@ -398,7 +417,7 @@ function silence(): void {
 }
 /** The panel closes, or the song: what was recorded so far is kept. */
 export function leave(): void {
-  try { if (rec && clock) finish(timeOf(clock, now())); } finally { silence(); }
+  try { if (rec && clock) { retune(); finish(timeOf(clock, now())); } } finally { silence(); }
 }
 
 leaving.finish = () => { if (rec) leave(); };

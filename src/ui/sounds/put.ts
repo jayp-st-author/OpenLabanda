@@ -121,8 +121,7 @@ export interface Played { sound: Loop | Recording; clips: Region[]; file: Blob |
 export function addPlayed(all: readonly Played[], played: Pick<Project, 'bpm' | 'key'>, volume: number): void {
   const p = song(), label = 'Record the Looper';
   const hasKey = all.some(({ sound }) => sound.type === 'loop' && sound.key);
-  // A tempo change would move the song under what is being recorded.
-  const setting = useTransportState.getState().recording ? p : { bpm: played.bpm, key: p.key ?? (hasKey ? played.key : null) };
+  const setting = { bpm: played.bpm, key: p.key ?? (hasKey ? played.key : null) };
   const playhead = transport.position() * p.bpm / setting.bpm;
   inOneStep(() => {
     edit(label, (x) => inSetting(x, setting));

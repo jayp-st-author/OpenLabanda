@@ -20,8 +20,10 @@ const { default: LooperPanel } = await import('../src/ui/looper/LooperPanel.tsx'
 const play = await import('../src/ui/looper/play.ts');
 const { useLooper, setLooper, showLooper, closeLooper } = await import('../src/ui/looper/state.ts');
 const { controller } = await import('../src/ui/midi-input.ts');
-const { instead, player, transport, useTransportState, useView } = await import('../src/ui/session.ts');
-const { leaving } = await import('../src/ui/song.ts');
+const { instead, leaving, player, transport, useTransportState, useView } = await import('../src/ui/session.ts');
+const { soundFile } = await import('../src/ui/sounds.ts');
+const { toggleRecording } = await import('../src/ui/recording.ts');
+const { setArmed } = await import('../src/ui/inputs.ts');
 const { useSounds } = await import('../src/ui/sounds/state.ts');
 const { useToasts } = await import('../src/ui/toast.ts');
 const { packs, singles } = await import('../src/sounds/catalogue.ts');
@@ -54,6 +56,9 @@ const state = (index: number) => usePads.getState().states[usePads.getState().pa
 const begun = (bpm = 120, key: string | null = 'Em'): Project => ({
   ...addTrack(newProject('Song'), { ...newTrack('instrument', 'Keys'), instrument: { id: 'grand-piano', params: {} }, regions: [newMidiRegion(0, 60)] }), bpm, key,
 });
+/** A song without clips. */
+const bare = (): Project => ({ ...newProject('Empty'), bpm: 120, key: null });
+const tune = (bpm: number, key = song().key) => studio().edit('Tempo', (p) => ({ ...setTempo(p, bpm), key }));
 const wav = (seconds: number) => {
   const buffer = new AudioBuffer({ length: seconds * SR, numberOfChannels: 1, sampleRate: SR });
   buffer.copyToChannel(new Float32Array(buffer.length).fill(0.25), 0);
@@ -249,6 +254,47 @@ describe('playing', () => {
     expect(state(DRUMS)).toBe('silent');
     expect(useToasts.getState().toasts.at(-1)!.text).toContain('Stop that recording first');
   });
+  it('takes the tempo of the first of two pads that are pressed while the sound still wakes up', async () => {
+    const other = packs.find((p) => p.bpm !== pack.bpm)!;
+    for (const letGo of [false, true]) {
+      studio().open({ ...bare(), id: `wakes ${letGo}` });
+      play.putOnPad(other.sounds[0] as Loop, 8);
+      let wake = () => {};
+      vi.mocked(player.unlock).mockReturnValue(new Promise((done) => { wake = done; }));
+      const presses = [pressPad(8), pressPad(BASS)];
+      // One that is let go of before it plays isn't the first.
+      if (letGo) presses.push(pressPad(8));
+      wake();
+      await Promise.all(presses);
+      expect([state(BASS), usePads.getState().bpm]).toEqual(['waiting', letGo ? pack.bpm : other.bpm]);
+      vi.mocked(player.unlock).mockResolvedValue();
+      play.leave();
+    }
+  });
+  it('makes a sound anew after its loading was let go of or has failed', async () => {
+    let reads = 0, answer: () => Promise<File> = () => new Promise(() => {});
+    const door: Recording = { ...own(120, 1), id: 'slow door', file: () => { reads++; return answer(); } };
+    play.putOnPad(door, 8);
+    for (const letGo of [() => void pressPad(8), stopAll, () => { play.emptyPad(8); play.putOnPad(door, 8); }, () => play.leave()]) {
+      void pressPad(8);
+      await settle();
+      expect(state(8)).toBe('waiting');
+      letGo();
+      await settle();
+      const before = reads;
+      void pressPad(8);
+      await settle();
+      expect(reads).toBeGreaterThan(before);
+      stopAll();
+    }
+    answer = () => Promise.reject(new Error('Gone.'));
+    await expect(pressPad(8)).rejects.toThrow('Gone.');
+    expect(state(8)).toBe('silent');
+    answer = async () => wav(1);
+    await pressPad(8);
+    go(0.2);
+    expect(state(8)).toBe('playing');
+  });
   it('another pack stops what played at the next bar', async () => {
     await push(DRUMS);
     go(0.5);
@@ -303,6 +349,59 @@ describe('recording', () => {
     expect(song().tracks.map((t) => t.regions.map((r) => [r.start / bar, r.duration / bar].map((x) => +x.toFixed(6))))).toEqual([[[0, 4]], [[1, 3]]]);
     studio().undo();
     expect([song().bpm, song().key, song().tracks.length]).toEqual([120, null, 0]);
+  });
+  it('a tempo or key that is set after the first loop wins, for what plays and for what is recorded', async () => {
+    studio().open(bare());
+    recordOrStop();
+    await push(BASS);
+    go(1);
+    expect(usePads.getState().bpm).toBe(pack.bpm);
+    tune(100, 'Am');
+    const from = t;
+    go(9);
+    const pitches = loopNotes(sounds[BASS]!, 'Am', 100).map((n) => n.pitch), later = heard.filter((n) => n.frame > frame(from + 0.1));
+    expect(later.length).toBeGreaterThan(3);
+    expect(later.every((n) => pitches.includes(n.pitch))).toBe(true);
+    expect(usePads.getState().bpm).toBeNull();
+    // Also the one the song had before, and right before the end.
+    tune(120);
+    play.leave();
+    expect([song().bpm, song().key, song().tracks[0]!.regions[0]!.loopLength]).toEqual([120, 'Am', 8]);
+  });
+  it('gives a song without clips its tempo before the song itself is recorded, from the same bar', async () => {
+    const voice = newTrack('instrument', 'Voice');
+    studio().open(addTrack(bare(), voice));
+    let playhead = 4;
+    vi.mocked(transport.position).mockImplementation(() => playhead);
+    // As the real one: it stays where it is while the song is recorded.
+    vi.mocked(transport.seek).mockImplementation((to) => { if (!useTransportState.getState().recording) playhead = to; });
+    const begins = vi.spyOn(transport, 'play').mockResolvedValue();
+    recordOrStop();
+    await push(DRUMS);
+    go(3);
+    setArmed([voice.id]);
+    await toggleRecording();
+    const bar = 240 / pack.bpm;
+    expect([useTransportState.getState().recording, song().bpm, state(DRUMS)]).toEqual([true, pack.bpm, 'silent']);
+    expect(song().tracks[1]!.regions[0]!.start).toBeCloseTo(2 * bar);
+    expect(begins.mock.calls[0]![0]).toBeCloseTo(2 * bar);
+    await toggleRecording();
+    setArmed([]);
+  });
+  it('a recording has its file with it, also when Record is pressed while it is read again for a new tempo', async () => {
+    let slow = false;
+    const door: Recording = { ...own(120, 2), id: 'read again', file: () => (slow ? new Promise(() => {}) : Promise.resolve(wav(2))) };
+    play.putOnPad(door, 8);
+    await push(8);
+    go(1);
+    slow = true;
+    // Twice, so that the one before had no file of its own either.
+    for (const bpm of [100, 90]) { tune(bpm); go(0.1); }
+    recordOrStop();
+    go(5);
+    play.leave();
+    expect(song().tracks[1]!.regions.length).toBeGreaterThan(0);
+    expect(await soundFile(door.id)).toBeInstanceOf(Blob);
   });
   it('a loop that had begun before goes in with the rest of its round first', async () => {
     const zero = soon();
@@ -426,6 +525,30 @@ describe('the panel', () => {
     go(2);
     refresh();
     expect([p.find('Record') !== undefined, song().tracks.length]).toEqual([true, 2]);
+  });
+  it('says which tempo it plays while the song says another', async () => {
+    studio().open(bare());
+    const p = panel(), says = `Playing at ${pack.bpm} bpm, like the first loop.`;
+    expect(p.text()).not.toContain('Playing at');
+    await push(DRUMS);
+    expect(p.text()).toContain(says);
+    tune(100);
+    go(0.1);
+    refresh();
+    expect(p.text()).not.toContain('Playing at');
+  });
+  it('keeps the focus when the button that was pressed goes away or rests', async () => {
+    play.putOnPad(own(null), 8);
+    const p = panel(), box = p.get('Looper');
+    const use = (name: string) => { const el = p.get(name); el.focus(); fire(el, 'onClick'); };
+    use('Take Door off pad 9');
+    expect([usePads.getState().pads[8], focused.el === box]).toEqual([null, true]);
+    use('Record');
+    await push(DRUMS);
+    go(0.3);
+    refresh();
+    use('Stop recording');
+    expect([usePads.getState().recording, focused.el === box]).toEqual(['stopping', true]);
   });
   it('takes loops and recordings onto the first empty pad, and off again', () => {
     expect([play.fitsPad(sounds[0]!), play.fitsPad(own(null)), play.fitsPad(singles[0]!)]).toEqual([true, true, false]);

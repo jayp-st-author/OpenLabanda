@@ -52,6 +52,8 @@ export function holdTracks(): () => void {
 }
 /** What is played instead of the song as it is: one take by itself, for example. Without `loops` the song's own loop rests. */
 export const instead = { play: (p: Project): Project => p, loops: true };
+/** Filled in by the Looper: what is being recorded there goes into the song before the song is left or recorded itself. */
+export const leaving = { finish: (): void => {} };
 /** Hand the player the newest song now. Resolves when its sounds are ready. With `anew`, it looks at a song it already has again. */
 export async function syncPlayer(anew = false): Promise<void> {
   clearTimeout(timer);

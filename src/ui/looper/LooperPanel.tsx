@@ -30,7 +30,8 @@ const RECORDING: Record<RecordState, string> = {
 };
 const packOptions = packs.map((p) => ({ value: p.id, label: `${p.name}, ${p.genre}` }));
 
-function LoopPad({ pad, index }: { pad: Pad; index: number }) {
+/** `back` gives the focus to the panel. */
+function LoopPad({ pad, index, back }: { pad: Pad; index: number; back(): void }) {
   const state = usePads((s) => s.states[pad.id] ?? 'silent');
   const bar = useRef<HTMLSpanElement>(null);
   const { name, kind } = pad.sound, { word, icon } = STATES[state];
@@ -51,13 +52,13 @@ function LoopPad({ pad, index }: { pad: Pad; index: number }) {
         <small>{kind ?? 'Recording'}</small>
         {sounds && <span className="looper-round"><span ref={bar} /></span>}
       </button>
-      {own && <IconButton small icon="close" label={`Take ${name} off pad ${index + 1}`} onClick={() => emptyPad(index)} />}
+      {own && <IconButton small icon="close" label={`Take ${name} off pad ${index + 1}`} onClick={() => { emptyPad(index); back(); }} />}
     </div>
   );
 }
 
 export default function LooperPanel() {
-  const { packId, pads, recording } = usePads();
+  const { packId, pads, recording, bpm } = usePads();
   const { startOn, alone, volume } = useLooper();
   const meter = useStudio((s) => s.project.timeSignature.join('/'));
   const box = useRef<HTMLElement>(null);
@@ -69,6 +70,11 @@ export default function LooperPanel() {
     return () => { hands.here = false; leave(); };
   }, []);
 
+  const record = () => {
+    recordOrStop();
+    // Its button can't be pressed for a moment, and would take the focus with it.
+    if (usePads.getState().recording === 'stopping') back();
+  };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isTyping(e.target)) return;
     const index = CODES.indexOf(e.code);
@@ -88,20 +94,20 @@ export default function LooperPanel() {
       <header>
         <h3>Looper</h3>
         <Select hideLabel label="Pack" value={packId} options={packOptions} onChange={choosePack} onDone={back} />
-        <Button icon={recording === 'off' ? 'record' : 'stop'} className={recording === 'off' ? '' : 'looper-recording'} disabled={recording === 'stopping'} onClick={recordOrStop}>
+        <Button icon={recording === 'off' ? 'record' : 'stop'} className={recording === 'off' ? '' : 'looper-recording'} disabled={recording === 'stopping'} onClick={record}>
           {recording === 'off' ? 'Record' : 'Stop recording'}
         </Button>
         <Button onClick={stopAll}>Stop all</Button>
         <Fader label="Volume of the Looper" value={volume} min={0} max={1} defaultValue={1} format={formatPercent} onChange={(v) => setLooper({ volume: v })} />
         <IconButton icon="close" label="Close the Looper" onClick={closeLooper} />
       </header>
-      <p className="looper-says" role="status">{RECORDING[recording]}</p>
+      <p className="looper-says" role="status">{[RECORDING[recording], bpm && `Playing at ${bpm} bpm, like the first loop.`].filter(Boolean).join(' ')}</p>
       <div className="looper-body">
         <div className="looper-pads" role="group" aria-label="Loops of the pack">
-          {pads.slice(0, HALF).map((pad, i) => pad && <LoopPad key={pad.id} pad={pad} index={i} />)}
+          {pads.slice(0, HALF).map((pad, i) => pad && <LoopPad key={pad.id} pad={pad} index={i} back={back} />)}
         </div>
         <div className="looper-pads" role="group" aria-label="Your own choice">
-          {pads.slice(HALF).map((pad, i) => (pad ? <LoopPad key={pad.id} pad={pad} index={HALF + i} /> : (
+          {pads.slice(HALF).map((pad, i) => (pad ? <LoopPad key={pad.id} pad={pad} index={HALF + i} back={back} /> : (
             <div key={i} className="looper-pad empty" data-loop-pad={HALF + i}>
               <button type="button" aria-label={`Pad ${HALF + i + 1}, empty. Choose a sound`} onClick={showSounds}><Icon name="plus" size={14} />Empty</button>
             </div>
