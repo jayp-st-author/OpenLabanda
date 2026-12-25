@@ -18,6 +18,8 @@ interface Moment {
   /** What was already held. */
   held: Played[];
   before: Moment | null;
+  /** How loud what was let go before still is, as the sum of levels. */
+  rings: number;
   /** When the next one begins. */
   next: number;
 }
@@ -52,6 +54,9 @@ const LET = 1;
 /** Seconds in which a note is let go. */
 const RELEASE = 0.05;
 
+/** How much is left of a note some seconds after its end, about 35 dB less each second. */
+const fall = (seconds: number): number => Math.exp(-4 * Math.max(0, seconds));
+
 function moments(notes: readonly Played[], drums: boolean): Moment[] {
   const out: Moment[] = [];
   for (const n of notes.toSorted((a, b) => a.from - b.from || a.pitch - b.pitch)) {
@@ -61,8 +66,10 @@ function moments(notes: readonly Played[], drums: boolean): Moment[] {
       continue;
     }
     if (last) last.next = n.from;
-    const held = drums || !last ? [] : [...last.held, ...last.notes].filter((x) => x.to > n.from + SLACK).slice(-HANDS);
-    out.push({ at: n.from, notes: [n], held, before: last ?? null, next: Infinity });
+    const were = drums || !last ? [] : [...last.held, ...last.notes];
+    const held = were.filter((x) => x.to > n.from + SLACK).slice(-HANDS);
+    const rings = were.filter((x) => !(x.to > n.from + SLACK)).reduce((sum, x) => sum + x.level * fall(n.from - x.to), last ? last.rings * fall(n.from - last.at) : 0);
+    out.push({ at: n.from, notes: [n], held, before: last ?? null, rings, next: Infinity });
   }
   for (const m of out) for (const list of [m.notes, m.held]) list.sort((a, b) => a.pitch - b.pitch);
   return out;
@@ -103,6 +110,8 @@ function fit(here: Moment, there: Moment, drums: boolean, slower: number): { roo
   }
   if (drums && room < Math.min(need, HIT)) return null;
   if (!drums && room < need && [...here.notes, ...here.held].some((n) => !lasts(room, n.to - here.at, slower))) return null;
+  // Louder than the notes themselves, what rings on there would be heard as other notes.
+  if (there.rings - here.rings > theirs) return null;
   const gain = theirs > 0 ? mine / theirs : 1;
   if (!(gain <= LOUDER && gain >= 1 / LOUDER)) return null;
   const others = [...there.notes, ...there.held];

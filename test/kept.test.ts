@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { buildChain } from '../src/effects/chain.ts';
 import { isMeasured, type Left, leftOf, measureLeft } from '../src/engine/added.ts';
 import { neededAssets } from '../src/engine/audio-store.ts';
+import { borrow } from '../src/engine/borrow.ts';
 import { createGraph, isPlain, projectEnd } from '../src/engine/graph.ts';
 import { FADE, isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf, playsOurs } from '../src/engine/kept.ts';
 import { renderProject } from '../src/engine/offline.ts';
@@ -142,6 +143,12 @@ describe('which sound plays when', () => {
     // A chord let go early, a single note of the same kind and louder, and one that nothing is long enough for.
     expect(add(note(12, 0.5, 60), note(12, 0.5, 64), note(16, 1, 64, 0.6))).toEqual([[12, 12.5, 12, undefined, 0.05], [12.5, 16, null, 0, undefined], [16, end, 8, 1.5, undefined]]);
     expect(add(note(12, 1, 64, 0.6), note(14, 3, 60), note(18, 1, 60))).toEqual([[12, 14, 4, 1.5, 1], [14, 18, null, undefined, 3], [18, 22, 14, undefined, undefined], [22, end, null, 0, undefined]]);
+    // Right after a loud chord, a note has more of that chord in it than of itself.
+    const after = (end: number) => {
+      const old = [{ from: 0, to: end, pitch: 48, level: 0.8 }, { from: 0, to: end, pitch: 55, level: 0.8 }, { from: 1, to: 1.5, pitch: 60, level: 0.5 }];
+      return borrow([{ from: 0, to: 8, shift: 0 }, { from: 8, to: Infinity, shift: null }], [...old, { from: 8, to: 8.5, pitch: 60, level: 0.5 }], old).find((p) => p.from === 8)!.shift;
+    };
+    expect([after(0.95), after(0.5)]).toEqual([null, 7]);
   });
 
   test('at another tempo, clips and notes take their part of the render along', () => {

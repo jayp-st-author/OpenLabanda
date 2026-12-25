@@ -76,6 +76,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- A new note on an imported track no longer brings the end of a loud chord with it. It was taken from a place in BandLab's recording where such a chord had just been let go, in a made-up song 8.4 dB too loud for a second. Now another place is used, or OpenLabanda.Studio's instrument.
 - A note that is held while BandLab's sound takes over from OpenLabanda.Studio's instrument no longer sounds twice. After one note was deleted from a melody over a long pad note, the quarter second where they met was 3.8 dB too loud, and is now at most 2.0.
 - Splitting a tuned, sped up, reversed or looped clip, or changing one note, on an imported track that has no sound of its own from BandLab no longer changes the rest of that clip. A split differed by up to -23 dB from before, and now by -105.
 - After a changed clip, BandLab's sound comes back sooner on tracks with chorus, drive, EQ and other effects that don't ring on: after a tenth of a second instead of three seconds, so the clips after it are often left alone.
