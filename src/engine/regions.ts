@@ -11,7 +11,10 @@ import type { Shares } from './mastering.ts';
 
 /** Audio with long silences left out. Everything outside the segments is silent. */
 export interface Clip {
-  channels: Float32Array[];
+  /** Whole numbers when there are `values`: half the memory, for sound that came from a 16-bit file. */
+  channels: Float32Array[] | Int16Array[];
+  /** What each whole number from -32768 on plays as. */
+  values?: Float32Array;
   sampleRate: number;
   /** Frames, silences included. */
   length: number;
@@ -25,6 +28,15 @@ export interface AudioSource {
   clip?(id: Id): Clip | undefined;
   /** For the rest of an imported song: which track it belongs to. */
   shares?(id: Id): Shares | undefined;
+}
+
+/** Frames of a channel as they are stored, from one to another. Only a copy when they have to be converted. */
+export function stored({ channels, values }: Clip, channel: number, from = 0, to = channels[0]!.length): Float32Array<ArrayBuffer> {
+  const data = channels[channel]!.subarray(from, to);
+  if (!values) return data as Float32Array<ArrayBuffer>;
+  const out = new Float32Array(data.length);
+  for (let i = 0; i < data.length; i++) out[i] = values[data[i]! + 32768]!;
+  return out;
 }
 
 const clips = new WeakMap<AudioBuffer, Clip>();
@@ -46,11 +58,10 @@ export function clipOf(buffer: AudioBuffer): Clip {
 /** `count` frames from `from`, silent where the clip has nothing. */
 function read(clip: Clip, channel: number, from: number, count: number): Float32Array {
   const out = new Float32Array(count);
-  const data = clip.channels[channel]!;
   for (const s of clip.segments) {
     const a = Math.max(from, s.at);
     const b = Math.min(from + count, s.at + s.frames);
-    if (b > a) out.set(data.subarray(s.from + a - s.at, s.from + b - s.at), a - from);
+    if (b > a) out.set(stored(clip, channel, s.from + a - s.at, s.from + b - s.at), a - from);
   }
   return out;
 }
@@ -60,6 +71,14 @@ function between(d: Float32Array, i: number, f: number): number {
   const a = d[i - 1]!, b = d[i]!, c = d[i + 1]!, e = d[i + 2]!;
   return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - e + f * (3 * (b - c) + e - a)));
 }
+
+/**
+ * A position in frames, to 1/4096 of one. Cutting, moving and saving a clip changes the last digits of its times, and
+ * exactly halfway between two samples those would decide which one is heard.
+ */
+const inFrames = (seconds: number, sampleRate: number): number => Math.round(seconds * sampleRate * 4096) / 4096;
+/** The one rule for which frame a position belongs to, so all parts of a clip that was cut read the samples the whole one did. */
+export const frameAt = (seconds: number, sampleRate: number): number => Math.round(inFrames(seconds, sampleRate));
 
 /** A stretch of timeline being filled: frame 0 of `channels` is timeline frame `from`. */
 export interface Window {
@@ -81,15 +100,14 @@ export function addClip(
   if (hi <= lo) return;
   const step = (speed * clip.sampleRate) / w.sampleRate;
   const plain = Math.abs(step - 1) < 1e-9;
-  const originFrame = origin * w.sampleRate;
-  // Clip position of frame lo, and how far it moves per frame.
-  let p0 = plain ? lo - Math.round(originFrame) : (lo - originFrame) * step;
-  let dp = plain ? 1 : step;
-  if (reversed) {
-    p0 = clip.length - 1 - p0;
-    dp = -dp;
-  }
-  const last = p0 + (hi - lo - 1) * dp;
+  const zero = plain ? frameAt(origin, w.sampleRate) : inFrames(origin, w.sampleRate);
+  /** Clip position of a timeline frame. Never counted on from another one, which would depend on where a part begins. */
+  const placeOf = (frame: number): number => {
+    const p = plain ? frame - zero : (frame - zero) * step;
+    return reversed ? clip.length - 1 - p : p;
+  };
+  const p0 = placeOf(lo);
+  const last = placeOf(hi - 1);
   const base = Math.floor(Math.min(p0, last)) - 1;
   const count = Math.floor(Math.max(p0, last)) + 3 - base;
   if (base + count <= 0 || base >= clip.length) return;
@@ -103,7 +121,9 @@ export function addClip(
       const to = Math.min(b, s.at + s.frames);
       w.channels.forEach((out, c) => {
         const source = clip.channels[mono ? 0 : c]!;
-        for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += source[i + k]!;
+        const { values } = clip;
+        if (values) for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += values[source[i + k]! + 32768]!;
+        else for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += source[i + k]!;
       });
     }
     return;
@@ -112,9 +132,9 @@ export function addClip(
   w.channels.forEach((out, c) => {
     if (!mono || !data) data = read(clip, mono ? 0 : c, base, count);
     for (let i = 0, o = lo - w.from; i < hi - lo; i++, o++) {
-      const p = p0 + i * dp - base;
+      const p = placeOf(lo + i);
       const j = Math.floor(p);
-      const v = p === j ? data[j]! : between(data, j, p - j);
+      const v = p === j ? data[j - base]! : between(data, j - base, p - j);
       out[o]! += level ? v * level((lo + i) / w.sampleRate) : v;
     }
   });
@@ -190,7 +210,7 @@ export function addRegionAudio(w: Window, r: AudioRegion, clip: Clip): void {
   for (const { start, end } of repeats(r, w.from / sr, until + 1 / sr)) {
     // The offset counts seconds of the original content, which plays `playbackRate` times as fast.
     const origin = start - r.offset / r.playbackRate;
-    addClip(w, clip, Math.round(start * sr), Math.round(end * sr), origin, r.playbackRate / stretchRate(r), r.reversed, level);
+    addClip(w, clip, frameAt(start, sr), frameAt(end, sr), origin, r.playbackRate / stretchRate(r), r.reversed, level);
   }
 }
 

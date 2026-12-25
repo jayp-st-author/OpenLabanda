@@ -7,7 +7,7 @@ import { effectById } from '../effects/registry.ts';
 import { createGraph, hearing, heardBuses, heardMix, isPlain, keepCopies, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
 import { isUncut, isWhole } from './kept.ts';
-import { type AudioSource, clipOf } from './regions.ts';
+import { type AudioSource, clipOf, stored } from './regions.ts';
 import { keptParts, restEnd } from './rest.ts';
 
 export { projectEnd };
@@ -147,8 +147,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
     const out = new AudioBuffer({ length, numberOfChannels: 2, sampleRate });
     for (const c of [0, 1]) {
       const dest = out.getChannelData(c);
-      const source = channels[c] ?? channels[0]!;
-      for (const s of segments) dest.set(source.subarray(s.from, s.from + s.frames), s.at);
+      for (const s of segments) dest.set(stored(finished.clip, channels[c] ? c : 0, s.from, s.from + s.frames), s.at);
     }
     options.onProgress?.(1);
     return out;

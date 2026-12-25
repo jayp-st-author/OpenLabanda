@@ -198,6 +198,7 @@ test('streaming the same stereo input in uneven blocks agrees with the offline n
   const settings = Object.fromEntries(Noise.parameterDescriptors.map((p) => [p.name, [p.defaultValue]]));
   const live = input.map((ch) => new Float32Array(ch.length));
   for (let i = 0; i < input[0]!.length; i += 173) {
+    Object.assign(globalThis, { currentFrame: i });
     const block = (x: Float32Array) => x.subarray(i, i+173);
     node.process([input.map(block)], [live.map(block)], settings);
   }
@@ -213,7 +214,7 @@ test('processor CPU per second of stereo sound, excluding graph and context setu
     const Worklet = found.get(name)!, node = new Worklet();
     const settings = Object.fromEntries(Worklet.parameterDescriptors.map((p) => [p.name, [p.defaultValue]]));
     Object.assign(settings, { ratio: [1.5], scale: [2741], level2: [0.5], level3: [0.5], level4: [0.5], bands: [40], mode: [1] });
-    const run = () => { for (const b of blocks) node.process(b, out, settings); };
+    const run = () => blocks.forEach((b, i) => { Object.assign(globalThis, { currentFrame: i * 128 }); node.process(b, out, settings); });
     run();
     const usage = process.threadCpuUsage ?? process.cpuUsage;
     const start = usage();

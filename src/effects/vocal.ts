@@ -23,7 +23,7 @@ const mix = num('mix', 'Mix', 0, 1, 1);
 function processor(name: string, params: ParamDef[], code?: string, frames?: (rate: number) => number) {
   if (code) {
     const defaults = Object.fromEntries(params.map((p) => [p.key, p.type === 'number' ? p.default : 0]));
-    defineWorklet(name, code.replace('DESCRIPTORS', JSON.stringify({ ...defaults, reset: 0 })));
+    defineWorklet(name, code.replace('DESCRIPTORS', JSON.stringify(defaults)));
   }
   return (g: Graph) => {
     const node = g.worklet(name);
@@ -35,7 +35,7 @@ function processor(name: string, params: ParamDef[], code?: string, frames?: (ra
       if (at < 0) param.value = value;
       else param.setValueAtTime(value, at);
     }]));
-    return { input: node, output: node, reset: audioParam(node, 'reset'), on, latency: (frames?.(g.ctx.sampleRate) ?? 0) / g.ctx.sampleRate };
+    return { input: node, output: node, on, latency: (frames?.(g.ctx.sampleRate) ?? 0) / g.ctx.sampleRate };
   };
 }
 

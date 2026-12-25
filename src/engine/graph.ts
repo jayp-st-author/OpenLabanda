@@ -23,7 +23,7 @@ import { endOf, FADE, isPieced, isUncut, isWhole, levelAt, oursOfNote, ownLevel,
 import { createGuide, type GuideNode } from './guide.ts';
 import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type Kept, type MasteringNode, type Shares } from './mastering.ts';
-import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, struckAt, type AudioSource, type Clip } from './regions.ts';
+import { addClip, addRegionAudio, clipOf, envelope, frameAt, laneValues, needsStretch, regionNotes, struckAt, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
 import { covers, forgetStretched, joinSpans, keepSpans, spanOf, spansFor, stretched, type Span } from './stretch.ts';
 import { prepareWorklets } from './worklet.ts';
@@ -405,7 +405,10 @@ class Strip {
 
   /** Tell the instrument and the effects that timeline second `time` begins at context time `at`. */
   sync(at: number, time: number, unlessBefore = -Infinity): void {
-    if (at + this.wait > unlessBefore) this.instrument?.sync(at + this.wait, time);
+    if (at + this.wait > unlessBefore) {
+      this.instrument?.sync(at + this.wait, time);
+      this.autoPitch?.sync?.(at + this.wait, time);
+    }
     if (at + this.wait + this.renderAfter > unlessBefore) this.guide?.sync(at + this.wait + this.renderAfter, time);
     for (const { chain, after } of this.chains) if (at + this.wait + after > unlessBefore) chain.sync?.(at + this.wait + after, time);
   }
@@ -1261,7 +1264,7 @@ export class Graph {
     const frame = (n: number) => (n / clip.sampleRate - skip) * sampleRate;
     if (!clip.segments.some((s) => frame(s.at) < to + 1 && frame(s.at + s.frames) > from - 1)) return null;
     const channels = silence(clip.channels.length, to - from);
-    addClip({ channels, from, sampleRate }, clip, -Math.round(skip * sampleRate), Infinity, -skip);
+    addClip({ channels, from, sampleRate }, clip, frameAt(-skip, sampleRate), Infinity, -skip);
     return channels;
   }
 

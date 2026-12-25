@@ -49,10 +49,10 @@ export const isMeasured = (t: Track, bpm: number): boolean => {
 };
 
 /** The second of the song at which `seconds` of what a track plays of its render are loudest. */
-function loudest(t: Track, { channels, segments, length, sampleRate }: Clip, seconds: number): number {
+function loudest(t: Track, { channels, values, segments, length, sampleRate }: Clip, seconds: number): number {
   const parts = new Float64Array(Math.ceil(length / sampleRate) + 1);
   for (const s of segments) for (const data of channels) {
-    for (let i = 0; i < s.frames; i += 16) parts[Math.floor((s.at + i) / sampleRate)]! += data[s.from + i]! ** 2;
+    for (let i = 0; i < s.frames; i += 16) parts[Math.floor((s.at + i) / sampleRate)]! += (values ? values[data[s.from + i]! + 32768]! : data[s.from + i]!) ** 2;
   }
   let best = 0, most = 0;
   for (const { from, to, shift } of stillOf(t)) {

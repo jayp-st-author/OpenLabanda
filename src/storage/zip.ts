@@ -2,6 +2,8 @@
  * ZIP files without loading them: the writer keeps blobs as they are, the reader fetches only the parts
  * it needs. Entries are written uncompressed, because audio hardly gets smaller. Handles ZIP64.
  */
+import { isNoMemory } from '../engine/memory.ts';
+
 export interface ZipEntry {
   name: string;
   data: Blob | Uint8Array<ArrayBuffer> | string;
@@ -192,7 +194,7 @@ export async function openZip(blob: Blob): Promise<Zip> {
         if (await blobCrc(packed) !== e.crc) throw wrong();
         return packed;
       }
-      const { data, crc } = await inflate(packed, e.size).catch(() => { throw wrong(); });
+      const { data, crc } = await inflate(packed, e.size).catch((error: unknown) => { throw isNoMemory(error) ? error : wrong(); });
       if (crc !== e.crc || data.size !== e.size) throw wrong();
       return data;
     },

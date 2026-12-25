@@ -1,4 +1,5 @@
 import { AudioStore } from '../engine/audio-store.ts';
+import { isNoMemory } from '../engine/memory.ts';
 import { barLength, newAudioRegion, newId, newMidiRegion, newProject, newTrack, TRACK_COLORS } from '../model/ops.ts';
 import type { Id, ImportNote, Project, Track } from '../model/types.ts';
 import { audioDuration } from './audio.ts';
@@ -146,7 +147,8 @@ async function unpack(
         if (!/\.(zip|wave?|m4a|mp3|aac|flac|ogg|opus|midi?)$/i.test(name)) continue;
         try {
           inner.push({ name, blob: await zip.read(name) });
-        } catch {
+        } catch (error) {
+          if (isNoMemory(error)) throw error;
           say('missing', `'${name.replace(/^.*[\\/]/, '')}' in '${base}' is damaged and was left out. Download it again to get it.`);
         }
       }
