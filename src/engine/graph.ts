@@ -405,7 +405,10 @@ class Strip {
 
   /** Tell the instrument and the effects that timeline second `time` begins at context time `at`. */
   sync(at: number, time: number, unlessBefore = -Infinity): void {
-    if (at + this.wait > unlessBefore) this.instrument?.sync(at + this.wait, time);
+    if (at + this.wait > unlessBefore) {
+      this.instrument?.sync(at + this.wait, time);
+      this.autoPitch?.sync?.(at + this.wait, time);
+    }
     if (at + this.wait + this.renderAfter > unlessBefore) this.guide?.sync(at + this.wait + this.renderAfter, time);
     for (const { chain, after } of this.chains) if (at + this.wait + after > unlessBefore) chain.sync?.(at + this.wait + after, time);
   }

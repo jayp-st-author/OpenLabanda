@@ -11,7 +11,7 @@ const N = ${noiseFrames}, M = N - 1, H = N / 4, B = N / 2;
 const { cos, sin } = twiddles(N);
 const win = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
 registerProcessor('ol-noise', class extends Base {
-  static get parameterDescriptors() { return k(DESCRIPTORS); }
+  static get parameterDescriptors() { return clocked(DESCRIPTORS); }
   constructor() {
     super();
     this.input = [new Float32Array(N), new Float32Array(N)];
@@ -81,7 +81,8 @@ registerProcessor('ol-noise', class extends Base {
   }
   process([main], [out], p) {
     if (this.dead) return false;
-    if (this.reset !== p.reset[0]) { this.age = 0; this.reset = p.reset[0]; }
+    const t = this.clock(p);
+    if (this.moved) this.age = 0;
     for (let i = 0; i < out[0].length; i++) {
       const j = this.pos;
       for (let c = 0; c < 2; c++) {
@@ -91,7 +92,7 @@ registerProcessor('ol-noise', class extends Base {
         this.input[c][j] = x ? ok(x[i]) : 0;
       }
       this.pos = (j + 1) & M;
-      if (this.pos % H === 0) this.frame(p);
+      if ((t + i + 1) % H === 0) this.frame(p);
     }
     return true;
   }
