@@ -26,14 +26,16 @@ export async function likeChromium<T>(job: () => Promise<T>): Promise<T> {
 
 const theirs = Object.fromEntries(Object.keys(names).map((name) => [name, (globalThis as Record<string, unknown>)[name]]));
 
+/** What our own Web Audio gives, as it is in the app. */
+export async function soft<T>(job: () => Promise<T>): Promise<T> {
+  Object.assign(globalThis, names);
+  try { return await job(); } finally { Object.assign(globalThis, theirs); }
+}
+
 /** Both results, ours first. One after the other, because the classes are found by their global names. */
 export async function both<T>(job: () => Promise<T>): Promise<[T, T]> {
-  Object.assign(globalThis, names);
-  try {
-    const ours = await job();
-    Object.assign(globalThis, theirs);
-    return [ours, await likeChromium(job)];
-  } finally { Object.assign(globalThis, theirs); }
+  names.BiquadFilterNode.rounds = false;
+  try { return [await soft(job), await likeChromium(job)]; } finally { names.BiquadFilterNode.rounds = true; }
 }
 
 /** How loud the second is, and how much the first differs from it, below its level. In dB. */

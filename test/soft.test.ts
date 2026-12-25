@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { prepareWorklets } from '../src/engine/worklet.ts';
 import { defaultParams, effects } from '../src/effects/registry.ts';
 import { audio, noise, SR } from './engine-kit.ts';
-import { apart, both } from './soft-kit.ts';
+import { apart, both, soft } from './soft-kit.ts';
 
 const SECONDS = 1.6;
 const on = (i: number) => (i < 0.6 * SR || (i > 0.8 * SR && i < 1.3 * SR) ? 1 : 0);
@@ -50,6 +50,18 @@ test('a loop is a block longer than its delay, as in Chromium', async () => {
   });
   for (let n = 0; n < 5; n++) expect(ours[100 + n * 228]).toBeCloseTo(0.5 ** n, 4);
   expect(ours.reduce((sum, v) => sum + v, 0)).toBeCloseTo(2, 1);
+});
+
+test('a filter rounds what it feeds back to 32 bits, as in Chromium', async () => {
+  const out = await soft(async () => {
+    const ctx = new OfflineAudioContext(1, SR, SR);
+    const source = new ConstantSourceNode(ctx, { offset: 1 });
+    source.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 5, Q: 0 })).connect(ctx.destination);
+    source.start();
+    return (await ctx.startRendering()).getChannelData(0).slice();
+  });
+  // Measured in Chromium. Without the rounding the last two would be 0.97366 and 1.
+  for (const [frame, level] of [[128, 0.0040621], [1000, 0.19501], [10000, 0.98918], [40000, 0.94134]] as const) expect(out[frame]).toBeCloseTo(level, 5);
 });
 
 // The library's compressor is another one than the browsers', which ours is made after; it has a test of its own.

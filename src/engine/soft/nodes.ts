@@ -97,6 +97,8 @@ export class DelayNode extends AudioNode {
 }
 
 export class BiquadFilterNode extends AudioNode {
+  /** Off only where tests compare with their library, which feeds back in 64 bits. */
+  static rounds = true;
   type: BiquadFilterType = 'lowpass';
   readonly frequency = this.param(350, 0, this.context.sampleRate / 2);
   readonly detune = this.param(0, -153600, 153600);
@@ -166,24 +168,31 @@ export class BiquadFilterNode extends AudioNode {
   }
 }
 
-/** Both channels in one loop, because each sample has to wait for the one before and there is time for another meanwhile. */
+/**
+ * Both channels in one loop, because each sample has to wait for the one before and there is time for another meanwhile.
+ * What comes out is rounded before it goes back in, as in Chromium: at 5 Hz that changes the level by 6 %.
+ */
 function run(
   k: Float64Array, s: Float64Array, l: Float32Array, r: Float32Array, outL: Float32Array, outR: Float32Array, from: number, to: number, stereo: boolean,
 ): void {
+  const { fround } = Math, { rounds } = BiquadFilterNode;
   const b0 = k[0]!, b1 = k[1]!, b2 = k[2]!, a1 = k[3]!, a2 = k[4]!;
   let x1 = s[0]!, x2 = s[1]!, y1 = s[2]!, y2 = s[3]!;
   if (stereo) {
     let u1 = s[4]!, u2 = s[5]!, v1 = s[6]!, v2 = s[7]!;
     for (let i = from; i < to; i++) {
       const x = l[i]!, u = r[i]!;
-      const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2, v = b0 * u + b1 * u1 + b2 * u2 - a1 * v1 - a2 * v2;
+      let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2, v = b0 * u + b1 * u1 + b2 * u2 - a1 * v1 - a2 * v2;
+      if (rounds) { y = fround(y); v = fround(v); }
       x2 = x1; x1 = x; y2 = y1; y1 = y; u2 = u1; u1 = u; v2 = v1; v1 = v;
       outL[i] = y; outR[i] = v;
     }
     s[4] = u1; s[5] = u2; s[6] = v1; s[7] = v2;
   } else {
     for (let i = from; i < to; i++) {
-      const x = l[i]!, y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      const x = l[i]!;
+      let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      if (rounds) y = fround(y);
       x2 = x1; x1 = x; y2 = y1; y1 = y;
       outL[i] = y;
     }

@@ -5,7 +5,11 @@ const START = `
 const { parentPort, workerData } = require('node:worker_threads');
 globalThis.self = globalThis;
 globalThis.postMessage = (message, options) => parentPort.postMessage(message, options?.transfer);
-import(workerData).then(() => parentPort.on('message', (data) => globalThis.onmessage({ data })));
+import(workerData).then(() => {
+  // See BiquadFilterNode in src/engine/soft/nodes.ts. Workers for other things have no Web Audio.
+  if (globalThis.BiquadFilterNode) BiquadFilterNode.rounds = false;
+  parentPort.on('message', (data) => globalThis.onmessage({ data }));
+});
 `;
 
 /** All that have been started, for tests to look at. */
