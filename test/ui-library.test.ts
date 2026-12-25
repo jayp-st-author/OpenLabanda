@@ -25,7 +25,7 @@ beforeEach(() => {
   localStorage.removeItem('openlab:library');
   useApp.setState({ library: null, notice: '', busy: null, screen: 'start' });
 });
-afterEach(closeAll);
+afterEach(() => { closeAll(); vi.restoreAllMocks(); });
 
 /** The studio's tab with BandLab's behind it, which says what a test tells it to. */
 function open() {
@@ -106,9 +106,58 @@ it('stops, and the start screen says how far it came until that is dismissed', a
 
 it('after a stop in the second round it says that only BandLab\'s sound is missing', async () => {
   localStorage.setItem('openlab:library', JSON.stringify(songs.map((s) => s.revisionId)));
-  const original = { revision: {}, manifest: {}, files: {}, received: 'x', madeAt: 1, madeFrom: 'x' };
-  Object.assign(db, { originals: async () => songs.map((s, i) => ({ ...original, ...s, project: `p${i}`, done: i ? 'project' : 'all' }) as Original[][number]) });
+  const original = { revision: new Blob(['{}']), manifest: {}, files: {}, received: 'x', madeAt: 1, due: false };
+  vi.spyOn(db, 'originals').mockImplementation(async () => songs.map((s, i) => ({ ...original, ...s, project: `p${i}`, done: i ? 'project' : 'all' }) as Original));
   const start = show(StartScreen, { openFiles: () => {} });
   await later();
   expect(start.text()).toContain('All songs are here, but 2 of 3 still lack BandLab\'s sound of their tracks. Press the bookmark');
+});
+
+/** Songs that came over just before the studio was closed. */
+async function waiting(titles: string[], broken = '') {
+  for (const [i, title] of titles.entries()) {
+    await db.changeOriginal(`made-up-${i}`, () => ({
+      revisionId: `made-up-${i}`, title, revision: new Blob([JSON.stringify({ name: title })]), manifest: title === broken ? {} : manifest,
+      files: {}, received: 'x', done: 'project', due: true, project: null, madeAt: null,
+    }));
+  }
+}
+
+it('makes the songs that came over but weren\'t made, and says which it can\'t', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await waiting(['One', 'Two', 'Three'], 'Two');
+  const start = show(StartScreen, { openFiles: () => {} });
+  const seen = new Set<string>();
+  await expect.poll(async () => { await later(); seen.add(start.text()); return start.text(); }, { interval: 1 }).toContain('1 song from BandLab could not be opened: Two. It is kept');
+  expect((await db.list()).map((s) => s.name).sort()).toEqual(['One', 'Three']);
+  expect([start.find('One') && start.find('Three') && true, start.text().includes('Getting your songs')]).toEqual([true, false]);
+  expect((await db.unmade()).map((o) => o.title), 'for next time').toEqual(['Two']);
+});
+
+it('makes them one at a time, and pauses until somebody goes on', async () => {
+  await waiting(['One', 'Two', 'Three']);
+  let open = () => {};
+  const gate = new Promise<void>((r) => { open = r; });
+  const save = db.saveMade.bind(db);
+  const begun: string[] = [];
+  db.saveMade = async (project, original) => { begun.push(original.title); await gate; return save(project, original); };
+  try {
+    const start = show(StartScreen, { openFiles: () => {} });
+    await expect.poll(async () => { await later(); return start.text(); }).toContain('Getting your songs from BandLab ready, 1 of 3: One');
+    await expect.poll(() => begun).toEqual(['One']);
+    fire(start.get('Pause'), 'onClick');
+    open();
+    await expect.poll(async () => (await db.list()).length).toBe(1);
+    await later();
+    expect(begun, 'the one it was at is finished').toEqual(['One']);
+    expect(start.text()).toMatch(/songs from BandLab are here but not ready yet/);
+    // Also after a look at a song.
+    start.close();
+    const next = show(StartScreen, { openFiles: () => {} });
+    await expect.poll(async () => { await later(); return next.text(); }).toContain('2 songs from BandLab are here but not ready yet.');
+    fire(next.get('Go on'), 'onClick');
+    await expect.poll(async () => (await db.list()).length).toBe(3);
+    await expect.poll(async () => { await later(); return next.text(); }).not.toContain('from BandLab ready');
+    expect(begun).toEqual(['One', 'Two', 'Three']);
+  } finally { db.saveMade = save; }
 });

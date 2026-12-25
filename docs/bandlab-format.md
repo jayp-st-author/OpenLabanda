@@ -172,6 +172,20 @@ The exporter then opens OpenLabanda.Studio at `#receive-library` and sends many 
 | OpenLabanda.Studio | `saved` | `revisionId` | The next song begins only after this. It is held back while more than one song is waiting to be made |
 | OpenLabanda.Studio | `busy` | | Every ten seconds while `saved` is held back, so the exporter doesn't take the tab for dead |
 | OpenLabanda.Studio | `full` | | There is no room left. The exporter stops |
+| OpenLabanda.Studio | `taken` | | Instead of `ready`: another tab is already receiving a library. The exporter stops |
 | Exporter | `library-end` | `stopped`, `failed` | `stopped` is what ended it early, or null. `failed` lists `{ title, reason }` for songs that couldn't be read or have parts missing |
 
-A song is `done` only if nothing failed in it. Otherwise the next time asks for the missing parts again.
+A song is `done` only if nothing failed in it. Otherwise the next time asks for the missing parts again. Either side passes over a `type` it doesn't know.
+
+What the exporter does when something goes wrong while a library comes over:
+
+| | |
+|---|---|
+| No answer at all | Tries the same address again after 5, 10, 20, 40, 60 and 120 seconds, then stops the queue. A file on a site that has never answered is only noted, because that site may not let the page read it |
+| 401 | Takes the page's sign-in again. If that doesn't help, it leaves out this song, and stops at the second such song in a row |
+| 403, 404 | Leaves out the song |
+| 429 | Waits as long as BandLab says. It stops at the third time, or when that is more than five minutes |
+| 5xx for a project | Three more tries within 35 seconds, then it leaves out the song |
+| Three songs in a row that can't be read, or whose tracks all fail | Stops the queue |
+
+Time in which the computer sleeps doesn't count towards any limit. To try all of this by hand with made-up songs, see `test/try-library.config.ts`.

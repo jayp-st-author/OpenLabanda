@@ -1,7 +1,7 @@
 export const OPENLAB = 'https://openlab.test';
 type Listener = (e: { source: unknown; origin: string; data: unknown }) => void;
 
-/** Two tabs that can only talk through postMessage: BandLab's, and OpenLabanda's opened from it. */
+/** Two tabs that can only talk through postMessage: BandLab's, and OpenLabanda.Studio's opened from it. */
 export function twoTabs() {
   const log: { to: string; data: Record<string, unknown> }[] = [];
   let posted: (data: Record<string, unknown>) => void = () => {};

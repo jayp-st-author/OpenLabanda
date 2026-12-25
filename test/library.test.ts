@@ -1,40 +1,26 @@
 /** A whole library of made-up songs on its way from BandLab's tab: the exporter's queue and the studio's receiver, together. */
 import { createHash } from 'node:crypto';
 import { afterAll, beforeEach, expect, test, vi } from 'vitest';
-import { exportLibrary, exportSong, tabSink } from '../exporter/core.js';
+import { awake, exportLibrary, exportSong, tabSink } from '../exporter/core.js';
 import { effectForBandlab, resolveParams } from '../src/effects/registry.ts';
 import { type BandlabExport, importBandlab } from '../src/import/bandlab/import.ts';
 import { finishImport } from '../src/import/finish.ts';
-import { type LibraryState, receiveLibrary } from '../src/import/library.ts';
+import { type LibraryState, makeSong, receiveLibrary } from '../src/import/library.ts';
 import { matchImported } from '../src/instruments/registry.ts';
 import type { Project } from '../src/model/types.ts';
 import { ProjectDb } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
-import { midiFile, wavFile } from './fixtures/make-song.ts';
+import { madeUpAnswer } from './fixtures/made-up-bandlab.ts';
 import { deps as standIns } from './fixtures/stand-ins.ts';
 import { OPENLAB, twoTabs } from './fixtures/two-tabs.ts';
 
 const deps = { ...standIns, effectForBandlab, resolveParams, matchImported };
 const BANDLAB = 'https://www.bandlab.com';
 const HEADERS = { Authorization: 'Bearer x', 'Accept-Language': 'en', 'X-Client-Id': 'web', 'X-Client-Version': '1' };
-const sound = (pitch: number) => wavFile([Float32Array.from({ length: 22050 }, (_, i) => Math.sin((i * pitch) / 100) * 0.3 * Math.sin(i / 3000) ** 2)]);
 
 const SONGS = [1, 2, 3].map((n) => ({ revisionId: `made-up-${n}`, title: `Tune ${n}` }));
-const revision = (id: string) => {
-  const n = Number(id.at(-1));
-  return {
-    id, song: { name: `Tune ${n}` }, metronome: { bpm: 90 + n, signature: { notesCount: 4, noteValue: 4 } }, volume: 0.9, key: 'C# minor',
-    mastering: { preset: 'cdMaster', intensity: 60 }, mixdown: { id: `mix-${n}`, file: `https://cdn.test/${id}/mix.wav` },
-    samples: [{ id: `take-${n}`, name: 'Take', audioUrlWav: `https://cdn.test/${id}/take.wav` }, { id: `notes-${n}`, name: 'Notes', isMidi: true, midiUrl: `https://cdn.test/${id}/notes.mid` }],
-    auxChannels: [{ id: 'aux1', preset: 'sharedReverb', returnLevel: 0.8 }],
-    tracks: [
-      { id: 'vox', name: 'Vox', type: 'voice', volume: 0.7, pan: -0.2 * n, auxSends: [{ id: 'aux1', sendLevel: 0.3 }], effects: [{ slug: 'compressor', params: { threshold: -20, ratio: 3 } }],
-        regions: [{ sampleId: `take-${n}`, startPosition: 0, endPosition: 0.4, fadeIn: 0.02 }, { sampleId: `take-${n}`, startPosition: 0.5, endPosition: 0.9, gain: 0.8 }] },
-      { id: 'keys', name: 'Keys', type: 'piano', volume: 0.6, regions: [{ sampleId: `notes-${n}`, startPosition: 0, endPosition: 0.6 }] },
-    ],
-  };
-};
 
+/** With status 0 nothing answers. */
 type Reply = { status: number; headers?: Record<string, string> } | undefined;
 /** A pretend BandLab that never gets on the network. Time is counted, not waited for. */
 function bandlab(answer: (path: string, method: string) => Reply = () => undefined) {
@@ -43,7 +29,7 @@ function bandlab(answer: (path: string, method: string) => Reply = () => undefin
   let signIns = 0;
   let isGone = false;
   const site = {
-    calls, answer,
+    calls, answer, time: () => time,
     api: () => calls.filter((c) => c.path.startsWith('/api/')),
     files: () => calls.filter((c) => !c.path.startsWith('/api/')).map((c) => c.path),
     signIns: () => signIns,
@@ -59,14 +45,9 @@ function bandlab(answer: (path: string, method: string) => Reply = () => undefin
         calls.push({ method, path, at: time });
         if (isGone) return new Promise(() => {});
         const odd = site.answer(path, method);
+        if (odd?.status === 0) throw new TypeError('no connection');
         if (odd) return new Response(null, odd);
-        const id = /made-up-\d/.exec(path)![0];
-        const track = /tracks\/(\w+)/.exec(path)?.[1];
-        if (track) return Response.json(method === 'GET' && polls % 2 ? { url: `https://cdn.test/${id}/${track}-render.wav` } : {});
-        if (path.includes('download-options')) return new Response(null, { status: 404 });
-        if (path.startsWith('/api/')) return Response.json(revision(id));
-        const n = Number(id.at(-1));
-        return new Response((path.endsWith('.mid') ? midiFile([{ beat: 0, beats: 0.5, pitch: 60 + n, velocity: 0.8 }], 90 + n) : sound(n + path.length)) as BodyInit);
+        return madeUpAnswer(path, method, polls);
       }) as typeof fetch,
     },
   };
@@ -79,6 +60,8 @@ const newTab = () => new ProjectDb();
 beforeEach(() => {
   fake = new FakeDb();
   vi.stubGlobal('indexedDB', fake.factory());
+  // Locks would outlive a tab that a test closes.
+  vi.stubGlobal('navigator', undefined);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterAll(() => vi.unstubAllGlobals());
@@ -246,7 +229,7 @@ test('stopping on either side keeps what came', async () => {
   const site = bandlab();
   const run = transfer(site);
   run.t.onPost((data) => { if (data.type === 'saved') run.stop.abort(); });
-  await expect(run.sent).rejects.toThrow('stopped in OpenLabanda');
+  await expect(run.sent).rejects.toThrow('stopped in OpenLabanda.Studio');
   expect(await run.received).toBe('');
   const other = transfer(site);
   other.t.onPost((data) => { if (data.type === 'saved') other.job.abort(); });
@@ -279,8 +262,85 @@ test('short pauses count across songs, and a refused sign-in ends the queue', as
   expect(await transfer(busy).sent).toMatchObject({ came: 2, stopped: expect.stringContaining('several times') });
   fake = new FakeDb();
   vi.stubGlobal('indexedDB', fake.factory());
-  const out = bandlab((path) => (path.endsWith('/revisions/made-up-2') ? { status: 401 } : undefined));
+  const out = bandlab((path) => (/revisions\/made-up-[23]/.test(path) ? { status: 401 } : undefined));
   expect(await transfer(out).sent).toEqual({ came: 1, stopped: expect.stringContaining('did not accept your sign-in'), failed: [] });
+});
+
+test('one song that the sign-in isn\'t good for is left out, also when it is the last', async () => {
+  const one = bandlab((path) => (path.endsWith('/revisions/made-up-2') ? { status: 401 } : undefined));
+  expect(await transfer(one).sent).toEqual({ came: 2, stopped: null, failed: [{ title: 'Tune 2', reason: expect.stringContaining('did not accept your sign-in') }] });
+  fake = new FakeDb();
+  vi.stubGlobal('indexedDB', fake.factory());
+  const alone = bandlab(() => ({ status: 401 }));
+  expect(await transfer(alone, { songs: [SONGS[0]!] }).sent).toEqual({ came: 0, stopped: expect.stringContaining('Sign in to BandLab again'), failed: [] });
+});
+
+test.each([['a clip', '/take.wav'], ['a song', '/revisions/made-up-2'], ['a track', '/tracks/vox/']])('an internet that is gone for a minute at %s only takes longer', async (_, where) => {
+  let from = -1;
+  const site: ReturnType<typeof bandlab> = bandlab((path) => {
+    if (from < 0 && site.calls.length > 6 && path.includes(where)) from = site.time();
+    return from >= 0 && site.time() < from + 60_000 ? { status: 0 } : undefined;
+  });
+  const run = transfer(site);
+  expect(await run.sent).toEqual({ came: 3, stopped: null, failed: [] });
+  expect(await run.received).toBeNull();
+  expect(from).toBeGreaterThan(0);
+  expect(run.steps.some((s) => /There is no connection\. Trying again in \d+ seconds/.test(s.text))).toBe(true);
+  await expectAll(newTab());
+});
+
+test('without internet for longer it stops, and goes on where it was', async () => {
+  const site: ReturnType<typeof bandlab> = bandlab(() => (site.calls.length > 10 ? { status: 0 } : undefined));
+  const run = transfer(site);
+  expect(await run.sent).toMatchObject({ stopped: expect.stringContaining('Check your internet connection') });
+  expect(await run.received).toContain('no connection');
+  const files = site.files().length;
+  expect(site.calls.length, 'few tries').toBeLessThan(30);
+  site.answer = () => undefined;
+  const db = newTab();
+  const had = (await db.originals()).flatMap((o) => Object.keys(o.files)).length;
+  await transfer(site, { db }).received;
+  expect(site.files().length - files).toBe(15 - had);
+  await expectAll(db);
+});
+
+test('a site that never lets the page read a file isn\'t taken for a lost connection', async () => {
+  const site = bandlab((path) => (path.startsWith('/made-up-') ? { status: 0 } : undefined));
+  const run = transfer(site);
+  expect((await run.sent).failed.map((f) => f.title)).toEqual(expect.arrayContaining(['Tune 1', 'Tune 2', 'Tune 3']));
+  expect(run.steps.some((s) => s.text.includes('no connection'))).toBe(false);
+});
+
+test('an error of BandLab\'s passes, or costs one song, or ends the queue when it stays', async () => {
+  let errors = 2;
+  const short = bandlab((path) => (path.endsWith('/revisions/made-up-2') && errors-- > 0 ? { status: 503 } : undefined));
+  expect(await transfer(short).sent).toEqual({ came: 3, stopped: null, failed: [] });
+  fake = new FakeDb();
+  vi.stubGlobal('indexedDB', fake.factory());
+  const one = bandlab((path) => (path.endsWith('/revisions/made-up-2') ? { status: 500 } : undefined));
+  expect(await transfer(one).sent).toMatchObject({ came: 2, stopped: null, failed: [{ title: 'Tune 2', reason: expect.stringContaining('error 500') }] });
+  const tracks = bandlab((path) => (path.includes('/tracks/') ? { status: 503 } : undefined));
+  fake = new FakeDb();
+  vi.stubGlobal('indexedDB', fake.factory());
+  expect(await transfer(tracks).sent).toMatchObject({ came: 3, stopped: expect.stringContaining('untick those three'), failed: [{}, {}, {}] });
+});
+
+test('a computer that slept isn\'t taken for a tab that doesn\'t answer, or a track that takes too long', async () => {
+  let time = 0;
+  const clock = awake(() => time);
+  for (let i = 0; i < 5; i++) { time += 60_000; clock(); }
+  expect(clock(), 'a browser that slows its timers down').toBe(300_000);
+  time += 8 * 3_600_000;
+  expect(clock()).toBe(300_000);
+  time += 1000;
+  expect(clock()).toBe(301_000);
+
+  // It falls asleep while BandLab prepares a track.
+  let slept = 0;
+  const site = bandlab((path) => { if (path.includes('/tracks/keys/') && !slept) slept = 8 * 3_600_000; return undefined; });
+  const { now } = site.settings;
+  site.settings.now = () => now() + slept;
+  expect(await transfer(site).sent).toEqual({ came: 3, stopped: null, failed: [] });
 });
 
 test('a song that can\'t be read is named and left out, and three in a row end the queue', async () => {
@@ -350,6 +410,7 @@ test('round two leaves a changed, deleted or open song alone, and keeps the name
       ids.push(...(await db.originals()).map((o) => o.project!));
       await new Promise((r) => setTimeout(r, 5));
       await db.save({ ...await db.load(ids[0]!), notes: 'Mine' });
+      await opened(db, ids[2]!);
       await db.bin(ids[1]!);
       await db.rename(ids[2]!, 'My name');
     })();
@@ -361,10 +422,106 @@ test('round two leaves a changed, deleted or open song alone, and keeps the name
   expect([songs[0]!.notes, songs[2]!.name, (await db.list()).map((s) => s.name).sort()]).toEqual(['Mine', 'My name', ['My name', 'Tune 1']]);
   expect((await db.originals()).map((o) => o.done)).toEqual(['all', 'all', 'all']);
 
+  expect((await db.originals()).map((o) => [Object.keys(o.files).length, o.due]), 'the changed one has its files, and is done').toEqual([[5, false], [5, true], [5, false]]);
+
   const original = (await db.originals())[2]!;
   vi.stubGlobal('navigator', { locks: { request: async (_: string, work: () => unknown) => work(), query: async () => ({ held: [{ name: `openlab-song-${ids[2]}`, clientId: 'x' }], pending: [] }) } });
-  try { expect(await db.isUntouched(original)).toBe(false); } finally { vi.stubGlobal('navigator', undefined); }
-  expect(await db.isUntouched(original)).toBe(true);
+  expect(await db.standing(original)).toBe('later');
+  vi.stubGlobal('navigator', undefined);
+  expect(await db.standing(original)).toBe('free');
+  expect(await db.unmade(), 'the deleted one waits').toEqual([]);
+  await db.unbin(ids[1]!);
+  expect((await db.unmade()).map((o) => o.revisionId)).toEqual(['made-up-2']);
+  await makeSong('made-up-2', db, deps);
+  expect((await db.load(ids[1]!)).tracks.filter((t) => t.exact)).toHaveLength(2);
+});
+
+/** What the studio saves when a song was only opened: BandLab's sound, measured then. */
+async function opened(db: ProjectDb, id: string) {
+  const { exactMix, ...p } = await db.load(id);
+  const rest = { assetId: `rest-${id}`, gain: 1, mastered: true, tracks: [] };
+  const sound = { id: rest.assetId, name: 'What BandLab\'s mix adds', kind: 'audio' as const, ext: 'wav' };
+  await db.save({ ...p, exactMix: { ...exactMix!, rest }, assets: { ...p.assets, [rest.assetId]: sound } }, new Map([[rest.assetId, new Blob(['rest'])]]));
+}
+
+test('only a real edit counts as one, and one that was undone doesn\'t', async () => {
+  const db = newTab();
+  await transfer(bandlab(), { db }).received;
+  const original = (await db.originals())[0]!;
+  const id = original.project!;
+  const standing = async () => db.standing(original);
+  await new Promise((r) => setTimeout(r, 5));
+  await opened(db, id);
+  expect((await db.list()).find((s) => s.id === id)!.savedAt).not.toBe(original.madeAt);
+  expect(await standing(), 'opened').toBe('free');
+  const before = await db.load(id);
+  for (const edit of [{ tracks: before.tracks.map((t, i) => (i ? t : { ...t, volume: 0.1 })) }, { bpm: 100 }, { notes: 'Words' }, { loop: { start: 0, end: 1, enabled: true } }, { masterVolume: 0.5 }]) {
+    await db.save({ ...before, ...edit });
+    expect(await standing(), Object.keys(edit)[0]).toBe('edited');
+  }
+  await db.save(before);
+  expect(await standing(), 'undone').toBe('free');
+});
+
+test('a song that was brought over by itself before stays, and the list says so', async () => {
+  const db = newTab();
+  const one = transfer(bandlab(), { db, songs: [SONGS[0]!] });
+  await one.received;
+  // As if it had come alone: nothing knows of an original.
+  fake.stores.get('originals')!.clear();
+  const [mine] = await db.list();
+  const run = transfer(bandlab(), { db });
+  await run.received;
+  expect(run.last().songs.map((s) => s.reason)).toEqual([expect.stringContaining('You had this song before'), '', '']);
+  expect((await db.list()).filter((s) => s.name === 'Tune 1')).toHaveLength(2);
+  expect((await db.list()).some((s) => s.id === mine!.id)).toBe(true);
+});
+
+test('a second tab of the studio doesn\'t bring them over as well', async () => {
+  const held = new Set<string>();
+  const request = async (name: string, options: object, work?: (lock: object | null) => unknown) => {
+    const run = work ?? options as () => unknown;
+    if (name !== 'openlab-library') return run({});
+    if (held.has(name)) return run(null);
+    held.add(name);
+    try { return await run({}); } finally { held.delete(name); }
+  };
+  vi.stubGlobal('navigator', { locks: { request, query: async () => ({ held: [], pending: [] }) } });
+  const first = transfer(bandlab());
+  const site = bandlab();
+  const second = transfer(site);
+  await expect(second.sent).rejects.toThrow('already coming over in another tab');
+  expect(await second.received).toContain('already coming over in another tab');
+  expect(site.calls).toHaveLength(0);
+  expect(await first.sent).toEqual({ came: 3, stopped: null, failed: [] });
+  expect(await first.received).toBeNull();
+  await expectAll(newTab());
+});
+
+test('five hundred songs: what is there is only looked up, and files come one at a time', async () => {
+  const db = newTab();
+  await transfer(bandlab(), { db }).received;
+  const [like] = await db.originals();
+  const many = Array.from({ length: 500 }, (_, i) => ({ revisionId: `made-up-${i + 1}`, title: `Tune ${i + 1}` }));
+  for (const { revisionId, title } of many.slice(3, 499)) fake.stores.get('originals')!.set(revisionId, { ...like!, revisionId, title, project: `song of ${revisionId}`, files: {} });
+  const read = vi.spyOn(Blob.prototype, 'text');
+  const site = bandlab();
+  const run = transfer(site, { db, songs: many });
+  expect(await run.sent).toMatchObject({ came: 500, failed: [] });
+  await run.received;
+  const texts = await Promise.all(read.mock.results.map((r) => r.value as Promise<string>));
+  read.mockRestore();
+  expect(texts.filter((t) => t.startsWith('{"id"')).map((t) => (JSON.parse(t) as { id: string }).id), 'BandLab\'s data, once in each round').toEqual(['made-up-500', 'made-up-500']);
+  expect(new Set(site.calls.map((c) => /made-up-\d+/.exec(c.path)![0]))).toEqual(new Set(['made-up-500']));
+  const files = run.t.log.map(({ data }) => data).filter((d) => d.type === 'file' || d.type === 'got');
+  expect(files.map((d) => d.type)).toEqual(Array.from({ length: 5 }, () => ['file', 'got']).flat());
+});
+
+test('a newer exporter\'s unknown messages are passed over', async () => {
+  const run = transfer(bandlab());
+  run.t.openlab.hear(run.t.bandlabHandle, BANDLAB, { openlab: 1, type: 'something-new' });
+  expect(await run.sent).toMatchObject({ came: 3 });
+  expect(await run.received).toBeNull();
 });
 
 test('a song deleted for good takes its original along, but no sound that another one uses', async () => {
@@ -455,11 +612,11 @@ test.each<[string, object[]]>([
   ['an end before a start', [library, { type: 'end', problems: [], files: {} }]], ['an end without files', [library, begin, { type: 'end', problems: [], files: null }]],
   ['an end of everything before the list', [{ type: 'library-end', stopped: null, failed: [] }]], ['an odd end of everything', [library, { type: 'library-end', stopped: 5, failed: [] }]],
   ['odd failures', [library, { type: 'library-end', stopped: null, failed: ['x'] }]],
-])('OpenLabanda refuses %s', async (_, messages) => {
+])('OpenLabanda.Studio refuses %s', async (_, messages) => {
   const t = twoTabs();
   const over = receiveLibrary(t.openlab.self as unknown as Window, newTab(), deps, () => {}, new AbortController().signal);
   for (const m of messages) t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...m });
-  expect(await over).toContain('doesn\'t understand');
+  expect(await over).toMatch(/doesn't understand.*get the bookmark from it again/);
   expect(t.log.some(({ data }) => data.type === 'cancel')).toBe(true);
   expect(t.openlab.isQuiet()).toBe(true);
 });
