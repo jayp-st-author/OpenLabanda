@@ -12,6 +12,7 @@ import { readMidi } from '../midi/file.ts';
 import { readBundle } from '../storage/bundle.ts';
 import { openZip } from '../storage/zip.ts';
 import { edit, song } from './actions.ts';
+import { coverFrom } from './cover.ts';
 import { plural } from './format.ts';
 import { db, toast, toastError, transport } from './session.ts';
 import { readSound } from './sounds.ts';
@@ -28,7 +29,7 @@ export const importDeps: ImportDeps = {
     const m = readMidi(bytes);
     return { ...m, bpm: m.bpm ?? 120, timeSignature: m.timeSignature ?? [4, 4] };
   },
-  effectForBandlab, resolveParams, matchImported,
+  effectForBandlab, resolveParams, matchImported, coverFrom,
 };
 
 const busy = (text: string, fraction = 0) => useApp.setState({ busy: { text, fraction } });
@@ -78,7 +79,7 @@ async function openBundle(file: File): Promise<void> {
   // Opening an older file of a song that is also here must not replace the newer one.
   const taken = [...await db.list(), ...(await db.deleted()).songs].some((s) => s.id === project.id);
   await openProject(taken ? { ...project, id: newId() } : project, assets);
-  if (taken) toast({ text: 'Opened as a new song. The one you already had is still on the start screen.' });
+  if (taken) toast({ text: 'Opened as a new song. The one you already had is still in your Library.' });
 }
 
 /** For an import that failed. Nothing is saved before it is done. */
@@ -95,7 +96,7 @@ async function openBandlab(source: File | BandlabExport, tell: OnProgress = (fra
 
 /**
  * The exporter opened this page at #receive and sends a song from BandLab's tab. Ends with that song
- * and its report, or on the start screen with a sentence about what went wrong.
+ * and its report, or in the Library with a sentence about what went wrong.
  */
 export async function receiveSong(showReport: () => void, win: Window = window): Promise<void> {
   // Dropped at once, so a reload doesn't wait for a tab that has given up by then.

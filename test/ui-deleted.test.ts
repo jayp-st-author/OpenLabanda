@@ -4,7 +4,7 @@ import type { MenuItem } from '../src/ui/controls.tsx';
 
 Object.assign(globalThis, { location: { origin: '', pathname: '' } });
 const { db } = await import('../src/ui/session.ts');
-const { StartScreen } = await import('../src/ui/StartScreen.tsx');
+const { Home, useHome } = await import('../src/ui/home/Home.tsx');
 const { useToasts } = await import('../src/ui/toast.ts');
 const { DialogHost } = await import('../src/ui/dialogs/ask.tsx');
 const { saveNow, useApp } = await import('../src/ui/song.ts');
@@ -18,16 +18,19 @@ let changed = () => {};
 let emptied = 0;
 Object.assign(Stand.prototype, { showModal() {}, close() {} });
 Object.assign(db, {
-  list: async () => kept, deleted: async () => ({ songs: bin, size: 3e6 }),
+  fillAbout: async () => {}, list: async () => kept, deleted: async () => ({ songs: bin, size: 3e6 }),
   bin: async () => { [kept, bin] = [[], kept]; }, unbin: async () => { [kept, bin] = [bin, []]; },
   watch: (f: () => void) => { changed = f; return () => {}; }, emptyDeleted: async () => { emptied++; bin = []; },
 });
+const textIn = (el: Stand): string => el.children.map((x) => x.fiber.props.children).flat().filter((x) => typeof x === 'string').join(' ');
 const later = async () => { await settle(); await settle(); };
 
 it('moves a song to Deleted songs, with undo, and restores it from there', async () => {
-  const screen = show(StartScreen, { openFiles: () => {} });
+  const screen = show(Home, { openFiles: () => {} });
+  const count = () => screen.all('nav')[0]!.children.map((el) => el.fiber).flatMap((f) => (f.props.className === 'home-count num' ? [f.props.children] : []));
+  const view = (name: RegExp) => fire(screen.all('nav')[0]!.children.find((el) => el.fiber.type === 'button' && name.test(textIn(el)))!, 'onClick');
   await later();
-  expect(screen.text()).not.toContain('Deleted songs');
+  expect(count()).toEqual([]);
   const remove = async () => {
     const menu = screen.get('More for Waltz');
     // The menu's entries are on the component around its button.
@@ -36,32 +39,53 @@ it('moves a song to Deleted songs, with undo, and restores it from there', async
     await later();
   };
   await remove();
-  expect(screen.text()).toMatch(/Deleted songs\s*\(\s*1\s*\),\s*3 MB/);
+  expect(count()).toEqual([1]);
   expect(screen.find('More for Waltz')).toBeUndefined();
   useToasts.getState().toasts.at(-1)!.actions![0]!.run();
   await later();
-  expect(screen.text()).not.toContain('Deleted songs');
+  expect(count()).toEqual([]);
 
   await remove();
+  view(/Deleted songs/);
+  expect(screen.text()).toMatch(/They take\s+3 MB,\s+and go for good after\s+30\s+days/);
   fire(screen.get('Restore Waltz'), 'onClick');
   await later();
   expect(kept.map((s) => s.name)).toEqual(['Waltz']);
+  expect(screen.text()).toContain('Nothing here.');
+  view(/All songs/);
   expect(attribute(screen.get('More for Waltz'), 'aria-label')).toBe('More for Waltz');
 });
 
 it('shows what other tabs did, at once and when it is looked at again', async () => {
   let look = () => {};
   Object.assign(document, { visibilityState: 'visible', addEventListener: (type: string, f: () => void) => { if (type === 'visibilitychange') look = f; } });
-  const screen = show(StartScreen, { openFiles: () => {} });
+  const screen = show(Home, { openFiles: () => {} });
   await later();
+  screen.get('More for Waltz');
   [kept, bin] = [[], kept];
   changed();
   await later();
-  expect(screen.text()).toContain('Deleted songs');
+  expect(screen.find('More for Waltz')).toBeUndefined();
   [kept, bin] = [bin, []];
   look();
   await later();
-  expect(screen.text()).not.toContain('Deleted songs');
+  screen.get('More for Waltz');
+});
+
+it('empties the deleted songs from their own page, after asking', async () => {
+  [kept, bin] = [[], kept];
+  useHome.setState({ view: 'deleted' });
+  const host = show(DialogHost, {});
+  const screen = show(Home, { openFiles: () => {} });
+  await later();
+  fire(screen.get('Empty deleted songs'), 'onClick');
+  expect(emptied).toBe(0);
+  fire(host.get('Delete for good'), 'onClick');
+  await later();
+  expect([emptied, screen.find('Restore Waltz')]).toEqual([1, undefined]);
+  emptied = 0;
+  kept = [{ id: 'a', name: 'Waltz', savedAt: 1, deletedAt: 1 }];
+  useHome.setState({ view: 'all' });
 });
 
 it('asks before the message about a full disk empties the deleted songs', async () => {

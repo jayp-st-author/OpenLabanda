@@ -44,6 +44,22 @@ function EffectList({ of, onOpen }: { of: Track | Bus; onOpen(): void }) {
   );
 }
 
+/** A track's volume with its meter, and its pan: in its strip, and beside its open panel. */
+export function TrackLevel({ track: t }: { track: Track }) {
+  const writes = useView((s) => s.armedAutomation.has(t.id));
+  // With a lane in charge, the fader would move without being heard.
+  const led = (key: string) => !!t.automation[key]?.length && !writes;
+  return (
+    <>
+      <Knob bare size={30} midi={`track/${t.id}/pan`} label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
+      <div className="strip-level">
+        <Fader vertical showValue midi={`track/${t.id}/volume`} label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} disabled={led(lane.volume)} onChange={(v) => setVolume(t.id, v)} onCommit={endGesture} />
+        <Meter vertical read={() => player.level(t.id)} label={`Level of ${t.name}`} />
+      </div>
+    </>
+  );
+}
+
 const Strip = memo(({ track: t, buses }: { track: Track; buses: Bus[] }) => {
   const selected = useStudio((s) => s.selection.trackId === t.id);
   const writes = useView((s) => s.armedAutomation.has(t.id));
@@ -62,11 +78,7 @@ const Strip = memo(({ track: t, buses }: { track: Track; buses: Bus[] }) => {
           ))}
         </div>
       )}
-      <Knob bare size={30} midi={`track/${t.id}/pan`} label={`Pan of ${t.name}`} value={t.pan} min={-1} max={1} defaultValue={0} format={formatPan} disabled={led(lane.pan)} onChange={(v) => setPan(t.id, v)} onCommit={endGesture} />
-      <div className="strip-level">
-        <Fader vertical showValue midi={`track/${t.id}/volume`} label={`Volume of ${t.name}`} value={t.volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} disabled={led(lane.volume)} onChange={(v) => setVolume(t.id, v)} onCommit={endGesture} />
-        <Meter vertical read={() => player.level(t.id)} label={`Level of ${t.name}`} />
-      </div>
+      <TrackLevel track={t} />
       <div className="strip-buttons">
         <LetterButton letter="M" label="Mute" midi={`track/${t.id}/mute`} on={t.muted} onClick={() => toggleMute(t.id)} />
         <LetterButton letter="S" label="Solo" midi={`track/${t.id}/solo`} on={t.solo} onClick={() => toggleSolo(t.id)} />

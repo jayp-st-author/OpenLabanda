@@ -26,7 +26,7 @@ export interface Link {
   messages: Message[];
   /** The time of the last message that was read. */
   seen: number;
-  /** A new name from the start screen, for when the song is opened. */
+  /** A new name from the Library, for when the song is opened. */
   renamed?: string;
 }
 

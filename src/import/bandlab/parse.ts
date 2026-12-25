@@ -673,6 +673,11 @@ export function parseRevision(
   ])];
   if (strange.length) note('info', null, `BandLab saved something with this song that OpenLabanda.Studio doesn't know: ${and(strange)}.`);
   if (text) note('info', null, 'Lyrics and description are under Lyrics and notes.');
+  const about = obj(rev.song);
+  const changed = [about.modifiedOn, rev.modifiedOn].find((v): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v)));
+  // Who saved this version is only asked when nothing says whose song it is.
+  const people = [...new Set([obj(about.author).id || obj(about.author).name || obj(about.author).username ? about.author : rev.creator, ...list(about.collaborators)]
+    .map((p) => written(obj(p).name) || written(obj(p).username)).filter(Boolean))];
   const project: Project = {
     ...newProject(songName), bpm, timeSignature: [beatsPerBar, beatUnit], key,
     masterVolume, mastering, tracks, groups, buses, assets,
@@ -680,6 +685,7 @@ export function parseRevision(
     origin: {
       app: 'bandlab', revisionId: str(rev.id), importedAt: new Date().toISOString(),
       mixdownAssetId: files.mixdown ? assetFor(files.mixdown, `${songName} (BandLab mix)`) : null, notes,
+      ...(changed && { modifiedAt: changed }), ...(people.length && { people }),
     },
   };
   project.loop.end = barLength(project) * 4;

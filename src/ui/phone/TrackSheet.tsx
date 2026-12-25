@@ -10,10 +10,11 @@ import { formatDb, formatPan } from '../format.ts';
 import { Icon } from '../icons.tsx';
 import { keyboardLabel, useKeyboards } from '../keyboards.ts';
 import { useLongPress } from '../long-press.ts';
+import { openNewTrack } from '../NewTrack.tsx';
 import { arm, useInput } from '../recording.ts';
 import { useView } from '../session.ts';
 import { ClickSettings } from '../TopBar.tsx';
-import { addTrackMenu, KIND_ICON, levelOf, PlaybackSwitch, trackMenu } from '../TrackHeads.tsx';
+import { KIND_ICON, levelOf, PlaybackSwitch, trackMenu } from '../TrackHeads.tsx';
 
 export function TrackSheet() {
   useStudio((s) => s.project);
@@ -27,7 +28,7 @@ export function TrackSheet() {
     return (
       <div className="track-sheet">
         <p className="dim">Tap a track's name to change its volume or record on it.</p>
-        <Menu label="Add track" items={addTrackMenu} className="ctl-button"><Icon name="plus" />Track</Menu>
+        <Button icon="plus" aria-label="Add track" aria-haspopup="dialog" onClick={openNewTrack}>Track</Button>
       </div>
     );
   }

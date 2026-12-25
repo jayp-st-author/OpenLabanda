@@ -4,11 +4,14 @@ import type { DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { song } from './actions.ts';
 import { snap } from '../model/ops.ts';
-import { Button, Dialog, MenuHost, OnTop, openMenu, Progress, topDialog } from './controls.tsx';
+import { Button, Dialog, MenuHost, OnTop, Progress, topDialog } from './controls.tsx';
 import { DialogHost, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
-import { DockFrame } from './DockFrame.tsx';
+import { BottomBar, DockFrame } from './DockFrame.tsx';
+import { DropHint } from './DropHint.tsx';
+import { openAddress, watchAddress } from './home/address.ts';
+import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
 import { type DropPlace, receiveSong, takeFiles } from './files.ts';
 import { LIBRARY_READY, LibraryScreen, receiveSongs } from './library.tsx';
@@ -16,19 +19,19 @@ import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
 import { watchRest } from './rest-watch.ts';
 import { useMapping, watchController } from './midi-input.ts';
+import { openNewTrack } from './NewTrack.tsx';
 import { NotesPanel } from './NotesPanel.tsx';
 import { ChatPanel } from './online/Chat.tsx';
 import { Others } from './online/Others.tsx';
 import { watchOnline } from './online/session.ts';
 import { gridSeconds, onFrame, toastError, useView } from './session.ts';
 import { handleKey, openers, saveKey } from './shortcuts.ts';
-import { reopenLast, useApp, watchLeaving } from './song.ts';
-import { StartScreen } from './StartScreen.tsx';
+import { beginning, useApp, watchLeaving } from './song.ts';
 import { Timeline, viewRows } from './timeline/Timeline.tsx';
 import { rowAt } from './timeline/layout.ts';
 import { dismissToast, messageOf, type ShownToast, useToasts } from './toast.ts';
 import { nameVersion, TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
-import { addTrackMenu, TrackHeads } from './TrackHeads.tsx';
+import { TrackHeads } from './TrackHeads.tsx';
 import { newerCameIn, watchUpdates } from './updates.ts';
 import { watchSound } from './wake.ts';
 import { ClipBar } from './phone/ClipBar.tsx';
@@ -72,14 +75,15 @@ export function App() {
   useEffect(() => {
     openers.shortcuts = () => showDialog(<ShortcutsDialog />);
     openers.nameVersion = nameVersion;
-    openers.addTrack = () => { const at = document.querySelector('.tools-add, .lane-add button'); if (at) openMenu(at, addTrackMenu(), 'Add track'); };
+    openers.addTrack = openNewTrack;
+    beginning.ask = openNewTrack;
     const onKey = (e: KeyboardEvent) => { if (useApp.getState().screen === 'studio') handleKey(e); };
     window.addEventListener('keydown', onKey);
     // Before dialogs keep their keys to themselves.
     window.addEventListener('keydown', saveKey, true);
     document.addEventListener('mousedown', keepFocus);
-    // Before the last song opens: it may be one that is also online.
-    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
+    // Before a song opens: it may be one that is also online.
+    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
     void watchController().catch(toastError);
     const many = LIBRARY_READY && location.hash === '#receive-library';
     if (many || location.hash === '#receive') {
@@ -90,7 +94,7 @@ export function App() {
         void (many ? receiveSongs() : receiveSong(openReport));
         setReady(true);
       });
-    } else reopenLast().catch(toastError).finally(() => setReady(true));
+    } else openAddress().catch(toastError).finally(() => setReady(true));
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keydown', saveKey, true);
@@ -106,20 +110,21 @@ export function App() {
       onDragLeave={(e) => { if (!e.relatedTarget) setDragging(false); }}
       onDrop={(e) => { setDragging(false); if (e.defaultPrevented || !hasFiles(e)) return; e.preventDefault(); if (!receiving) openFiles([...e.dataTransfer.files], dropPlace(e)); }}
     >
-      {ready && !receiving && (screen === 'start' ? <StartScreen openFiles={openFiles} /> : (
+      {ready && !receiving && (screen === 'start' ? <Home openFiles={openFiles} /> : (
         <div className="studio">
           <TopBar openFiles={openFiles} />
           <main className="studio-main">
             {!phone && <TimelineTools />}
+            {/* A row under Add track goes here, and the timeline moves down along with the track heads. */}
             {!phone && <TrackHeads />}
-            <Timeline>{phone && <Lanes />}<Others /></Timeline>
+            <Timeline>{phone ? <Lanes /> : <DropHint openFiles={openFiles} />}<Others /></Timeline>
             {phone && <ClipBar />}
           </main>
           <DockFrame />
           <NotesPanel />
           <ChatPanel />
           {mapping && <Suspense fallback={null}><MidiMapping /></Suspense>}
-          {phone && <TransportBar />}
+          {phone ? <TransportBar /> : <BottomBar />}
         </div>
       ))}
       {dragging && <div className="app-drop">Drop to open</div>}

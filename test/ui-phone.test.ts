@@ -72,7 +72,7 @@ describe('screens', () => {
   it('have no Track tab on a computer, also after a phone layout showed it', () => {
     ui.session.useView.setState({ dockTab: 'track', dockOpen: true, size: 'wide' });
     expect(html(ui.dock.DockFrame)).not.toContain('dock-tab-track');
-    expect(html(ui.dock.DockFrame)).toMatch(/aria-selected="true"[^>]*><svg.*?<\/svg>Clip/s);
+    expect(html(ui.dock.BottomBar)).toMatch(/aria-selected="true"[^>]*><svg.*?<\/svg>Editor/s);
   });
   it('fold the finer points of the tempo away in a small window, and nothing in a big one', () => {
     const bar = () => html(ui.top.TopBar, { openFiles: () => {} });

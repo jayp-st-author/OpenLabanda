@@ -8,7 +8,7 @@ import type { OnProgress } from './types.ts';
 export const BANDLAB = 'https://www.bandlab.com';
 /** How long BandLab's tab may take to start sending, in ms. */
 const START_LIMIT = 90_000;
-export const filePath = /^(?:(?:samples|renders)\/[\w-]+|mixdown)\.[a-z0-9]{1,5}$/;
+export const filePath = /^(?:(?:samples|renders)\/[\w-]+|mixdown|cover)\.[a-z0-9]{1,5}$/;
 
 export type Json = Record<string, unknown>;
 export const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -30,7 +30,7 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
   const sender = win.opener as Window | null;
   if (!sender || sender.closed) { over('unreachable'); return null; }
   const post = (message: object) => sender.postMessage({ openlab: 1, ...message }, BANDLAB);
-  const since = Date.now();
+  let since = Date.now();
   const stop = () => {
     win.clearInterval(watch);
     win.removeEventListener('message', onMessage);
@@ -42,6 +42,8 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
     const { data } = event;
     if (event.source !== sender || event.origin !== BANDLAB || !isObject(data) || data.openlab !== 1) return;
     if (data.type === 'cancel') end('cancelled');
+    // It is still looking up which songs to send.
+    else if (data.type === 'busy') since = Date.now();
     else if (hear(data) === false) { post({ type: 'cancel' }); end('odd'); }
   };
   win.addEventListener('message', onMessage);

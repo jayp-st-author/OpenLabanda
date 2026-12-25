@@ -183,12 +183,12 @@ export function withOriginals(p: Project): Project {
   const tracks = p.tracks.map((t) => atTempo(remembering(p, t), p.bpm));
   return tracks.every((t, i) => t === p.tracks[i]) ? p : { ...p, tracks };
 }
-/** Whether nobody has edited an imported song. Its name doesn't count, nor does BandLab's sound, which is measured when it is opened. */
+/** Whether nobody has edited an imported song. Its name and picture don't count, nor does BandLab's sound, which is measured when it is opened. */
 export function isAsImported(p: Project): boolean {
   const { exactMix } = p;
   if (!exactMix?.untouched) return false;
   const content = (song: Project) => {
-    const { exactMix: _, name: __, assets, ...rest } = withOriginals({ ...song, exactMix });
+    const { exactMix: _, name: __, cover: ___, assets, ...rest } = withOriginals({ ...song, exactMix });
     return JSON.stringify([rest, Object.keys(assets).filter((id) => id !== exactMix.rest?.assetId)]);
   };
   return content(p) === content(exactMix.untouched);

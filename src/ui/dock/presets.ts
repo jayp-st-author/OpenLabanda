@@ -1,6 +1,6 @@
 /** Starting chains for common jobs, made for this app from its own effects. */
-import type { ParamValue } from '../../model/types.ts';
-import type { Chain, ChainItem } from './chain.ts';
+import type { Effect, ParamValue } from '../../model/types.ts';
+import { type Chain, type ChainItem, toEffect } from './chain.ts';
 
 export const PRESET_GROUPS = ['Vocals', 'Guitar', 'Bass', 'Drums', 'Keys', 'Mix', 'Creative'] as const;
 export type PresetGroup = (typeof PRESET_GROUPS)[number];
@@ -208,3 +208,12 @@ export const presets: Preset[] = [
   creative('Places', 'Endless Space', beatEcho('quarterNote', 0.65, 0.4, 3000), fx('studio-reverb', { mix: 8, size: 10, color: 6 }), out(6.9)),
   creative('Movement', 'Slow Swirl', fx('phaser', { rate: 0.12 }), fx('auto-pan', { rateHz: 0.2, spread: 0.6 }), fx('wide-delay', { feedback: 0.4, wet: 0.35 }), out(6)),
 ];
+
+/** The preset a chain still is, setting for setting, looking through `mine` first. Undefined once something was changed. */
+export function presetOf(chain: readonly Effect[], mine: readonly (Chain & { name: string })[]): string | undefined {
+  return [...mine, ...presets].find(({ effects }) => effects.length === chain.length && effects.every((item, i) => item.type === chain[i]!.type)
+    && effects.map(toEffect).every((made, i) => {
+      const now = chain[i]!;
+      return made.bypass === now.bypass && Object.keys({ ...made.params, ...now.params }).every((key) => made.params[key] === now.params[key]);
+    }))?.name;
+}
