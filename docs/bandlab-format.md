@@ -43,6 +43,11 @@ The importer treats every field as optional and ignores what it doesn't know. If
 | `auxSends[] {id, sendLevel, automation}` | Send to a shared effect | Seen; where it is taken is unknown |
 | `patterns[] {notes, sampleId}` | Drum rows and a MIDI file. Regions place the patterns on the timeline. A hit can be one tick at 15,360 ticks per beat | Seen |
 | `samplerKit.kit.layers[]` | Each pad has a pitch and a sample ID from `samplerKits.samples[]`, plus start and end times, volume, pan and pitch shift | Seen |
+| `layers[].launchMode` | 1 stops with the key, 0 plays to the end | Assumed |
+| `layers[].attackTime`, `releaseTime` | Seconds, up to 0.0004 and 0.01 so far | Seen; the unit is assumed |
+| `layers[].isLoop` | Repeats the part while the key is held. So far always `false` | Assumed |
+| `layers[].tone`, `isToneEnabled` | Not a low-pass: a pad with `tone` 720 is as bright in BandLab's own recording as its sound is without a filter, and has 25 to 40 dB less below 240 Hz. Not imported | Measured, on one pad; what it does is unknown |
+| `layers[].color`, `crossfadeDur`, `loopStartTime`, `loopEndTime`, `attackCurve`, `releaseCurve` | So far always 0, or the start and end of the part. Not imported | Seen; meaning unknown |
 
 The exporter includes referenced pad sounds and patterns even when no clip uses them. OpenLabanda.Studio keeps unused patterns off the timeline until you place them in the drum editor. For a pattern without a region, it estimates the length by rounding the last note up to a whole bar. An older export may lack the sounds behind a sampler. Export the original project again to recover them. A track recording alone cannot supply the individual pads.
 
@@ -65,8 +70,8 @@ BandLab's own WAV of a track includes its instrument, tuning and effects, and is
 | `sampleOffset` | Seconds into the sample. Negative means silence first | Seen |
 | | Counted on the timeline: at speed 1.5, an offset of 2 begins 3 seconds into the sample | Measured |
 | `loopLength` | Seconds on the timeline; 0 means no loop | Seen |
-| `playbackRate`, `pitchShift` | Speed, semitones. The pitch stays when the speed changes. A negative speed plays the clip backwards, and `sampleOffset` then counts from the end of the sound. Checked against BandLab's track renders | Seen |
-| | BandLab's time stretching puts the sound (46.4 ms × (1 − speed) + 55 ms × (pitch ratio − 1)) ÷ speed early: 20 ms early at speed 0.7, 15 ms late at 1.5, 7 ms early two semitones up. The import moves the offset by that much | Measured on 20 clips in five songs, to 2 ms where they compare well |
+| `playbackRate`, `pitchShift` | Speed, semitones. The pitch stays when the speed changes. A negative speed plays the clip backwards, and `sampleOffset` then counts from the end of the file, with the silence that fills its last packet of 1,024 samples; browsers cut that off. Checked against BandLab's track renders | Seen |
+| | BandLab's time stretching puts the sound (46.4 ms × (1 − speed) + 55 ms × (pitch ratio − 1)) ÷ speed early: 20 ms early at speed 0.7, 15 ms late at 1.5, 7 ms early two semitones up. It is a phase vocoder: windows of 4096 samples, 1024 apart, that lie on the song's timeline and not on the clip's, so the same clip sounds a little different elsewhere. A clip begins as the plain recording and repeats are one sound. `src/engine/stretch-frames.ts` does the same | Measured on 11 clips without effects in three songs: 94 to 100 % similar, wave by wave |
 | `gain` | Linear, and can be well above 1 | Measured |
 | `pitchTimeCorrection` | `true` or `null` keeps the pitch when the speed changes; only `false` lets it follow | Measured |
 
@@ -130,6 +135,15 @@ A track file is clipped at full scale after its effects. In one drum track a qua
 `auxChannels[]` holds one shared effect, preset `sharedReverb`, with a `returnLevel`. *Seen.* Its sound is not described, and BandLab's own mix of two songs that use it has no trace of it: in their quiet places the tracks alone are as loud as the mix, to 0.1 dB. *Measured.* So ours stands in, turned all the way down. Our shared effects can't move, so automation on one, or on its level, becomes a note.
 
 `autoPitch` has `tonic` (`tonic_CSharp`), `scale` (`scale_major`), `mix`, `responseTime`, `bypass` and more. `slug` is the kind: `classic` only tunes. `natural` also evens out by about 2:1 from -17 dB, 3 dB up (*measured* on one track). `modernRap` adds the voice one octave lower with its vowels kept, and lifts quiet notes by up to 15 dB (*measured* on four tracks). The import adds effects for these two. Others, such as `bigHarmony`, add voices we don't. `targetNotes` (0 is C) can be left over from an earlier key, so it only counts when the scale has no name we know. *Seen.* The unit of `responseTime` is unknown: 0 to 1 is read as slowness, larger numbers as milliseconds. *Assumed.*
+
+How the tuning itself works, *measured* by comparing renders of three tracks that have no effects with the clips they are made of:
+
+- It plays the voice faster or slower, so vowels move along with the pitch. The reading point stays between 0 and about 1.1 periods behind and jumps a whole period when it leaves that range, with a crossfade of 32 samples. Rebuilt from the measured reading points, two of the renders are 99.7 % similar.
+- The speed changes once a period, at multiples of 5 samples from the first sound on. The period fits a comparison of the last two periods, to 0.09 samples in the middle case. At `responseTime` 0 there is no glide.
+- Without a pitch it looks again every 670 samples, in the last 1340. Until the first note the sound passes unchanged. After it, sound without a pitch plays 10 cents too high, and the reading point stays where it was. Silence between two clips starts it afresh.
+- A held note stays until the voice is 0.2 to 0.3 semitones past the middle between two notes.
+
+Ours does the same, except that sound without a pitch keeps its pitch, and the reading point goes back after 0.12 s without one. The rule by which BandLab decides that there is a pitch isn't known. One different decision moves the waveform by part of a period until the next pause, so ours sounds alike but isn't the same waveform.
 
 ## Where the exporter gets it
 

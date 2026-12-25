@@ -49,14 +49,20 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
   const from = Math.floor(Math.min(clip.start, contentOrigin(clip)) / bar + 1e-6) * bar;
   const pads = useMemo(() => padsOf(track), [track.instrument]);
   const names = useMemo(() => (track.kind === 'drums' ? new Map(pads.map((p) => [p.pitch, p.name])) : null), [pads, track.kind]);
-  const rows = useMemo(() => rollRows(clip.notes, roll.fold || !!names, roll.fold ? [] : names?.keys()), [clip.notes, roll.fold, names]);
+  const scale = activeScale(roll, project);
+  const base = drag.current && 'base' in drag.current ? drag.current.base : clip;
+  const rows = useMemo(() => {
+    // While notes are dragged, the row they came from stays, or the others would jump under the pointer.
+    const keep = names ? names.keys() : base.notes.map((n) => n.pitch);
+    return rollRows(clip.notes, roll.fold || !!names, roll.fold ? [] : keep, roll.scaleRows ? scale : null);
+  }, [clip.notes, base, roll.fold, roll.scaleRows, scale?.tonic, scale?.steps, names]);
   const contentWidth = KEYS + (regionEnd(clip) + bar * 4 - from) * roll.pps;
   const contentHeight = RULER + rows.length * roll.rowHeight + (velocityLane ? VELOCITY : 0);
 
   const scene = (): Scene => ({
     project, clip, color: track.color, chosen, rows, rowHeight: roll.rowHeight, pps: roll.pps, from,
     scrollX: scroller.current?.scrollLeft ?? 0, scrollY: scroller.current?.scrollTop ?? 0, ...size,
-    velocityLane, grid: rollGrid(project), scale: activeScale(roll, project), marquee, pressed, names,
+    velocityLane, grid: rollGrid(project), scale, marquee, pressed, names,
   });
 
   const draw = () => {
@@ -78,6 +84,18 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
+
+  // When rows come or go, the ones in view stay there.
+  const lastRows = useRef(rows);
+  useLayoutEffect(() => {
+    const el = scroller.current!;
+    const was = lastRows.current;
+    lastRows.current = rows;
+    if (was.length === rows.length) return;
+    const top = el.scrollTop / roll.rowHeight;
+    const pitch = was[Math.floor(top)] ?? 0;
+    el.scrollTop = (Math.max(0, rows.findIndex((p) => p <= pitch)) + (top % 1)) * roll.rowHeight;
+  }, [rows]);
 
   // Another clip: bring its notes into view.
   const shown = useRef<string | null>(null);

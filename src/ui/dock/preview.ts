@@ -2,6 +2,7 @@
 import type { Note, Track } from '../../model/types.ts';
 import type { InstrumentCategory, InstrumentDef, InstrumentNode } from '../../instruments/types.ts';
 import { defaultInstrumentParams } from '../../instruments/registry.ts';
+import { takeOut } from '../../engine/memory.ts';
 import { prepareWorklets } from '../../engine/worklet.ts';
 import { audio, player } from '../session.ts';
 import { instrumentOf } from './shared.tsx';
@@ -16,13 +17,13 @@ const phrases: Partial<Record<InstrumentCategory, Phrase>> = {
 };
 const LENGTH = 2.4;
 
-async function render(seconds: number, create: (ctx: BaseAudioContext) => InstrumentNode, notes: Phrase): Promise<AudioBuffer> {
+export async function render(seconds: number, create: (ctx: BaseAudioContext) => InstrumentNode, notes: Phrase): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(2, Math.round(seconds * 44100), 44100);
   await prepareWorklets(ctx);
   const node = create(ctx);
   node.output.connect(ctx.destination);
   for (const [pitch, start, duration, velocity] of notes) node.play(pitch, velocity, start, duration);
-  return ctx.startRendering();
+  return takeOut(await ctx.startRendering());
 }
 
 export function renderPreview(def: InstrumentDef): Promise<AudioBuffer> {

@@ -14,6 +14,7 @@ import { liveTakes } from '../recording.ts';
 import { type Box, clipGesture, type Gesture, type Keys, laneGesture, marqueeGesture, type Point, pointAt, tap } from './gestures.ts';
 import { type ClipHit, contentEnd, hitClip, layoutRows, type Row, rowAt, rowsHeight, type TrackRow } from './layout.ts';
 import { clipMenu, emptyMenu, laneMenu, takeMenu } from './menus.ts';
+import { type PadDrop, padDrop } from './pad-drop.ts';
 import { paintTimeline } from './paint.ts';
 import { peaksOf } from './peak-store.ts';
 import { usePoints } from './points.ts';
@@ -73,9 +74,15 @@ export function Timeline({ children }: { children?: ReactNode }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const box = useRef<Box>(null);
-  const gesture = useRef<{ run: Gesture; at: { x: number; y: number }; keys: Keys; still: { x: number; y: number } | null } | null>(null);
+  const gesture = useRef<{
+    run: Gesture; at: { x: number; y: number }; keys: Keys; still: { x: number; y: number } | null;
+    /** For an audio clip while a sampler is open, and whether the pointer is over that now. */
+    pads: PadDrop | null; away: boolean;
+  } | null>(null);
   /** Where a finger came down that may turn out to tap. The browser cancels it when it scrolls instead. */
   const finger = useRef<{ x: number; y: number } | null>(null);
+  /** Leave everything as it was before the drag. */
+  const abandon = useRef(() => {});
   const latest = useRef(rows);
   latest.current = rows;
   const lane = (row: TrackRow): LaneInfo | null => (
@@ -145,7 +152,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       if (recording) draw();
 
       const g = gesture.current;
-      if (g && !g.still) {
+      if (g && !g.still && !g.away) {
         const past = (at: number, size: number) => (at < 16 ? at - 16 : at > size - 16 ? at - size + 16 : 0) * 0.35;
         const [dx, dy] = [past(g.at.x, v.width), past(g.at.y, v.height)];
         const next = { scrollX: Math.max(0, v.scrollX + dx), scrollY: Math.max(0, Math.min(v.scrollY + dy, scroller.current!.scrollHeight - v.height)) };
@@ -162,8 +169,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       if (e.key !== 'Escape' || !gesture.current) return;
       e.preventDefault();
       e.stopPropagation();
-      gesture.current.run.cancel();
-      gesture.current = null;
+      abandon.current();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -205,9 +211,10 @@ export function Timeline({ children }: { children?: ReactNode }) {
     if (touch && !(hit && isChosen(hit))) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const over = laneRow(row, point.y);
+    const pads = !over && hit?.part === 'body' && hit.region.type === 'audio' ? padDrop(hit.region) : null;
     const run = over ? laneGesture(over, lane(over)!, point, e, showBox)
       : hit ? clipGesture(hit, point, e, rows) : marqueeGesture(point, e, rows, showBox);
-    gesture.current = { run, at, keys: e, still: touch ? at : null };
+    gesture.current = { run, at, keys: e, still: touch ? at : null, pads, away: false };
   };
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
     const { at, point, row } = locate(e);
@@ -217,19 +224,36 @@ export function Timeline({ children }: { children?: ReactNode }) {
       g.still = null;
       g.at = at;
       g.keys = { ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey };
-      g.run.move(point, e);
+      const away = g.pads?.over(e.clientX, e.clientY) ?? false;
+      // In the song the clip goes back to where it was.
+      if (away && !g.away) g.run.cancel();
+      g.away = away;
+      if (!away) g.run.move(point, e);
       return;
     }
     const hit = find(point, false);
     const over = laneRow(row, point.y);
     e.currentTarget.style.cursor = over ? (pointAt(over, lane(over)!, point) ? 'grab' : 'crosshair') : hit ? CURSORS[hit.part] : 'default';
   };
-  const finish = () => { gesture.current?.run.end(); gesture.current = null; finger.current = null; };
-  const drop = () => { gesture.current?.run.cancel(); gesture.current = null; finger.current = null; };
+  const finish = (letGo: boolean) => {
+    const g = gesture.current;
+    gesture.current = null;
+    finger.current = null;
+    if (!g?.away) g?.run.end();
+    g?.pads?.end(letGo);
+  };
+  const drop = () => {
+    const g = gesture.current;
+    gesture.current = null;
+    finger.current = null;
+    if (!g?.away) g?.run.cancel();
+    g?.pads?.end(false);
+  };
+  abandon.current = drop;
   const onPointerUp = (e: PointerEvent) => {
     const { at, point, row } = locate(e);
     const tapped = finger.current && apart(finger.current, at) < TAP && gesture.current?.still !== null;
-    finish();
+    finish(true);
     if (tapped) tap(point, find(point, true), row);
   };
 
@@ -286,7 +310,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
           <div className="tl-view">
             <canvas
               ref={canvas} className="tl-canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
-              onPointerCancel={finish} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
+              onPointerCancel={() => finish(false)} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
             />
             <TakeLanes rows={rows} redraw={draw} />
             {children}

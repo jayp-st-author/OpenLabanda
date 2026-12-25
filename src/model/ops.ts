@@ -3,7 +3,7 @@
  * Nothing here knows about sound or the screen.
  */
 import type {
-  AudioRegion, AutomationPoint, Chain, Effect, ExactMix, Id, Mastering, MidiRegion, Note, Project, Region, Track, TrackKind,
+  AudioRegion, AutomationPoint, Chain, Effect, ExactMix, Id, Mastering, MidiRegion, Note, Project, Region, StretchStart, Track, TrackKind,
 } from './types.ts';
 import { lane } from './types.ts';
 
@@ -132,9 +132,9 @@ function splitUp(t: Track): Layers | null {
 export const isGuided = (t: Track): boolean => layers(t)?.known === 'guided';
 /** Whether it plays its own clips instead, because no effect in the render is on any more. They are the original recordings, which no filter would come as near to. */
 export const playsClips = (t: Track): boolean => layers(t)?.known === 'clips';
-/** Whether its clips by themselves are what the original app plays too. Those at another speed or pitch aren't: no two programs stretch alike. */
+/** Whether its clips by themselves are what the original app plays too. At another speed or pitch only those are that stretch as it does. */
 export const isRecorded = (t: Track): boolean => t.kind === 'audio' && (!t.autoPitch || t.autoPitch.bypass) && t.regions.length > 0
-  && t.regions.every((r) => r.muted || (r.type === 'audio' && r.playbackRate === 1 && !r.pitchShift && !r.pitchEdits?.length));
+  && t.regions.every((r) => r.muted || (r.type === 'audio' && ((r.playbackRate === 1 && !r.pitchShift) || (!!r.stretch && r.preservePitch)) && !r.pitchEdits?.length));
 /** Those that play on top of the render. */
 export const addedTo = (t: Track): Effect[] => layers(t)?.added ?? [];
 /** Whether the wet/dry mix of its effects is that of the added ones, because the render has none. */
@@ -397,17 +397,33 @@ export function withFades<R extends Region>(r: R, fadeIn: number, fadeOut: numbe
   } as R;
 }
 
+/** Seconds. Repeats, or silence before the sound, that make a clip longer would take too much memory as one sound. */
+const LONGEST_FILLED = 1200;
+/** Where the stretching of a clip begins that stretches as the original app does; null for all others. */
+export function stretchStart(r: AudioRegion): StretchStart | null {
+  const s = r.stretch;
+  // ponytail: clips longer than that fall back to the other engine, up to 0.05 s off. Make them in parts if songs need it.
+  if (!s || !r.preservePitch || ((r.loopLength > 0 || s.offset < 0) && s.into + r.duration > LONGEST_FILLED)) return null;
+  const passed = s.loopLength > 0 ? s.into - Math.floor(s.into / s.loopLength + 1e-6) * s.loopLength : s.into;
+  const fits = Math.abs(s.offset + passed * r.playbackRate - r.offset) < 1e-6
+    && (r.loopLength ? Math.abs(r.loopLength - s.loopLength) < 1e-9 && Math.abs(passed) < 1e-6 : !s.loopLength || passed + r.duration < s.loopLength + 1e-6);
+  // Anything else was changed since, and the original app would begin anew too.
+  return fits ? s : { start: r.start, offset: r.offset, loopLength: r.loopLength, into: 0 };
+}
+
 /** The part of a region between two timeline positions, sounding exactly as it did inside the whole. */
 export function sliceRegion(r: Region, from: number, to: number): Region[] {
   const a = Math.max(from, r.start);
   const b = Math.min(to, regionEnd(r));
   if (b - a < MIN_LENGTH) return [];
+  const begin = r.type === 'audio' && (stretchStart(r) ?? r.stretch);
   const piece = (start: number, end: number, offset: number, loopLength: number): Region => {
     const [inCut, outCut] = [(r.fadeInCut ?? 0) + start - r.start, (r.fadeOutCut ?? 0) + regionEnd(r) - end];
     // A note that is held across the cut keeps the loudness it began with, so notes need a fade-in that is over, too.
     const fadeIn = r.type === 'audio' && inCut > r.fadeIn - 1e-9 ? 0 : r.fadeIn;
     const fadeOut = outCut > r.fadeOut - 1e-9 ? 0 : r.fadeOut;
-    return withFades({ ...r, id: newId(), start, duration: end - start, offset, loopLength }, fadeIn, fadeOut, inCut, outCut);
+    const stretch = begin && { stretch: { ...begin, into: begin.into + start - r.start } };
+    return withFades({ ...r, ...stretch, id: newId(), start, duration: end - start, offset, loopLength }, fadeIn, fadeOut, inCut, outCut);
   };
   const out: Region[] = [];
   const into = a - r.start;

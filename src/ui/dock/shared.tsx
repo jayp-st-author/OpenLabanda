@@ -7,7 +7,7 @@ import { useStudio } from '../../model/store.ts';
 import type { InstrumentDef } from '../../instruments/types.ts';
 import { fallbackInstrument, instrumentById } from '../../instruments/registry.ts';
 import { edit, endGesture } from '../actions.ts';
-import { noteOff, noteOn, onFrame, player, syncPlayer, transport, useTransportState } from '../session.ts';
+import { noteOff, noteOn, onFrame, player, syncPlayer, transport, useTransportState, useView } from '../session.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { editChain } from './chain.ts';
 import { putNotes, toContent } from './noteEdits.ts';
@@ -16,7 +16,8 @@ export { edit, endGesture };
 
 /** The track the dock is about: the selected one, or the one holding the selected clip. */
 export function useDockTrack(): Track | null {
-  return useStudio((s) => s.project.tracks.find((t) => t.id === s.selection.trackId)
+  const held = useView((v) => v.heldDock);
+  return useStudio((s) => (held ? s.project.tracks.find((t) => t.id === held) : undefined) ?? s.project.tracks.find((t) => t.id === s.selection.trackId)
     ?? s.project.tracks.find((t) => t.regions.some((r) => s.selection.regionIds.has(r.id))) ?? null);
 }
 
@@ -53,6 +54,12 @@ export function padsOf(track: Track): PadInfo[] {
 export const instrumentOf = (track: Track): InstrumentDef => (
   (track.instrument && instrumentById(track.instrument.id)) ?? fallbackInstrument(track.kind)
 );
+
+/** Whether its notes are pitches, and not the pads of a kit. */
+export const playsKeys = (track: Track): boolean => {
+  const { id, pads } = instrumentOf(track);
+  return !pads && (id !== 'sampler' || track.instrument?.params.mode === 'keys');
+};
 
 // --- Sound on touch -------------------------------------------------------------------------
 

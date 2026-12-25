@@ -1,4 +1,4 @@
-/** How the piano roll is set up and which notes are chosen. Shared by the canvas and its tools; never saved. */
+/** How the piano roll is set up and which notes are chosen. Shared by the canvas and its tools; never saved with the song. */
 import { create } from 'zustand';
 import type { Note, Project } from '../../model/types.ts';
 import { view } from '../session.ts';
@@ -19,6 +19,8 @@ export interface RollState {
   /** 'key' for the song's own scale, 'off' for none. */
   scale: string;
   lock: boolean;
+  /** Leave out the rows outside the scale. Remembered on this computer. */
+  scaleRows: boolean;
   /** Chord added with every new note: 'off', 'key' for the chord of that step, or a chord id. */
   chord: string;
   /** Seconds; the length of the last note touched, reused for the next one. 0 until there is one. */
@@ -29,11 +31,19 @@ export interface RollState {
   arp: { pattern: ArpPattern; rate: string; length: number; swing: number };
 }
 
+const ROWS = 'openlab:scale-rows';
+const savedRows = (): boolean => { try { return localStorage.getItem(ROWS) === 'true'; } catch { return false; } };
+
 export const useRoll = create<RollState>(() => ({
-  chosen: new Set(), pps: 120, rowHeight: 14, snap: '1/16', pencil: false, fold: false, tonic: null, scale: 'key', lock: false,
+  chosen: new Set(), pps: 120, rowHeight: 14, snap: '1/16', pencil: false, fold: false, tonic: null, scale: 'key', lock: false, scaleRows: savedRows(),
   chord: 'off', length: 0, quantize: { strength: 1, swing: 0 }, humanize: { time: 0.01, velocity: 0.1 }, randomize: 0.2,
   arp: { pattern: 'up', rate: '1/16', length: 0.8, swing: 0 },
 }));
+
+export function setScaleRows(scaleRows: boolean): void {
+  useRoll.setState({ scaleRows });
+  localStorage.setItem(ROWS, String(scaleRows));
+}
 
 /** The scale to highlight and lock to, if any. */
 export function activeScale(s: RollState, p: Project): ScaleLock | null {

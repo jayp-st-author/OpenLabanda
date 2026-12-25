@@ -15,7 +15,7 @@ export interface PeakLevel {
 export interface Peaks { sampleRate: number; length: number; levels: PeakLevel[] }
 
 /** Loudest and quietest sample of each block, over all channels. Yields between slices of work. */
-export function* buildPeaks({ channels, sampleRate, length, segments }: Clip, slice = 1 << 18): Generator<void, Peaks> {
+export function* buildPeaks({ channels, values, sampleRate, length, segments }: Clip, slice = 1 << 18): Generator<void, Peaks> {
   const base = new Float32Array(Math.ceil(length / PEAK_BASE) * 2);
   let sinceYield = 0;
   for (const { at, from, frames } of segments) {
@@ -26,7 +26,7 @@ export function* buildPeaks({ channels, sampleRate, length, segments }: Clip, sl
       let hi = base[block * 2 + 1]!;
       for (const data of channels) {
         for (let s = i - at + from; s < end - at + from; s++) {
-          const v = data[s]!;
+          const v = values ? values[data[s]! + 32768]! : data[s]!;
           if (v < lo) lo = v;
           if (v > hi) hi = v;
         }

@@ -4,6 +4,7 @@ import { barLength } from '../model/ops.ts';
 import { Graph, QUANTUM, SILENT_END, realDeps, type GraphDeps, type Level, type Run } from './graph.ts';
 import type { AudioStore } from './audio-store.ts';
 import { type ClickSound, makeClicks } from './clicks.ts';
+import { inWords, isNoMemory } from './memory.ts';
 import { prepareWorklets } from './worklet.ts';
 
 /** Seconds kept scheduled. More than the one second that browsers let a background tab sleep. */
@@ -142,7 +143,7 @@ export class Player {
     try {
       await this.graph!.prepare();
     } catch (e) {
-      this.onError?.(e as Error);
+      this.onError?.(inWords(e, 'There isn\'t enough free memory to stretch all clips, so some of them are silent.') as Error);
     }
   }
 
@@ -207,11 +208,30 @@ export class Player {
     this.pinned = from !== undefined || zero !== start;
     this.laps = this.laps.filter((l) => l.at < at);
     this.runs = [];
-    this.enter(graph.schedule(start, at + start - zero, loops && start < loop.end ? loop.end : Infinity, start, fade));
+    if (!this.sound(() => this.enter(graph.schedule(start, at + start - zero, loops && start < loop.end ? loop.end : Infinity, start, fade)))) return;
     this.clicksSince = at;
     this.clickFrom(at);
-    this.tick();
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.timer = setInterval(() => this.sound(() => this.tick()), TICK_MS);
+    this.sound(() => this.tick());
+  }
+
+  /** Make sound for what comes next. Without memory for it playback ends, says so and returns false, or it would fail again five times a second. */
+  private sound(make: () => void): boolean {
+    try {
+      make();
+      return true;
+    } catch (e) {
+      if (!isNoMemory(e)) throw e;
+      this.from = Math.max(0, this.position);
+      const now = this.ctx.currentTime;
+      this.halt(now);
+      // Also the run that was just being made.
+      for (const run of [...this.graph!.runs]) run.stop(now);
+      this.letMixReturn();
+      this.onEnded?.();
+      this.onError?.(inWords(e, 'There isn\'t enough free memory, so playback has stopped.') as Error);
+      return false;
+    }
   }
 
   private enter(run: Run): void {
@@ -344,6 +364,23 @@ export class Player {
     if (!this.graph?.noteOn(trackId, pitch, velocity)) return;
     clearTimeout(this.returning);
     this.graph.hearTracks(true);
+  }
+
+  /** Play a key at a context time for `duration` seconds. Returns what ends it sooner, or null when nothing plays it. */
+  noteAt(trackId: Id, pitch: number, velocity: number, at: number, duration: number): ((at: number) => void) | null {
+    void this.unlock();
+    const release = this.graph?.strips.get(trackId)?.keyDown(pitch, velocity, at, duration) ?? null;
+    if (!release) return null;
+    this.graph!.hearTracks(true);
+    this.releasedAt = performance.now() + (at + duration - this.ctx.currentTime) * 1000;
+    this.letMixReturn();
+    return release;
+  }
+
+  /** The timeline second with which a key of this track is heard that goes down at a context time. Null while the song stands still. */
+  songAt(trackId: Id, at: number): number | null {
+    const { graph } = this;
+    return graph && this.runs.length ? this.timeAt(at + graph.latency - (graph.strips.get(trackId)?.keyWait ?? 0)) : null;
   }
 
   noteOff(trackId: Id, pitch: number): void {

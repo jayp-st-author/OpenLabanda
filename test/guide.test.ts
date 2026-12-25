@@ -82,6 +82,19 @@ describe('the difference that a change makes', () => {
     expect(apart(await guided([quiet, one(), one(), one()], [0, 40, 700, 700]), one())).toBeLessThan(-120);
   });
 
+  test('notches that wander elsewhere in the render don\'t make it louder', async () => {
+    // Like a chorus: the sound and a copy a little later, by a time that swings.
+    const hum = Float32Array.from({ length: 3 * SR }, (_, i) => [1, 2, 3, 4, 5, 6, 7].reduce((sum, h) => sum + 0.05 * Math.sin((2 * Math.PI * h * 331 * i) / SR), 0));
+    const dry = [hum, hum], swept = (from: number): Sides => dry.map((x) => x.map((v, i) => {
+      const at = i - 600 - 250 * Math.sin(i / 9000 + from), j = Math.floor(at);
+      return v + 0.8 * ((x[j] ?? 0) + (at - j) * ((x[j + 1] ?? 0) - (x[j] ?? 0)));
+    }));
+    const [theirs, ours] = [swept(0), swept(2)], level = (x: Sides) => 10 * Math.log10(x.reduce((sum, d) => sum + d.reduce((a, v) => a + v * v, 0), 0));
+    // Turned off, and swinging in another way.
+    const off = level(await guided([theirs, ours, dry, null])) - level(dry), other = level(await guided([theirs, ours, swept(4), null])) - level(theirs);
+    expect([Math.abs(off), Math.abs(other)].every((x) => x < 0.3), `${off} and ${other} dB`).toBe(true);
+  });
+
   test('a moment that sounds the same stays as it is', async () => {
     const now = one();
     // The second half is five times as loud, on one side.

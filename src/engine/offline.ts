@@ -7,7 +7,8 @@ import { effectById } from '../effects/registry.ts';
 import { createGraph, hearing, heardBuses, heardMix, isPlain, keepCopies, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
 import { isUncut, isWhole } from './kept.ts';
-import { type AudioSource, clipOf } from './regions.ts';
+import { letGo, takeOut } from './memory.ts';
+import { type AudioSource, clipOf, stored } from './regions.ts';
 import { keptParts, restEnd } from './rest.ts';
 
 export { projectEnd };
@@ -117,9 +118,11 @@ async function play(
   };
   pauseAt(CHUNK);
   const out = await ctx.startRendering();
-  if (problem) throw problem.error;
   // Under Node, a busy computer can render past a pause before it is in place.
-  if (run.scheduled < run.end - 1e-6) throw LATE;
+  const late = run.scheduled < run.end - 1e-6;
+  if (problem || late || stopped()) letGo(out);
+  if (problem) throw problem.error;
+  if (late) throw LATE;
   onProgress(1);
   return out;
 }
@@ -147,8 +150,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
     const out = new AudioBuffer({ length, numberOfChannels: 2, sampleRate });
     for (const c of [0, 1]) {
       const dest = out.getChannelData(c);
-      const source = channels[c] ?? channels[0]!;
-      for (const s of segments) dest.set(source.subarray(s.from, s.from + s.frames), s.at);
+      for (const s of segments) dest.set(stored(finished.clip, channels[c] ? c : 0, s.from, s.from + s.frames), s.at);
     }
     options.onProgress?.(1);
     return out;
@@ -271,18 +273,18 @@ export async function renderProject(project: Project, audio: AudioSource, option
       });
     }));
 
-    const last = await build(2, parts.length ? { without: new Set(groups.flat().map((t) => t.id)), latency } : undefined);
-    parts.forEach((p, i) => {
-      last.graph.join(sounds[i]!, [...p.graph.buses.keys()]);
-      p.graph.dispose();
-    });
-    const from = parts.length ? 1 - LAST : 0;
-    const out = await playAll(last, (f) => { if (f < 1) onProgress(from + f * (1 - from)); });
-    if (total === frames) return out;
-    const late = Math.min(lead + Math.round(last.graph.latency * sampleRate), total - frames);
-    const cut = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
-    for (let c = 0; c < 2; c++) cut.copyToChannel(out.getChannelData(c).subarray(late, late + frames), c);
-    return cut;
+    try {
+      const last = await build(2, parts.length ? { without: new Set(groups.flat().map((t) => t.id)), latency } : undefined);
+      parts.forEach((p, i) => {
+        last.graph.join(sounds[i]!, [...p.graph.buses.keys()]);
+        p.graph.dispose();
+      });
+      const from = parts.length ? 1 - LAST : 0;
+      const out = await playAll(last, (f) => { if (f < 1) onProgress(from + f * (1 - from)); });
+      return takeOut(out, Math.min(lead + Math.round(last.graph.latency * sampleRate), total - frames), frames);
+    } finally {
+      sounds.forEach(letGo);
+    }
   };
 
   const abort = () => cancel(signal!.reason);

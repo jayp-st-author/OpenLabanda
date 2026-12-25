@@ -8,6 +8,8 @@ export interface PlayHandlers {
   sustain?(down: boolean): void;
   /** Pitch wheel, -1..1. */
   bend?(amount: number): void;
+  /** The keyboard is gone: nothing of it may sound any longer, held by a pedal or not. */
+  stop?(): void;
   /** Every other controller, value 0..1. */
   control?(controller: number, value: number, channel: number, device: string): void;
 }
@@ -37,9 +39,10 @@ export function handleMessage(data: ArrayLike<number>, on: PlayHandlers, device 
 }
 
 /**
- * Asks the browser for MIDI keyboards. `onDevices` runs now and whenever one is plugged in or out.
+ * Asks the browser for MIDI keyboards, and asks `handlersOf` once for each who listens to it. `onDevices` runs now and
+ * whenever one is plugged in or out.
  */
-export async function openMidiInput(on: PlayHandlers, onDevices?: (devices: MidiDevice[]) => void): Promise<MidiInput> {
+export async function openMidiInput(handlersOf: (device: MidiDevice) => PlayHandlers, onDevices?: (devices: MidiDevice[]) => void): Promise<MidiInput> {
   if (!('requestMIDIAccess' in navigator)) throw new Error('This browser can\'t use MIDI keyboards. Chrome, Edge and Firefox can.');
   const access = await navigator.requestMIDIAccess().catch(() => {
     throw new Error('MIDI keyboards are blocked. Allow MIDI devices for this page in the browser\'s site settings.');
@@ -47,19 +50,25 @@ export async function openMidiInput(on: PlayHandlers, onDevices?: (devices: Midi
   let selected: string | null = null;
   /** Notes down per device, so unplugging or switching away doesn't leave them sounding. */
   const down = new Map<string, Set<number>>();
+  const hands = new Map<string, PlayHandlers>();
+  const nameOf = (input: { name: string | null }) => input.name || 'MIDI device';
   const letGo = (id: string) => {
-    if (!down.has(id)) return;
+    const on = hands.get(id);
+    if (!on || !down.has(id)) return;
     for (const pitch of down.get(id)!) on.noteOff(pitch);
     down.delete(id);
     on.sustain?.(false);
     on.bend?.(0);
+    on.stop?.();
   };
   const connected = () => [...access.inputs.values()].filter((i) => i.state === 'connected');
-  const devices = () => connected().map((i) => ({ id: i.id, name: i.name || 'MIDI device' }));
+  const devices = () => connected().map((i) => ({ id: i.id, name: nameOf(i) }));
   const refresh = () => {
     const present = new Set(connected().map((i) => i.id));
     for (const id of [...down.keys()]) if (!present.has(id)) letGo(id);
     for (const input of connected()) {
+      const on = hands.get(input.id) ?? handlersOf({ id: input.id, name: nameOf(input) });
+      hands.set(input.id, on);
       input.onmidimessage = ({ data }) => {
         if (!data || (selected !== null && selected !== input.id)) return;
         const keys = down.get(input.id) ?? new Set<number>();
@@ -104,8 +113,31 @@ export interface KeyboardState {
   velocity: number;
 }
 
-/** Turns typing into playing. Returns a function that stops it. */
-export function openComputerKeyboard(on: PlayHandlers, onState?: (state: KeyboardState) => void, target: EventTarget = window): () => void {
+export interface Scale {
+  /** 0..11. */
+  tonic: number;
+  /** Semitones above it. */
+  steps: readonly number[];
+}
+const ROWS = ['ZXCVBNM', 'ASDFGHJKL', 'QWERTYUIOP'];
+/**
+ * How far a key is above the C the A key begins at, or null when it isn't a note. With a scale, every letter is a step
+ * of it: each row begins with its first note, an octave above the row below.
+ */
+export function letterStep(code: string, scale: Scale | null): number | null {
+  if (!scale) return KEYS.includes(code) ? KEYS.indexOf(code) : null;
+  const letter = /^Key([A-Z])$/.exec(code)?.[1];
+  const row = ROWS.findIndex((r) => letter && r.includes(letter));
+  if (row < 0) return null;
+  const i = ROWS[row]!.indexOf(letter!);
+  const { tonic, steps } = scale;
+  return (row - 1 + Math.floor(i / steps.length)) * 12 + tonic + steps[i % steps.length]!;
+}
+
+/** Turns typing into playing. Returns a function that stops it. With a `scale` the letters are its steps, otherwise a piano. */
+export function openComputerKeyboard(
+  on: PlayHandlers, onState?: (state: KeyboardState) => void, target: EventTarget = window, scale: () => Scale | null = () => null,
+): () => void {
   const state: KeyboardState = { base: 60, velocity: 0.8 };
   /** Pitch each held key started, which may be from before an octave change. */
   const down = new Map<string, number>();
@@ -113,17 +145,26 @@ export function openComputerKeyboard(on: PlayHandlers, onState?: (state: Keyboar
   const press = (event: Event) => {
     const e = event as KeyboardEvent;
     if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
-    const step = KEYS.indexOf(e.code);
-    if (step >= 0) {
+    if (e.code === 'Tab') {
+      // Shift+Tab still moves the focus, and in a dialog or menu so does Tab.
+      if (e.shiftKey || !on.sustain || (e.target as Partial<Element> | null)?.closest?.('dialog, [popover]')) return;
+      e.preventDefault();
+      if (!e.repeat) on.sustain(true);
+      return;
+    }
+    const steps = scale();
+    const step = letterStep(e.code, steps);
+    if (step !== null) {
       e.preventDefault();
       const pitch = state.base + step;
-      if (e.repeat || down.has(e.code) || pitch > 127) return;
+      if (e.repeat || down.has(e.code) || pitch > 127 || pitch < 0) return;
       down.set(e.code, pitch);
       on.noteOn(pitch, state.velocity);
       return;
     }
-    if (e.code === 'KeyZ') state.base = Math.max(0, state.base - 12);
-    else if (e.code === 'KeyX') state.base = Math.min(108, state.base + 12);
+    // In a scale every letter is a note, so the keys next to them change the octave.
+    if (e.code === (steps ? 'Comma' : 'KeyZ')) state.base = Math.max(0, state.base - 12);
+    else if (e.code === (steps ? 'Period' : 'KeyX')) state.base = Math.min(108, state.base + 12);
     else if (e.code === 'KeyC') state.velocity = Math.max(0.1, Math.round((state.velocity - 0.1) * 10) / 10);
     else if (e.code === 'KeyV') state.velocity = Math.min(1, Math.round((state.velocity + 0.1) * 10) / 10);
     else return;
@@ -135,6 +176,7 @@ export function openComputerKeyboard(on: PlayHandlers, onState?: (state: Keyboar
     const { code, key } = event as KeyboardEvent, pitch = down.get(code);
     // macOS sends no key-up for keys let go while Cmd is down.
     if (key === 'Meta') { release(); return; }
+    if (code === 'Tab') { on.sustain?.(false); return; }
     if (pitch === undefined) return;
     down.delete(code);
     on.noteOff(pitch);
@@ -148,5 +190,6 @@ export function openComputerKeyboard(on: PlayHandlers, onState?: (state: Keyboar
     target.removeEventListener('keyup', lift);
     target.removeEventListener('blur', release);
     release();
+    on.stop?.();
   };
 }

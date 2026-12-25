@@ -6,9 +6,10 @@
  *   assets    audio files, shared by every project and version that mentions them
  *   takes     recordings that aren't part of a saved song yet: where they belong
  *   pieces    their sound, a few seconds each, under `<take>/<number>`
+ *   kits      the user's own sampler kits, each with its sounds, so that they don't depend on any song
  *   originals BandLab's own version of songs that came with a whole library, under its revision id
  */
-import type { Asset, Id, Project } from '../model/types.ts';
+import type { Asset, Id, InstrumentRef, Project, SamplerPad } from '../model/types.ts';
 import { isAsImported } from '../model/ops.ts';
 import { usedAssets } from './validate.ts';
 
@@ -81,6 +82,16 @@ export interface Original {
   madeAt: number | null;
 }
 
+/** A sampler kit of the user's own, for all songs. */
+export interface MyKit {
+  id: Id;
+  name: string;
+  /** What the sampler has for all its pads. */
+  params: InstrumentRef['params'];
+  pads: SamplerPad[];
+  sounds: { asset: Asset; file: Blob }[];
+}
+
 /** A piece of a recording, in whatever form the recorder hands it out. */
 type Piece = object;
 
@@ -95,12 +106,13 @@ export interface TakeCopy {
   drop(): void;
 }
 
-type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces' | 'originals';
+type StoreName = 'info' | 'projects' | 'assets' | 'takes' | 'pieces' | 'kits' | 'originals';
 type Stores = (name: StoreName) => IDBObjectStore;
 const SONGS: StoreName[] = ['info', 'projects', 'assets', 'originals'];
 const TAKES: StoreName[] = ['takes', 'pieces'];
+const KITS: StoreName[] = ['kits'];
 /** What each version of the storage added. */
-const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, ['originals']];
+const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, KITS, ['originals']];
 const DAY = 86_400_000;
 
 const newId = (): Id => crypto.randomUUID();
@@ -152,7 +164,7 @@ export class ProjectDb {
   private asked = false;
   /** Copies of recordings made in this tab that aren't saved in a song yet. */
   private readonly copies = new Map<Id, TakeCopy>();
-  /** Tells other tabs that the stored songs changed. */
+  /** Tells other tabs that the stored songs or kits changed. */
   private readonly channel: BroadcastChannel | null;
 
   constructor(name = 'openlab-studio') {
@@ -160,7 +172,7 @@ export class ProjectDb {
     this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(name);
   }
 
-  /** Calls `changed` when another tab changed the stored songs. Returns a function that stops it. */
+  /** Calls `changed` when another tab changed the stored songs or kits. Returns a function that stops it. */
   watch(changed: () => void): () => void {
     this.channel?.addEventListener('message', changed);
     return () => this.channel?.removeEventListener('message', changed);
@@ -204,7 +216,7 @@ export class ProjectDb {
       throw e instanceof DOMException || !(e instanceof Error) ? explain(e) : e;
     }
     await done.catch((e) => { throw explain(e); });
-    if (mode === 'readwrite' && stores === SONGS) this.channel?.postMessage(null);
+    if (mode === 'readwrite' && stores !== TAKES) this.channel?.postMessage(null);
     return value;
   }
 
@@ -243,12 +255,19 @@ export class ProjectDb {
     return this.transact('readonly', (s) => result(s('assets').get(id))) as Promise<Blob | undefined>;
   }
 
+  /** Without this, the browser may throw projects away when the disk fills up. */
+  private askToStay(): void {
+    if (this.asked) return;
+    this.asked = true;
+    void globalThis.navigator?.storage?.persist?.().catch(() => false);
+  }
+
   /**
    * Save a project with any audio that isn't stored yet. Returns what its clips, pads and renders play that
    * is neither stored nor given; the project keeps its place for them.
    */
   async save(project: Project, assets: ReadonlyMap<Id, Blob> = new Map()): Promise<Asset[]> {
-    this.keep();
+    this.askToStay();
     const lost = await this.transact('readwrite', async (s) => {
       const stored = new Set(await result(s('assets').getAllKeys()));
       for (const [id, blob] of assets) s('assets').put(blob, id);
@@ -261,13 +280,6 @@ export class ProjectDb {
       await this.dropTakes((id, take) => take.projectId === project.id && madeInto(id, saved)).catch(console.warn);
     }
     return lost;
-  }
-
-  /** Without this, the browser may throw projects away when the disk fills up. */
-  private keep(): void {
-    if (this.asked) return;
-    this.asked = true;
-    void globalThis.navigator?.storage?.persist?.().catch(() => false);
   }
 
   /** Returns when it was saved, as the lists show it. */
@@ -421,7 +433,7 @@ export class ProjectDb {
 
   /** Change an original, or begin one. `file` is stored together with it. Nothing happens when `change` returns nothing. */
   async changeOriginal(revisionId: string, change: (now: Original | undefined) => Original | undefined, file?: { id: Id; blob: Blob }): Promise<void> {
-    this.keep();
+    this.askToStay();
     await this.transact('readwrite', async (s) => {
       const next = change(await result(s('originals').get(revisionId)) as Original | undefined);
       if (!next) return;
@@ -491,6 +503,33 @@ export class ProjectDb {
       s('originals').put({ ...now, project: project.id, madeAt, due: now.received !== original.received }, now.revisionId);
     });
   }
+
+  // --- Sampler kits ---------------------------------------------------------------------------
+
+  /** The user's own kits, by name. */
+  async kits(): Promise<MyKit[]> {
+    const all = await this.transact('readonly', (s) => result(s('kits').getAll()), KITS) as MyKit[];
+    return all.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async saveKit(kit: MyKit): Promise<void> {
+    this.askToStay();
+    await this.transact('readwrite', async (s) => { s('kits').put(kit, kit.id); }, KITS).catch((e: Error) => {
+      if ((e.cause as Error | undefined)?.name !== 'QuotaExceededError') throw e;
+      throw new Error('There is no room left for this kit, so it was not saved. Your song and your other kits are as they were. Delete kits or songs you don\'t need, then save it again.');
+    });
+  }
+
+  async renameKit(id: Id, name: string): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      const kit = await result(s('kits').get(id)) as MyKit | undefined;
+      if (!kit) throw new Error('This kit is no longer stored in this browser.');
+      s('kits').put({ ...kit, name }, id);
+    }, KITS);
+  }
+
+  /** Songs that use it have copies of its sounds. */
+  deleteKit = (id: Id): Promise<void> => this.transact('readwrite', async (s) => { s('kits').delete(id); }, KITS);
 
   // --- Recordings that aren't safe yet --------------------------------------------------------
 

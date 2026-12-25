@@ -80,9 +80,8 @@ const DAY = 86_400;
 const MOST_REPEATS = 100_000;
 /** Samples per second of BandLab's songs. */
 const RATE = 44100;
-/** Seconds, measured on clips at 0.5 to 1.5 times the speed and two semitones up and down, forwards and backwards. Half a window of 4096 samples fits best for the speed. */
-const PITCH_LAG = 0.055;
-const SPEED_LAG = 2048 / RATE;
+/** Samples in a packet of an M4A file. BandLab's encoder fills the last one with silence, which browsers cut off. */
+const PACKET = 1024;
 const and = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 /** BandLab's own name for a mastering preset where we know it, else its id made readable. */
@@ -446,6 +445,9 @@ export function parseRevision(
       // BandLab counts the offset in timeline seconds; we count it in the sound's own, and both from the end
       // of a sound played backwards. Notes are already on the timeline by the time they are placed.
       let offset = num(r.sampleOffset, 0, -DAY, DAY) * (midi ? 1 : rate);
+      // That end is the one of the file, silence and all. Without it, the clip would begin up to 23 ms too early.
+      const heard = speed < 0 && !midi ? Math.round((deps.durations?.get(path) ?? 0) * RATE) : 0;
+      offset -= (Math.ceil(heard / PACKET) * PACKET - heard) / RATE;
       // It rounds the start and the offset to samples one by one. We round their difference, which can come
       // out one sample off, enough to dull the treble against its own mix.
       const origin = Math.round(start * RATE) - Math.round(offset * RATE);
@@ -454,9 +456,6 @@ export function parseRevision(
       const loopLength = givenLoop >= MIN_LOOP && duration / givenLoop < MOST_REPEATS ? givenLoop : 0;
       if (loopLength !== givenLoop && givenLoop < duration) note('approximate', id, `Some repeats on ${quoted} are too short for OpenLabanda.Studio, so those clips play without repeating${when}.`);
       const preservePitch = r.pitchTimeCorrection !== false;
-      // Its time stretching misses the beat by this much for every time longer it makes a sound, which is then higher
-      // and shorter again. Ours doesn't, so the clip begins elsewhere in the sound. Repeats never begin with a gap.
-      if (!midi && preservePitch) offset = Math.max(loopLength ? Math.min(0, offset) : -DAY, offset + PITCH_LAG * (2 ** (pitchShift / 12) - 1) + SPEED_LAG * (1 - rate));
       const placing = {
         offset, loopLength, gain: reach(cut, 'clip gain', 0, 100)(r.gain, 1),
         fadeIn: num(r.fadeIn, 0, 0, duration), fadeOut: num(r.fadeOut, 0, 0, duration),
@@ -464,6 +463,7 @@ export function parseRevision(
       const region: Region = midi ? { ...newMidiRegion(start, duration, notesOf(midi, rate, pitchShift), clip), ...placing } : {
         ...newAudioRegion(assetFor(path, str(sample.name) || clip), start, duration, clip), ...placing,
         playbackRate: rate, pitchShift, preservePitch, reversed: speed < 0,
+        ...(preservePitch && (rate !== 1 || pitchShift !== 0) && { stretch: { start, offset, loopLength, into: 0 } }),
       };
       if (start >= 0) return [region];
       // Our timeline has nothing before zero. What sounds after it stays where it is.
@@ -528,7 +528,11 @@ export function parseRevision(
         const pad: SamplerPad = {
           pitch, name, assetId: assetFor(path, name), offset, length: num(layer.endTime, offset, offset, DAY) - offset,
           gain: num(layer.volume, 1, 0, 4), pan: num(layer.pan, 0, -1, 1), tune: num(layer.pitchShift, 0, -24, 24),
-          chokeGroup: groups.get(group) ?? 0, oneShot: layer.launchMode !== 1,
+          chokeGroup: groups.get(group) ?? 0, oneShot: layer.launchMode !== 1 && layer.isLoop !== true,
+          ...(layer.isLoop === true && { loop: true }),
+          // A sound that stops from one sample to the next clicks.
+          ...(maybe(layer.attackTime) !== undefined && { attack: num(layer.attackTime, 0, 0.001, 10) }),
+          ...(maybe(layer.releaseTime) !== undefined && { release: num(layer.releaseTime, 0, 0.005, 10) }),
         };
         pads.push(pad);
         ranges.push([pad, num(layer.minKeyRange, pitch, 0, pitch), num(layer.maxKeyRange, pitch, pitch, 127)]);
@@ -546,7 +550,7 @@ export function parseRevision(
         note('missing', id, `Only ${loaded} of ${layers.length} sampler sounds on ${quoted} could be loaded${when}. Export again with the latest exporter to include pad sounds.`);
       }
       if (doubled) note('missing', id, `${doubled} sampler ${doubled > 1 ? 'sounds' : 'sound'} on ${quoted} ${doubled > 1 ? 'share a key with others' : 'shares a key with another'}. Only the first on each key plays here${when}.`);
-      if (pads.length) note('approximate', id, `The sampler on ${quoted} uses the original sounds. Tone, envelopes and how pads stop or repeat may differ${when}.`);
+      if (pads.length) note('approximate', id, `The sampler on ${quoted} uses the original sounds. Their tone and how they stop or repeat may differ${when}.`);
     } else if (kind !== 'audio') {
       // Pads whose own sounds are gone get a kit, not a piano.
       const match = deps.matchImported(soundbank || name, kind === 'drums' ? `${type} kit` : type);

@@ -293,6 +293,18 @@ export interface AudioRegion extends RegionBase {
    * to the clip, so splits and trims leave the list as it is.
    */
   pitchEdits?: PitchEdit[];
+  /** On clips of an imported song: change speed and pitch as the original app does, which depends on where the clip began. */
+  stretch?: StretchStart;
+}
+
+/** Where a stretched sound began. Cut and moved clips go on with the same one, so that no cut is heard. */
+export interface StretchStart {
+  /** Timeline second, and what the clip had there for `offset` and `loopLength`. */
+  start: number;
+  offset: number;
+  loopLength: number;
+  /** Seconds between there and where the clip begins now. */
+  into: number;
 }
 
 export interface PitchEdit {
@@ -344,7 +356,20 @@ export interface SamplerPad {
   length: number;
   /** Pads sharing a non-zero group cut each other off, like open and closed hi-hats. */
   chokeGroup: number;
+  /** Plays to the end, however long it is held. */
   oneShot: boolean;
+  /** Repeats its part while it is held. Does nothing with `oneShot`. */
+  loop?: boolean;
+  /** Plays its part from the end to the start. */
+  reversed?: boolean;
+  /** Plays the part so loud that its loudest moment is as loud as a pad can be. The sound itself stays as it is. */
+  normalised?: boolean;
+  /** Seconds, seconds and Hz, instead of what the sampler has for all its pads. */
+  attack?: number;
+  release?: number;
+  tone?: number;
+  /** CSS hex colour, only to look at. */
+  color?: string;
 }
 
 export type ParamValue = number | string | boolean;

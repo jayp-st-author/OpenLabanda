@@ -5,6 +5,7 @@
 .dock-picker .ctl-select { width: 96px; }
 .dock-picker-list { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 8px; }
 .dock-picker-list h3 { position: sticky; top: 0; z-index: 1; padding: 6px 6px 3px; background: var(--panel); color: var(--dim); font-weight: 500; }
+.dock-picker-hint { padding: 2px 8px 6px; }
 .dock-picker-row { display: flex; align-items: center; border-radius: 4px; }
 .dock-picker-row > button:first-child { flex: 1; height: 26px; padding: 0 8px; background: none; border: 0; border-radius: 4px; text-align: left; }
 .dock-picker-row:hover { background: var(--raised); }
@@ -16,7 +17,10 @@
 .dock-instrument-body { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 6px 12px; overflow: auto; }
 .dock-instrument .dock-params, .dock-sampler .dock-params { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; }
 
-.dock-keyboard { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; border-top: 1px solid var(--line); }
+.dock-play { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--line); border-bottom: 0; }
+.dock-play .ctl-field { flex-direction: row; align-items: center; }
+.dock-last { min-width: 72px; padding: 0 6px; text-align: right; }
+.dock-keyboard { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; }
 .dock-keys { position: relative; flex: 1; height: 76px; touch-action: none; user-select: none; }
 .dock-keys button { position: absolute; top: 0; padding: 0 0 3px; border: 1px solid var(--bg); border-radius: 0 0 4px 4px; display: flex; align-items: flex-end; justify-content: center; font-size: 11px; cursor: pointer; }
 .dock-keys .white { height: 100%; background: #d8cebd; color: #6b6057; }
@@ -30,7 +34,7 @@
 .dock-pads button small { font-size: 11px; color: var(--dim); line-height: 1.1; }
 .dock-pads button.dock-lit small { color: var(--ink); }
 .dock-pads button.empty { background: none; border-style: dashed; }
-.dock-pads button.selected { border-color: var(--lamp); }
+.dock-pads button.selected { border-color: var(--lamp); box-shadow: 0 0 0 1px var(--lamp); }
 .dock-pads button.over { background: #574e46; }
 
 .dock-sampler { flex: 1; min-height: 0; display: flex; }

@@ -112,6 +112,7 @@ test('clips: seconds, gain, speed and pitch', () => {
   expect(track!.regions).toEqual([{
     id: expect.any(String), type: 'audio', name: 'Hook', assetId: expect.any(String), start: 2, duration: 3, offset: -0.625, loopLength: 1.5, // BandLab's offset is timeline time, ours the sound's own
     playbackRate: 1.25, pitchShift: -3, preservePitch: true, gain: 3.6, fadeIn: 0.1, fadeOut: 3, muted: false, reversed: false,
+    stretch: { start: 2, offset: -0.625, loopLength: 1.5, into: 0 },
   }]);
   expect(assetPaths.get((track!.regions[0] as AudioRegion).assetId)).toBe('samples/s.m4a');
   expect(assetPaths.get(track!.exact!.assetId)).toBe('renders/t.wav');
@@ -126,21 +127,37 @@ test.each([[true, true], [false, false], [null, true], [undefined, true]])('pitc
 test('a negative speed plays the clip backwards, at that speed', () => {
   const of = (playbackRate: number) => parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 0, endPosition: 2, sampleOffset: 0.5, playbackRate }] }] },
     files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0];
-  expect(of(-0.8)).toMatchObject({ playbackRate: 0.8, reversed: true, offset: expect.closeTo(0.409) });
+  expect(of(-0.8)).toMatchObject({ playbackRate: 0.8, reversed: true, offset: 0.4 });
   expect(of(-1)).toMatchObject({ playbackRate: 1, reversed: true, offset: 0.5 });
   expect(of(0)).toMatchObject({ playbackRate: 1, reversed: false });
 });
 
-test('clips with another speed or pitch land where BandLab puts them, a little beside the beat', () => {
-  const offset = (more: object) => (parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 1, endPosition: 3, sampleOffset: 1, ...more }] }] },
-    files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0] as AudioRegion).offset;
-  // Slower comes early in BandLab and faster late: 24 ms at 0.7 times the speed, 18 ms at 1.5 times.
-  expect((offset({ playbackRate: 0.7 }) - 0.7) / 0.7).toBeCloseTo(0.0199, 3);
-  expect((offset({ playbackRate: 1.5 }) - 1.5) / 1.5).toBeCloseTo(-0.0155, 3);
-  expect(offset({ pitchShift: 2 }) - 1).toBeCloseTo(0.0067, 3);
-  expect(offset({})).toBe(1);
-  expect(offset({ playbackRate: 0.7, pitchTimeCorrection: false })).toBeCloseTo(0.7, 9);
-  expect(offset({ pitchShift: -2, sampleOffset: 0, loopLength: 1 })).toBe(0);
+test('a backwards clip counts from the end of its file, with the silence that fills the last packet', () => {
+  const of = (playbackRate: number, frames: number) => (parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 0, endPosition: 2, sampleOffset: 0.5, playbackRate }] }] },
+    files({ samples: { s: 'samples/s.m4a' } }), { durations: new Map([['samples/s.m4a', frames / 44100]]) }).tracks[0]!.regions[0] as AudioRegion).offset * 44100;
+  // 283 packets hold 289,792 samples, of which 686 are silence.
+  expect(of(-1, 289_106)).toBeCloseTo(22050 - 686, 6);
+  expect(of(-0.6, 289_106) - of(-0.6, 289_792)).toBeCloseTo(-686, 6);
+  // A browser that leaves the silence in, and a clip that plays forwards.
+  expect(of(-1, 289_792)).toBeCloseTo(22050, 6);
+  expect(of(1, 289_106)).toBeCloseTo(22050, 6);
+});
+
+test('the import measures a sound that is played backwards', async () => {
+  const manifest = { format: 'openlab-bandlab-export', version: 1, files: { samples: { s: 'samples/s.wav' }, renders: {}, mixdown: null } };
+  const region = { sampleId: 's', startPosition: 0, endPosition: 0.01, sampleOffset: 0, playbackRate: -1 };
+  const { project } = await importBandlab(await zipOf({ 'manifest.json': manifest, 'revision.json': { samples: [{ id: 's' }], tracks: [{ id: 't', type: 'voice', regions: [region] }] } }, [['samples/s.wav', wavFile([new Float32Array(1500)])]]), deps);
+  expect((project.tracks[0]!.regions[0] as AudioRegion).offset * 44100).toBeCloseTo(1500 - 2048, 6);
+});
+
+test('clips with another speed or pitch stretch as BandLab does, from where they begin', () => {
+  const clip = (more: object) => parse({ tracks: [{ id: 't', regions: [{ sampleId: 's', startPosition: 1, endPosition: 3, sampleOffset: 1, ...more }] }] },
+    files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0] as AudioRegion;
+  expect(clip({ playbackRate: 0.7 })).toMatchObject({ offset: 0.7, stretch: { start: 1, offset: 0.7, loopLength: 0, into: 0 } });
+  expect(clip({ pitchShift: -2, loopLength: 1 })).toMatchObject({ offset: 1, stretch: { start: 1, offset: 1, loopLength: 1, into: 0 } });
+  // A clip that began before the song goes on with the same sound.
+  expect(clip({ playbackRate: 0.5, startPosition: -1 })).toMatchObject({ start: 0, offset: 1, stretch: { start: -1, offset: 0.5, into: 1 } });
+  for (const plain of [{}, { playbackRate: 0.7, pitchTimeCorrection: false }]) expect(clip(plain).stretch).toBeUndefined();
 });
 
 test('a track of plain clips plays from them, any other from BandLab\'s render', () => {

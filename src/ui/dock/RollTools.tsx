@@ -9,7 +9,7 @@ import {
   type RollTarget, arpeggiateNotes, chordOnNotes, humanizeNotes, insertChord, legatoNotes, quantizeNotes, randomizeNotes, setVelocity,
   transposeNotes, zoomRoll,
 } from './rollActions.ts';
-import { type RollState, activeScale, useRoll } from './rollState.ts';
+import { type RollState, activeScale, setScaleRows, useRoll } from './rollState.ts';
 import { Pop } from './shared.tsx';
 
 const set = useRoll.setState;
@@ -18,6 +18,19 @@ function Amount({ label, value, max = 1, initial, format = formatPercent, onChan
   label: string; value: number; max?: number; initial: number; format?: (v: number) => string; onChange(v: number): void;
 }) {
   return <Knob label={label} value={value} min={0} max={max} defaultValue={initial} format={format} onChange={onChange} />;
+}
+
+export function ArpFields({ arp, onChange }: { arp: RollState['arp']; onChange(change: Partial<RollState['arp']>): void }) {
+  return (
+    <>
+      <Select label="Order" value={arp.pattern} options={ARP_PATTERNS} onChange={(pattern) => onChange({ pattern })} />
+      <Select label="Rate" value={arp.rate} options={NOTE_LENGTHS} onChange={(rate) => onChange({ rate })} />
+      <div className="dock-row">
+        <Amount label="Length" value={arp.length} max={1.5} initial={0.8} onChange={(length) => onChange({ length })} />
+        <Amount label="Swing" value={arp.swing} initial={0} onChange={(swing) => onChange({ swing })} />
+      </div>
+    </>
+  );
 }
 
 /** `onDone` hands the keyboard back to the notes. */
@@ -49,12 +62,7 @@ export function RollTools({ target, chosen, said, onSteps, onDone }: {
       <EditPop target={target} s={s} none={none} />
       <ChordPop target={target} s={s} some={some} />
       <Pop label="Arpeggiate">
-        <Select label="Order" value={s.arp.pattern} options={ARP_PATTERNS} onChange={(pattern) => set({ arp: { ...s.arp, pattern } })} />
-        <Select label="Rate" value={s.arp.rate} options={NOTE_LENGTHS} onChange={(rate) => set({ arp: { ...s.arp, rate } })} />
-        <div className="dock-row">
-          <Amount label="Length" value={s.arp.length} max={1.5} initial={0.8} onChange={(length) => set({ arp: { ...s.arp, length } })} />
-          <Amount label="Swing" value={s.arp.swing} initial={0} onChange={(swing) => set({ arp: { ...s.arp, swing } })} />
-        </div>
+        <ArpFields arp={s.arp} onChange={(change) => set({ arp: { ...s.arp, ...change } })} />
         <Button disabled={none} onClick={() => arpeggiateNotes(target)}>Arpeggiate {some ? 'chosen notes' : 'all notes'}</Button>
       </Pop>
       <ScalePop s={s} />
@@ -133,7 +141,7 @@ function ScalePop({ s }: { s: RollState }) {
   const active = activeScale(s, project);
   const names = tonics(s.scale === 'key' ? parseKey(project.key)?.scale ?? null : s.scale);
   return (
-    <Pop label="Scale" on={s.lock}>
+    <Pop label="Scale" on={s.lock || (s.scaleRows && !!active)}>
       <Select
         label="Highlight" value={s.scale}
         options={[
@@ -149,6 +157,8 @@ function ScalePop({ s }: { s: RollState }) {
       />
       <Switch label="Lock to scale" checked={s.lock} disabled={!active} onChange={(lock) => set({ lock })} />
       <p className="dim">New and moved notes stay in the scale.</p>
+      <Switch label="Only show the scale's rows" checked={s.scaleRows} disabled={!active} onChange={setScaleRows} />
+      <p className="dim">Notes outside the scale keep their own row.</p>
     </Pop>
   );
 }

@@ -70,6 +70,19 @@ describe('transport', () => {
     expect(deps.stops).toBe(1);
   });
 
+  test('painting a sampler pad does not touch what plays; another setting of it does', async () => {
+    const pad = { pitch: 1, name: 'Kick', assetId: 'a', gain: 1, pan: 0, tune: 0, offset: 0, length: 0, chokeGroup: 0, oneShot: true };
+    const p = song(midiTrack('x', [{ start: 0, duration: 4, pitch: 1, velocity: 0.5 }], {}, { instrument: { id: 'sampler', params: {}, pads: [pad] } }));
+    const withPad = (more: object) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, instrument: { ...t.instrument!, pads: [{ ...pad, ...more }] } })) });
+    const deps = await open(p);
+    await player.play(0);
+    await wait(200);
+    await player.setProject(withPad({ color: '#ff0000' }));
+    expect([deps.played.length, deps.stops]).toEqual([1, 0]);
+    await player.setProject(withPad({ color: '#ff0000', reversed: true }));
+    expect(deps.played.length).toBe(2);
+  });
+
   test('ends by itself, but not while recording', async () => {
     await open(long);
     const ended = vi.fn();
@@ -220,6 +233,19 @@ describe('transport', () => {
     await wait(150);
     expect(player.level('k').peak).toBe(0);
     expect(deps.played).toMatchObject([{ pitch: 64, duration: null }]);
+  });
+
+  test('a key planned for a moment of the song goes down together with a note of the clips there', async () => {
+    const late = { id: 'l', type: 'late', bypass: false, params: { frames: 4000 } };
+    const deps = await open(song(midiTrack('k', [{ start: 1, duration: 0.5, pitch: 1, velocity: 0.5 }]), audioTrack('t', [], { effects: [late] })));
+    expect(player.songAt('k', player.ctx.currentTime)).toBeNull();
+    await player.play(0.9);
+    const { at } = deps.played.find((n) => n.pitch === 1)!;
+    expect(player.songAt('k', at)).toBeCloseTo(1, 6);
+    const release = player.noteAt('k', 2, 0.5, at, 0.25)!;
+    expect(deps.played.at(-1)).toEqual({ pitch: 2, velocity: 0.5, at, duration: 0.25 });
+    release(at + 0.1);
+    expect(player.noteAt('t', 2, 0.5, at, 0.25)).toBeNull();
   });
 
   test('a played key is heard instead of the finished mix, until playback starts anew or three seconds after it', async () => {

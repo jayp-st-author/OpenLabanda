@@ -17,15 +17,15 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
 | [Recording](#recording) | 10 | 2 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 21 | 7 | 0 | 0 | 28 |
-| [Notes and drums](#notes-and-drums) | 17 | 6 | 1 | 3 | 27 |
-| [Instruments and sounds](#instruments-and-sounds) | 4 | 6 | 9 | 4 | 23 |
+| [Notes and drums](#notes-and-drums) | 23 | 1 | 0 | 3 | 27 |
+| [Instruments and sounds](#instruments-and-sounds) | 11 | 2 | 6 | 4 | 23 |
 | [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 7 | 3 | 4 | 0 | 14 |
 | [Exporting](#exporting) | 3 | 3 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 102 | 46 | 30 | 9 | 187 |
+| **All** | 115 | 37 | 26 | 9 | 187 |
 
 ## Milestones
 
@@ -83,7 +83,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Up to 32 tracks ◆ | ✅ | We set no limit. How many run smoothly depends on your computer or phone. Tests; 19 tracks checked by hand. |
-| Songs up to 15 minutes long | 🟡 | We set no limit, but nobody has tested a song that long yet. |
+| Songs up to 15 minutes long | 🟡 | We set no limit. A made-up song of 15 minutes came in whole with 8 tracks in Chrome, using 2 GB at most, and with 32 tracks in a test outside the browser, using 3.9 GB. |
 | Slice a clip | ✅ | Tests; checked by hand. |
 | Merge clips | 🟡 | Works on a computer. On a phone you can't choose more than one clip, so there is nothing to merge. |
 | Copy, cut and paste clips | ✅ | Tests. |
@@ -120,15 +120,15 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Zoom, with a grid that follows the time signature | ✅ | Tests. |
 | Hear notes as you draw, and hide the empty rows | ✅ | Tests; hiding empty rows checked by hand. |
 | Move notes by a semitone or an octave | ✅ | Tests; checked by hand. |
-| Show only the rows of a scale | 🟡 | The scale is highlighted, and you can lock notes to it. The other rows stay visible. |
+| Show only the rows of a scale | ✅ | A note outside the scale keeps its row. You can also lock notes to the scale. Tests. |
 | How hard each note is played, with a random touch | ✅ | Shown in percent, not up to 127. Tests; checked by hand. |
 | Quantize | ✅ | With strength and swing. Tests; checked by hand. |
 | Humanize and legato | ✅ | Tests; checked by hand. |
 | Smart Tools: Generate parts ◆ | ➖ | We build tools for the music you make, not tools that make the music for you. |
 | Smart Tools: Extend a part ◆ | ➖ | It writes music for you, so the same reason. |
 | Smart Tools: Recompose a part ◆ | ➖ | It writes music for you, so the same reason. |
-| Play chords with one key | 🟡 | Chords can be put in as notes, in the key of the song. You can't play them live with one key, and there is no pad for simpler or richer chords. |
-| Arpeggiator | 🟡 | Has all five orders, rate, length and swing, but changes notes that are written. It doesn't play while you hold a chord. |
+| Play chords with one key | ✅ | In the key of the song or one kind everywhere, as triads, 7th or 9th chords. A menu instead of BandLab's pad. Tests. |
+| Arpeggiator | ✅ | All five orders, rate, length and swing, live while you hold keys or for notes that are written. Tests. |
 | Drum machine with patterns A to H, one to four bars long | ✅ | In any time signature. BandLab only has 4/4. Tests; checked by hand. |
 | Swing in the drum machine | ✅ | Set for each pattern, not for all at once. Tests. |
 | Three levels for each drum hit | ✅ | You can set exact values as well. Tests. |
@@ -136,10 +136,10 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Ready-made drum patterns | ✅ | 27 of our own, from rock to trap. Tests; checked by hand. |
 | Swap the sound of one drum in a kit | ✅ | For a sound of another kit or a file of yours. Tests; checked by hand. |
 | Play patterns live | ✅ | The next pattern starts at the next bar. Tests; checked by hand. |
-| Play with a MIDI keyboard | 🟡 | You can't choose a keyboard for each track: every one plays the track you have chosen. iPhone and iPad browsers don't offer MIDI. |
-| Fixed velocity, and a display of the note you play | ⬜ |  |
+| Play with a MIDI keyboard | ✅ | Every keyboard plays the track you have chosen, or a track of its own. Not on iPhone or iPad, whose browsers don't offer MIDI. Tests. |
+| Fixed velocity, and a display of the note you play | ✅ | Tests. |
 | Control the studio with MIDI knobs and faders | ✅ | Remembered in this browser. Not on iPhone or iPad. Tests. |
-| Play with the letter keys | 🟡 | Octaves and velocity work. There is no key for sustain and no older layout to choose. For computers. |
+| Play with the letter keys | ✅ | As a piano, or with every letter a step of the song's key. Hold Tab for sustain. For computers. Tests. |
 | Turn a voice, an instrument or drums into notes ◆ | 🟡 | One melody at a time, or drums. No chords. |
 | Export the notes of one track as MIDI | ✅ | One track, or the whole song. Tests; checked by hand. |
 
@@ -151,16 +151,16 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Drum kits | ✅ | Nine kits of 16 sounds. Tests; checked by hand. |
 | Shape the sound of an instrument ◆ | 🟡 | Four to eight knobs on every instrument. Not each one has attack and glide. |
 | Sampler with 16 pads | ✅ | Sounds can be longer than a minute. Tests; checked by hand. |
-| Save your own kits | ⬜ | A kit stays in its song. Duplicate the track to use it again there. |
-| Fill a pad from a recording, a file or a clip | 🟡 | Recording and files work. You can't drag a clip onto a pad. |
-| Settings for each pad | 🟡 | Volume, pan, tuning, start, end, copy and paste. No normalise or reverse, and attack, release and tone are shared by all pads. |
-| Play a pad to the end, while held, or in a loop | 🟡 | No loop. |
+| Save your own kits | ✅ | Kept in this browser with their sounds, for all your songs. Tests. |
+| Fill a pad from a recording, a file or a clip | ✅ | Drag an audio clip onto a pad, or use its menu. On a phone, use the menu. Tests; recordings and files checked by hand. |
+| Settings for each pad | ✅ | Volume, pan, tuning, start, end, reverse, normalise, copy and paste. Attack, release and tone are shared by all pads until you give a pad its own. Tests. |
+| Play a pad to the end, while held, or in a loop | ✅ | A loop crossfades for 5 ms where it starts over. Tests. |
 | Let one pad cut off another | ✅ | Tests; checked by hand. |
-| Colours for pads | ⬜ |  |
+| Colours for pads | ✅ | The colours that tracks have. Tests. |
 | Slice a sound across the pads ◆ | ✅ | At each hit, or in equal parts. Tests; checked by hand. |
-| Starter kits for the sampler | ⬜ |  |
+| Starter kits for the sampler | ✅ | Six kits of 16 pads in different styles, made from our own drums and instruments when you choose one. Tests. |
 | Make a drum kit with AI | ➖ | We don't make music or sounds with AI. |
-| Play one sound across the keyboard | 🟡 | It takes your own files, which BandLab's doesn't. No loop, normalise or reverse. |
+| Play one sound across the keyboard | ✅ | With loop, normalise and reverse. It takes your own files, which BandLab's doesn't. Tests. |
 | Library of free loops and single sounds | ⬜ | Planned, from public sources with clear licences. BandLab's own library stays with BandLab. |
 | Packs, favourites and collections | ⬜ | Comes with the library. |
 | Find sounds by genre, instrument, tempo and key | ⬜ | Comes with the library. |

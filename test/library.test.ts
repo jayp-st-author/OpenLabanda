@@ -644,7 +644,7 @@ test('a song that can\'t be made is named, its original stays, and the next time
   await expectAll(next);
 });
 
-test('a database of version 2 gets a place for originals and loses nothing', async () => {
+test('a database of version 2 gets a place for kits and originals and loses nothing', async () => {
   for (const name of ['info', 'projects', 'assets', 'takes', 'pieces']) fake.createObjectStore(name);
   fake.version = 2;
   fake.stores.get('info')!.set('a', { id: 'a', name: 'Old', savedAt: 5, of: null, label: '', assets: ['x'] });
@@ -654,9 +654,17 @@ test('a database of version 2 gets a place for originals and loses nothing', asy
   const db = newTab();
   expect(await db.originals()).toEqual([]);
   await db.collect();
-  expect([fake.version, await db.list(), await (await db.asset('x'))!.text(), fake.stores.get('takes')!.size]).toEqual([3, [{ id: 'a', name: 'Old', savedAt: 5 }], 'x', 1]);
+  expect([fake.version, await db.list(), await (await db.asset('x'))!.text(), fake.stores.get('takes')!.size, await db.kits()]).toEqual([4, [{ id: 'a', name: 'Old', savedAt: 5 }], 'x', 1, []]);
   await transfer(bandlab(), { db }).received;
   expect((await db.list()).length).toBe(4);
+});
+
+test('a database of version 3 with kits gets a place for originals and loses nothing', async () => {
+  for (const name of ['info', 'projects', 'assets', 'takes', 'pieces', 'kits']) fake.createObjectStore(name);
+  fake.version = 3;
+  fake.stores.get('kits')!.set('k1', { id: 'k1', name: 'Mine', params: { mode: 'pads' }, pads: [], sounds: [] });
+  const db = newTab();
+  expect([await db.originals(), (await db.kits()).map((k) => k.name), fake.version]).toEqual([[], ['Mine'], 4]);
 });
 
 const library = { type: 'library', songs: SONGS };

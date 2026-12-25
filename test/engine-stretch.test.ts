@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { renderProject } from '../src/engine/offline.ts';
 import { joinSpans, spanOf, stretched } from '../src/engine/stretch.ts';
-import { sliceRegion } from '../src/model/ops.ts';
+import { isRecorded, sliceRegion } from '../src/model/ops.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { audio, audioTrack, noise, song, SR, standIns } from './engine-kit.ts';
 
@@ -20,7 +20,7 @@ const energy = (d: Float32Array, from: number, to: number) => d.subarray(Math.ro
 
 test.each([[2, 0], [0.5, 0], [1, 12], [1.25, -5]])('speed %d with %i semitones', async (rate, semitones) => {
   const out = await stretched(tone, whole(rate, semitones));
-  const d = out.channels[0]!;
+  const d = out.channels[0] as Float32Array;
   expect(out.length).toBe(Math.round(tone.length / rate));
   const k = SR / rate;
   expect(pitch(d, Math.round(0.65 * k), Math.round(0.85 * k)) / (440 * 2 ** (semitones / 12))).toBeCloseTo(1, 2);
@@ -103,6 +103,67 @@ test.each([{}, { reversed: true }, { pitchShift: 3 }, { preservePitch: false, pi
   expect(x.length).toBe(y.length);
   expect(x.reduce((m, v, i) => Math.max(m, Math.abs(v - y[i]!)), 0)).toBeLessThan(1e-5);
   expect(energy(x, 0, x.length)).toBeGreaterThan(100);
+});
+
+/** A clip of an imported song, which stretches as BandLab does. */
+const theirs = (change: Partial<AudioRegion>) => {
+  const { start = 0, offset = 0, loopLength = 0 } = change;
+  return clip({ ...change, stretch: { start, offset, loopLength, into: 0 } });
+};
+
+test.each([
+  [{ start: 1500 / SR, playbackRate: 0.8, pitchShift: 2, loopLength: 20000 / SR, duration: 36000 / SR }, [[-0.4973, -0.3835], [-0.3455, -0.0312], [-0.2604, -0.0544], [0.0439, -0.0621], [0.2094, -0.2268]]],
+  [{ start: 3000 / SR, playbackRate: 1.5, duration: 18000 / SR }, [[-0.3085, -0.3768], [-0.3063, 0.1277], [0.2636, 0.1835], [-0.065, 0.1948], [-0.295, 0.1703]]],
+])('a clip from BandLab has the waves BandLab gives it: %o', async (how, expected) => {
+  const bang = (i: number) => 0.5 * Math.exp((i % 7000) / -400) * Math.sin((i % 7000) ** 2 * 0.0004);
+  const source = audio(
+    new Float32Array(30000).map((_, i) => 0.3 * Math.sin(i * 0.031) + 0.1 * Math.sin(i * 0.5) + bang(i)),
+    new Float32Array(30000).map((_, i) => 0.2 * Math.sin(i * 0.047) + 0.6 * bang(i)),
+  );
+  const { channels } = await stretched(source, spanOf(only(theirs(how)), source)!);
+  // From another program with the same rules, whose sound of real clips is within -40 dB of BandLab's own.
+  [100, 5000, 9000, 15000, 17000].forEach((frame, i) => channels.forEach((c, side) => expect(c[frame]).toBeCloseTo(expected[i]![side]!, 3)));
+});
+
+test.each([{}, { reversed: true }, { pitchShift: 3 }, { loopLength: 0.8 }])('a split leaves no seam in a clip from BandLab, and moving it changes nothing: %o', async (change) => {
+  const source = () => audio(noise(12 * SR, 7));
+  const one = theirs({ start: 1, duration: 3, offset: 4.05, playbackRate: 1.31, ...change });
+  const pieces = [[1, 1.91], [1.91, 2.98765], [2.98765, 9]].flatMap(([a, b]) => sliceRegion(only(one), a!, b!));
+  const x = await render(one, source());
+  const y = await render({ ...one, regions: pieces }, source());
+  const z = await render({ ...one, regions: pieces.map((r) => ({ ...r, start: r.start + 0.5 })) }, source());
+  const off = (d: Float32Array, late: number) => x.reduce((m, v, i) => Math.max(m, Math.abs(v - (d[i + late] ?? 0))), 0);
+  expect(off(y, 0)).toBeLessThan(1e-5);
+  expect(off(z, SR / 2)).toBeLessThan(1e-5);
+  expect(energy(x, 0, x.length)).toBeGreaterThan(100);
+});
+
+test('a clip from BandLab that was changed since begins its stretching anew, and still plays the right part', async () => {
+  const source = clicks();
+  // Its loop, its speed or its content was changed after the import.
+  for (const change of [{ loopLength: 1.3 }, { playbackRate: 0.8 }, { offset: 0.9 }]) {
+    const r = { ...only(theirs({ start: 0.31, duration: 2.6, playbackRate: 1.25 })), ...change };
+    const d = await render(audioTrack('t', [r]), source);
+    const { offset, playbackRate, loopLength } = r;
+    const place = 0.31 + (1.13 - offset) / playbackRate + loopLength;
+    // BandLab's own way puts it up to 0.02 s beside the beat.
+    const around = energy(d, (place - 0.15) * SR, (place + 0.15) * SR);
+    expect(around).toBeGreaterThan(0.1);
+    expect(energy(d, (place - 0.03) * SR, (place + 0.03) * SR) / around).toBeGreaterThan(0.9);
+  }
+});
+
+test('hours of repeats or silence don\'t become one huge sound', () => {
+  for (const change of [{ loopLength: 1 }, { offset: -86000 }]) {
+    const span = spanOf(only(theirs({ ...change, playbackRate: 0.5, duration: 86400 * 2 })), clicks())!;
+    expect(span.to - span.from).toBeLessThanOrEqual(6 * SR);
+  }
+});
+
+test('only clips that stretch as BandLab does are what BandLab plays', () => {
+  const how = { playbackRate: 1.5, pitchShift: 2 };
+  expect([clip({}), clip(how), theirs(how), theirs({ ...how, preservePitch: false }), theirs({ ...how, pitchEdits: [{ start: 0, end: 1, shift: 1 }] })].map(isRecorded))
+    .toEqual([true, false, true, false, false]);
 });
 
 test('an error in the background is reported, not waited for', async () => {

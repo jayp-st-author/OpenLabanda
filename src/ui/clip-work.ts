@@ -1,18 +1,21 @@
 /** Longer work on clips, done while the studio stays in use: noise removal, files, and sound into notes. */
 import { type BeatNote, findDrums, findNotes, soundsLikeDrums } from '../analysis/index.ts';
 import { renderProject } from '../engine/offline.ts';
-import { addRegionAudio, clipOf, needsStretch } from '../engine/regions.ts';
+import { addRegionAudio, clipOf, needsStretch, stored } from '../engine/regions.ts';
 import { spanOf, stretched } from '../engine/stretch.ts';
 import { bareSong, exportClips, zipClips } from '../export/clip.ts';
 import { exportMidi } from '../export/midi.ts';
-import { mapRegions, newAudioRegion, newId, newMidiRegion } from '../model/ops.ts';
+import { defaultInstrumentParams } from '../instruments/registry.ts';
+import { sampler } from '../instruments/sampler.ts';
+import { findTrack, mapRegions, newAudioRegion, newId, newMidiRegion } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import type { Asset, AudioRegion, Id, Note, Project, Region, Track } from '../model/types.ts';
-import { createTrack, edit, selectedRegions, song } from './actions.ts';
-import { keyName } from './dock/music.ts';
+import { createDrums, createTrack, edit, endGesture, inOneStep, selectedRegions, song } from './actions.ts';
+import { keyName, noteName } from './dock/music.ts';
+import { fillPad, freePad, newPad, PADS } from './dock/padEdits.ts';
 import { originalId, originalOf, usedContent } from './edits.ts';
 import { plural } from './format.ts';
-import { audio, toast } from './session.ts';
+import { audio, showDock, toast, useView } from './session.ts';
 import { download, fileName } from './song.ts';
 import { storeSound } from './sounds.ts';
 import { dropUnused } from './takes.ts';
@@ -236,7 +239,7 @@ export function guessDrums(clip: AudioRegion): boolean {
     const part = sound.segments.findLast((s) => s.at <= frame);
     return part ? part.from + Math.min(part.frames, frame - part.at) : 0;
   });
-  return soundsLikeDrums(sound.channels.map((c) => c.subarray(from, to)), sound.sampleRate);
+  return soundsLikeDrums(sound.channels.map((_, c) => stored(sound, c, from, to)), sound.sampleRate);
 }
 
 /** Listen to a clip and put the notes on a new track below it. False when there were none. `clip` must still be in the song. */
@@ -267,4 +270,46 @@ function placeNotes(kind: NoteKind, clip: AudioRegion, notes: Note[]): void {
 export async function clipIntoNotes(kind: NoteKind, clip: AudioRegion): Promise<void> {
   const found = await inBackground(`Listening to ${clip.name}`, (signal) => turnIntoNotes(kind, clip, signal));
   if (found === false) toast({ text: NOTHING_FOUND[kind] });
+}
+
+// --- Sound onto a pad -----------------------------------------------------------------------
+
+/**
+ * Put what a clip plays on a sampler pad: only its cut, at its speed and pitch, with its fades and volume. Without `to`
+ * it goes on the first free pad of the sampler that was open last, or of a new one.
+ */
+export async function clipToPad(clip: AudioRegion, to?: { trackId: Id; pitch: number }): Promise<void> {
+  const find = () => {
+    const track = findTrack(song(), to?.trackId ?? useView.getState().sampler?.trackId ?? '');
+    const open = track?.instrument?.id === 'sampler' ? track : undefined;
+    return { track: open, pitch: to?.pitch ?? (open ? freePad(open.instrument!.pads ?? []) : PADS[0]) };
+  };
+  const full = () => toast({ text: `All 16 pads of ${find().track!.name} have a sound. Clear one, or drag the clip onto the pad it should replace.` });
+  if (find().pitch === undefined) { full(); return; }
+  const was = song().id;
+  const name = clip.name || 'Clip';
+  const sound = await inBackground(`Putting ${name} on a pad`, async (signal) => {
+    const { channels, sampleRate } = await clipSamples({ ...clip, muted: false }, signal);
+    const out = new AudioBuffer({ length: Math.max(1, channels[0]!.length), numberOfChannels: channels.length, sampleRate });
+    channels.forEach((data, c) => out.copyToChannel(data, c));
+    return out;
+  });
+  if (!sound) return;
+  const asset = await storeSound(newId(), name, sound);
+  const { track, pitch } = find();
+  if (song().id !== was || (to && !track)) { toast({ text: 'The sampler is no longer there, so the clip was not put on a pad.' }); return; }
+  if (pitch === undefined) { full(); return; }
+  let trackId = track?.id;
+  if (trackId) edit('Put clip on pad', (p) => fillPad(p, trackId!, pitch, asset));
+  else {
+    inOneStep(`pad ${asset.id}`, () => {
+      edit('Put clip on pad', (p) => ({ ...p, assets: { ...p.assets, [asset.id]: asset } }));
+      trackId = createDrums('Sampler', { id: 'sampler', params: defaultInstrumentParams(sampler), pads: [newPad(pitch, asset.id, name)] });
+    });
+    endGesture();
+  }
+  useView.setState({ sampler: { trackId: trackId!, pitch } });
+  useStudio.getState().selectTrack(trackId!);
+  showDock('sound');
+  toast({ text: `${name} is on pad ${noteName(pitch)} of ${findTrack(song(), trackId!)!.name}` });
 }

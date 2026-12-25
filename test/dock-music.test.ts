@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { Note } from '../src/model/types.ts';
 import { newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import {
-  arpeggiate, chordById, diatonicChords, keyName, keyOptions, noteLength, noteName, parseKey, scaleById, scaleName, stampChord, toScale,
+  arpeggiate, chordById, diatonicChords, keyName, keyOptions, keyScale, liveChord, noteLength, noteName, parseKey, scaleById, scaleName, stampChord, toScale,
 } from '../src/ui/dock/music.ts';
 import { drawVelocity, moveNotes, onSongGrid, putNotes, resizeNotes, stepPitch, toContent } from '../src/ui/dock/noteEdits.ts';
 
@@ -51,6 +51,23 @@ describe('music', () => {
     expect(stampChord([note(0)], chordById('m7')).map((n) => n.pitch)).toEqual([60, 63, 67, 70]);
     expect(stampChord([note(0, 60), note(0, 64)], chordById('maj')).map((n) => n.pitch)).toEqual([60, 64, 67, 68, 71]);
     expect(stampChord([note(0, 125)], chordById('maj')).map((n) => n.pitch)).toEqual([125]);
+  });
+
+  test('one key plays the chord on its step of the song\'s key, as rich as asked', () => {
+    const inKey = (key: string, pitch: number, size: Parameters<typeof liveChord>[2] = 'triad') => liveChord(pitch, 'key', size, keyScale(key));
+    expect([60, 62, 64, 65, 67, 69, 71].map((p) => inKey('C', p).map((n) => n - p).join())).toEqual(['0,4,7', '0,3,7', '0,3,7', '0,4,7', '0,4,7', '0,3,7', '0,3,6']);
+    expect(inKey('Am', 69)).toEqual([69, 72, 76]);
+    expect(inKey('Am', 71, '7')).toEqual([71, 74, 77, 81]);
+    expect(inKey('F#m', 66, '9')).toEqual([66, 69, 73, 76, 80]);
+    // Outside the key, the nearest step answers.
+    expect(inKey('C', 61)).toEqual([60, 64, 67]);
+    expect(liveChord(61, 'key', '9', null)).toEqual([61]);
+    const kinds = (['maj', 'min', 'sus4', 'dim', 'power'] as const).map((c) => (['triad', '7', '9'] as const).map((size) => liveChord(60, c, size, null).map((n) => n - 60).join()));
+    expect(kinds).toEqual([
+      ['0,4,7', '0,4,7,11', '0,4,7,11,14'], ['0,3,7', '0,3,7,10', '0,3,7,10,14'], ['0,5,7', '0,5,7,10', '0,5,7,10,14'],
+      ['0,3,6', '0,3,6,9', '0,3,6,9,14'], ['0,7', '0,7,10', '0,7,10,14'],
+    ]);
+    expect(liveChord(125, 'maj', 'triad', null)).toEqual([125]);
   });
 
   test('arpeggios', () => {

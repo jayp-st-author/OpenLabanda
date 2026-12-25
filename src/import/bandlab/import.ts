@@ -1,4 +1,5 @@
 import { AT_ONCE, AudioStore } from '../../engine/audio-store.ts';
+import { isNoMemory } from '../../engine/memory.ts';
 import type { Id } from '../../model/types.ts';
 import { audioDuration } from '../audio.ts';
 import type { ImportDeps, ImportResult, MidiFile, OnProgress } from '../types.ts';
@@ -83,7 +84,7 @@ export async function importBandlab(
   const samples = entries(listed.samples);
   const renders = entries(listed.renders);
   const mixdown = typeof listed.mixdown === 'string' && names.has(listed.mixdown) ? listed.mixdown : null;
-  const checked = new Set([...renders.map((e) => e[1]), ...(mixdown ? [mixdown] : []), ...standaloneSamples(revision, samples)]);
+  const checked = new Set([...renders.map((e) => e[1]), ...(mixdown ? [mixdown] : []), ...measuredSamples(revision, samples)]);
   const paths = [...new Set([...samples.map((e) => e[1]), ...checked])];
   const blobs = new Map<string, Blob>();
   const midi = new Map<string, MidiFile>();
@@ -104,7 +105,12 @@ export async function importBandlab(
           durations.set(path, seconds);
         }
         blobs.set(path, blob);
-      } catch { /* unreadable: left out, and noted by the parser where the song needs it */ }
+      } catch (error) {
+        // Anything else is unreadable: left out, and noted by the parser where the song needs it.
+        if (!isNoMemory(error)) continue;
+        started = paths.length;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, readNext));
@@ -129,11 +135,12 @@ export async function importBandlab(
   return { project, assets, audio };
 }
 
-/** Check whole tracks and sampler pads, which have no clip to tell us their length. */
-function standaloneSamples(revision: Json, samples: [string, string][]): string[] {
+/** Whole tracks and sampler pads have no clip to tell us their length, and clips that play backwards count from their sound's end. */
+function measuredSamples(revision: Json, samples: [string, string][]): string[] {
   const ids = new Set<string>();
   for (const t of Array.isArray(revision.tracks) ? revision.tracks : []) {
     if (t?.sampleId && !t.regions?.length) ids.add(String(t.sampleId));
+    if (Array.isArray(t?.regions)) for (const r of t.regions) if (Number(r?.playbackRate) < 0) ids.add(String(r.sampleId));
     const layers = t?.samplerKit?.kit?.layers;
     if (Array.isArray(layers)) for (const layer of layers) if (layer?.sampleId) ids.add(String(layer.sampleId));
   }

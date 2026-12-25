@@ -6,7 +6,7 @@ import {
   normaliseSelection, nudgeMs, paste, renameClip, reverseSelection, run, selectedRegions, song, splitAt, toggleClipMute, trimToPlayhead,
 } from '../actions.ts';
 import { askText } from '../dialogs/ask.tsx';
-import { backToOriginal, clipIntoNotes, exportSelection, guessDrums, removeNoise, STRENGTHS, type Strength, withNoise } from '../clip-work.ts';
+import { backToOriginal, clipIntoNotes, clipToPad, exportSelection, guessDrums, removeNoise, STRENGTHS, type Strength, withNoise } from '../clip-work.ts';
 import { type MenuItem, openMenu } from '../controls.tsx';
 import { withoutEdits } from '../dock/audioEdits.ts';
 import { loopAround, originalId, originalOf, takesOf, trackOf } from '../edits.ts';
@@ -117,7 +117,10 @@ export function clipMenu(region: Region, time: number): MenuItem[] {
     { label: 'Merge', disabled: chosen.length < 2, run: () => run(mergeSelection()) },
     { label: 'Loop around', icon: 'loop', run: () => edit('Loop clips', (p) => loopAround(p, new Set(chosen.map((r) => r.id)))) },
     'line',
-    ...(region.type === 'audio' ? [submenu('Turn into notes', () => notesMenu(region), 'keys')] : []),
+    ...(region.type === 'audio' ? [
+      submenu('Turn into notes', () => notesMenu(region), 'keys'),
+      { label: 'Use in a sampler pad', icon: 'drums' as const, run: () => run(clipToPad(region)) },
+    ] : []),
     { label: chosen.length > 1 ? 'Export clips' : 'Export clip', icon: 'send', run: () => run(exportSelection()) },
     ...(takes.length ? ['line' as const, ...takes] : []),
   ];

@@ -1,7 +1,7 @@
 import type { AutoPitch, ParamValue } from '../model/types.ts';
 import type { EffectNode } from './types.ts';
 import { audioParam, glide, Graph } from './kit.ts';
-import { tuneFrames } from './processors.ts';
+import { AUTOPITCH_FRAMES } from './processors.ts';
 
 export interface AutoPitchNode extends EffectNode {
   update(settings: AutoPitch): void;
@@ -38,7 +38,7 @@ export function createAutoPitch(ctx: BaseAudioContext, settings: AutoPitch): Aut
   return {
     input: node,
     output: node,
-    latency: tuneFrames(ctx.sampleRate) / ctx.sampleRate,
+    latency: AUTOPITCH_FRAMES / ctx.sampleRate,
     update: (next) => change(() => next),
     set(key: string, value: ParamValue, at?: number) {
       if (key === 'bypass' || (key in now && key !== 'scale' && typeof value === 'number')) {

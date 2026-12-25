@@ -23,6 +23,7 @@ import { endOf, FADE, isPieced, isUncut, isWhole, levelAt, oursOfNote, ownLevel,
 import { createGuide, type GuideNode } from './guide.ts';
 import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type Kept, type MasteringNode, type Shares } from './mastering.ts';
+import { takeOut } from './memory.ts';
 import { addClip, addRegionAudio, clipOf, envelope, frameAt, laneValues, needsStretch, regionNotes, struckAt, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
 import { covers, forgetStretched, joinSpans, keepSpans, spanOf, spansFor, stretched, type Span } from './stretch.ts';
@@ -384,7 +385,7 @@ class Strip {
 
   /** What needs new nodes when it changes. Everything else can be adjusted while playing. */
   static shapeOf(t: Track, p: Project): string {
-    const instrument = t.kind === 'audio' ? null : [t.instrument?.id, t.instrument?.pads];
+    const instrument = t.kind === 'audio' ? null : [t.instrument?.id, t.instrument?.pads?.map(({ color: _, ...pad }) => pad)];
     const kinds = (effects: Effect[]) => effects.map((e) => [e.id, e.type, e.bypass]);
     const added = addedTo(t);
     const effects = [kinds(added.some(isOn) ? added : []), !!lanePoints(t, lane.fxMix)];
@@ -425,7 +426,7 @@ class Strip {
   }
 
   /** Play a key by hand. A track that plays its original render only gets an instrument when this asks for it. */
-  keyDown(pitch: number, velocity: number): ((at: number) => void) | null {
+  keyDown(pitch: number, velocity: number, at = this.graph.ctx.currentTime, duration: number | null = null): ((at: number) => void) | null {
     if (this.track.kind === 'audio') return null;
     const create = (into: AudioNode) => {
       const match = this.match();
@@ -433,8 +434,11 @@ class Strip {
       return this.newInstrument(match?.input ?? into);
     };
     const instrument = this.own ? this.keys ??= create(this.late ?? this.render) : this.instrument ??= create(this.input);
-    return instrument.play(pitch, velocity, this.graph.ctx.currentTime, null);
+    return instrument.play(pitch, velocity, at, duration);
   }
+
+  /** How long after a moment of the song is scheduled a key has to go down to be heard with it. */
+  get keyWait(): number { return this.wait + (this.own ? this.renderAfter + (this.guide?.latency ?? 0) : 0); }
 
   bend(semitones: number): void {
     (this.own ? this.keys : this.instrument)?.set('bend', semitones);
@@ -1699,7 +1703,7 @@ export const hearing = (audio: AudioSource, deps: GraphDeps): Hear => async (p, 
   const was = graph.kept(t, first, last, null, stillOf(t)) ?? silence(1, last - first);
   graph.schedule(from, 0, to);
   const late = Math.round(graph.latency * sampleRate);
-  const out = await ctx.startRendering();
+  const out = takeOut(await ctx.startRendering(), late, last - first);
   graph.dispose();
-  return { was, now: [0, 1].map((c) => out.getChannelData(c).subarray(late, late + last - first)) };
+  return { was, now: [0, 1].map((c) => out.getChannelData(c)) };
 };

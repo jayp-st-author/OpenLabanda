@@ -1,8 +1,8 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Project } from '../src/model/types.ts';
 import { newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
-import { ProjectDb, songLock, type TakeInfo } from '../src/storage/db.ts';
-import { FakeDb } from './fixtures/fake-db.ts';
+import { ProjectDb, songLock, type MyKit, type TakeInfo } from '../src/storage/db.ts';
+import { FakeDb, openFake } from './fake-db.ts';
 
 let fake: FakeDb;
 let db: ProjectDb;
@@ -11,7 +11,7 @@ beforeEach(() => {
   fake = new FakeDb();
   persist.mockClear();
   vi.stubGlobal('navigator', { storage: { persist } });
-  vi.stubGlobal('indexedDB', fake.factory());
+  vi.stubGlobal('indexedDB', openFake(fake));
   db = new ProjectDb();
 });
 afterAll(() => vi.unstubAllGlobals());
@@ -228,6 +228,56 @@ test('a full disk is explained and leaves the last save alone', async () => {
   await expect(db.save({ ...a, name: 'Bigger' }, files('z'))).rejects.toThrow('no room left');
   fake.full = false;
   expect([(await db.load(a.id)).name, stored()]).toEqual(['A', ['x']]);
+});
+
+describe('sampler kits', () => {
+  const kit = (id: string, name: string): MyKit => ({
+    id, name, params: { mode: 'pads' }, sounds: [{ asset: { id: 'k', name: 'Kick', kind: 'audio', ext: 'wav' }, file: new Blob([`sound of ${name}`]) }],
+    pads: [{ pitch: 36, name: 'Kick', assetId: 'k', gain: 1, pan: 0, tune: 0, offset: 0, length: 0, chokeGroup: 0, oneShot: true, reversed: true }],
+  });
+  const names = async () => (await db.kits()).map((k) => k.name);
+  test('are kept with their sounds, by name, and renamed and deleted', async () => {
+    await db.saveKit(kit('1', 'Zinc'));
+    await db.saveKit(kit('2', 'Attic'));
+    expect(await names()).toEqual(['Attic', 'Zinc']);
+    const [attic] = await new ProjectDb().kits();
+    const { sounds, ...rest } = kit('2', 'Attic');
+    expect(attic).toMatchObject(rest);
+    expect([attic!.sounds[0]!.asset, await attic!.sounds[0]!.file.text()]).toEqual([sounds[0]!.asset, 'sound of Attic']);
+    await db.renameKit('1', 'Aardvark');
+    expect(await names()).toEqual(['Aardvark', 'Attic']);
+    await db.deleteKit('2');
+    expect(await names()).toEqual(['Aardvark']);
+    await expect(db.renameKit('2', 'Gone')).rejects.toThrow('no longer stored');
+    expect(await names()).toEqual(['Aardvark']);
+  });
+  test('stay when songs are deleted and unused audio is tidied up', async () => {
+    const a = song('A', 'x');
+    await db.save(a, files('x'));
+    await db.saveKit(kit('1', 'Zinc'));
+    await db.bin(a.id);
+    await db.delete(a.id);
+    await db.collect();
+    expect([stored(), await names()]).toEqual([[], ['Zinc']]);
+  });
+  test('one that finds no room is not saved, and costs no other kit or song', async () => {
+    const a = song('A', 'x');
+    await db.save(a, files('x'));
+    await db.saveKit(kit('1', 'Zinc'));
+    fake.full = true;
+    await expect(db.saveKit(kit('2', 'Attic'))).rejects.toThrow('no room left for this kit, so it was not saved');
+    await expect(db.renameKit('1', 'Other')).rejects.toThrow('no room left');
+    fake.full = false;
+    expect([await names(), (await db.load(a.id)).name]).toEqual([['Zinc'], 'A']);
+  });
+  test('a storage from before there were kits gets a place for them and keeps its songs and recordings', async () => {
+    for (const name of ['info', 'projects', 'assets', 'takes', 'pieces']) fake.createObjectStore(name);
+    fake.version = 2;
+    fake.stores.get('assets')!.set('x', new Blob(['x']));
+    fake.stores.get('takes')!.set('t', 1);
+    await db.saveKit(kit('1', 'Zinc'));
+    expect([await names(), stored(), fake.stores.get('takes')!.size]).toEqual([['Zinc'], ['x'], 1]);
+  });
 });
 
 test('a deleted song comes back with its versions, and goes for good with what only it uses', async () => {
