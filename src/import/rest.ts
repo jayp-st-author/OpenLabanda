@@ -26,6 +26,39 @@ const sidesOf = (of: AudioBuffer) => ({ of, data: Array.from({ length: Math.min(
 /** A copy to give away. */
 const cut = ({ data }: ReturnType<typeof sidesOf>, from: number, to: number): Sound => data.map((x) => x.slice(from, to));
 
+/** How loud a track is in each block and band, times how little of that is in the finished mix. Writes over `level`. */
+function weighed({ level, power, both }: { level: Float32Array; power: Float64Array; both: Float64Array }, gains: Float32Array, masterVolume: number): Float32Array {
+  const [there, meant] = [new Float64Array(STRIDE), new Float64Array(STRIDE)];
+  for (let i = 0; i < gains.length; i++) {
+    const g = gains[i]! * masterVolume;
+    there[i % STRIDE]! += both[i]! * g;
+    meant[i % STRIDE]! += power[i]! * g * g;
+  }
+  // Sound that isn't in the finished mix the way we play it leaves twice its power in the rest: theirs and ours.
+  const unlike = there.map((v, i) => ALWAYS + 2 * (1 - Math.min(1, Math.max(0, v / Math.max(1e-12, meant[i]!)))));
+  for (let i = 0; i < level.length; i++) level[i]! *= unlike[i % STRIDE]!;
+  return level;
+}
+
+/** Split one block between the tracks. In `last` is whose each band was before, and stays that where there is only silence. */
+function split(levels: Float32Array[], block: number, last: Uint8Array): void {
+  const tracks = levels.length;
+  const near = new Float64Array(tracks);
+  for (let i = 0; i < STRIDE; i++) {
+    const p = block * STRIDE + i;
+    let sum = 0;
+    for (let t = 0; t < tracks; t++) {
+      const x = levels[t]!;
+      // Blocks fade into each other, so a little of the neighbours counts as well.
+      const v = x[p]! + 0.25 * ((p >= STRIDE ? x[p - STRIDE]! : 0) + (p + STRIDE < x.length ? x[p + STRIDE]! : 0));
+      near[t] = v;
+      sum += v;
+    }
+    // Below about -115 dB there is nothing to go by.
+    if (sum > 1e-6) for (let t = 0; t < tracks; t++) last[i * tracks + t] = Math.round((255 * near[t]!) / sum);
+  }
+}
+
 export interface RestOptions {
   deps?: GraphDeps;
   onProgress?: (fraction: number) => void;
@@ -71,7 +104,8 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
         onProgress(++done / (parts * (heard.length + 3)));
       }
     }));
-    await each((part, from, to, lane) => lane('mix', part, cut(finished, from + shift, to + shift)));
+    /** Every other job of a part needs this one done first. */
+    const begun = each((part, from, to, lane) => lane('mix', part, cut(finished, from + shift, to + shift)));
 
     /** The rest itself. Without a file when the mixes have too little in common. */
     const subtract = async () => {
@@ -97,6 +131,7 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
 
     const measured = new Map<Track, { level: Float32Array; power: Float64Array; both: Float64Array }>();
     const measure = async (t: Track, sound: (from: number, to: number) => Sound | null, fader?: Fader) => {
+      await begun;
       const size = parts * PART * STRIDE;
       const all = { level: new Float32Array(size), power: new Float64Array(size / CHECK), both: new Float64Array(size / CHECK) };
       await each(async (part, from, to, lane) => {
@@ -121,45 +156,33 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
         if (graph.starved.size) throw new Error(`Some audio of "${t.name}" isn't loaded.`);
       }
     })();
+    // Never more than two at once, because each render takes as much memory as two finished mixes.
+    const phone = navigator.maxTouchPoints > 0;
+    const others = heard.filter((t) => !isDirect(t));
+    const renders = () => Promise.all(Array.from({ length: phone ? 1 : 2 }, async () => {
+      for (let t = others.shift(); t; t = others.shift()) {
+        const alone = sidesOf(await renderProject(project, audio, { ...only, end: length / sampleRate, onlyTracks: [t.id] }));
+        await measure(t, (from, to) => cut(alone, from, to));
+      }
+    }));
+    // On a phone, and when our own mix takes a render as well, they wait until that mix is gone.
+    const early = untouched && dryMixes.has(untouched) && !phone ? renders() : null;
     // Waited for below. Until then, a failure in here is no accident nobody knows of.
-    direct.catch(() => {});
+    for (const work of [direct, early]) work?.catch(() => {});
+    await begun;
     const { files, gains, peak } = await subtract();
     if (!files.length) return null;
     await direct;
-    // One at a time, and only now that our own mix is gone: each render takes as much memory as two finished mixes.
-    for (const t of heard.filter((x) => !isDirect(x))) {
-      const alone = sidesOf(await renderProject(project, audio, { ...only, end: length / sampleRate, onlyTracks: [t.id] }));
-      await measure(t, (from, to) => cut(alone, from, to));
-    }
+    await (early ?? renders());
 
-    const levels = heard.map((t) => {
-      const { level, power, both } = measured.get(t)!;
-      const [there, meant] = [new Float64Array(STRIDE), new Float64Array(STRIDE)];
-      for (let i = 0; i < gains.length; i++) {
-        const g = gains[i]! * masterVolume;
-        there[i % STRIDE]! += both[i]! * g;
-        meant[i % STRIDE]! += power[i]! * g * g;
-      }
-      // Sound that isn't in the finished mix the way we play it leaves twice its power in the rest: theirs and ours.
-      const unlike = there.map((v, i) => ALWAYS + 2 * (1 - Math.min(1, Math.max(0, v / Math.max(1e-12, meant[i]!)))));
-      for (let i = 0; i < level.length; i++) level[i]! *= unlike[i % STRIDE]!;
-      return level;
-    });
+    const levels = heard.map((t) => weighed(measured.get(t)!, gains, masterVolume));
     const tracks = levels.length;
     const data = new Uint8Array(blocks * STRIDE * tracks);
     /** Whose each band was last. What rings on there after our own tracks are silent is theirs as well. */
     const last = new Uint8Array(STRIDE * tracks);
     for (let b = 0; b < blocks; b++) {
       await rest();
-      for (let i = 0; i < STRIDE; i++) {
-        const p = b * STRIDE + i;
-        // Blocks fade into each other, so a little of the neighbours counts as well.
-        const near = (x: Float32Array) => x[p]! + 0.25 * ((x[p - STRIDE] ?? 0) + (x[p + STRIDE] ?? 0));
-        let sum = 0;
-        for (const x of levels) sum += near(x);
-        // Below about -115 dB there is nothing to go by.
-        if (sum > 1e-6) levels.forEach((x, t) => { last[i * tracks + t] = Math.round((255 * near(x)) / sum); });
-      }
+      split(levels, b, last);
       data.set(last, b * STRIDE * tracks);
     }
     const shares: Shares = { tracks, block: BLOCK, data };

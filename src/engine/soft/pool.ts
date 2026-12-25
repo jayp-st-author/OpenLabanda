@@ -77,9 +77,10 @@ const copyOf = (clip: Clip): Clip => ({ ...clip, channels: clip.channels.map((c)
 
 let turn: Promise<unknown> = Promise.resolve();
 
-/** Renders take turns, because each may use all the room and processors there are. Null when there isn't enough room even alone. */
+/** Renders take turns, because each may use all the room and processors there are; one track by itself never does. Null when there isn't enough room even alone. */
 export function renderInWorkers(options: PoolOptions): Promise<AudioBuffer | null> {
-  const { signal } = options;
+  const { signal, onlyTracks } = options;
+  if (onlyTracks?.length === 1) return render(options);
   const before = turn;
   const mine = (async () => {
     signal.throwIfAborted();
