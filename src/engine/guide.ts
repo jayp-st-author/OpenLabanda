@@ -6,6 +6,10 @@
  * made, and as they are now. What the change does to it is a gain for every moment and frequency, and the render is
  * filtered by that. Without a change the gain is 1 everywhere, and the render comes out as it went in.
  *
+ * An equaliser also shifts the phase, and a drive can turn the sound upside down. So the render is turned by the angle
+ * between the two as well, as far as they clearly match. Where they don't, as with a chorus or a reverb, there is no
+ * such angle, and it stays as it is.
+ *
  * A gain can't make sound where there is none, like a longer reverb after the render's has died away. So it only goes
  * up to MOST; what is still missing then comes from our own sound.
  */
@@ -15,6 +19,7 @@ import { defineWorklet } from './worklet.ts';
 const SIZE = 2048;
 const HOP = 512;
 const MOST = 4;
+type Pair = readonly [Float64Array, Float64Array];
 /** How far the power of a bin is averaged with its neighbours', as a part of its frequency, or the gains would flutter. */
 const REACH = 0.06;
 /** How much of the window before counts, for the same reason. */
@@ -28,32 +33,57 @@ const LEAST = 1e-3;
 // Both are also pasted into the worklet as text, so they may only use what is inside them.
 
 /**
- * The power of one side in each bin, averaged into `power`, from the spectrum of both: left as its real part, right as
- * the imaginary one. `sums` is room to work in.
+ * What one side has in each bin, averaged into `sides`: the power then and now, and the two multiplied, whose angle is
+ * the one between them. `was` and `is` are the spectra of both sides: left as their real part, right as the imaginary
+ * one. `sums` is room to work in.
  */
-function follow(re: Float64Array, im: Float64Array, right: boolean, reach: Int32Array, memory: number, sums: Float64Array, power: Float64Array): void {
-  const size = re.length, bins = size / 2 + 1;
+function follow([tr, ti]: Pair, [nr, ni]: Pair, right: boolean, reach: Int32Array, memory: number, sums: Float64Array, sides: Float64Array): void {
+  const size = tr.length, bins = size / 2 + 1;
   for (let k = 0; k < bins; k++) {
-    const m = (size - k) % size;
-    const a = right ? im[k]! + im[m]! : re[k]! + re[m]!, b = right ? re[m]! - re[k]! : im[k]! - im[m]!;
-    sums[k + 1] = sums[k]! + (a * a + b * b) / 4;
+    const m = (size - k) % size, i = k * 4;
+    const a = right ? ti[k]! + ti[m]! : tr[k]! + tr[m]!, b = right ? tr[m]! - tr[k]! : ti[k]! - ti[m]!;
+    const c = right ? ni[k]! + ni[m]! : nr[k]! + nr[m]!, d = right ? nr[m]! - nr[k]! : ni[k]! - ni[m]!;
+    sums[i + 4] = sums[i]! + (a * a + b * b) / 4;
+    sums[i + 5] = sums[i + 1]! + (c * c + d * d) / 4;
+    sums[i + 6] = sums[i + 2]! + (c * a + d * b) / 4;
+    sums[i + 7] = sums[i + 3]! + (d * a - c * b) / 4;
   }
   for (let k = 0; k < bins; k++) {
-    const from = Math.max(0, k - reach[k]!), to = Math.min(bins, k + reach[k]! + 1);
-    // Taking one sum from another leaves a trace of what is louder. Tiny numbers would slow everything down.
-    const p = Math.max(0, sums[to]! - sums[from]!) / (to - from) * (1 - memory) + power[k]! * memory;
-    power[k] = p < 1e-30 ? 0 : p;
+    const from = Math.max(0, k - reach[k]!), to = Math.min(bins, k + reach[k]! + 1), part = (1 - memory) / (to - from);
+    for (let j = 0; j < 4; j++) {
+      const v = (sums[to * 4 + j]! - sums[from * 4 + j]!) * part + sides[k * 4 + j]! * memory;
+      // Taking one sum from another leaves a trace of what is louder. Tiny numbers would slow everything down.
+      sides[k * 4 + j] = Math.abs(v) < 1e-30 || (j < 2 && v < 0) ? 0 : v;
+    }
   }
 }
 
-/** The gain of each bin that makes `then` as loud as `now`, and how much is to come from our own sound. False without any of that. */
-function compare(then: Float64Array, now: Float64Array, hush: number, most: number, gains: Float64Array, more: Float64Array): boolean {
+/**
+ * What makes "then" sound like "now" in each bin, into `change`: a gain and an angle, as one complex number, and how much
+ * is to come from our own sound. False when that is nothing.
+ */
+function compare(sides: Float64Array, hush: number, most: number, change: Float64Array): boolean {
+  const last = sides.length - 4;
   let any = false;
-  for (let k = 0; k < then.length; k++) {
-    const g = Math.sqrt((now[k]! + hush) / (then[k]! + hush));
-    gains[k] = Math.min(g, most);
-    more[k] = g > most ? Math.sqrt(1 - (most / g) ** 2) : 0;
-    if (g !== 1) any = true;
+  for (let i = 0; i <= last; i += 4) {
+    const then = sides[i]! + hush, now = sides[i + 1]! + hush, both = Math.sqrt(then * now);
+    const x = sides[i + 2]! / both, y = sides[i + 3]! / both;
+    // Their length says how clearly the two match, from 0 to 1. The less they do, the more it is pulled to no angle at all.
+    const real = x + Math.max(0, 1 - Math.sqrt(x * x + y * y)), length = Math.sqrt(real * real + y * y);
+    // The lowest and the highest bin have no angle.
+    const plain = length < 1e-9 || i === 0 || i === last;
+    const c = plain ? (real < 0 ? -1 : 1) : real / length, s = plain ? 0 : y / length;
+    const gain = Math.sqrt(now / then), g = Math.min(gain, most);
+    change[i] = g * c;
+    change[i + 1] = g * s;
+    let more = 0;
+    if (gain > most) {
+      // As much as makes both together as loud as "now". Sounds that match add up to more than others.
+      const part = most / gain, along = (x * c + y * s) * part;
+      more = Math.sqrt(Math.max(0, along * along + 1 - part * part)) - along;
+    }
+    change[i + 2] = more;
+    if (gain !== 1 || c !== 1) any = true;
   }
   return any;
 }
@@ -67,7 +97,8 @@ const SIZE = ${SIZE}, HOP = ${HOP}, HALF = SIZE / 2;
 registerProcessor('ol-guide', class extends AudioWorkletProcessor {
   constructor({ processorOptions: { waits } }) {
     super();
-    const stereo = (make) => [make(), make()], bins = () => new Float64Array(HALF + 1), wave = () => new Float64Array(SIZE);
+    // Four numbers for each bin.
+    const stereo = (make) => [make(), make()], bins = () => new Float64Array((HALF + 1) * 4), wave = () => new Float64Array(SIZE);
     let ring = SIZE * 2;
     while (ring < SIZE * 2 + Math.max(...waits)) ring *= 2;
     this.mask = ring - 1;
@@ -75,15 +106,13 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     this.t = twiddles(SIZE);
     this.window = wave().map((_, i) => Math.sin(Math.PI * i / SIZE));
     this.reach = new Int32Array(HALF + 1).map((_, k) => Math.max(1, Math.round(k * ${REACH})));
-    this.sums = new Float64Array(HALF + 2);
+    this.sums = new Float64Array((HALF + 2) * 4);
     // The render, our own sound then and now, and as much of that as is heard by itself.
     this.in = waits.map(() => stereo(() => new Float64Array(ring)));
     this.out = stereo(() => new Float64Array(ring));
     this.spectra = waits.map(() => [wave(), wave()]);
-    this.then = stereo(bins);
-    this.now = stereo(bins);
-    this.gains = stereo(bins);
-    this.more = stereo(bins);
+    this.sides = stereo(bins);
+    this.changes = stereo(bins);
     this.top = 0;
     this.at = 0;
     /** Frames until all that has arrived is out again. */
@@ -102,7 +131,7 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     return this.spectra[input];
   }
   frame(end) {
-    const { window, mask, then, now, gains, more, out, reach, sums, t } = this;
+    const { window, mask, sides, changes, out, reach, sums, t } = this;
     const was = this.read(1, end), is = this.read(2, end);
     let peak = 0;
     for (const data of this.in[1]) for (let i = 0; i < SIZE; i++) peak = Math.max(peak, Math.abs(data[(end - SIZE + i) & mask]));
@@ -110,9 +139,8 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     const hush = (this.top * SIZE * ${HUSH}) ** 2;
     let any = false;
     for (const c of [0, 1]) {
-      follow(was[0], was[1], c === 1, reach, ${MEMORY}, sums, then[c]);
-      follow(is[0], is[1], c === 1, reach, ${MEMORY}, sums, now[c]);
-      if (compare(then[c], now[c], hush, ${MOST}, gains[c], more[c])) any = true;
+      follow(was, is, c === 1, reach, ${MEMORY}, sums, sides[c]);
+      if (compare(sides[c], hush, ${MOST}, changes[c])) any = true;
     }
     // Overlapping windows add up to SIZE / HOP / 2.
     const scale = 2 * HOP / SIZE;
@@ -124,22 +152,32 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
       return;
     }
     const [re, im] = this.read(0, end), [xr, xi] = is;
-    const [gl, gr] = gains, [ml, mr] = more;
+    const [l, r] = changes;
+    let lacks = false;
+    for (let i = 2; i < l.length; i += 4) if (l[i] || r[i]) { lacks = true; break; }
     // What is heard by itself is there already.
-    if (ml.some(Boolean) || mr.some(Boolean)) {
+    if (lacks) {
       const [or, oi] = this.read(3, end);
       for (let i = 0; i < SIZE; i++) { xr[i] -= or[i]; xi[i] -= oi[i]; }
     }
     for (let k = 0; k <= HALF; k++) {
-      const m = (SIZE - k) % SIZE;
+      const m = (SIZE - k) % SIZE, i = k * 4;
       // Left and right are the even and the odd part of the one complex signal.
-      const s = (gl[k] + gr[k]) / 2, d = (gl[k] - gr[k]) / 2, u = (ml[k] + mr[k]) / 2, v = (ml[k] - mr[k]) / 2;
+      const sr = (l[i] + r[i]) / 2, si = (l[i + 1] + r[i + 1]) / 2, dr = (l[i] - r[i]) / 2, di = (l[i + 1] - r[i + 1]) / 2;
       const kr = re[k], ki = im[k], nr = re[m], ni = im[m];
-      re[k] = kr * s + nr * d + xr[k] * u + xr[m] * v;
-      im[k] = ki * s - ni * d + xi[k] * u - xi[m] * v;
+      re[k] = kr * sr - ki * si + nr * dr + ni * di;
+      im[k] = ki * sr + kr * si - ni * dr + nr * di;
       if (m !== k) {
-        re[m] = nr * s + kr * d + xr[m] * u + xr[k] * v;
-        im[m] = ni * s - ki * d + xi[m] * u - xi[k] * v;
+        re[m] = nr * sr + ni * si + kr * dr - ki * di;
+        im[m] = ni * sr - nr * si - ki * dr - kr * di;
+      }
+      if (!lacks) continue;
+      const u = (l[i + 2] + r[i + 2]) / 2, v = (l[i + 2] - r[i + 2]) / 2;
+      re[k] += xr[k] * u + xr[m] * v;
+      im[k] += xi[k] * u - xi[m] * v;
+      if (m !== k) {
+        re[m] += xr[m] * u + xr[k] * v;
+        im[m] += xi[m] * u - xi[k] * v;
       }
     }
     fft(im, re, t.cos, t.sin);

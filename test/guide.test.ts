@@ -57,6 +57,23 @@ describe('the difference that a change makes', () => {
     expect(Math.max(...(await guided([render, one(), null, null])).flatMap((x) => [...x]).map(Math.abs))).toBeLessThan(1e-3);
   });
 
+  test('where ours clearly match, the render is turned by as much as they are', async () => {
+    expect(apart(await guided([render, one(), one(-0.5), null]), louder(render, -0.5))).toBeLessThan(-60);
+    // One side alone, and an all-pass filter, which only shifts the phase.
+    const [left] = one(), [, right] = one(-1);
+    expect(apart(await guided([render, one(), [left!, right!], null]), [render[0]!, render[1]!.map((v) => -v)])).toBeLessThan(-60);
+    const shifted = (x: Sides) => x.map((data) => { let [a, b] = [0, 0]; return data.map((v) => { b = 0.6 * (b - v) + a; a = v; return -b; }); });
+    expect(apart(await guided([render, one(), shifted(one()), null]), shifted(render))).toBeLessThan(-35);
+    // Two sounds that have nothing to do with each other say nothing about that.
+    const out = await guided([render, one(), sound(SR, 3), null]);
+    const both = out[0]!.reduce((sum, v, i) => sum + v * render[0]![i]!, 0), all = [out[0]!, render[0]!].map((x) => x.reduce((sum, v) => sum + v * v, 0));
+    expect(both / Math.sqrt(all[0]! * all[1]!)).toBeGreaterThan(0.9);
+  });
+
+  test('a much louder one is as loud as it should be', async () => {
+    for (const by of [5, -20]) expect(apart(await guided([one(), one(), one(by), null]), one(by))).toBeLessThan(-60);
+  });
+
   test('what the render has nothing of comes from our own sound', async () => {
     const quiet = louder(render, 0);
     expect(apart(await guided([quiet, null, one(), null], [0, 40, 700, 700]), one())).toBeLessThan(-60);
