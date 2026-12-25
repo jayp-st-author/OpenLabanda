@@ -8,6 +8,7 @@ import { restFits } from '../engine/rest.ts';
 import { withSums } from '../import/lanes.ts';
 import { soundSignature, usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
+import { restMeasured, useRestProgress } from './rest-watch.ts';
 import { audio, holdTracks, player, syncPlayer, tracksOnly, transport } from './session.ts';
 import { messageOf } from './toast.ts';
 
@@ -80,7 +81,14 @@ export async function compareWithMixdown(): Promise<void> {
   const known = isCompared(project);
   useComparison.setState({ version: versionOf(project), error: '', working: { text: 'Loading sounds', fraction: 0 }, ...(known ? {} : { result: null, kept: null }) });
   const release = holdTracks();
+  const learning = () => {
+    if (mine()) useComparison.setState({ working: { text: 'Working out how to keep BandLab\'s sound after a change', fraction: useRestProgress.getState().percent / 100 } });
+  };
+  const off = useRestProgress.subscribe(learning);
   try {
+    // An edit needs that, and only the report needs these numbers. Both at once would take turns, and the edit wait for them.
+    await Promise.race([restMeasured(), new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }); })]);
+    off();
     await syncPlayer();
     const theirs = await loadMixdown(id);
     signal.throwIfAborted();
@@ -107,6 +115,7 @@ export async function compareWithMixdown(): Promise<void> {
       useComparison.setState({ error: messageOf(e) });
     }
   } finally {
+    off();
     release();
     // Another comparison may have begun since this one was stopped.
     if (mine()) {

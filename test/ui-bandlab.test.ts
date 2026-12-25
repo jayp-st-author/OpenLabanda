@@ -93,12 +93,16 @@ describe('a song from BandLab', () => {
     // The number moves on, what is read out doesn't.
     useRestProgress.setState({ percent: 42 });
     expect([status(), line()]).toEqual(['Still learning BandLab\'s sound: changes sound exact in a moment', 'Still learning BandLab\'s sound: changes sound exact in a moment 42 %']);
+    // The badge doesn't say that our live mix is there to stay.
+    expect(ui.mix.about('bandlab', false)).toContain('BandLab\'s sound comes back');
     ui.actions.setVolume(studio().project.tracks.find((t) => !t.muted)!.id, 0.1);
     expect(status()).toBe('Still learning BandLab\'s sound: your changed song settles in a moment');
+    expect(ui.mix.about('live', false)).toContain('for a moment');
     // Nothing more is coming when it failed.
     const { id } = studio().project;
     useRestFailed.setState({ [id]: true });
     expect([status(), line()]).toEqual(['', undefined]);
+    expect(ui.mix.about('live', false)).not.toContain('for a moment');
     useRestFailed.setState({}, true);
     const stop = watchRest();
     const told: number[] = [];
@@ -125,6 +129,61 @@ describe('a song from BandLab', () => {
     }
     close();
     stop();
+  });
+  it('learns from the song as it was imported, also when it is changed before or meanwhile, and one undo goes back', async () => {
+    const { zip } = await makeSong({ seconds: 2 });
+    const { soundFile } = await import('../src/ui/sounds.ts');
+    const { measureRest } = await import('../src/import/rest.ts');
+    for (const when of ['before', 'meanwhile']) {
+      await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+      const { project } = studio();
+      const { audio } = ui.session;
+      const right = (await measureRest(project, audio.hold(), await audio.load(project.exactMix!.assetId)))!;
+      const change = () => {
+        const [a, b] = studio().project.tracks.filter((t) => !t.muted);
+        ui.actions.setVolume(a!.id, 0.1);
+        studio().edit('Delete track', (p) => ({ ...p, tracks: p.tracks.filter((t) => t.id !== b!.id) }));
+      };
+      if (when === 'before') change();
+      const stop = watchRest();
+      if (when === 'meanwhile') {
+        await expect.poll(() => useRestProgress.getState().percent, { interval: 1 }).toBeGreaterThan(0);
+        expect(isLearning(studio().project)).toBe(true);
+        change();
+      }
+      await expect.poll(() => isLearning(studio().project), { timeout: 15_000 }).toBe(false);
+      stop();
+      const changed = studio().project;
+      const { rest } = changed.exactMix!;
+      expect([when, rest, restFits(changed), changed.tracks.length]).toEqual([when, right.rest, true, project.tracks.length - 1]);
+      const [ours, theirs] = await Promise.all([soundFile(rest!.assetId), right.file].map(async (f) => Buffer.from(await (await f)!.arrayBuffer())));
+      expect(ours!.equals(theirs!)).toBe(true);
+      // The song as it was has it too, and is still BandLab's mix.
+      studio().undo();
+      studio().undo();
+      expect([studio().project.tracks, ui.mix.heardMix(studio().project), restFits(studio().project)]).toEqual([project.tracks, 'bandlab', true]);
+    }
+  }, 60_000);
+  it('the report compares only once the first edit is ready', async () => {
+    const { zip } = await makeSong({ seconds: 4 });
+    await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
+    const { useComparison, compareWithMixdown } = ui.comparison;
+    const stop = watchRest();
+    let ready: boolean | undefined;
+    const texts = new Set<string>();
+    const off = useComparison.subscribe((s) => {
+      if (s.working) texts.add(s.working.text);
+      if (s.working?.text.startsWith('Playing')) ready ??= !isLearning(studio().project);
+    });
+    expect(isLearning(studio().project)).toBe(true);
+    await compareWithMixdown();
+    off();
+    stop();
+    expect(ready).toBe(true);
+    expect([...texts].some((t) => t.startsWith('Working out how to keep BandLab\'s sound'))).toBe(true);
+    // One go for both numbers, because the rest is there by then.
+    const { result, kept, error } = useComparison.getState();
+    expect([!!result, !!kept, error]).toEqual([true, true, '']);
   });
   it('learns again, also for a changed song, when our mixer sounds different than when it learned', async () => {
     const { zip } = await makeSong({ seconds: 4 });

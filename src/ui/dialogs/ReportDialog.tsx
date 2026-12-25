@@ -52,7 +52,7 @@ const hearing = (p: Project): string => {
     return 'OpenLabanda.Studio couldn\'t work out how to keep BandLab\'s sound after a change, so a change brings in our mixer for the whole song. Reload the page to try again.';
   }
   return p.exactMix.untouched || heardMix(p) === 'bandlab'
-    ? 'Until you change something, you hear BandLab\'s own mix. OpenLabanda.Studio is still working out how to keep its sound after a change. Until then, a change brings in our mixer for the whole song.'
+    ? 'Until you change something, you hear BandLab\'s own mix. OpenLabanda.Studio is still working out how to keep its sound after a change. Until then, a change brings in our mixer for the whole song. After that, everything you didn\'t change has BandLab\'s sound again.'
     : 'The song was changed before OpenLabanda.Studio could work out how to keep BandLab\'s sound, so you hear our mixer. Import the song again to get it.';
 };
 
