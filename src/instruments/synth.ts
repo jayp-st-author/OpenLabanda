@@ -37,7 +37,11 @@ const number = (def: ParamDef, value: ParamValue | undefined): number => {
     const n = typeof value === 'number' && Number.isFinite(value) ? value : def.default;
     return Math.min(def.max, Math.max(def.min, n));
   }
-  if (def.type === 'switch') return Number(value ?? def.default);
+  if (def.type === 'switch') {
+    if (typeof value === 'boolean') return value ? 1 : 0;
+    if (typeof value === 'number' && Number.isFinite(value)) return value >= 0.5 ? 1 : 0;
+    return def.default ? 1 : 0;
+  }
   return Math.max(0, def.options.findIndex((o) => o.value === (value ?? def.default)));
 };
 

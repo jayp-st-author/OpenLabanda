@@ -495,7 +495,7 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     this.own = o.own === undefined ? o.keys.length : o.own; this.usual = o.keys.map((k) => this.p[k]);
     this.layers = [this.p, ...(o.preset.layers || []).map((layer) => Object.assign(Object.create(this.p), layer))];
     this.pads = o.pads || []; this.audio = o.audio || {};
-    this.voices = []; this.held = []; this.events = [];
+    this.voices = []; this.held = []; this.events = []; this.notes = 0;
     this.last = new Float32Array(LANES); this.killed = 0; this.quiet = 1e9; this.first = true; this.dead = false;
     this.L = new Float64Array(128); this.R = new Float64Array(128);
     this.drive = [new Drive(), new Drive()]; this.cab = [new Filter(), new Filter()];
@@ -530,8 +530,17 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       if (v) { this.move(v.lane, pitch, lane); return; }
       if (p.mono) for (const x of this.voices) if (!x.killed) x.kill();
     }
-    const live = this.voices.filter((v) => !v.killed);
-    if (live.length >= MAX_VOICES) (live.find((v) => !v.held) || live[0]).kill();
+    let live = this.voices.filter((v) => !v.killed);
+    const need = this.layers.length;
+    // Steal whole notes together so layered presets neither overflow MAX_VOICES nor orphan upper layers.
+    while (live.length + need > MAX_VOICES) {
+      const victim = live.find((v) => !v.held) || live[0];
+      if (!victim) break;
+      const { note } = victim;
+      for (const v of live) if (v.note === note) v.kill();
+      live = live.filter((v) => !v.killed);
+    }
+    const note = ++this.notes;
     // Chance of its own for each note: the same note sounds the same wherever playing started and whatever
     // was played before it. What our sound is missing from an imported song was measured against it.
     this.layers.forEach((q, i) => {
@@ -539,6 +548,7 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       const v = new kinds[q.kind](q, at, vel, random(Math.imul(pitch, 0x9e3779b1) + i), pad, audio);
       if (i) { v.off = at - pitch; v.amp *= (q.level === undefined ? 1 : q.level) * (p.blend === undefined ? 1 : p.blend); }
       v.lane = lane;
+      v.note = note;
       this.voices.push(v);
     });
   }

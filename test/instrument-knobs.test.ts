@@ -1,6 +1,7 @@
 /** The knobs every instrument has besides its own, and the sounds that only the later instruments use. */
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { prepareWorklets } from '../src/engine/worklet.ts';
+import { createSynth } from '../src/instruments/synth.ts';
 import { drumSound } from '../src/instruments/kits.ts';
 import { defaultInstrumentParams, instrumentById, instruments, matchImported } from '../src/instruments/registry.ts';
 import type { InstrumentNode } from '../src/instruments/types.ts';
@@ -84,4 +85,58 @@ test('names from other apps: known ones keep their sound, and vague ones find a 
   // Another family than the type says: no.
   expect(id('Charango', 'bass')).toBe('synth-bass');
   expect(drumSound('dembow-kit/36')?.name).toBe('Kick');
+});
+
+test('wrong-type switch values are safely coerced to 0 or 1', async () => {
+  const ctx = new OfflineAudioContext(2, RATE, RATE);
+  await prepareWorklets(ctx);
+  const defs = [{ key: 'mono', label: 'Mono', type: 'switch' as const, default: false }];
+  const preset = { kind: 'sub', oscs: [['sine', 0, 1]], attack: 0.002, decay: 2, sustain: 1, release: 0.2, gain: 0.2, mono: false };
+  const node = createSynth(ctx, { preset, defs, params: { mono: 'yes' } });
+  const param = (node.output as AudioWorkletNode).parameters.get('m0')!;
+  expect(param.value).toBe(0);
+  const set = vi.spyOn(param, 'setValueAtTime');
+  for (const input of [5, 0.4, 0.5, -1, Number.NaN, true, false]) node.set('mono', input);
+  expect(set.mock.calls.map(([v]) => v)).toEqual([1, 0, 1, 0, 0, 1, 0]);
+  set.mockRestore();
+
+  const on = createSynth(ctx, { preset, defs: [{ ...defs[0]!, default: true }], params: { mono: 'yes' } });
+  expect((on.output as AudioWorkletNode).parameters.get('m0')!.value).toBe(1);
+
+  // Audio sanity: a string switch value must not produce NaN or break mono rendering.
+  const line = (n: InstrumentNode) => { n.play(57, 0.8, 0.05, 0.8); n.play(69, 0.8, 0.3, 0.3); };
+  const [str, big, under, half] = await sounds('saw-lead', [{ mono: 'yes' }, { mono: 5 }, { mono: 0.4 }, { mono: 0.5 }], line);
+  expect(level(str!, 220, 0.45)).toBeGreaterThan(0.3 * level(str!, 220, 0.15));
+  expect(level(under!, 220, 0.45)).toBeGreaterThan(0.3 * level(under!, 220, 0.15));
+  expect(level(big!, 220, 0.45)).toBeLessThan(0.05 * level(big!, 220, 0.15));
+  expect(level(half!, 220, 0.45)).toBeLessThan(0.05 * level(half!, 220, 0.15));
+});
+
+test('layered voice stealing kills every layer of the stolen note together', async () => {
+  const renderCap = async (layers: object[], heldCount: number) => {
+    const ctx = new OfflineAudioContext(2, Math.round(RATE * 0.25), RATE);
+    await prepareWorklets(ctx);
+    const preset = { kind: 'sub', oscs: [['sine', 0, 1]], attack: 0.002, decay: 5, sustain: 1, release: 1, gain: 0.05, layers };
+    const node = createSynth(ctx, { preset, defs: [], params: {} });
+    node.output.connect(ctx.destination);
+    node.play(45, 0.8, 0.01, 0.04);
+    for (let i = 0; i < heldCount; i++) node.play(72 + i, 0.8, 0.06, 0.5);
+    node.play(95, 0.8, 0.08, 0.5);
+    const data = (await ctx.startRendering()).getChannelData(0);
+    return (hz: number, sec: number) => probe(data, hz, Math.round(sec * RATE), 1764).level;
+  };
+  // 2-layer: 20 notes = 40 voices, note 20 triggers stealing; both layers of note 0 must die together.
+  const two = await renderCap([{ semis: 12, level: 1 }], 19);
+  expect(two(110, 0.02)).toBeGreaterThan(0.01);
+  expect(two(220, 0.02)).toBeGreaterThan(0.01);
+  expect(two(110, 0.14)).toBeLessThan(0.05 * two(110, 0.02));
+  expect(two(220, 0.14)).toBeLessThan(0.05 * two(220, 0.02));
+  // 3-layer: 13 notes = 39 voices, note 13 needs 3 more (42 > 40); all three layers of note 0 must die together.
+  const three = await renderCap([{ semis: 12, level: 1 }, { semis: 19, level: 1 }], 12);
+  expect(three(110, 0.02)).toBeGreaterThan(0.01);
+  expect(three(220, 0.02)).toBeGreaterThan(0.01);
+  expect(three(330, 0.02)).toBeGreaterThan(0.01);
+  expect(three(110, 0.14)).toBeLessThan(0.05 * three(110, 0.02));
+  expect(three(220, 0.14)).toBeLessThan(0.05 * three(220, 0.02));
+  expect(three(330, 0.14)).toBeLessThan(0.05 * three(330, 0.02));
 });
