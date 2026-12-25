@@ -4,6 +4,7 @@
  */
 import { matches } from '../engine/compare.ts';
 import { fft, twiddles } from '../engine/fft.ts';
+import { free as letGo } from '../engine/memory.ts';
 import { BANDS, binBands, learnPart, masterSpectrum, plan } from '../engine/mastering.ts';
 import { addVoices, joinPieces, type Piece } from '../engine/plain.ts';
 import { laneValues } from '../engine/regions.ts';
@@ -33,7 +34,7 @@ export const soundsIn = (x: unknown): Exclude<ArrayBufferView<ArrayBuffer>, Data
 
 /** Give the memory of used sounds back at once. Left to the browser, that of all workers adds up to more than everything else. */
 export function free(used: ArrayBufferView[]): void {
-  for (const x of used) (x.buffer as { transfer?(size: number): void }).transfer?.(0);
+  for (const x of used) letGo(x.buffer);
 }
 
 /** Both sides from a frame on, faded by the window. False when there is only silence. */
@@ -236,6 +237,7 @@ export function createParts(sampleRate: number, masterVolume: number, learned: M
         common(a, b, sums);
         both.set(sums, (block / CHECK) * STRIDE);
       }
+      free([...alone, ...sound]);
       return { level, power, both };
     },
   };

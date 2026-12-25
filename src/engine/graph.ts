@@ -1260,8 +1260,8 @@ export class Graph {
     return channels;
   }
 
-  /** What a track plays between two timeline frames, as it is stored where possible. The pieces are not copies. */
-  pieces(t: Track, from: number, to: number): Piece[] {
+  /** What a track plays between two timeline frames, as it is stored where possible. Only `own` ones may be given away or changed. */
+  pieces(t: Track, from: number, to: number, own = false): Piece[] {
     const render = isWhole(t) ? this.clip(t.exact!.assetId) : undefined;
     if (render?.sampleRate !== this.ctx.sampleRate) {
       const channels = this.mix(t, from, to);
@@ -1270,19 +1270,20 @@ export class Graph {
     // Most of an imported song is this, so it goes without a copy, and without its silences.
     return render.segments.filter((s) => s.at < to && s.at + s.frames > from).map((s) => {
       const [first, end] = [Math.max(from, s.at), Math.min(to, s.at + s.frames)];
-      return { at: first - from, channels: render.channels.map((data) => data.subarray(first - s.at + s.from, end - s.at + s.from)) };
+      const [a, b] = [first - s.at + s.from, end - s.at + s.from];
+      return { at: first - from, channels: render.channels.map((data) => (own ? data.slice(a, b) : data.subarray(a, b))) };
     });
   }
 
   /** What `addVoices` needs for `plainMix`. */
-  voices(from: number, to: number, busId: Id | null): Plain[] {
+  voices(from: number, to: number, busId: Id | null, own = false): Plain[] {
     // The last track first, like the audio library of the tests, so it comes to the same samples there.
     return this.plain.toReversed().flatMap((t): Plain[] => {
       const send = openSends(t).find((s) => s.busId === busId);
       if (busId !== null && !send) return [];
       const level = send && Math.fround(send.level);
       return [{
-        pieces: this.pieces(t, from, to), volume: Math.fround(t.volume), isSend: !!send,
+        pieces: this.pieces(t, from, to, own), volume: Math.fround(t.volume), isSend: !!send,
         steady: level !== undefined ? [level, level] : t.pan === 0 ? [1, 1] : balance(t.pan),
         levels: lanePoints(t, lane.volume), moves: lanePoints(t, send ? lane.send(send.busId) : lane.pan),
       }];

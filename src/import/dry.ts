@@ -4,9 +4,9 @@ import { isAudible, isOn } from '../model/ops.ts';
 import { createGraph, type GraphDeps, heardBuses, isPlain } from '../engine/graph.ts';
 import { renderProject } from '../engine/offline.ts';
 import { isWhole } from '../engine/kept.ts';
-import { copyPieces } from '../engine/plain.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import type { Sums } from './lanes.ts';
+import { free, soundsIn } from './rest-parts.ts';
 
 /**
  * Without effects that are all switched off: sound passes them bit for bit, but a track that has any would get a render of its
@@ -42,11 +42,13 @@ export async function dryMix(
     const sounds = await add(parts, (part) => {
       const [from, to] = [part * PART, Math.min(length, (part + 1) * PART)];
       onProgress(part / parts);
-      return [graph.voices(from, to, null).map((v) => ({ ...v, pieces: copyPieces(v.pieces) })), from, to - from, sampleRate, graph.values?.slice()];
+      return [graph.voices(from, to, null, true), from, to - from, sampleRate, graph.values?.slice()];
     });
     if (graph.starved.size) throw new Error('Some audio of the song isn\'t loaded.');
     const out = new AudioBuffer({ length, numberOfChannels: 2, sampleRate });
     sounds.forEach((sound, part) => sound?.forEach((data, c) => out.copyToChannel(data, c, part * PART)));
+    // As much as the mix itself.
+    free(soundsIn(sounds));
     return out;
   } finally {
     graph.dispose();

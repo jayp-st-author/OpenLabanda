@@ -1,4 +1,5 @@
 /** The checksum of ZIP files, on the page or in a worker (see files.ts). */
+import { free } from './memory.ts';
 
 /** What each byte does to the checksum, and after it, in rows of 256, what it still does 1 to 15 bytes later. */
 const table = new Uint32Array(16 * 256);
@@ -30,6 +31,11 @@ const SLICE = 4 << 20;
 
 export async function blobCrc(blob: Blob): Promise<number> {
   let crc = 0;
-  for (let at = 0; at < blob.size; at += SLICE) crc = crc32(crc, new Uint8Array(await blob.slice(at, at + SLICE).arrayBuffer()));
+  for (let at = 0; at < blob.size; at += SLICE) {
+    const bytes = await blob.slice(at, at + SLICE).arrayBuffer();
+    crc = crc32(crc, new Uint8Array(bytes));
+    // Several files at once would pile up.
+    free(bytes);
+  }
   return crc;
 }

@@ -1,4 +1,5 @@
 /** Reading 16-bit WAV files a slice at a time, on the page or in a worker (see files.ts). */
+import { free } from './memory.ts';
 import type { Clip } from './regions.ts';
 
 /** Silences at least this long are left out of renders. */
@@ -68,7 +69,10 @@ export async function readPcm(blob: Blob, { at, frames, channels }: Pcm, sampleR
   const each = async (use: (data: Int16Array, from: number) => void) => {
     for (let from = 0; from < frames; from += SLICE) {
       const byte = at + from * channels * 2;
-      use(new Int16Array(await blob.slice(byte, byte + Math.min(SLICE, frames - from) * channels * 2).arrayBuffer()), from);
+      const bytes = await blob.slice(byte, byte + Math.min(SLICE, frames - from) * channels * 2).arrayBuffer();
+      use(new Int16Array(bytes), from);
+      // Several files at once would pile up.
+      free(bytes);
     }
   };
   const { hear, end } = listenFor(LONG_SILENCE * sampleRate);

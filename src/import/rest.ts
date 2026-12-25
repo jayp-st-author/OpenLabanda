@@ -5,7 +5,7 @@ import { createGraph, isPlain, openSends, type GraphDeps } from '../engine/graph
 import type { Shares } from '../engine/mastering.ts';
 import { renderProject } from '../engine/offline.ts';
 import { pacer } from '../engine/pacer.ts';
-import { copyPieces, type Piece } from '../engine/plain.ts';
+import type { Piece } from '../engine/plain.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { addShares, describeTrack, MIXER } from '../engine/rest.ts';
 import { withoutOff } from './dry.ts';
@@ -160,7 +160,7 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
           const bare = withoutOff(t);
           const graph = await createGraph(ctx, { ...project, tracks: [bare], buses: [], exactMix: null }, audio, { deps, includeMaster: false, render: true });
           const { volume, pan, volumes, pans } = describeTrack(t, project, sampleRate);
-          await measure(t, (from, to) => copyPieces(graph.pieces(bare, from, to)), { volume, pan, volumes, pans }, graph.values);
+          await measure(t, (from, to) => graph.pieces(bare, from, to, true), { volume, pan, volumes, pans }, graph.values);
           graph.dispose();
           if (graph.starved.size) throw new Error(`Some audio of "${t.name}" isn't loaded.`);
         }

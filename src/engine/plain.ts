@@ -35,9 +35,6 @@ export const balance = (pan: number): [left: number, right: number] => {
   return [level(Math.cos(angle)), level(Math.sin(angle))];
 };
 
-/** To give away. */
-export const copyPieces = (pieces: Piece[]): Piece[] => pieces.map((p) => ({ ...p, channels: p.channels.map((data) => data.slice()) }));
-
 /** The pieces in one, with silence between them. A single one that has it all already stays as it is. */
 export function joinPieces(pieces: Piece[], frames: number, values?: Float32Array): Float32Array<ArrayBuffer>[] {
   const [first] = pieces;
