@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import type { Id, Project, Track } from '../model/types.ts';
 import { neededAssets } from '../engine/audio-store.ts';
 import { isWhole } from '../engine/kept.ts';
-import { apartOf, type Left, type Match, matches } from '../engine/match.ts';
+import { apartOf, isComparable, type Left, type Match, matches } from '../engine/match.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { MIXER } from '../engine/rest.ts';
 import { alone, isFrozen, isOn, isRecorded, renderOf, thawed } from '../model/ops.ts';
@@ -41,6 +41,7 @@ function dueOf({ exactMix, tracks }: Project): Track[] {
     return render && here.has(render) && !isFrozen(t) && (t.kind !== 'audio' || t.effects.some(isOn) || !isRecorded(t)) && t.regions.some((r) => !r.muted);
   }) ?? [];
 }
+const instrumentOf = (t: Track): string | null => (t.kind === 'audio' ? null : t.instrument?.id ?? null);
 /** The next one. Recordings come last: ours sound almost like the original already. */
 function nextOf(p: Project): Track | undefined {
   const { failed } = useMeasured.getState();
@@ -49,7 +50,7 @@ function nextOf(p: Project): Track | undefined {
 }
 
 export interface Measured {
-  /** How many tracks have a sound of ours, and how many of them are still to be measured. */
+  /** How many tracks have a sound of ours to compare with the original app's, and how many of them are still to be measured. */
   all: number;
   waiting: number;
   /** Whether one of them is set to Editable. */
@@ -65,8 +66,12 @@ export function measuredOf(p: Project): Measured {
   const out: Measured = { all: 0, waiting: 0, editable: false, known: [], unknown: [] };
   for (const t of dueOf(p)) {
     const render = renderOf(t)!;
-    const now = p.tracks.find((x) => x.id === t.id) ?? p.tracks.find((x) => renderOf(x) === render)!;
-    const left = matches.get(render)?.left;
+    const match = matches.get(render) ?? { instrument: instrumentOf(t), gains: [] };
+    // With another instrument or other effects it isn't a version of that render any more.
+    const same = p.tracks.filter((x) => renderOf(x) === render && isComparable(x, match));
+    const now = same.find((x) => x.id === t.id) ?? same[0];
+    if (!now) continue;
+    const { left } = match;
     out.all++;
     out.editable ||= thawed(now).playback === 'editable';
     if (left) out.known.push({ name: now.name, left });
@@ -91,7 +96,7 @@ async function measure({ exactMix }: Project, t: Track, signal: AbortSignal): Pr
     }
     const { matchTrack } = await import('../import/match.ts');
     const source: AudioSource = { ...held, get: (id) => sounds.get(id) ?? held.get(id), clip: (id) => (sounds.has(id) ? undefined : held.clip!(id)) };
-    matches.set(render, { instrument: t.kind === 'audio' ? null : t.instrument?.id ?? null, ...await matchTrack({ ...untouched, exactMix }, t, source, signal) });
+    matches.set(render, { instrument: instrumentOf(t), ...await matchTrack({ ...untouched, exactMix }, t, source, signal) });
     remember();
     useMeasured.setState((s) => ({ failed: new Set(s.failed) }));
     if (useStudio.getState().project.tracks.some((x) => renderOf(x) === render && !isWhole(x))) void syncPlayer(true);

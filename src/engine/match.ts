@@ -43,17 +43,20 @@ export interface Match {
  */
 export const matches = new Map<Id, Match>();
 
+/** Whether a track still has the instrument and effects of its render, so that a comparison with it means something. */
+export function isComparable(t: Track, { instrument, gains }: Match): boolean {
+  // Instruments differ far more than effects do, so for them it holds until another one is chosen.
+  if (t.kind !== 'audio') return instrument === t.instrument?.id;
+  if (instrument !== null) return false;
+  const fx = t.exact!.fx ?? [], on = t.effects.filter(isOn);
+  // Only tuned or stretched. Clips cut out of the render itself have none of its effects either, but they are BandLab's sound.
+  if (!fx.length) return !gains.length && !isRecorded(t);
+  return isGuided(t) || fx.every((id, i) => on[i]?.id === id);
+}
 /** What was measured for a track, or null when nothing is known or it doesn't fit any more. */
 function holding(t: Track): Match | null {
   const match = matches.get(renderOf(t) ?? '');
-  if (!match) return null;
-  // Instruments differ far more than effects do, so for them it holds until another one is chosen.
-  if (t.kind !== 'audio') return match.instrument === t.instrument?.id ? match : null;
-  if (match.instrument !== null) return null;
-  const fx = t.exact!.fx ?? [], on = t.effects.filter(isOn);
-  // Only tuned or stretched. Clips cut out of the render itself have none of its effects either, but they are BandLab's sound.
-  if (!fx.length) return !match.gains.length && !isRecorded(t) ? match : null;
-  return isGuided(t) || fx.every((id, i) => on[i]?.id === id) ? match : null;
+  return match && isComparable(t, match) ? match : null;
 }
 /** The gains for a track, or null when none are known or they don't fit. */
 export function matchOf(t: Track): readonly number[] | null {

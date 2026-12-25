@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { beforeEach, expect, it } from 'vitest';
 import { matches } from '../src/engine/match.ts';
-import { updateTrack } from '../src/model/ops.ts';
+import { newMidiRegion, updateTrack } from '../src/model/ops.ts';
 import type { Project } from '../src/model/types.ts';
 import { useMeasured } from '../src/ui/match-watch.ts';
 import { studio, ui } from './ui-kit.ts';
@@ -14,7 +14,7 @@ function openSong(): Project {
   const p = studio().project;
   const [first] = p.tracks;
   const tracks = NAMES.map((name) => ({
-    ...first!, id: name, name, playback: name === 'Plain' ? 'editable' as const : 'exact' as const, exact: { assetId: `render-${name}` },
+    ...first!, id: name, name, playback: name === 'Plain' ? 'editable' as const : 'exact' as const, exact: { assetId: `render-${name}`, fx: name === 'Plain' ? [] : [`fx-${name}`] },
     effects: name === 'Plain' ? [] : [{ id: `fx-${name}`, type: 'equalizer', bypass: false, params: {} }],
   }));
   const untouched = { ...p, tracks };
@@ -63,33 +63,52 @@ it('says how many tracks have been measured so far', () => {
   know('Lead', 1, 1);
   know('Bass', 1, 1);
   useMeasured.setState({ failed: new Set(['render-Pads']) });
-  expect([html().includes('Measured 2 of 5 tracks'), html().includes('2 tracks are close'), html().includes('Couldn\'t be measured: Pads'), told]).toEqual([true, true, true, 1]);
+  expect([html().includes('Measured 3 of 5 tracks'), html().includes('aria-valuenow="60"'), html().includes('2 tracks are close'), html().includes('Couldn\'t be measured: Pads'), told]).toEqual([true, true, true, true, 1]);
   off();
   // Without anything of ours in the song there is nothing to say.
   studio().open({ ...studio().project, exactMix: null });
   expect(html() + copied()).not.toContain('own instruments and effects');
 });
 
-it('warns at the switch to Editable of a track that is far off', () => {
+it('leaves out tracks that have other effects or another instrument now', () => {
   openSong();
-  /** The explanations of both choices, as given to their tooltips. */
-  const tips = (name: string) => {
+  for (const name of ['Lead', 'Bass']) know(name, 5, 5);
+  expect(html()).toContain('Measured 2 of 5 tracks');
+  // One that was measured, and one that wasn't yet.
+  for (const name of ['Bass', 'Pads']) studio().edit('Other effects', (p) => updateTrack(p, name, { effects: [] }));
+  expect([html().includes('Measured 1 of 3 tracks'), html().includes('Lead: far off'), html().includes('Bass: ')]).toEqual([true, true, false]);
+  studio().undo();
+  studio().undo();
+  expect([html().includes('Measured 2 of 5 tracks'), html().includes('Bass: far off')]).toEqual([true, true]);
+
+  const p = openSong();
+  const keys = { ...p.tracks[0]!, kind: 'instrument' as const, instrument: { id: 'bass', params: {} }, regions: [newMidiRegion(0, 1, [])] };
+  const untouched = { ...p, tracks: [keys] };
+  studio().open({ ...untouched, exactMix: { ...p.exactMix!, untouched } });
+  matches.set('render-Lead', { instrument: 'bass', gains: [], left: { loud: 5, tone: 5 } });
+  expect(html()).toContain('Lead: far off');
+  studio().edit('Another instrument', (now) => updateTrack(now, 'Lead', { instrument: { id: 'piano', params: {} } }));
+  expect(html()).not.toContain('own instruments and effects');
+});
+
+it('warns at the switch to Editable of a track that is far off, also without a mouse', async () => {
+  const { TrackSheet } = await import('../src/ui/phone/TrackSheet.tsx');
+  openSong();
+  /** What the button for Editable is described by. */
+  const about = (name: string) => {
     const track = studio().project.tracks.find((t) => t.name === name)!;
-    let found: string[] = [];
-    const Probe = () => {
-      const { children } = (ui.heads.PlaybackSwitch({ track }) as { props: { children: { props: { text: string } }[] } }).props;
-      found = children.map((c) => c.props.text);
-      return null;
-    };
-    renderToString(createElement(Probe));
-    return found;
+    const shown = renderToString(createElement(ui.heads.PlaybackSwitch, { track })).replaceAll('&#x27;', '\'');
+    const id = /aria-describedby="([^"]+)"[^>]*>Editable</.exec(shown)![1]!;
+    return shown.split(`id="${id}" hidden="">`)[1]!.split('<')[0];
   };
-  const before = tips('Bass')[1];
-  matches.set('render-Bass', { instrument: null, gains: [], left: { loud: 5, tone: 5 } });
-  studio().edit('Know', (p) => updateTrack(p, 'Bass', (t) => ({ ...t, exact: { ...t.exact!, fx: t.effects.map((e) => e.id) } })));
-  expect([before, tips('Bass')[1]]).toEqual([
-    'All of your clips with OpenLabanda.Studio\'s effects',
-    'All of your clips with OpenLabanda.Studio\'s effects. Our version of this track is far off from BandLab\'s',
-  ]);
-  expect(tips('Lead')[1]).toBe(before);
+  const sheet = (name: string) => {
+    studio().selectTrack(name);
+    return renderToString(createElement(TrackSheet)).replaceAll('<!-- -->', '').replaceAll('&#x27;', '\'');
+  };
+  const FAR = 'Our version of this track is far off from BandLab\'s';
+  const before = about('Bass');
+  expect([before, sheet('Bass').includes(`>${FAR}.</p>`)]).toEqual(['All of your clips with OpenLabanda.Studio\'s effects', false]);
+  know('Bass', 5, 5);
+  expect([about('Bass'), sheet('Bass').includes(`>${FAR}.</p>`)]).toEqual([`${before}. ${FAR}`, true]);
+  expect([about('Lead'), sheet('Lead').includes(FAR)]).toEqual([before, false]);
 });

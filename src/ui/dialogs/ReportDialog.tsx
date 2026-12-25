@@ -36,11 +36,14 @@ const OURS = 'Your tracks on OpenLabanda.Studio\'s own instruments and effects';
 function oursText({ all, waiting, editable, known, unknown }: Measured) {
   const levels = known.map((k) => ({ ...k, level: closeness(k.left) }));
   const close = levels.filter((k) => k.level === 'close').length;
+  // Those that couldn't be measured are done as well.
+  const done = all - waiting;
   return {
+    done,
     about: editable
       ? 'Tracks set to Exact play BandLab\'s own sound, so this only matters for tracks set to Editable and for new notes.'
       : 'These tracks play BandLab\'s own sound now, so this only matters for tracks you switch to Editable and for new notes.',
-    progress: waiting ? `Measured ${known.length} of ${plural(all, 'track')}` : '',
+    progress: waiting ? `Measured ${done} of ${plural(all, 'track')}` : '',
     tracks: levels.filter((k) => k.level !== 'close').map(({ name, level, left }) => ({
       far: level === 'far', title: `${name}: ${level === 'far' ? 'far off' : 'a little different'}.`,
       text: `${left.loud.toFixed(1)} dB louder or softer, ${left.tone.toFixed(1)} dB in tone, on average`,
@@ -171,7 +174,7 @@ export function ReportDialog() {
         <section className="report-notes">
           <h3>{OURS}</h3>
           <p>{ours.about}</p>
-          {ours.progress && <><p className="num">{ours.progress}</p><Progress value={1 - measured.waiting / measured.all} label={ours.progress} /></>}
+          {ours.progress && <><p className="num">{ours.progress}</p><Progress value={ours.done / measured.all} label={ours.progress} /></>}
           <ul className="num">
             {ours.tracks.map((t, i) => <li key={i}><Icon name={t.far ? 'warning' : 'info'} /><span><b>{t.title}</b> {t.text}</span></li>)}
             {ours.close && <li>{ours.close}</li>}

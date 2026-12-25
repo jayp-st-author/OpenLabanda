@@ -199,3 +199,26 @@ test('an imported song measures every track with a sound of ours, once, and is s
     expect(matches.size).toBe(0);
   }
 }, 120_000);
+
+test('goes on measuring when working out the rest has failed', async () => {
+  const { useRestFailed } = await import('../src/ui/rest-watch.ts');
+  const { measuredOf, watchMatches } = await import('../src/ui/match-watch.ts');
+  const t = asExact(audioTrack('t', [{ id: 'a', start: 0, duration: 1 }], { effects: [effect('one', 'equalizer')] }));
+  for (const id of ['a', 'render']) ui.session.audio.put(id, audio(noise(SR, 7).map((v) => v * 0.1)));
+  const untouched = song(t);
+  studio().open({ ...untouched, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1, untouched } });
+  ui.song.useApp.setState({ screen: 'studio' });
+  ui.session.useTransportState.setState({ loading: false });
+  const { project } = studio();
+  const stop = watchMatches();
+  try {
+    // Until then it waits for the rest.
+    await new Promise((done) => { setTimeout(done, 200); });
+    expect(measuredOf(project)).toMatchObject({ all: 1, waiting: 1 });
+    useRestFailed.setState({ [project.id]: true });
+    await expect.poll(() => measuredOf(project), { timeout: 30_000 }).toMatchObject({ waiting: 0, known: [{ name: t.name }], unknown: [] });
+  } finally {
+    stop();
+    useRestFailed.setState({}, true);
+  }
+}, 60_000);
