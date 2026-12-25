@@ -1,7 +1,7 @@
 /** Stretched and pitch-shifted copies of audio, made ahead of time and shared by playback and export. */
 import type { AudioRegion, PitchEdit } from '../model/types.ts';
-import { clamp } from '../model/ops.ts';
-import { isHeard, stretchRate, stretchStart, type Clip } from './regions.ts';
+import { clamp, stretchStart } from '../model/ops.ts';
+import { frameAt, isHeard, stretchRate, type Clip } from './regions.ts';
 import { HOP, stretchFrames, type Frames } from './stretch-frames.ts';
 import { withEdits } from './stretch-notes.ts';
 import type { StretchJob, StretchReply } from './stretch-worker.ts';
@@ -26,26 +26,31 @@ const alike = (a: Span, b: Span): boolean => a.rate === b.rate && a.semitones ==
   && (a.clip === b.clip || (a.from === b.from && JSON.stringify(a.clip) === JSON.stringify(b.clip)));
 export const covers = (a: Span, b: Span): boolean => alike(a, b) && a.from <= b.from && a.to >= b.to;
 
+/** Up to which frame a copy for one clip reads its recording: a window further than it plays. */
+const reachOf = ({ rate, semitones, from, to }: Span, loop: number): number =>
+  from + Math.ceil(loop ? loop + 1 : (to - from) * rate + 4096 * 2 ** (semitones / 12)) + 2;
+
 /** What a region needs of its recording, in whole seconds so small trims need nothing new. Null if it only plays silence. */
 export function spanOf(r: AudioRegion, { length, sampleRate }: AudioBuffer): Span | null {
-  const played = (r.loopLength > 1e-3 ? Math.min(r.loopLength, r.duration) : r.duration) * r.playbackRate;
-  // Reversed clips count from the end.
-  const start = r.reversed ? length / sampleRate - r.offset - played : r.offset;
-  if (start * sampleRate >= length || start + played <= 0) return null;
   const edits = r.pitchEdits?.some(isHeard) && { edits: r.pitchEdits };
   const rate = stretchRate(r);
   const begin = rate !== 1 || r.pitchShift ? stretchStart(r) : null;
   if (begin) {
-    const at = Math.round(begin.start * sampleRate);
+    const at = frameAt(begin.start, sampleRate);
     // A quarter more than to the nearest frame is what fits all clips that were measured.
     const from = Math.floor(begin.offset * sampleRate + (at - begin.start * sampleRate) * rate + 0.75);
     const loop = begin.loopLength * rate * sampleRate;
     const frames = Math.ceil(begin.into + r.duration + EPS) * sampleRate;
-    return {
+    const span = {
       rate, semitones: r.pitchShift, from, to: from + (loop ? frames : Math.min(frames, Math.ceil((length - from) / rate))), ...edits,
       clip: { grid: ((at % HOP) + HOP) % HOP, loop, reversed: r.reversed },
     };
+    return from >= length || reachOf(span, loop) <= 0 ? null : span;
   }
+  const played = (r.loopLength > 1e-3 ? Math.min(r.loopLength, r.duration) : r.duration) * r.playbackRate;
+  // Reversed clips count from the end.
+  const start = r.reversed ? length / sampleRate - r.offset - played : r.offset;
+  if (start * sampleRate >= length || start + played <= 0) return null;
   return {
     rate, semitones: r.pitchShift,
     from: Math.round(Math.max(0, Math.floor(start - PAD + EPS)) * sampleRate),
@@ -100,12 +105,13 @@ export function forgetStretched(source: AudioBuffer, keep: ReadonlySet<Clip>): v
   copies?.splice(0, copies.length, ...copies.filter((c) => !c.made || keep.has(c.made)));
 }
 
-async function renderClip(source: AudioBuffer, { rate, semitones, from, to, edits }: Span, { grid, loop, reversed }: NonNullable<Span['clip']>): Promise<Clip> {
+async function renderClip(source: AudioBuffer, span: Span, { grid, loop, reversed }: NonNullable<Span['clip']>): Promise<Clip> {
+  const { rate, semitones, from, to, edits } = span;
   const { sampleRate, length: all } = source;
   const length = to - from;
   // Frames of the recording it can reach, as it is played.
   const begin = clamp(from, 0, all);
-  const end = clamp(from + Math.ceil(loop ? loop + 1 : length * rate + 4096 * 2 ** (semitones / 12)) + 2, begin, all);
+  const end = clamp(reachOf(span, loop), begin, all);
   const input = await withEdits(source, edits ?? [], reversed ? all - end : begin, reversed ? all - begin : end);
   if (reversed) for (const c of input) c.reverse();
   const job: Frames = { input, first: begin - from, sampleRate, rate, semitones, grid, loop, length };

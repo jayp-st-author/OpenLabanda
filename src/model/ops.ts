@@ -3,7 +3,7 @@
  * Nothing here knows about sound or the screen.
  */
 import type {
-  AudioRegion, AutomationPoint, Chain, Effect, ExactMix, Id, Mastering, MidiRegion, Note, Project, Region, Track, TrackKind,
+  AudioRegion, AutomationPoint, Chain, Effect, ExactMix, Id, Mastering, MidiRegion, Note, Project, Region, StretchStart, Track, TrackKind,
 } from './types.ts';
 import { lane } from './types.ts';
 
@@ -387,17 +387,32 @@ export function withFades<R extends Region>(r: R, fadeIn: number, fadeOut: numbe
   } as R;
 }
 
+/** Seconds. Repeats, or silence before the sound, that make a clip longer would take too much memory as one sound. */
+const LONGEST_FILLED = 1200;
+/** Where the stretching of a clip begins that stretches as the original app does; null for all others. */
+export function stretchStart(r: AudioRegion): StretchStart | null {
+  const s = r.stretch;
+  // ponytail: clips longer than that fall back to the other engine, up to 0.05 s off. Make them in parts if songs need it.
+  if (!s || !r.preservePitch || ((r.loopLength > 0 || s.offset < 0) && s.into + r.duration > LONGEST_FILLED)) return null;
+  const passed = s.loopLength > 0 ? s.into - Math.floor(s.into / s.loopLength + 1e-6) * s.loopLength : s.into;
+  const fits = Math.abs(s.offset + passed * r.playbackRate - r.offset) < 1e-6
+    && (r.loopLength ? Math.abs(r.loopLength - s.loopLength) < 1e-9 && Math.abs(passed) < 1e-6 : !s.loopLength || passed + r.duration < s.loopLength + 1e-6);
+  // Anything else was changed since, and the original app would begin anew too.
+  return fits ? s : { start: r.start, offset: r.offset, loopLength: r.loopLength, into: 0 };
+}
+
 /** The part of a region between two timeline positions, sounding exactly as it did inside the whole. */
 export function sliceRegion(r: Region, from: number, to: number): Region[] {
   const a = Math.max(from, r.start);
   const b = Math.min(to, regionEnd(r));
   if (b - a < MIN_LENGTH) return [];
+  const begin = r.type === 'audio' && (stretchStart(r) ?? r.stretch);
   const piece = (start: number, end: number, offset: number, loopLength: number): Region => {
     const [inCut, outCut] = [(r.fadeInCut ?? 0) + start - r.start, (r.fadeOutCut ?? 0) + regionEnd(r) - end];
     // A note that is held across the cut keeps the loudness it began with, so notes need a fade-in that is over, too.
     const fadeIn = r.type === 'audio' && inCut > r.fadeIn - 1e-9 ? 0 : r.fadeIn;
     const fadeOut = outCut > r.fadeOut - 1e-9 ? 0 : r.fadeOut;
-    const stretch = r.type === 'audio' && r.stretch && { stretch: { ...r.stretch, into: r.stretch.into + start - r.start } };
+    const stretch = begin && { stretch: { ...begin, into: begin.into + start - r.start } };
     return withFades({ ...r, ...stretch, id: newId(), start, duration: end - start, offset, loopLength }, fadeIn, fadeOut, inCut, outCut);
   };
   const out: Region[] = [];
