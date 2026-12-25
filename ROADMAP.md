@@ -22,10 +22,10 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
-| [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
+| [Sharing and working together](#sharing-and-working-together) | 5 | 8 | 0 | 0 | 13 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 146 | 20 | 14 | 9 | 189 |
+| **All** | 145 | 21 | 14 | 9 | 189 |
 
 ## Milestones
 
@@ -39,6 +39,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Exports in seconds | December 24, 2026 | A song of 4:18 with effects on many tracks takes 5 to 6 seconds. It took 82. |
 | Edits keep BandLab's sound | December 24, 2026 | Move a clip or change a beat, and everything you didn't touch still sounds like BandLab's mix. |
 | New effects and a new tempo keep it too | December 25, 2026 | An effect you add plays on top of BandLab's sound, and a faster or slower song still takes its hits and notes from BandLab's recording. |
+| The Library is the home page | December 25, 2026 | Opening the studio shows your own songs. |
 | Bringing BandLab songs over | By January 22, 2027 | The whole project with its tracks, notes, effects and mix. [What comes along](#bringing-your-songs-over) |
 | Making a full song | By January 22, 2027 | [Recording](#recording), [arranging](#arranging), [notes and drums](#notes-and-drums), [instruments](#instruments-and-sounds), [effects](#effects), [mixing](#mixing-and-mastering) and [exporting](#exporting) |
 | Working on songs together | By January 22, 2027 | [Sharing and working together](#sharing-and-working-together). Inviting, live changes and chat are built, but not switched on yet. |
@@ -51,7 +52,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Bring a whole BandLab project over with one press | 🟡 | Works on a computer with the bookmark or the extension. A phone can't run them, but it can open the finished file. Sign in to BandLab first. Tests; three songs of up to 19 tracks and 409 MB brought over by hand. |
-| Bring your whole BandLab library over in one go | ✅ | On a computer. Press the bookmark on BandLab's Library page and choose the songs; they keep their picture, date and people, and it goes on after a stop. Tests; three songs of up to 19 tracks brought over by hand in one go, each as close to BandLab's mix as when it came alone. |
+| Bring your whole BandLab library over in one go | ✅ | On a computer. Press the bookmark on BandLab's Library page and choose the songs; they keep their picture, date and people, and it goes on after a stop. Tests; three songs of up to 19 tracks brought over by hand in one go, each as close to BandLab's mix as when it came alone. A whole large library hasn't been tried yet. |
 | Tempo, time signature, key, tracks, clips, fades and mixer settings come along | ✅ | Tests; checked by hand. |
 | Notes and drum patterns come along | ✅ | Tests; checked by hand. |
 | Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
@@ -148,7 +149,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| Virtual instruments: keys, synths, bass, guitars, strings, brass | 🟡 | 284 instruments and 19 drum kits, all our own, with family browsing, search, favourites and arrow-key previews. BandLab has more than 400. Tests. Listen through the new instruments and replace the ones that are too alike. |
+| Virtual instruments: keys, synths, bass, guitars, strings, brass | 🟡 | 284 instruments and 19 drum kits, all our own, with family browsing, search, favourites and arrow-key previews. BandLab has more than 400. Tests. Nobody has listened to all the new ones yet, and some may sound much alike. |
 | Drum kits | ✅ | 19 kits of 16 sounds. Tests; nine checked by hand. |
 | Shape the sound of an instrument ◆ | ✅ | Attack, release, tone, vibrato, width and octave on every instrument, plus glide and one-voice mode on basses, leads, brass, woodwinds and retro game sounds, alongside each instrument's own knobs. Tests. |
 | Sampler with 16 pads | ✅ | Sounds can be longer than a minute. Tests; checked by hand. |
@@ -165,7 +166,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Library of free loops and single sounds | ✅ | 16 packs of 128 loops and 489 single sounds made from our own instruments and kits, plus your own files. BandLab's own library stays with BandLab. Tests. |
 | Packs, favourites and collections | ✅ | 16 packs, hearts for favourites, named collections and recently used sounds, kept in this browser. Tests. |
 | Find sounds by genre, instrument, tempo and key | ✅ | Search by name, pack, genre, instrument or mood, and filter by kind, genre, instrument, major or minor, and tempo range. Tests. |
-| Listen to sounds and drag them into the song | ✅ | Hear loops in the song's key and tempo, and drag or double-click them into the song or onto a sampler pad or drum row. Press L to open. Tests. |
+| Listen to sounds and drag them into the song | ✅ | Hear loops in the song's key and tempo, and drag or double-click them into the song or onto a sampler pad or drum row. Press L to open. Tests; adding loops checked by hand. |
 | Your own sounds online, with tags ◆ | 🟡 | Add your own files with tempo, key, genre and mood, and have them follow the song's key and tempo. Kept in this browser, not synced online yet. Tests. |
 | Finished beats to sing or rap over | ⬜ | You can import a beat you have. |
 | Weekly limits on sounds | ➖ | We have no paid plans, so there is nothing to limit. |
@@ -235,7 +236,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Master a song to sound like another one ◆ | ✅ | Choose a reference audio file to measure a smoothed tone curve and loudness match (only the curve and name are kept), or keep BandLab's learned mastering. Tests. |
 | Input level before mastering, set by hand or by itself | ✅ | Manual input knob plus Auto button calibrated to -18 LUFS. Tests. |
 | Master finished files, several at once | ✅ | Master files dialog in the Library and song menu processes one file at a time into one file or one ZIP. Tests. |
-| AutoMix ◆ | 🟡 | One press sets level, side, EQ, compression and a little room for every track, in four styles, with Before and After and a way back. Tests. Nobody has judged it by ear on real songs yet. |
+| AutoMix ◆ | 🟡 | One press sets level, side, EQ, compression and a little room for every track, in four styles, with Before and After and a way back. Tests; checked by hand. Nobody has judged it by ear on real songs yet. |
 | Split a song into voice, drums, bass and the rest | ⬜ | Planned. |
 | Split into seven parts, strings and backing vocals ◆ | ⬜ |  |
 | 360 Reality Audio | ⬜ |  |
@@ -258,7 +259,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| The Library: all your projects on the home page | ✅ | With pictures, length, tempo, key and people, search, sorting, playing without opening, versions, copies and deleted songs. Your songs only, no feed. Tests; checked by hand at the size of a computer and of a phone. |
+| The Library: all your projects on the home page | 🟡 | With pictures, length, tempo, key and people, search, sorting, playing without opening, versions, copies and deleted songs. Your songs only, no feed. Works on a computer. On a phone, once the songs fill more than the screen, the newest ones, the search and the Import button can't be reached. You can't export a song's mix from here. Tests; tried by hand. |
 | Keep versions of a song and go back to them | ✅ | Tests; checked by hand. |
 | Saved by itself | ✅ | In your browser. Tests; checked by hand. |
 | Get a deleted song back for 30 days | ✅ | Tests; checked by hand. |
