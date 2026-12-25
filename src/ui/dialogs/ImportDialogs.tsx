@@ -7,7 +7,7 @@ import { Button, Dialog, NumberField, Progress, Select } from '../controls.tsx';
 import { plural } from '../format.ts';
 import { chooseFiles, importDeps, takeFiles } from '../files.ts';
 import { openProject } from '../song.ts';
-import { messageOf } from '../toast.ts';
+import { during, messageOf } from '../toast.ts';
 import { TIME_SIGNATURES } from '../music.ts';
 import { closeDialog, showDialog } from './ask.tsx';
 import { ReportDialog } from './ReportDialog.tsx';
@@ -87,9 +87,11 @@ function StemsDialog({ files }: { files: File[] }) {
     setError('');
     try {
       const timeSignature = signature.split('/').map(Number) as [number, number];
-      const result = await importStems(files.map((f) => ({ name: f.name, blob: f })), { bpm, timeSignature, name }, importDeps);
-      const project = await finishImport(result, (fraction, text) => setWorking({ text, fraction }));
-      await openProject(project, result.assets, result.audio);
+      await during(async () => {
+        const result = await importStems(files.map((f) => ({ name: f.name, blob: f })), { bpm, timeSignature, name }, importDeps);
+        const project = await finishImport(result, (fraction, text) => setWorking({ text, fraction }));
+        await openProject(project, result.assets, result.audio);
+      });
       openReport();
     } catch (e) {
       setError(messageOf(e));

@@ -14,6 +14,7 @@ export const focused = { el: null as Stand | null };
 
 /** An element with sizes that never change. */
 export class Stand extends EventTarget {
+  nodeType = 1;
   style: Any = {};
   dataset: Record<string, string> = {};
   classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
@@ -34,7 +35,7 @@ export class Stand extends EventTarget {
     });
   }
   closest(selector: string): Stand | null {
-    for (let f: Fiber | null = this.fiber; f; f = f.parent) if (f.el?.matches(selector)) return f.el;
+    for (let f: Fiber | null = this.fiber; f; f = placeOf(f)) if (f.el?.matches(selector)) return f.el;
     return null;
   }
   querySelector(selector: string): Stand | null { return this.querySelectorAll(selector)[0] ?? null; }
@@ -55,6 +56,8 @@ export class Stand extends EventTarget {
   }
 }
 
+/** Where it is on the page, which for a portal is the element it draws into. */
+const placeOf = (f: Fiber): Fiber | null => (f.type === PORTAL ? (f.props.into as Stand).fiber : f.parent);
 const hosts = (f: Fiber): Fiber[] => [...(f.el ? [f] : []), ...f.kids.flatMap(hosts)];
 const internals = (React as unknown as Record<string, { H: unknown }>).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE!;
 const same = (a?: readonly unknown[], b?: readonly unknown[]) => !!a && !!b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
@@ -94,9 +97,12 @@ function dispatcher(f: Fiber) {
 }
 
 const stale = (f: Fiber): boolean => f.dirty || f.hooks.some((h) => h.get && !Object.is(h.get(), h.value)) || f.kids.some(stale);
+const PORTAL = Symbol.for('react.portal');
 const childrenOf = (node: unknown): ReactElement[] => (
-  Array.isArray(node) ? node.flatMap(childrenOf) : node && typeof node === 'object' && 'type' in node ? [node as ReactElement] : []
+  Array.isArray(node) ? node.flatMap(childrenOf) : isPortal(node) ? [{ type: PORTAL, key: node.key, props: { into: node.containerInfo, children: node.children } } as never] : node && typeof node === 'object' && 'type' in node ? [node as ReactElement] : []
 );
+
+const isPortal = (node: unknown): node is { key: string | null; containerInfo: Stand; children: unknown } => (node as Any | null)?.$$typeof === PORTAL;
 
 function render(old: Fiber | undefined, element: ReactElement, parent: Fiber | null): Fiber {
   const props = element.props as Any;
@@ -131,7 +137,7 @@ function render(old: Fiber | undefined, element: ReactElement, parent: Fiber | n
   const earlier = f.kids;
   const kept = new Set<Fiber>();
   const pairs = childrenOf(inside).map((child, i) => {
-    const match = earlier.find((k, at) => !kept.has(k) && k.type === child.type && k.key === child.key && (child.key !== null || at === i));
+    const match = earlier.find((k, at) => !kept.has(k) && k.type === child.type && k.props.into === (child.props as Any).into && k.key === child.key && (child.key !== null || at === i));
     if (match) kept.add(match);
     return [match, child] as const;
   });

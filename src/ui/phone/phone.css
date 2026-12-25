@@ -54,6 +54,8 @@ html[data-size='phone'] {
   .choices { flex-wrap: wrap; }
   .choices button { flex: 1 0 30%; }
   .toasts { inset: calc(var(--up) + var(--topbar) + 8px) calc(8px + var(--right)) auto calc(8px + var(--left)); width: auto; max-width: none; transform: none; }
+  /* Clear of a dialog's Close button, however high the dialog is. */
+  .ctl-dialog > .toasts { top: calc(var(--pan, 0px) + var(--up) + 72px); }
   .toast { flex-wrap: wrap; }
   .toast > span { flex: 1 1 60%; }
 

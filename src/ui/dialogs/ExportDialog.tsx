@@ -6,7 +6,7 @@ import { Button, Dialog, Progress, Select, Switch } from '../controls.tsx';
 import { type ExportOptions, exportSong, type Kind, wasCancelled } from '../exporting.ts';
 import { formatDb, formatTime } from '../format.ts';
 import { download, fileName, saveBundle } from '../song.ts';
-import { messageOf } from '../toast.ts';
+import { during, messageOf } from '../toast.ts';
 import { closeDialog } from './ask.tsx';
 
 const KINDS: { value: Kind | 'olab'; label: string; about: string }[] = [
@@ -49,7 +49,7 @@ export function ExportDialog() {
         await saveBundle();
         setMessage({ text: 'Exported.' });
       } else {
-        const { blob, ext, lowered = 1 } = await exportSong(song(), { ...options, kind }, control.signal, setProgress);
+        const { blob, ext, lowered = 1 } = await during(() => exportSong(song(), { ...options, kind }, control.signal, setProgress));
         download(blob, fileName(kind === 'stems' ? `${project.name} stems` : project.name, ext));
         setMessage({ text: lowered > 1.0005 ? `Exported, ${formatDb(lowered)} quieter than here so that no loud moment is cut off.` : 'Exported.' });
       }
