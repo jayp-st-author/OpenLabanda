@@ -21,10 +21,13 @@ let tab = new Tab();
 Object.defineProperty(globalThis, 'history', { configurable: true, get: () => tab });
 Object.assign(globalThis, { location: { origin: '', pathname: '/studio/', search: '', get hash() { return tab.entries[tab.at]!.hash; } } });
 
+const settings = vi.hoisted(() => ({ online: true }));
+vi.mock('../src/online/config.ts', async (real) => ({ ...await real<object>(), get onlineAvailable() { return settings.online; } }));
+
 const { db, player } = await import('../src/ui/session.ts');
 const { closeSong, newSong, openSaved, useApp } = await import('../src/ui/song.ts');
 const { useStudio } = await import('../src/model/store.ts');
-const { openAddress, watchAddress } = await import('../src/ui/home/address.ts');
+const { openAddress, showBand, useBand, watchAddress } = await import('../src/ui/home/address.ts');
 
 const disk = new Map<string, Project>();
 let expired = 0;
@@ -41,6 +44,8 @@ let off = () => {};
 beforeEach(() => {
   tab = new Tab();
   full = false;
+  settings.online = true;
+  useBand.setState({ id: null });
   disk.clear();
   for (const id of ['a', 'b']) disk.set(id, { ...newProject(id), id });
   useApp.setState({ screen: 'start', notice: '', save: 'saved' });
@@ -121,7 +126,50 @@ it('leaves other addresses to others', async () => {
   await openSaved('a');
   tab.type('#invite=code');
   await quiet();
-  expect(useApp.getState().screen).toBe('studio');
+  // It is still there for them to read, because they hear of it a moment later.
+  expect([useApp.getState().screen, location.hash]).toEqual(['studio', '#invite=code']);
+});
+
+const [one, two] = [crypto.randomUUID(), crypto.randomUUID()];
+const band = () => [useBand.getState().id, ...now()];
+
+it('a band\'s page has an address, and a song opened from it leads back to it', async () => {
+  showBand(one);
+  expect(band()).toEqual([one, null, `#band/${one}`, '']);
+  showBand(two);
+  expect(band()).toEqual([two, null, `#band/${two}`, '']);
+  tab.back(); await quiet();
+  expect(band()).toEqual([null, null, '']);
+  tab.forward(); await quiet();
+  expect(band()).toEqual([two, null, `#band/${two}`, '']);
+  await openSaved('a');
+  expect(band()).toEqual([two, 'a', '#song/a', `#band/${two}`, '']);
+  tab.back(); await quiet();
+  expect(band()).toEqual([two, null, `#band/${two}`, '']);
+  tab.forward(); await quiet();
+  await closeSong(); await quiet();
+  expect(band()).toEqual([two, null, `#band/${two}`, '']);
+  // One of the Library's own lists.
+  showBand(null); await quiet();
+  expect(band()).toEqual([null, null, '']);
+});
+
+it('a reload shows the band again, also below a song', async () => {
+  tab.entries = [{ hash: `#band/${one}`, state: null }];
+  await openAddress();
+  expect(band()).toEqual([one, null, `#band/${one}`, '']);
+  await openSaved('a');
+  useBand.setState({ id: null });
+  await openAddress();
+  await closeSong(); await quiet();
+  expect(band()).toEqual([one, null, `#band/${one}`, '']);
+});
+
+it('without the online settings a band\'s address means nothing', async () => {
+  settings.online = false;
+  tab.entries = [{ hash: `#band/${one}`, state: null }];
+  await openAddress();
+  expect(band()).toEqual([null, null, `#band/${one}`]);
 });
 
 it('goes back while the sounds of a song are still being read', async () => {

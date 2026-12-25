@@ -1,4 +1,4 @@
-/** Bands: a fixed group that shares songs, with one chat. The Library can place `BandLinks` and `BandPage`; dialogs hold them until then. */
+/** Bands: a fixed group that shares songs, with one chat. The Library shows `BandLinks` and `BandPage`, and dialogs do elsewhere. */
 import { useEffect, useState } from 'react';
 import { type Band, bandPicture, changeBand, deleteBand, leaveBand, makeBand, type Mate, moveToBand, watchBand } from '../../online/bands.ts';
 import { type Message, post } from '../../online/chat.ts';
@@ -18,13 +18,13 @@ import { colorsOf, useOnline } from './state.ts';
 
 export const openBand = (id: string): void => showDialog(<BandDialog id={id} />);
 
-/** My bands. Nothing while there is none. */
-export function BandLinks({ open = openBand }: { open?(id: string): void }) {
+/** My bands. Nothing while there is none. `current`: the one whose page is shown. */
+export function BandLinks({ open = openBand, current }: { open?(id: string): void; current?: string | null }) {
   const bands = useOnline((s) => s.bands);
   if (!bands.length) return null;
   return (
     <ul className="band-links" aria-label="Bands">
-      {bands.map((b) => <li key={b.id}><button type="button" onClick={() => open(b.id)}><BandFace band={b} /><span>{b.name}</span></button></li>)}
+      {bands.map((b) => <li key={b.id}><button type="button" aria-current={b.id === current ? 'page' : undefined} onClick={() => open(b.id)}><BandFace band={b} /><span>{b.name}</span></button></li>)}
     </ul>
   );
 }
@@ -44,19 +44,19 @@ export function BandsDialog() {
   );
 }
 
-/** Without a `band` a new one. */
-export function EditBandDialog({ band }: { band?: Band }) {
+/** Without a `band` a new one. `done`: where to go afterwards, instead of to the band's dialog. */
+export function EditBandDialog({ band, done = openBand }: { band?: Band; done?(id: string): void }) {
   const [name, setName] = useState(band?.name ?? '');
   const [picture, setPicture] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   useEffect(() => { if (band) bandPicture(band).then((x) => setPicture((now) => now ?? x), console.debug); }, []);
   const { busy, error, run } = useJob();
-  const back = () => { if (band) openBand(band.id); else closeDialog(); };
+  const back = () => { if (band) done(band.id); else closeDialog(); };
   const save = () => void run(async () => {
     const id = band?.id ?? await makeBand(name, picture);
     if (band) await changeBand(id, { name, ...(changed ? { picture } : {}) });
     await refreshLists();
-    openBand(id);
+    done(id);
   });
   return (
     <Dialog title={band ? 'Change the band' : 'New band'} onClose={closeDialog}>
@@ -75,8 +75,11 @@ export function BandDialog({ id }: { id: string }) {
   return <Dialog title={name ?? 'Band'} onClose={closeDialog} wide><BandPage id={id} left={() => showDialog(<BandsDialog />)} /></Dialog>;
 }
 
-/** Everything about one band. `left`: where to go when it is over, because this person left it or it was deleted. */
-export function BandPage({ id, left }: { id: string; left?(): void }) {
+/**
+ * Everything about one band. `left`: where to go when it is over, because this person left it or it was deleted.
+ * `edited`: where to go after changing its name or picture.
+ */
+export function BandPage({ id, left, edited }: { id: string; left?(): void; edited?(): void }) {
   const band = useOnline((s) => s.bands.find((b) => b.id === id));
   const me = useOnline((s) => s.me);
   const [people, setPeople] = useState<Mate[]>([]);
@@ -103,9 +106,9 @@ export function BandPage({ id, left }: { id: string; left?(): void }) {
       <div className="online-head">
         <BandFace band={band} size={72} />
         <span className="rows-main"><b>{band.name}</b><small className="dim">{people.length ? plural(people.length, 'person', 'people') : ''}</small></span>
-        {owner && <Button icon="pencil" onClick={() => showDialog(<EditBandDialog band={band} />)}>Change name or picture</Button>}
+        {owner && <Button icon="pencil" onClick={() => showDialog(<EditBandDialog band={band} done={edited} />)}>Change name or picture</Button>}
       </div>
-      <section className="online-part"><h3>Songs</h3><OnlineSongs band={id} /><ShareOpenSong band={band} /></section>
+      <section className="online-part online-list"><h3>Songs</h3><OnlineSongs band={id} /><ShareOpenSong band={band} /></section>
       <section className="online-part"><h3>Chat</h3><BandChat id={id} people={people} messages={messages} /></section>
       <section className="online-part">
         <h3>People</h3>

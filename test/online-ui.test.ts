@@ -269,6 +269,31 @@ it('makes a band, and the share window moves a song in and out', async () => {
   expect(answers.asked).toContainEqual(['bandSong', { song: 's', band: null }]);
 });
 
+it('the Library lists my bands and shows one in its main area, only for whoever is signed in', async () => {
+  const { showBand } = await import('../src/ui/home/address.ts');
+  vi.stubGlobal('history', { state: null, pushState: (_: unknown, __: string, to: string) => { location.hash = to; }, replaceState: (_: unknown, __: string, to: string) => { location.hash = /#.*$/.exec(to)?.[0] ?? ''; } });
+  const id = crypto.randomUUID();
+  const s = show(Home, { openFiles() {} });
+  await settle();
+  expect(s.text()).not.toContain('Bands');
+  answers.at = { 'mybands/a0': { [id]: 'owner' }, [`bands/${id}`]: { name: 'The Band' } };
+  useOnline.setState({ bands: [{ id, name: 'The Band', role: 'owner' }] });
+  const all = () => s.all('nav')[0]!.children[0]!;
+  const link = () => s.all('button').find((el) => el.children.length === 2 && attribute(el.children[1]!, 'children') === 'The Band');
+  await vi.waitFor(() => { refresh(); expect(link()).toBeDefined(); });
+  expect(s.text()).toContain('Bands');
+  fire(link()!, 'onClick');
+  await vi.waitFor(() => { refresh(); expect(s.find('Delete band')).toBeDefined(); });
+  expect([location.hash, attribute(link()!, 'aria-current'), attribute(all(), 'aria-current'), s.find('Import')]).toEqual([`#band/${id}`, 'page', undefined, undefined]);
+  button(s, 'All songs'); refresh();
+  expect([location.hash, s.find('Delete band'), attribute(all(), 'aria-current'), !!s.find('Import')]).toEqual(['', undefined, 'page', true]);
+  showBand(id);
+  useOnline.setState({ me: null, bands: [] });
+  refresh();
+  expect([s.find('Delete band'), s.text().includes('Bands')]).toEqual([undefined, false]);
+  showBand(null);
+});
+
 it('edits a profile, and says when a username is taken without losing what was typed', async () => {
   const { ProfileDialog, EditProfileDialog } = await import('../src/ui/online/Profile.tsx');
   const old = { id: 'a0', name: 'Anna Ray', handle: null, about: '', picture: null, songs: [{ id: 'p', name: 'Out', at, seconds: 61, copy: false }] };
@@ -312,6 +337,18 @@ it('a published song says who made it, is fetched only to be played, and offers 
   button(mine, 'Save without a new mix');
   await vi.waitFor(() => { expect(answers.asked).toContainEqual(['publish', { song: 's', name: 'Out', text: 'Louder', copy: false, asset: undefined, seconds: undefined }]); });
   expect(answers.asked.some(([what]) => what === 'reserve')).toBe(false);
+
+  // What a copy of an imported song holds besides is said only where it matters.
+  const says = () => { refresh(); return mine.text().includes('This song came from BandLab.'); };
+  const allow = () => { button(mine, 'Others may open their own copy'); };
+  await vi.waitFor(() => { refresh(); expect(attribute(mine.get('Others may open their own copy'), 'disabled')).toBe(false); });
+  allow();
+  const seen = [says()];
+  const p = useStudio.getState().project;
+  useStudio.getState().open({ ...p, exactMix: { assetId: 'x', delay: 0, signature: '', masterVolume: 1, untouched: p } });
+  seen.push(says());
+  allow();
+  expect([...seen, says()]).toEqual([false, true, false]);
 });
 
 it('a link to a published song asks a stranger to sign in, and then opens', async () => {
