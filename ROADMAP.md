@@ -18,14 +18,14 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 24 | 0 | 0 | 3 | 27 |
-| [Instruments and sounds](#instruments-and-sounds) | 15 | 3 | 1 | 4 | 23 |
+| [Instruments and sounds](#instruments-and-sounds) | 16 | 2 | 1 | 4 | 23 |
 | [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 145 | 21 | 14 | 9 | 189 |
+| **All** | 146 | 20 | 14 | 9 | 189 |
 
 ## Milestones
 
@@ -148,9 +148,9 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| Virtual instruments: keys, synths, bass, guitars, strings, brass | 🟡 | 70 instruments and 9 drum kits, all our own. BandLab has more than 400. |
-| Drum kits | ✅ | Nine kits of 16 sounds. Tests; checked by hand. |
-| Shape the sound of an instrument ◆ | 🟡 | Four to eight knobs on every instrument. Not each one has attack and glide. |
+| Virtual instruments: keys, synths, bass, guitars, strings, brass | 🟡 | 284 instruments and 19 drum kits, all our own, with family browsing, search, favourites and arrow-key previews. BandLab has more than 400. Tests. Listen through the new instruments and replace the ones that are too alike. |
+| Drum kits | ✅ | 19 kits of 16 sounds. Tests; nine checked by hand. |
+| Shape the sound of an instrument ◆ | ✅ | Attack, release, tone, vibrato, width and octave on every instrument, plus glide and one-voice mode on basses, leads, brass, woodwinds and retro game sounds, alongside each instrument's own knobs. Tests. |
 | Sampler with 16 pads | ✅ | Sounds can be longer than a minute. Tests; checked by hand. |
 | Save your own kits | ✅ | Kept in this browser with their sounds, for all your songs. Tests. |
 | Fill a pad from a recording, a file or a clip | ✅ | Drag an audio clip onto a pad, or use its menu. On a phone, use the menu. Tests; recordings and files checked by hand. |
@@ -162,7 +162,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Starter kits for the sampler | ✅ | Six kits of 16 pads in different styles, made from our own drums and instruments when you choose one. Tests. |
 | Make a drum kit with AI | ➖ | We don't make music or sounds with AI. |
 | Play one sound across the keyboard | ✅ | With loop, normalise and reverse. It takes your own files, which BandLab's doesn't. Tests. |
-| Library of free loops and single sounds | ✅ | 16 packs of 128 loops and 201 single sounds made from our own instruments and kits, plus your own files. BandLab's own library stays with BandLab. Tests. |
+| Library of free loops and single sounds | ✅ | 16 packs of 128 loops and 489 single sounds made from our own instruments and kits, plus your own files. BandLab's own library stays with BandLab. Tests. |
 | Packs, favourites and collections | ✅ | 16 packs, hearts for favourites, named collections and recently used sounds, kept in this browser. Tests. |
 | Find sounds by genre, instrument, tempo and key | ✅ | Search by name, pack, genre, instrument or mood, and filter by kind, genre, instrument, major or minor, and tempo range. Tests. |
 | Listen to sounds and drag them into the song | ✅ | Hear loops in the song's key and tempo, and drag or double-click them into the song or onto a sampler pad or drum row. Press L to open. Tests. |

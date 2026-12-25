@@ -76,6 +76,7 @@ let wanted = '';
 /** Play it, unless another one was asked for in the meantime. */
 export async function hearInstrument(def: InstrumentDef): Promise<void> {
   wanted = def.id;
+  const was = player.playing;
   let sound = ready.get(def.id);
   if (!sound) {
     sound = renderPreview(def);
@@ -85,13 +86,13 @@ export async function hearInstrument(def: InstrumentDef): Promise<void> {
     if (ready.size > 24) ready.delete(ready.keys().next().value!);
   }
   const buffer = await sound;
-  if (wanted === def.id) player.preview(buffer);
+  if (wanted === def.id && (was || !player.playing)) player.preview(buffer);
 }
 /** Play notes on the track's own instrument, apart from the song. Resolves when they start, with how long they last, or 0 when something else was asked for. */
 export async function hearNotes(track: Track, notes: readonly Note[], seconds: number, bpm: number): Promise<number> {
-  const mine = wanted = crypto.randomUUID();
+  const mine = wanted = crypto.randomUUID(), was = player.playing;
   const buffer = await renderNotes(track, notes, seconds, bpm);
-  if (wanted !== mine) return 0;
+  if (wanted !== mine || (!was && player.playing)) return 0;
   player.preview(buffer);
   return buffer.duration;
 }
