@@ -11,7 +11,10 @@ import type { Shares } from './mastering.ts';
 
 /** Audio with long silences left out. Everything outside the segments is silent. */
 export interface Clip {
-  channels: Float32Array[];
+  /** Whole numbers when there are `values`: half the memory, for sound that came from a 16-bit file. */
+  channels: Float32Array[] | Int16Array[];
+  /** What each whole number from -32768 on plays as. */
+  values?: Float32Array;
   sampleRate: number;
   /** Frames, silences included. */
   length: number;
@@ -25,6 +28,15 @@ export interface AudioSource {
   clip?(id: Id): Clip | undefined;
   /** For the rest of an imported song: which track it belongs to. */
   shares?(id: Id): Shares | undefined;
+}
+
+/** Frames of a channel as they are stored, from one to another. Only a copy when they have to be converted. */
+export function stored({ channels, values }: Clip, channel: number, from = 0, to = channels[0]!.length): Float32Array<ArrayBuffer> {
+  const data = channels[channel]!.subarray(from, to);
+  if (!values) return data as Float32Array<ArrayBuffer>;
+  const out = new Float32Array(data.length);
+  for (let i = 0; i < data.length; i++) out[i] = values[data[i]! + 32768]!;
+  return out;
 }
 
 const clips = new WeakMap<AudioBuffer, Clip>();
@@ -46,11 +58,10 @@ export function clipOf(buffer: AudioBuffer): Clip {
 /** `count` frames from `from`, silent where the clip has nothing. */
 function read(clip: Clip, channel: number, from: number, count: number): Float32Array {
   const out = new Float32Array(count);
-  const data = clip.channels[channel]!;
   for (const s of clip.segments) {
     const a = Math.max(from, s.at);
     const b = Math.min(from + count, s.at + s.frames);
-    if (b > a) out.set(data.subarray(s.from + a - s.at, s.from + b - s.at), a - from);
+    if (b > a) out.set(stored(clip, channel, s.from + a - s.at, s.from + b - s.at), a - from);
   }
   return out;
 }
@@ -110,7 +121,9 @@ export function addClip(
       const to = Math.min(b, s.at + s.frames);
       w.channels.forEach((out, c) => {
         const source = clip.channels[mono ? 0 : c]!;
-        for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += source[i + k]!;
+        const { values } = clip;
+        if (values) for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += values[source[i + k]! + 32768]!;
+        else for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += source[i + k]!;
       });
     }
     return;

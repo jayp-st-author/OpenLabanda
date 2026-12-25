@@ -2,6 +2,7 @@
 import type { Note, Track } from '../../model/types.ts';
 import type { InstrumentCategory, InstrumentDef, InstrumentNode } from '../../instruments/types.ts';
 import { defaultInstrumentParams } from '../../instruments/registry.ts';
+import { takeOut } from '../../engine/memory.ts';
 import { prepareWorklets } from '../../engine/worklet.ts';
 import { audio, player } from '../session.ts';
 import { instrumentOf } from './shared.tsx';
@@ -22,7 +23,7 @@ export async function render(seconds: number, create: (ctx: BaseAudioContext) =>
   const node = create(ctx);
   node.output.connect(ctx.destination);
   for (const [pitch, start, duration, velocity] of notes) node.play(pitch, velocity, start, duration);
-  return ctx.startRendering();
+  return takeOut(await ctx.startRendering());
 }
 
 export function renderPreview(def: InstrumentDef): Promise<AudioBuffer> {

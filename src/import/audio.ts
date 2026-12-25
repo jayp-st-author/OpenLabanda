@@ -1,4 +1,5 @@
 import type { AudioStore } from '../engine/audio-store.ts';
+import { isNoMemory } from '../engine/memory.ts';
 import type { Id } from '../model/types.ts';
 
 /** Seconds of sound in a file, or undefined when it can't be read as audio. If it has to be decoded for that, `audio` keeps it as `id`. */
@@ -32,7 +33,8 @@ async function decodedDuration(blob: Blob, audio: AudioStore, id: Id): Promise<n
   audio.put(id, blob);
   try {
     return await audio.duration(id) || undefined;
-  } catch {
+  } catch (error) {
+    if (isNoMemory(error)) throw error;
     return undefined;
   }
 }

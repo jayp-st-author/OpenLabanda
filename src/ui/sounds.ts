@@ -1,5 +1,6 @@
 /** Sounds that belong to the open song: kept in memory at once, and in this browser with the next save. */
 import type { Asset, Id } from '../model/types.ts';
+import { inWords, isNoMemory } from '../engine/memory.ts';
 import { encodeWav } from '../export/wav.ts';
 import { audio, db } from './session.ts';
 
@@ -31,7 +32,8 @@ export async function readSound(file: File): Promise<Asset> {
   let sound: AudioBuffer;
   try {
     sound = await audio.load(id);
-  } catch {
+  } catch (error) {
+    if (isNoMemory(error)) throw inWords(error, `There isn't enough free memory for "${file.name}", so it was not added.`);
     if (video) throw new Error(`This browser finds no sound it can read in "${file.name}". Save its sound as WAV or MP3 and add that.`);
     throw new Error(`"${file.name}" can't be read as sound. Convert it to WAV or MP3 and add it again.`);
   }
