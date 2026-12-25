@@ -1,9 +1,8 @@
 /** Edited tracks of an imported song: what goes on playing the original app's render, and what plays our own sound. */
 import { describe, expect, test } from 'vitest';
-import { buildChain } from '../src/effects/chain.ts';
 import { isMeasured, type Left, leftOf, measureLeft } from '../src/engine/added.ts';
 import { neededAssets } from '../src/engine/audio-store.ts';
-import { createGraph, isPlain, projectEnd } from '../src/engine/graph.ts';
+import { createGraph, hearing, isPlain, projectEnd, realDeps } from '../src/engine/graph.ts';
 import { FADE, isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf, playsOurs } from '../src/engine/kept.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { describeTrack } from '../src/engine/rest.ts';
@@ -272,7 +271,7 @@ describe('effects added to a track', () => {
       const q = ops.addEffect(open(three({ effects: [], fxMix })), 't', { id: 'new', type, bypass: false, params });
       const t = q.tracks[0]!;
       expect([isMeasured(t, 120), leftOf(t, 120)]).toEqual([false, before]);
-      await measureLeft(t, 120, clipOf(render), { buildChain });
+      await measureLeft(q, t, clipOf(render), hearing(new Map([['render', render]]), realDeps));
       expect(isMeasured(t, 120)).toBe(true);
       // Until a new setting has been measured, the one before counts.
       before = leftOf(t, 120);
@@ -283,6 +282,20 @@ describe('effects added to a track', () => {
     for (const x of [...late, ...high]) expect(Math.abs(x)).toBeLessThan(0.05);
     for (const x of mixed) expect(x).toBeCloseTo(0.25, 2);
     expect([leftOf(open(three()).tracks[0]!, 120), leftOf(ops.setAutomation(p, 't', lane.effect('new', 'gain'), [{ time: 0, value: 1 }]).tracks[0]!, 120)]).toEqual([[1, 1], [0, 0]]);
+  });
+  test('and so does a changed one, where the track still plays its render', async () => {
+    const heard = (x: Float32Array<ArrayBuffer>) => x.map((v, i) => ((i >= SR && i < 3 * SR) || i >= 5 * SR ? v : 0));
+    const render = audio(heard(noise(SR * 8, 3)), heard(noise(SR * 8, 4))), own = audio(noise(SR * 20, 5));
+    const audios = new Map([['render', render], ['a', own]]);
+    const halved = ops.updateEffect(open(three()), 't', 'g', { params: { gain: 0.5 } });
+    // The clip that had the loudest of it is somewhere else now, or gone.
+    const [t, cut] = [halved, ops.removeRegions(clip('a', { start: 3.5 })(halved), new Set(['b']))].map((p) => p.tracks[0]!) as [Track, Track];
+    for (const x of [t, { ...cut, exact: { ...cut.exact!, assetId: 'other' } }]) {
+      expect(isMeasured(x, 120)).toBe(false);
+      await measureLeft({ ...halved, tracks: [x] }, x, clipOf(render), hearing(new Map([...audios, ['other', render]]), standIns()));
+      expect(leftOf(x, 120)).toEqual([expect.closeTo(0.5, 2), expect.closeTo(0.5, 2)]);
+    }
+    expect(isMeasured(ops.updateEffect(halved, 't', 'g', { params: { gain: 0.7 } }).tracks[0]!, 120)).toBe(false);
   });
   test('are heard at once, and follow their knobs without a new strip', async () => {
     const deps = standIns();

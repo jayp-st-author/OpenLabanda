@@ -12,10 +12,11 @@ import type { EffectEnv, EffectNode } from '../effects/types.ts';
 import type { InstrumentDef, InstrumentNode } from '../instruments/types.ts';
 import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Chain, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { addedTo, automationAt, isAudible, isGuided, isOn, mixesAdded, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
+import { addedTo, alone, automationAt, isAudible, isGuided, isOn, mixesAdded, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch } from '../effects/autopitch.ts';
-import { isMeasured, measureLeft } from './added.ts';
+import { type Hear, isMeasured, measureLeft } from './added.ts';
+import { neededAssets } from './audio-store.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
 import { endOf, FADE, isPieced, isUncut, isWhole, levelAt, oursOfNote, ownLevel, piecesOf } from './kept.ts';
 import { createGuide, type GuideNode } from './guide.ts';
@@ -788,16 +789,18 @@ export class Graph {
     if (rest) this.route.mastering?.keep(kept);
   }
 
-  /** Measure how much of the original render effects on top of it leave, for the rest to go by. */
+  /** Measure how much of the original render added and changed effects leave, for the rest to go by. */
   private async listen(): Promise<void> {
-    const next = () => (this.disposed ? undefined : this.tracks().find((t) => !isMeasured(t, this.project.bpm) && this.clip(t.exact!.assetId)));
+    const next = () => (this.disposed ? undefined : this.tracks().find((t) => (
+      !isMeasured(t, this.project.bpm) && neededAssets(alone(this.project, t)).every((id) => this.clip(id))
+    )));
     // A render has it done before; see renderProject.
     if (this.listening || this.options.render || !next()) return;
     this.listening = true;
     // While a knob is turned, only where it stops matters.
     await new Promise((done) => { setTimeout(done, 200); });
     for (let t = next(); t; t = next()) {
-      await measureLeft(t, this.project.bpm, this.clip(t.exact!.assetId)!, this.deps);
+      await measureLeft(this.project, t, this.clip(t.exact!.assetId)!, hearing(this.audio, this.deps));
       if (!this.disposed) this.keepRest();
     }
     this.listening = false;
@@ -1651,3 +1654,18 @@ export async function createGraph(ctx: BaseAudioContext, project: Project, audio
   await graph.prepare();
   return graph;
 }
+
+/** Plays a few seconds of a track by itself, for `measureLeft`. */
+export const hearing = (audio: AudioSource, deps: GraphDeps): Hear => async (p, t, from, to) => {
+  const { sampleRate } = loadedClip(audio, t.exact!.assetId)!;
+  // A second more, for effects that are late.
+  const ctx = new OfflineAudioContext(2, Math.round((to - from + 1) * sampleRate), sampleRate);
+  const graph = await createGraph(ctx, alone(p, t), audio, { deps, render: true, includeMaster: false });
+  const [first, last] = [from, to].map((s) => Math.round(s * sampleRate)) as [number, number];
+  const was = graph.kept(t, first, last) ?? silence(1, last - first);
+  graph.schedule(from, 0, to);
+  const late = Math.round(graph.latency * sampleRate);
+  const out = await ctx.startRendering();
+  graph.dispose();
+  return { was, now: [0, 1].map((c) => out.getChannelData(c).subarray(late, late + last - first)) };
+};

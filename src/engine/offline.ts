@@ -1,10 +1,10 @@
 /** Rendering a project to audio, through the same mixer that plays it. */
 import type { Id, Project, Track } from '../model/types.ts';
 import { addedTo, isAudible, isGuided, isOn, soundSignature } from '../model/ops.ts';
-import { measureLeft } from './added.ts';
+import { isMeasured, measureLeft } from './added.ts';
 import type { EffectCategory } from '../effects/types.ts';
 import { effectById } from '../effects/registry.ts';
-import { createGraph, heardBuses, heardMix, isPlain, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
+import { createGraph, hearing, heardBuses, heardMix, isPlain, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
 import { isUncut, isWhole } from './kept.ts';
 import { type AudioSource, clipOf } from './regions.ts';
@@ -173,7 +173,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
   // What the rest is still good for has to be known before any part of the render begins.
   for (const t of rest ? heard : []) {
     const render = t.exact && (audio.clip?.(t.exact.assetId) ?? audio.get(t.exact.assetId));
-    if (render && addedTo(t).some(isOn)) await measureLeft(t, project.bpm, 'channels' in render ? render : clipOf(render), deps ?? realDeps);
+    if (render && !isMeasured(t, project.bpm)) await measureLeft(project, t, 'channels' in render ? render : clipOf(render), hearing(audio, deps ?? realDeps));
     signal?.throwIfAborted();
   }
   const frames = Math.round((end - start + (options.tail ?? (rings ? 2 : 0))) * sampleRate);

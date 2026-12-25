@@ -8,8 +8,8 @@ import { createGraph } from '../src/engine/graph.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { describeTrack, keptParts, readShares } from '../src/engine/rest.ts';
 import { encodeWav } from '../src/export/wav.ts';
-import { beforeFader, newMastering, splitRegions, thaw, updateTrack, usableMix } from '../src/model/ops.ts';
-import type { Mastering, MixRest, Project } from '../src/model/types.ts';
+import { beforeFader, isGuided, newMastering, splitRegions, thaw, updateEffect, updateTrack, usableMix, withOriginals } from '../src/model/ops.ts';
+import type { Mastering, MixRest, Project, Track } from '../src/model/types.ts';
 import type { Shares } from '../src/engine/mastering.ts';
 import { validateProject } from '../src/storage/validate.ts';
 import { audio, audioTrack, noise, song, SR } from './engine-kit.ts';
@@ -34,11 +34,11 @@ const left = (a: AudioBuffer, b: AudioBuffer, from = 0, to = SECONDS) => {
  * A song made elsewhere: `b` plays only in its first half, and sounds different there each time, so the finished
  * mix has a version of it that fits ours nowhere.
  */
-async function imported(mastering: Mastering | null) {
-  const ours: Record<string, AudioBuffer> = { a: bursts(1, 5), b: bursts(2, 9, 0, 3), c: bursts(3, 7) };
+async function imported(mastering: Mastering | null, exact: Partial<Track> = {}) {
+  const ours: Record<string, AudioBuffer> = { a: bursts(1, 5), b: bursts(2, 9, 0, 3), c: bursts(3, 7), render: bursts(4, 7, 0, 3) };
   const theirs = { ...ours, b: bursts(50, 9, 0, 3) };
   const whole = (id: string) => [{ assetId: id, duration: SECONDS }];
-  const tracks = [audioTrack('a', whole('a')), audioTrack('b', whole('b'), { pan: 0.3 }), audioTrack('c', whole('c'), { volume: 0.7 })];
+  const tracks = [audioTrack('a', whole('a')), audioTrack('b', whole('b'), { pan: 0.3 }), audioTrack('c', whole('c'), { volume: 0.7, ...exact })];
   const base: Project = { ...song(...tracks), masterVolume: 0.8 };
   const there = new AudioStore();
   for (const [id, x] of Object.entries(theirs)) there.put(id, x);
@@ -167,6 +167,27 @@ describe.each([['with mastering', newMastering('punchy', 0.6)], ['without master
     expect(left(stem, bursts(1, 5))).toBeLessThan(-100);
   });
 });
+
+test('a changed effect in a render takes as much of the rest along as of the track, and nothing else', async () => {
+  const made = await imported(null, { effects: [{ id: 'g', type: 'gain', bypass: false, params: { gain: 3 } }], playback: 'exact', exact: { assetId: 'render' } });
+  const s = { ...made, p: withOriginals(made.p) };
+  expect(usableMix(s.p)).toBeTruthy();
+  const turn = (gain: number, p = s.p) => updateEffect(p, 'c', 'g', { params: { gain } });
+  const softer = turn(-3.0206);
+  expect([isGuided(softer.tracks[2]!), usableMix(softer)]).toEqual([true, null]);
+  // Its recording is only needed now.
+  await s.store.loadProject(softer);
+  const out = await s.play(softer);
+  // Its fader does the same to the track and its part of the rest.
+  expect(left(out, await s.play(updateTrack(s.p, 'c', { volume: 0.35 })))).toBeLessThan(-50);
+  expect(left(out, s.mix, 0, 2.5)).toBeGreaterThan(-20);
+  // It is silent from the third second on.
+  expect(left(out, s.mix, 3.2)).toBeLessThan(-75);
+  expect(describeTrack(softer.tracks[2]!, softer, SR)).toEqual(describeTrack(s.p.tracks[2]!, s.p, SR));
+  const back = turn(3, softer);
+  expect(usableMix(back)).toBeTruthy();
+  expect(await s.play(back).then((x) => left(x, s.mix))).toBeLessThan(-190);
+}, 30_000);
 
 test('what rings on in the finished mix after our tracks are silent goes with the last track that played', async () => {
   const [a, c] = [bursts(1, 5, 0, 2), bursts(3, 7, 0, 1)];
