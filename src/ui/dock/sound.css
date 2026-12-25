@@ -45,8 +45,16 @@
 .dock-sampler-all { flex: none; padding: 8px 12px; border-top: 1px solid var(--line); }
 
 .dock-tuning { height: 100%; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 16px 32px; padding: 16px; overflow: auto; }
-.dock-tuning > .dock-stack:first-child { max-width: 220px; }
-.dock-tuning-note { flex-basis: 100%; }
+.dock-tuning > section { max-width: min(300px, 100%); }
+.dock-tuning p { margin: 0; }
+.dock-characters { width: 300px; }
+.dock-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
+.dock-tiles button { min-height: 44px; padding: 4px 6px; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; color: var(--text); line-height: 1.15; }
+.dock-tiles button:hover { background: #3a332d; }
+.dock-tiles button[aria-pressed='true'] { border-color: var(--lamp); box-shadow: inset 0 -2px 0 var(--lamp); font-weight: 600; }
+.dock-tiles .none { grid-column: 1 / -1; min-height: 30px; }
+.dock-strength > .ctl-knob:first-child { width: auto; }
+.dock-tuning > .dock-strength { align-items: center; width: 260px; text-align: center; }
 .dock-scale { position: relative; display: flex; height: 92px; width: 266px; }
 .dock-scale button { display: flex; align-items: flex-end; justify-content: center; padding: 0 0 4px; border: 1px solid var(--bg); border-radius: 0 0 4px 4px; font-size: 12px; }
 .dock-scale .white { flex: 1; background: #6b6057; color: var(--ink); }
