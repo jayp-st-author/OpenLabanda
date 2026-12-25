@@ -1,5 +1,6 @@
 /** Signing in and what follows from it: a name, invitations, and the lists on the start screen. */
 import { signOut, watchPerson } from '../../online/auth.ts';
+import { bands } from '../../online/bands.ts';
 import { onlineAvailable } from '../../online/config.ts';
 import { accept, myInvites } from '../../online/invites.ts';
 import { whoami } from '../../online/people.ts';
@@ -12,7 +13,7 @@ import { setMe, useOnline } from './state.ts';
 
 /** Filled in by the dialogs, which this file would otherwise have to import. */
 export const screens = {
-  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {},
+  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {}, band: (_id: string): void => {}, listen: (_id: string): void => {},
 };
 
 const INVITE = 'openlab:invite';
@@ -42,18 +43,18 @@ export async function refreshLists(): Promise<void> {
     if (me.invited) useOnline.setState({ songs: [], invites: await myInvites() });
     return;
   }
-  const [mine, invites] = await Promise.all([songs(), myInvites()]);
-  useOnline.setState({ songs: mine, invites });
+  const [mine, invites, groups] = await Promise.all([songs(), myInvites(), bands()]);
+  useOnline.setState({ songs: mine, invites, bands: groups });
 }
 export const refreshQuietly = (): void => { refreshLists().catch((e) => console.debug('Online:', e)); };
 
 export async function answer(it: { code: string } | { id: string }): Promise<void> {
-  const song = await accept(it);
+  const to = await accept(it);
   // Accepting may have been what let this account in.
   const { me } = useOnline.getState();
   if (me) await refreshMe(me.id, me.email).catch((e) => console.debug('Online:', e));
   refreshQuietly();
-  await openOnline(song);
+  if ('band' in to) screens.band(to.band); else await openOnline(to.song);
 }
 
 /** Go on with what someone came for: an invitation link, or what they pressed before signing in. */
@@ -77,7 +78,7 @@ async function changed(id: string | null, email: string, pressed: boolean): Prom
   const person = linkedPerson();
   // Edits of one account must not go out under another.
   if (id && person && person !== id) await closeSong();
-  if (!id) { setMe(null); useOnline.setState({ songs: null, invites: [] }); return; }
+  if (!id) { setMe(null); useOnline.setState({ songs: null, bands: [], invites: [] }); return; }
   await refreshMe(id, email);
   if (known !== id) return;
   refreshQuietly();
@@ -90,6 +91,9 @@ export async function leaveAccount(): Promise<void> {
 }
 
 function readAddress(): void {
+  // It stays in the address, so that the page can be opened again and the link copied from there.
+  const published = /^#listen\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];
+  if (published) { withAccount('Sign in to listen to this song.', () => screens.listen(published)); return; }
   const code = new URLSearchParams(location.hash.slice(1)).get('invite');
   if (!code) return;
   history.replaceState(null, '', location.pathname + location.search);

@@ -1,5 +1,5 @@
 /** My songs online, the ones shared with me, and invitations. On the start screen and in the account menu. */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { endInvite } from '../../online/invites.ts';
 import type { OnlineSong } from '../../online/songs.ts';
 import { run } from '../actions.ts';
@@ -24,8 +24,8 @@ export function Invitations() {
       <ul className="online-invites" aria-label="Invitations">
         {invites.map((i) => (
           <li key={i.id}>
-            <span><b>{i.sender}</b> invites you to {i.role === 'editor' ? 'work on' : 'listen to'} <b>{i.title}</b></span>
-            <Button primary disabled={busy} aria-label={`Accept the invitation to ${i.title}`} onClick={() => void work(async () => { await answer({ id: i.id }); closeDialog(); })}>Accept</Button>
+            <span><b>{i.sender}</b> invites you to {i.band ? 'the band' : i.role === 'editor' ? 'work on' : 'listen to'} <b>{i.title}</b></span>
+            <Button primary disabled={busy} aria-label={`Accept the invitation to ${i.title}`} onClick={() => void work(async () => { await answer({ id: i.id }); if (!i.band) closeDialog(); })}>Accept</Button>
             <Button disabled={busy} aria-label={`Decline the invitation to ${i.title}`} onClick={() => void work(async () => { await endInvite(i.id); await refreshLists(); })}>Decline</Button>
           </li>
         ))}
@@ -37,10 +37,15 @@ export function Invitations() {
 
 const about = (s: OnlineSong): string => [
   formatWhen(s.at), s.role !== 'owner' && `from ${s.owner}`, s.role === 'listener' && 'listen only',
+  s.band && `in ${useOnline.getState().bands.find((b) => b.id === s.band)?.name ?? 'a band'}`, s.listen && 'published',
+  // Under its first name it says so itself.
+  s.from && !s.name.startsWith('Copy of') && `copy of ${s.from.name} by ${s.from.by}`,
 ].filter(Boolean).join(', ');
 
-export function OnlineSongs() {
-  const songs = useOnline((s) => s.songs);
+/** With a `band` only what is in it. */
+export function OnlineSongs({ band }: { band?: string }) {
+  const all = useOnline((s) => s.songs);
+  const songs = useMemo(() => (band ? all?.filter((s) => s.band === band) ?? [] : all), [all, band]);
   const room = useOnline((s) => s.room);
   const [here, setHere] = useState<Link[]>([]);
   useEffect(() => { linkedHere().then(setHere, console.debug); }, [songs, room?.song]);
@@ -54,12 +59,13 @@ export function OnlineSongs() {
       </>
     );
   }
+  if (band && !songs.length) return <p className="dim">None yet. Open one of your online songs, press Share and choose this band.</p>;
   if (!songs.length) return <p className="dim">Nothing yet. Open a song, press Share, and it shows here on every device you sign in on.</p>;
   const end = (s: OnlineSong) => {
     const owner = s.role === 'owner';
     askSure({
       title: owner ? `Stop sharing "${s.name}"?` : `Leave "${s.name}"?`,
-      text: `${owner ? 'It goes offline for everyone, with its messages and online versions.' : 'You no longer see what the others change.'} ${here.some((l) => l.song === s.id) ? 'The copy on this computer stays.' : 'It was never opened on this computer, so there is no copy of it here.'}`,
+      text: `${owner ? 'It goes offline for everyone, with its messages and online versions. If you published it, that is taken down too.' : 'You no longer see what the others change.'} ${here.some((l) => l.song === s.id) ? 'The copy on this computer stays.' : 'It was never opened on this computer, so there is no copy of it here.'}`,
       action: owner ? 'Stop sharing' : 'Leave song',
       done: () => run(endSharing(s.id, s.role).then(() => { refreshQuietly(); toast({ text: owner ? 'The song is no longer online.' : 'You left the song.' }); })),
     });

@@ -1,5 +1,6 @@
 /** Who is signed in, their songs and invitations, and what goes on in the open song. */
 import { create } from 'zustand';
+import type { Band } from '../../online/bands.ts';
 import type { Message } from '../../online/chat.ts';
 import type { Invite } from '../../online/invites.ts';
 import type { Me as Account, Person } from '../../online/people.ts';
@@ -37,6 +38,7 @@ export interface Room {
 interface Online {
   me: Me | null;
   songs: OnlineSong[] | null;
+  bands: Band[];
   invites: Invite[];
   room: Room | null;
   chat: boolean;
@@ -47,7 +49,7 @@ const ME = 'openlab:me';
 const remembered = (): Me | null => {
   try { return JSON.parse(globalThis.localStorage?.getItem(ME) ?? 'null') as Me | null; } catch { return null; }
 };
-export const useOnline = create<Online>(() => ({ me: remembered(), songs: null, invites: [], room: null, chat: false }));
+export const useOnline = create<Online>(() => ({ me: remembered(), songs: null, bands: [], invites: [], room: null, chat: false }));
 export function setMe(me: Me | null): void {
   if (me) localStorage.setItem(ME, JSON.stringify(me)); else localStorage.removeItem(ME);
   useOnline.setState({ me });

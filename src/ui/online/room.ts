@@ -587,6 +587,13 @@ export async function endSharing(s: string, role: Role): Promise<void> {
 async function keepVersion(title: string): Promise<void> {
   if (now?.live.connected && now.live.song.settled) await saveVersion(now.link.song, now.live.song.confirmed, title.slice(0, 256));
 }
+/** The song as everyone has it, saved for those who open a copy of what is published. */
+export async function saveForCopies(): Promise<void> {
+  if (!now?.live.connected || !now.live.song.settled) throw new Error('Your last changes aren\'t online yet. Wait a moment and try again.');
+  const { song: s } = now.link;
+  await saveVersion(s, now.live.song.confirmed);
+  await dropOldVersions(s);
+}
 /** An older state becomes a new edit, for everyone. */
 function goBack(old: Project): void {
   void keepVersion('Before going back').catch(quietly);

@@ -89,3 +89,21 @@ html[data-size='phone'] {
   .count { top: 4px; right: 2px; }
   .copy-field { flex-wrap: wrap; }
 }
+
+/* Bands, profiles and published songs */
+.online-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.online-head small { display: block; }
+.online-head > span.dim { flex: 1 1 200px; }
+.online-picture { flex: none; border-radius: 4px; object-fit: cover; }
+.online-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.band-links { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.band-links button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 4px; background: none; border: 0; border-radius: 4px; text-align: left; overflow-wrap: anywhere; }
+.band-links button:hover { background: var(--raised); }
+html .chat.band-chat { width: auto; max-width: none; height: 320px; padding: 0; border: 1px solid var(--line); border-radius: 4px; }
+/* A page of its own, over whatever was open */
+.ctl-dialog:has(.listen) { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
+.listen { max-width: 640px; margin: 0 auto; align-items: center; padding: 8px 0 24px; text-align: center; }
+.listen > .ctl-button { align-self: center; }
+.listen > audio { width: 100%; }
+.listen > .copy-field, .listen > .ctl-progress { align-self: stretch; text-align: left; }
+.listen .online-links { display: inline; }
