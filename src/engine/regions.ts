@@ -5,7 +5,7 @@
  * between two processing blocks with fractional arithmetic, which changes the last bits of the sound;
  * doing it here gives the same samples everywhere, live and in an export.
  */
-import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit, Region } from '../model/types.ts';
+import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit, Region, StretchStart } from '../model/types.ts';
 import { clamp, regionEnd } from '../model/ops.ts';
 import type { Shares } from './mastering.ts';
 
@@ -17,6 +17,8 @@ export interface Clip {
   length: number;
   /** `frames` frames, stored from `from` on, belong at `at`. In order, never overlapping. */
   segments: { at: number; from: number; frames: number }[];
+  /** Made for one clip, from its `stretchStart` on, as it is played: turned round and with its repeats. */
+  whole?: boolean;
 }
 
 /** Where the engine gets audio from: an `AudioStore`, or anything with `get`, such as a Map. */
@@ -167,6 +169,20 @@ export const stretchRate = (r: AudioRegion): number => (r.preservePitch ? r.play
 export const isHeard = (e: PitchEdit): boolean => e.shift !== 0 || !!e.drift;
 export const needsStretch = (r: AudioRegion): boolean => stretchRate(r) !== 1 || r.pitchShift !== 0 || !!r.pitchEdits?.some(isHeard);
 
+/** Seconds. Repeats, or silence before the sound, that make a clip longer would take too much memory as one sound. */
+const LONGEST_FILLED = 1200;
+/** Where the stretching of a clip begins that stretches as the original app does; null for all others. */
+export function stretchStart(r: AudioRegion): StretchStart | null {
+  const s = r.stretch;
+  // ponytail: clips longer than that fall back to the other engine, up to 0.05 s off. Make them in parts if songs need it.
+  if (!s || !r.preservePitch || ((r.loopLength > 0 || s.offset < 0) && s.into + r.duration > LONGEST_FILLED)) return null;
+  const passed = s.loopLength > 0 ? s.into - Math.floor(s.into / s.loopLength + 1e-6) * s.loopLength : s.into;
+  const fits = Math.abs(s.offset + passed * r.playbackRate - r.offset) < 1e-6
+    && (r.loopLength ? Math.abs(r.loopLength - s.loopLength) < 1e-9 && Math.abs(passed) < 1e-6 : !s.loopLength || passed + r.duration < s.loopLength + 1e-6);
+  // Anything else was changed since, and the original app would begin anew too.
+  return fits ? s : { start: r.start, offset: r.offset, loopLength: r.loopLength, into: 0 };
+}
+
 /** The parts of a region: one, or one for each repeat. */
 export function* repeats(r: AudioRegion | MidiRegion, from: number, to: number): Generator<{ start: number; end: number }> {
   const end = regionEnd(r);
@@ -187,6 +203,10 @@ export function addRegionAudio(w: Window, r: AudioRegion, clip: Clip): void {
   const sr = w.sampleRate;
   const until = (w.from + w.channels[0]!.length) / sr;
   const level = envelope(r);
+  if (clip.whole) {
+    addClip(w, clip, Math.round(r.start * sr), Math.round(regionEnd(r) * sr), r.start - (stretchStart(r)?.into ?? 0), 1, false, level);
+    return;
+  }
   for (const { start, end } of repeats(r, w.from / sr, until + 1 / sr)) {
     // The offset counts seconds of the original content, which plays `playbackRate` times as fast.
     const origin = start - r.offset / r.playbackRate;

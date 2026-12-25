@@ -1,11 +1,20 @@
 /** Stretched and pitch-shifted copies of audio, made ahead of time and shared by playback and export. */
 import type { AudioRegion, PitchEdit } from '../model/types.ts';
-import { isHeard, stretchRate, type Clip } from './regions.ts';
+import { clamp } from '../model/ops.ts';
+import { isHeard, stretchRate, stretchStart, type Clip } from './regions.ts';
+import { HOP, stretchFrames, type Frames } from './stretch-frames.ts';
 import { withEdits } from './stretch-notes.ts';
 import type { StretchJob, StretchReply } from './stretch-worker.ts';
 
 /** A part of a recording at a speed and pitch, in frames of the recording, perhaps with single notes edited before that. */
-export interface Span { rate: number; semitones: number; from: number; to: number; edits?: PitchEdit[] }
+export interface Span {
+  rate: number; semitones: number; from: number; to: number; edits?: PitchEdit[];
+  /**
+   * For a clip that stretches as the original app does. The copy is of the clip then, from where its stretching begins:
+   * at `from` of the recording, which counts from the end of a reversed one. `to` is `from` and the frames to make.
+   */
+  clip?: Pick<Frames, 'grid' | 'loop'> & { reversed: boolean };
+}
 
 /** Seconds of sound stretched around what is needed, for the engine to settle in and ring out. */
 const PAD = 0.5;
@@ -13,7 +22,8 @@ const PAD = 0.5;
 const EPS = 1e-6;
 
 const alike = (a: Span, b: Span): boolean => a.rate === b.rate && a.semitones === b.semitones
-  && (a.edits === b.edits || JSON.stringify(a.edits) === JSON.stringify(b.edits));
+  && (a.edits === b.edits || JSON.stringify(a.edits) === JSON.stringify(b.edits))
+  && (a.clip === b.clip || (a.from === b.from && JSON.stringify(a.clip) === JSON.stringify(b.clip)));
 export const covers = (a: Span, b: Span): boolean => alike(a, b) && a.from <= b.from && a.to >= b.to;
 
 /** What a region needs of its recording, in whole seconds so small trims need nothing new. Null if it only plays silence. */
@@ -22,12 +32,26 @@ export function spanOf(r: AudioRegion, { length, sampleRate }: AudioBuffer): Spa
   // Reversed clips count from the end.
   const start = r.reversed ? length / sampleRate - r.offset - played : r.offset;
   if (start * sampleRate >= length || start + played <= 0) return null;
+  const edits = r.pitchEdits?.some(isHeard) && { edits: r.pitchEdits };
+  const rate = stretchRate(r);
+  const begin = rate !== 1 || r.pitchShift ? stretchStart(r) : null;
+  if (begin) {
+    const at = Math.round(begin.start * sampleRate);
+    // A quarter more than to the nearest frame is what fits all clips that were measured.
+    const from = Math.floor(begin.offset * sampleRate + (at - begin.start * sampleRate) * rate + 0.75);
+    const loop = begin.loopLength * rate * sampleRate;
+    const frames = Math.ceil(begin.into + r.duration + EPS) * sampleRate;
+    return {
+      rate, semitones: r.pitchShift, from, to: from + (loop ? frames : Math.min(frames, Math.ceil((length - from) / rate))), ...edits,
+      clip: { grid: ((at % HOP) + HOP) % HOP, loop, reversed: r.reversed },
+    };
+  }
   return {
-    rate: stretchRate(r), semitones: r.pitchShift,
+    rate, semitones: r.pitchShift,
     from: Math.round(Math.max(0, Math.floor(start - PAD + EPS)) * sampleRate),
     to: Math.min(length, Math.round(Math.ceil(start + played + PAD - EPS) * sampleRate)),
     // All of them, also those not played here, so both halves of a split clip share one copy.
-    ...(r.pitchEdits?.some(isHeard) && { edits: r.pitchEdits }),
+    ...edits,
   };
 }
 
@@ -76,7 +100,22 @@ export function forgetStretched(source: AudioBuffer, keep: ReadonlySet<Clip>): v
   copies?.splice(0, copies.length, ...copies.filter((c) => !c.made || keep.has(c.made)));
 }
 
-async function render(source: AudioBuffer, { rate, semitones, from, to, edits }: Span): Promise<Clip> {
+async function renderClip(source: AudioBuffer, { rate, semitones, from, to, edits }: Span, { grid, loop, reversed }: NonNullable<Span['clip']>): Promise<Clip> {
+  const { sampleRate, length: all } = source;
+  const length = to - from;
+  // Frames of the recording it can reach, as it is played.
+  const begin = clamp(from, 0, all);
+  const end = clamp(from + Math.ceil(loop ? loop + 1 : length * rate + 4096 * 2 ** (semitones / 12)) + 2, begin, all);
+  const input = await withEdits(source, edits ?? [], reversed ? all - end : begin, reversed ? all - begin : end);
+  if (reversed) for (const c of input) c.reverse();
+  const job: Frames = { input, first: begin - from, sampleRate, rate, semitones, grid, loop, length };
+  const channels = await (typeof Worker === 'undefined' ? stretchFrames(job) : inWorker(job));
+  return { channels, sampleRate, length, segments: [{ at: 0, from: 0, frames: length }], whole: true };
+}
+
+async function render(source: AudioBuffer, span: Span): Promise<Clip> {
+  if (span.clip) return renderClip(source, span, span.clip);
+  const { rate, semitones, from, to, edits } = span;
   const { sampleRate } = source;
   if (edits && rate === 1 && !semitones) {
     const channels = await withEdits(source, edits, from, to);
@@ -99,7 +138,7 @@ async function inline(job: StretchJob) {
   return stretch(job.input, job.sampleRate, job.rate, job.semitones);
 }
 
-function inWorker(job: StretchJob): Promise<Float32Array<ArrayBuffer>[]> {
+function inWorker(job: StretchJob | Frames): Promise<Float32Array<ArrayBuffer>[]> {
   const worker = new Worker(new URL('./stretch-worker.ts', import.meta.url), { type: 'module' });
   return new Promise<Float32Array<ArrayBuffer>[]>((resolve, reject) => {
     const fail = (cause: unknown) => reject(new Error('Changing the speed or pitch of a clip failed. Try a shorter clip, or reload the page.', { cause }));
