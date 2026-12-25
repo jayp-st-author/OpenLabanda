@@ -3,11 +3,11 @@ import { describe, expect, test, vi } from 'vitest';
 import { createAutoPitch } from '../src/effects/autopitch.ts';
 import { buildChain } from '../src/effects/chain.ts';
 import { measureCompressorFrames } from '../src/effects/dynamics.ts';
-import { Graph, follower, series } from '../src/effects/kit.ts';
+import { Graph, follower, morphFilter, series } from '../src/effects/kit.ts';
 import { effects } from '../src/effects/registry.ts';
 import { prepareWorklets } from '../src/engine/worklet.ts';
 import type { AutoPitch } from '../src/model/types.ts';
-import { SR, fx, impulse, near, rand, render, samples, sine, type Params } from './effects-helpers.ts';
+import { SR, bin, db, fx, impulse, near, rand, render, samples, sine, type Params } from './effects-helpers.ts';
 
 const env = { bpm: 120 };
 const item = (type: string, params: Params = {}, id = type) => ({ id, type, bypass: false, params });
@@ -165,6 +165,42 @@ describe('processors on their own', () => {
     }
     make.mockRestore();
     expect(low).toEqual([]);
+  });
+
+  test('a moved filter stops at 20 Hz, where Chromium still gets it right', async () => {
+    const x = samples(1, () => 0.5 * rand());
+    // Two movers in cents, the filter's own frequency, and where it should end up.
+    const cases = [[-9000, 700, 1000, 20], [-3000, 5000, 100, 100 * 2 ** (2000 / 1200)], [-1200, 0, 20, 20], [-2400, 0, 800, 200]] as const;
+    for (const type of ['lowpass', 'bandpass', 'highpass'] as const) {
+      const outs = await render([x], ...cases.flatMap(([a, b, hz, end]) => [
+        (ctx: BaseAudioContext) => {
+          const g = new Graph(ctx, 120, {});
+          const f = morphFilter(g, [g.constant(a), g.constant(b)]);
+          f.load(type, 3000, 6, 0, -1);
+          f.set(hz, 6, 0, -1);
+          return f;
+        },
+        (ctx: BaseAudioContext) => { const f = new Graph(ctx, 120, {}).biquad(type, end, 6); return { input: f, output: f }; },
+      ]));
+      cases.forEach(([, , hz, end], c) => {
+        expect(worst(outs[c * 2]![0]!, (i) => outs[c * 2 + 1]![0]![i]!, 0), `${type} from ${hz} to ${end} Hz`).toBeLessThan(1e-3);
+      });
+    }
+  });
+
+  test('auto wah and auto filter never go below 20 Hz, however loud or far they move', async () => {
+    // At its cutoff a high-pass lifts by its resonance, here 9 dB; had it gone lower, 20 Hz would pass unchanged.
+    const cases: [string, Params, number][] = [
+      ['auto-wah', { mode: 'hpf', polarity: 'negative', sensitivity: 100, release: 100 }, 9],
+      ['auto-wah', { mode: 'hpf', polarity: 'negative', sensitivity: 100, release: 100, depth: 100, speed: 20 }, 9],
+      // The LFO reaches its lowest place at 3 s and stays below 20 Hz for the time measured. The drive stage takes 2.4 dB.
+      ['auto-filter', { filterType: 'hpf', frequency: 25, resonance: 9, sensitivity: 0, lfoDepth: 1, lfoRate: 0.25 }, 6.6],
+    ];
+    const outs = await render([sine(20, 0, 3.2)], ...cases.map(([id, p]) => fx(id, p)));
+    outs.forEach(([out], i) => {
+      const from = Math.round(2.8 * SR);
+      expect(db(bin(out!, 20, from) / ((out!.length - from) / 2)), `${cases[i]![0]} ${i}`).toBeCloseTo(cases[i]![2], 0);
+    });
   });
 
   test('recover from samples that are not numbers', async () => {

@@ -95,7 +95,7 @@ export function glide(param: AudioParam, value: number, at: number, timeConstant
 export const notPast = (ctx: BaseAudioContext, at?: number) => (Number.isFinite(at) ? Math.max(at!, ctx.currentTime) : ctx.currentTime);
 
 /** The settings our nodes can have. Going through all properties of a node would copy its curves and buffers. */
-const NATIVE_PARAMS = ['gain', 'frequency', 'detune', 'Q', 'delayTime', 'pan', 'threshold', 'knee', 'ratio', 'attack', 'release'];
+const NATIVE_PARAMS = ['gain', 'frequency', 'detune', 'Q', 'delayTime', 'pan', 'threshold', 'knee', 'ratio', 'attack', 'release', 'offset'];
 
 function paramsOf(node: AudioNode): Iterable<AudioParam> {
   if (node instanceof AudioWorkletNode) return node.parameters.values();
@@ -324,6 +324,14 @@ export class Graph {
     }, at, at + delay - 128 / this.ctx.sampleRate);
   }
 
+  /** A control signal that stays the same. */
+  constant(value = 0): ConstantSourceNode {
+    const node = this.own(this.ctx.createConstantSource());
+    node.offset.value = value;
+    node.start();
+    return node;
+  }
+
   shaper(curve: number[]): WaveShaperNode {
     const node = this.own(this.ctx.createWaveShaper());
     node.curve = new Float32Array(curve);
@@ -440,9 +448,30 @@ export function dryWet(g: Graph, wet: { input: AudioNode; output: AudioNode }, d
   };
 }
 
-/** A filter whose type can change without a click; type `null` lets everything through. `movers` shift its frequency, in cents. */
+/** Hz. Chromium rounds what a filter feeds back to 32 bits; far below this, loud sound drifts away. */
+const LOWEST = 20;
+/** Cents, more than all movement together. */
+const FAR = 48000;
+
+/** Adds up `movers`, in cents, but never lowers a filter at `rest(frequency)` below `LOWEST`. */
+function movement(g: Graph, movers: AudioNode[]) {
+  const room = g.constant();
+  const sum = g.gain(1 / FAR);
+  const output = g.gain();
+  for (const node of [...movers, room]) node.connect(sum);
+  // Counted from the lowest place, so a curve that is flat up to 0 cuts off what goes below it.
+  series(sum, g.shaper([0, 0, 1]), g.gain(FAR), output);
+  series(room, g.gain(-1), output);
+  return { output, rest: (frequency: number, at: number) => glide(room.offset, 1200 * Math.log2(Math.max(1, frequency / LOWEST)), at) };
+}
+
+/**
+ * A filter whose type can change without a click; type `null` lets everything through. `movers` shift its frequency, in
+ * cents, down to 20 Hz at most.
+ */
 export function morphFilter(g: Graph, movers: AudioNode[] = []) {
   const slot = g.slot();
+  const moved = movers.length ? movement(g, movers) : undefined;
   let filter: BiquadFilterNode | undefined;
   return {
     input: slot.input,
@@ -452,11 +481,13 @@ export function morphFilter(g: Graph, movers: AudioNode[] = []) {
       const was = filter;
       g.onUndo(() => { filter = was; });
       filter = next;
-      if (next) movers.forEach((m) => m.connect(next.detune));
-      slot.load(next ?? g.gain(), at, next && (() => movers.forEach((m) => m.disconnect(next.detune))));
+      moved?.rest(frequency, at);
+      if (next) moved?.output.connect(next.detune);
+      slot.load(next ?? g.gain(), at, next && (() => moved?.output.disconnect(next.detune)));
     },
     set(frequency: number, q: number, gain: number, at: number) {
       if (!filter) return;
+      moved?.rest(frequency, at);
       glide(filter.frequency, frequency, at);
       glide(filter.Q, q, at);
       glide(filter.gain, gain, at);
