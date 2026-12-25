@@ -434,6 +434,10 @@ class Splicer {
    */
   fit(dir, min, max) {
     const s = this.sum, p = this.w - Math.floor(this.d) + SIZE * 2, n = Math.round(sampleRate * 0.01);
+    // In silence every hop fits equally well and the first one wins, so there is nothing to search.
+    let quiet = 0;
+    while (quiet < n && s[(p - quiet) & MASK] === 0) quiet++;
+    if (quiet === n) return min;
     const score = (lag, step) => {
       let xy = 0, yy = 1e-9;
       for (let i = 0; i < n; i += step) { const a = s[(p - i) & MASK], b = s[(p - i - dir * lag) & MASK]; xy += a * b; yy += b * b; }
