@@ -55,8 +55,14 @@ export function matches(a: Float32Array[], b: Float32Array[], max: number): Floa
       si[k]! += ai[k]! * br[k]! - ar[k]! * bi[k]!;
     }
   }
+  // Lows match almost as well a few frames off, so a loud bass that sounds different in one mix would pull the best
+  // shift aside. Weighed as in the difference between neighbouring frames, highs decide.
   // The inverse transform is the forward one of the conjugate.
-  for (let k = 0; k < BLOCK; k++) si[k] = -si[k]!;
+  for (let k = 0; k < BLOCK; k++) {
+    const weight = Math.sin((Math.PI * k) / BLOCK) ** 2;
+    sr[k]! *= weight;
+    si[k]! *= -weight;
+  }
   fft(sr, si, cos, sin);
   return sr.slice(0, 2 * max + 1);
 }

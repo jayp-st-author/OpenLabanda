@@ -24,6 +24,11 @@ test.each([[4000, 0.5], [-8000, 2]])('finds an offset of %i samples and a gain o
   expect(c.residualDb).toBeCloseTo(20 * Math.log10(Math.abs(gain - 1)), 0);
 });
 
+test('a loud bass that comes a little later in one mix does not pull everything else out of line', async () => {
+  const bass = (late: number) => l.map((v, i) => 0.1 * v + 0.8 * Math.sin((2 * Math.PI * 47 * (i - late)) / SR));
+  expect((await compareMixes(audio(bass(0)), audio(bass(100)))).offsetSeconds).toBe(0);
+});
+
 test('measures added noise and says where it is', async () => {
   const dirt = noise(12 * SR, 9);
   const c = await compareMixes(audio(l.map((v, i) => v + 0.01 * dirt[i]!), r), mix);
