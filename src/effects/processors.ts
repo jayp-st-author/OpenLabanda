@@ -731,12 +731,14 @@ export const AUTOPITCH_FRAMES = 24;
 defineWorklet('ol-autopitch', `${pitchTracker}
 // Rounded up, so that the lowest pitch it finds stays under 66 Hz.
 const GRID = Math.ceil(sampleRate / 8820), CELLS = 268, LAGS = CELLS / 2, HOP = GRID * LAGS, BACK = ${AUTOPITCH_FRAMES} + 20;
+// Frames that a jump takes: of a whole period, and back home.
+const QUICK = Math.round(sampleRate * 0.00073), SLOW = Math.round(sampleRate * 0.004);
 registerProcessor('ol-autopitch', class extends PitchTracker {
   static get parameterDescriptors() { return clocked({ tonic: 0, scale: 4095, strength: 0.5, mix: 1 }); }
   constructor() {
     super();
     this.center = ${AUTOPITCH_FRAMES};
-    this.s = new Splicer(this.center); this.s.seam = Math.round(sampleRate * 0.00073);
+    this.s = new Splicer(this.center);
     this.next = 0; this.last = 0; this.lost = 0; this.speed = 1;
     this.cells = new Float64Array(CELLS); this.alike = new Float64Array(LAGS + 1);
   }
@@ -805,7 +807,11 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
       this.speed = Math.pow(2, this.shift / 12);
     } else {
       this.shift = 0; this.speed = 1;
-      if (++this.lost >= 8) { this.note = -1; if (s.d !== this.center) s.hopTo(this.center); }
+      if (++this.lost >= 8) {
+        this.note = -1;
+        // Not a whole period, so this one takes longer.
+        if (s.d !== this.center && s.fade <= 0) { s.seam = SLOW; s.hopTo(this.center); }
+      }
     }
     this.last = this.n;
     // While searching, at the same places of the song wherever playing began.
@@ -832,6 +838,7 @@ registerProcessor('ol-autopitch', class extends PitchTracker {
       else if (this.n >= this.next) this.update(tonic, scale, strength);
       if (this.voiced && s.fade <= 0) {
         const lag = s.d - this.center;
+        s.seam = QUICK;
         if (lag < 0) s.hop(this.period); else if (lag > this.period * 1.1) s.hop(-this.period);
       }
       this.mix += (goal - this.mix) * 0.003;

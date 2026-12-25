@@ -212,6 +212,26 @@ describe('auto pitch', () => {
     expect(one!.findIndex((v, i) => i > SR * 0.74 && v !== two![i])).toBe(-1);
   });
 
+  test('goes back to its place without a click in deep sound that has no pitch', async () => {
+    // 20 Hz moves by at most 0.0015 from one frame to the next. The jump is a good part of a wave of 170 Hz.
+    const x = samples(1.2, (t) => (t < 0.5 ? 0.3 * Math.sin(2 * Math.PI * 170 * t) : 0.5 * Math.sin(2 * Math.PI * 20 * t)));
+    const [out] = await render([x], (ctx) => createAutoPitch(ctx, settings)), y = out![0]!;
+    let step = 0;
+    for (let i = Math.round(0.56 * SR); i < SR; i++) step = Math.max(step, Math.abs(y[i]! - y[i - 1]!));
+    expect(step).toBeLessThan(0.005);
+  });
+
+  test('still tunes after jumping back in the song, at half strength too', async () => {
+    const [out] = await render([voice(226, 2)], (ctx) => {
+      const n = createAutoPitch(ctx, { ...settings, strength: 0.5 });
+      n.sync!(0, 10);
+      n.sync!(0.7, 0);
+      return n;
+    });
+    expect(bin(out![0]!.slice(SR), 220)).toBeGreaterThan(1000);
+    expect(Math.abs(cents(out![0]!, 220))).toBeLessThan(5);
+  });
+
   test('leaves noise alone, exactly, and reports its delay', async () => {
     const x = [samples(1, () => 0.3 * rand())];
     let latency = 0;
