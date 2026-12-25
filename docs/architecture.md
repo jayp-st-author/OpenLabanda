@@ -122,6 +122,12 @@ Two ways in, one result:
 1. **Official downloads.** The user downloads stems, MIDI and the mixdown from BandLab and drops them in. Every track arrives in Exact.
 2. **Project export.** The user runs the exporter on one of their own projects. It adds the clips, notes, effects, automation and mixer settings, so tracks are editable too.
 
+The exporter can also bring a whole library, one song after the other (`src/import/library.ts`); that part is written, but not switched on. BandLab's own version of each such song stays in the store `originals`, and its sounds are assets like any other:
+
+- The song made from it uses the very same assets, so nothing is stored twice. Closing a song sweeps away only what neither a song nor an original uses.
+- A song is made as soon as everything but the renders is here, and made anew when those have come. If somebody has touched it by then (`savedAt` is no longer `madeAt`, or it is open), it stays as it is. Opening a song touches it too, because the rest is measured and saved then.
+- An original goes when the song made from it is deleted for good.
+
 The exporter is started by the user, reads one project at a time at an unhurried pace, writes nothing to the account and sends nothing anywhere except to the user's own computer.
 
 It saves a ZIP (stored, not compressed):

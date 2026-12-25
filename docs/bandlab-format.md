@@ -156,3 +156,22 @@ The exporter opens OpenLabanda.Studio at `#receive` and hands it the song with `
 | Either | `cancel` | | Stop, and drop what was received. After a cancel the exporter also answers a late `ready` with it, until its panel is closed |
 
 Both sides check `event.source` and `event.origin`. OpenLabanda.Studio accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLabanda.Studio's exact origin. OpenLabanda.Studio cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLabanda.Studio doesn't answer for two minutes. OpenLabanda.Studio gives up, with a `cancel`, when `begin` hasn't come within 90 seconds. Sign-in headers are never part of a message.
+
+### A whole library
+
+Not switched on yet: how BandLab's library page loads its list still has to be measured. Until then `LIST_SONGS` in `exporter/panel.js` is null and `LIBRARY_READY` in `src/ui/library.tsx` is false, and nobody sees any of this.
+
+The exporter then opens OpenLabanda.Studio at `#receive-library` and sends many songs over the same line, in two rounds: first everything but the tracks' WAVs (`part: 'project'`), which is enough to make a song, then those (`part: 'renders'`). The sender is `exportLibrary`, the receiver `src/import/library.ts`. `ready`, `file`, `got` and `cancel` are as above, but a `got` means that the file is stored, and a `cancel` drops nothing.
+
+| From | `type` | Also holds | |
+|---|---|---|---|
+| Exporter | `library` | `songs`, `skipped` | Once, after `ready`. The chosen songs as `{ revisionId, title }`, and the revision ids of the others |
+| OpenLabanda.Studio | `have` | `songs`, `free` | By revision id, `files` (whole paths) and `done`: `no`, `project` or `all`. None of these files is sent again. `free` is the bytes the browser says are left, or null |
+| Exporter | `begin` | `revisionId`, `part`, `manifest`, `revision`, `total` | A song that can't be read has none. If BandLab wants no more requests in the middle of a song, its `end` is left out, so it doesn't count as complete |
+| Exporter | `end` | `problems`, `files` | `files` also lists what was there before |
+| OpenLabanda.Studio | `saved` | `revisionId` | The next song begins only after this. It is held back while more than one song is waiting to be made |
+| OpenLabanda.Studio | `busy` | | Every ten seconds while `saved` is held back, so the exporter doesn't take the tab for dead |
+| OpenLabanda.Studio | `full` | | There is no room left. The exporter stops |
+| Exporter | `library-end` | `stopped`, `failed` | `stopped` is what ended it early, or null. `failed` lists `{ title, reason }` for songs that couldn't be read or have parts missing |
+
+A song is `done` only if nothing failed in it. Otherwise the next time asks for the missing parts again.

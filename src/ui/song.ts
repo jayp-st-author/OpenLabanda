@@ -1,6 +1,7 @@
 /** The open song's life: start, open, save, close. Everything else edits it. */
 import { create } from 'zustand';
 import type { AudioStore } from '../engine/audio-store.ts';
+import type { LibraryState } from '../import/library.ts';
 import type { Id, Project } from '../model/types.ts';
 import { newProject, withOriginals } from '../model/ops.ts';
 import { formatSize, plural } from './format.ts';
@@ -22,8 +23,10 @@ interface App {
   busy: { text: string; fraction: number; cancel?(): void } | null;
   /** Shown on the start screen until a song opens: why the one on its way isn't here. */
   notice: string;
+  /** Many songs are coming from BandLab, or just have. It takes the whole screen until it is closed. */
+  library: (LibraryState & { isOver: boolean; stop(): void }) | null;
 }
-export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], save: 'saved', busy: null, notice: '' }));
+export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], save: 'saved', busy: null, notice: '', library: null }));
 
 /** Filled in by src/ui/online. A song that is also online has its newest state there, with edits that weren't sent yet. */
 export const sharing = {

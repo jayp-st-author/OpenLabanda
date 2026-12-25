@@ -10,6 +10,7 @@ import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
 import { DockFrame } from './DockFrame.tsx';
 import { watchExact } from './exact-watch.ts';
 import { type DropPlace, receiveSong, takeFiles } from './files.ts';
+import { LIBRARY_READY, LibraryScreen, receiveSongs } from './library.tsx';
 import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
 import { watchRest } from './rest-watch.ts';
@@ -62,7 +63,7 @@ function keepFocus(e: MouseEvent): void {
 
 export function App() {
   const screen = useApp((s) => s.screen);
-  const receiving = useApp((s) => !!s.busy?.cancel);
+  const receiving = useApp((s) => !!s.busy?.cancel || !!s.library);
   const phone = useView((s) => s.size === 'phone');
   const mapping = useMapping((s) => s.on);
   const [ready, setReady] = useState(false);
@@ -79,12 +80,13 @@ export function App() {
     // Before the last song opens: it may be one that is also online.
     const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates()];
     void watchController().catch(toastError);
-    if (location.hash === '#receive') {
+    const many = LIBRARY_READY && location.hash === '#receive-library';
+    if (many || location.hash === '#receive') {
       useApp.setState({ busy: { text: 'Looking for the newest version', fraction: 0 } });
       // BandLab's tab hears nothing until the version that stays is running.
       newerCameIn().catch(() => false).then((came) => {
         if (came) return location.reload();
-        void receiveSong(openReport);
+        void (many ? receiveSongs() : receiveSong(openReport));
         setReady(true);
       });
     } else reopenLast().catch(toastError).finally(() => setReady(true));
@@ -120,6 +122,7 @@ export function App() {
         </div>
       ))}
       {dragging && <div className="app-drop">Drop to open</div>}
+      <LibraryScreen />
       <Busy />
       <Interrupted />
       <DialogHost />

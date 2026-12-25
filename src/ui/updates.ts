@@ -8,8 +8,8 @@ const HOUR = 3_600_000;
 
 /** A message now would come at a bad time: something isn't saved, is being recorded, or is still coming in. */
 const inTheMiddle = (): boolean => {
-  const { screen, save, busy } = useApp.getState();
-  return !!busy || isRecording() || (screen === 'studio' && (useStudio.getState().dirty || save !== 'saved'));
+  const { screen, save, busy, library } = useApp.getState();
+  return !!busy || !!library || isRecording() || (screen === 'studio' && (useStudio.getState().dirty || save !== 'saved'));
 };
 
 /**
