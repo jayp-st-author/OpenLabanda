@@ -12,7 +12,7 @@
  * Table layout: for every band, one gain per level of the whole mix, then one per level of the band.
  * The gain that applies is the sum of the two, each read off between its nearest LEVELS.
  */
-import type { LearnedMastering, Mastering } from '../model/types.ts';
+import type { LearnedMastering, Mastering, ReferenceMastering } from '../model/types.ts';
 import { clamp } from '../model/ops.ts';
 import { fft, twiddles } from './fft.ts';
 import { onPage, stretch } from './pacer.ts';
@@ -102,10 +102,20 @@ function turns(delays: number[], sampleRate: number): [Float64Array, Float64Arra
 
 export function plan(m: Mastering, sampleRate: number): Plan {
   const learned = m.preset === 'learned' && m.learned?.table.length === BANDS * LEVELS * 2 ? m.learned : null;
+  const ref = !learned && m.preset === 'reference' && m.reference?.curve.length === BANDS ? m.reference : null;
   const preset = MASTERING_PRESETS.find((p) => p.id === m.preset) ?? MASTERING_PRESETS[0]!;
   const tones = [40, 150, 400, 1500, 4000, 12000].map((f, i): [number, number] => [f, preset.tone[i]!]);
   const table = learned ? Float64Array.from(learned.table) : new Float64Array(BANDS * LEVELS * 2);
-  if (!learned) {
+  if (ref) {
+    centres.forEach((_, b) => {
+      const tilt = clamp(ref.curve[b]!, -6, 6);
+      for (let l = 0; l < LEVELS; l++) {
+        const level = (l - LEVELS + 1) * LEVEL_STEP;
+        const lift = ref.gain > 0 ? ref.gain - 0.3 * Math.max(0, level + 24) : ref.gain;
+        table[b * 2 * LEVELS + l] = db(lift + tilt);
+      }
+    });
+  } else if (!learned) {
     centres.forEach((hz, b) => {
       for (let l = 0; l < LEVELS; l++) {
         const level = (l - LEVELS + 1) * LEVEL_STEP;
@@ -114,13 +124,13 @@ export function plan(m: Mastering, sampleRate: number): Plan {
     });
   }
   // A measured table applies as it is at the intensity it was measured at.
-  const amount = learned ? (learned.intensity > 0 ? clamp(m.intensity / learned.intensity, 0, 4) : 1) : m.intensity;
+  const amount = learned ? (learned.intensity > 0 ? clamp(m.intensity / learned.intensity, 0, 4) : 1) : ref ? clamp(ref.amount, 0, 1) : m.intensity;
   const knobs: [number, number][] = [[80, m.low], [300, 0], [500, m.mid], [2000, m.mid], [3500, 0], [8000, m.high]];
   return {
     table, amount, knobs: Float64Array.from(centres, (hz) => db(curveAt(hz, knobs))), input: clamp(m.input, 0, 16), bypass: m.bypass,
     // The master fader comes after this, so a ceiling above 1 is normal for a mix with that fader pulled down.
     ceiling: learned ? clamp(learned.ceiling, CEILING, 8) : CEILING,
-    width: learned ? 1 : 1 + (preset.width - 1) * amount,
+    width: learned || ref ? 1 : 1 + (preset.width - 1) * amount,
     turn: learned?.delays?.length === BANDS ? turns(learned.delays, sampleRate) : null,
   };
 }
@@ -576,4 +586,142 @@ function solve(a: Float64Array, y: Float64Array): Float64Array {
     y[i]! /= a[i * n + i]!;
   }
   return y;
+}
+
+// --- Loudness and reference matching --------------------------------------------------------------
+
+/** Target pre-mastering integrated loudness that the presets are calibrated around. */
+export const TARGET_LUFS = -18;
+
+/** Apply one biquad section in place; returns the same array. */
+function biquadInPlace(x: Float64Array, b0: number, b1: number, b2: number, a1: number, a2: number): void {
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = x[i]!;
+    const y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = v; y2 = y1; y1 = y;
+    x[i] = y;
+  }
+}
+
+/** ITU-R BS.1770 K-weighting filter: high-shelf +4 dB at 1682 Hz, then high-pass at 38 Hz. */
+function kWeight(samples: Float32Array, sr: number): Float64Array {
+  const out = Float64Array.from(samples);
+  // Stage 1: high-shelf (+4 dB, f0 = 1681.97 Hz, Q = 0.70718)
+  const A = 10 ** (3.999843853973347 / 40);
+  const w1 = (2 * Math.PI * 1681.974450955533) / sr, c1 = Math.cos(w1), s1 = Math.sin(w1);
+  const al1 = s1 / (2 * 0.7071752369554196), sq = 2 * Math.sqrt(A) * al1;
+  const a01 = (A + 1) - (A - 1) * c1 + sq;
+  biquadInPlace(
+    out,
+    (A * ((A + 1) + (A - 1) * c1 + sq)) / a01,
+    (-2 * A * ((A - 1) + (A + 1) * c1)) / a01,
+    (A * ((A + 1) + (A - 1) * c1 - sq)) / a01,
+    (2 * ((A - 1) - (A + 1) * c1)) / a01,
+    ((A + 1) - (A - 1) * c1 - sq) / a01,
+  );
+  // Stage 2: RLB high-pass (f0 = 38.14 Hz, Q = 0.50033)
+  const w2 = (2 * Math.PI * 38.13547087602444) / sr, c2 = Math.cos(w2), s2 = Math.sin(w2);
+  const al2 = s2 / (2 * 0.5003270373238773), a02 = 1 + al2;
+  biquadInPlace(out, ((1 + c2) / 2) / a02, -(1 + c2) / a02, ((1 + c2) / 2) / a02, (-2 * c2) / a02, (1 - al2) / a02);
+  return out;
+}
+
+/** Integrated loudness (ITU-R BS.1770 LUFS), or null when the audio is silent. */
+export function integratedLufs(buffer: Pick<AudioBuffer, 'numberOfChannels' | 'length' | 'sampleRate' | 'getChannelData'>): number | null {
+  const { numberOfChannels, length, sampleRate } = buffer;
+  if (!length || !numberOfChannels) return null;
+  const count = Math.min(2, numberOfChannels);
+  const weighted = Array.from({ length: count }, (_, c) => kWeight(buffer.getChannelData(c), sampleRate));
+  const block = Math.min(length, Math.max(1, Math.round(0.4 * sampleRate)));
+  const hop = Math.max(1, Math.round(0.1 * sampleRate));
+  const energies: number[] = [];
+  for (let start = 0; start + block <= length; start += hop) {
+    let sum = 0;
+    for (const ch of weighted) {
+      let sq = 0;
+      for (let i = start; i < start + block; i++) sq += ch[i]! * ch[i]!;
+      sum += sq / block;
+    }
+    // Single-channel input plays equally on left and right in the mixer.
+    if (count === 1) sum *= 2;
+    if (-0.691 + 10 * Math.log10(sum + 1e-20) > -70) energies.push(sum);
+  }
+  if (!energies.length) return null;
+  const meanAbs = energies.reduce((a, b) => a + b, 0) / energies.length;
+  const relGate = -0.691 + 10 * Math.log10(meanAbs) - 10;
+  const kept = energies.filter((e) => -0.691 + 10 * Math.log10(e) > relGate);
+  const mean = (kept.length ? kept : energies).reduce((a, b) => a + b, 0) / (kept.length || energies.length);
+  return -0.691 + 10 * Math.log10(mean);
+}
+
+/** Mastering input gain (0.1..4) that brings `buffer` to `targetLufs` (-18 LUFS by default), or null when silent. */
+export function autoMasteringInput(
+  buffer: Pick<AudioBuffer, 'numberOfChannels' | 'length' | 'sampleRate' | 'getChannelData'>, targetLufs = TARGET_LUFS,
+): number | null {
+  const lufs = integratedLufs(buffer);
+  return lufs === null ? null : Math.round(clamp(db(targetLufs - lufs), 0.1, 4) * 1000) / 1000;
+}
+
+/** Normalised average spectrum across BANDS for active frames of `buffer`, or null if silent. */
+function bandProfile(buffer: Pick<AudioBuffer, 'numberOfChannels' | 'length' | 'sampleRate' | 'getChannelData'>): Float64Array | null {
+  const { length, sampleRate, numberOfChannels } = buffer;
+  if (length < SIZE || !numberOfChannels) return null;
+  const l = buffer.getChannelData(0);
+  const r = buffer.getChannelData(numberOfChannels > 1 ? 1 : 0);
+  const { cos, sin } = twiddles(SIZE);
+  const bins = binBands(sampleRate);
+  const re = new Float64Array(SIZE), im = new Float64Array(SIZE);
+  const one = new Float64Array(BANDS), sum = new Float64Array(BANDS);
+  const windows = Math.floor((length - SIZE) / HOP) + 1;
+  // Cap work on very long songs by stepping every few hops while staying representative.
+  const stride = Math.max(1, Math.floor(windows / 1500));
+  let active = 0;
+  for (let n = 0; n < windows; n += stride) {
+    const from = n * HOP;
+    let energy = 0;
+    for (let i = 0; i < SIZE; i++) {
+      const a = l[from + i]!, b = r[from + i]!;
+      energy += a * a + b * b;
+      re[i] = a * window[i]!;
+      im[i] = b * window[i]!;
+    }
+    if (energy < 1e-6 * SIZE) continue;
+    fft(re, im, cos, sin);
+    bandPowers(re, im, bins, POWER, one);
+    for (let b = 0; b < BANDS; b++) sum[b]! += one[b]!;
+    active++;
+  }
+  if (!active) return null;
+  const total = sum.reduce((a, b) => a + b, 0);
+  if (!(total > 1e-12)) return null;
+  for (let b = 0; b < BANDS; b++) sum[b]! /= total;
+  return sum;
+}
+
+/**
+ * Measure a smoothed broad-band tone curve (±6 dB) and loudness offset (±12 dB) from a reference song file.
+ * Keeps only the curve and file name — never the reference audio. Null when either audio is silent.
+ */
+export function measureReference(
+  song: Pick<AudioBuffer, 'numberOfChannels' | 'length' | 'sampleRate' | 'getChannelData'>,
+  reference: Pick<AudioBuffer, 'numberOfChannels' | 'length' | 'sampleRate' | 'getChannelData'>,
+  name: string,
+): ReferenceMastering | null {
+  const [ours, theirs] = [bandProfile(song), bandProfile(reference)];
+  const [songLufs, refLufs] = [integratedLufs(song), integratedLufs(reference)];
+  if (!ours || !theirs || songLufs === null || refLufs === null) return null;
+  let curve = Array.from({ length: BANDS }, (_, b) => 10 * Math.log10((theirs[b]! + 1e-9) / (ours[b]! + 1e-9)));
+  const mean = curve.reduce((a, b) => a + b, 0) / BANDS;
+  curve = curve.map((v) => v - mean);
+  // Three gentle smoothing passes give a broad, musical curve without narrow spikes.
+  for (let pass = 0; pass < 3; pass++) {
+    curve = curve.map((v, b) => 0.25 * (curve[b - 1] ?? v) + 0.5 * v + 0.25 * (curve[b + 1] ?? v));
+  }
+  return {
+    name,
+    curve: curve.map((v) => Math.round(clamp(v, -6, 6) * 100) / 100),
+    gain: Math.round(clamp(refLufs - songLufs, -12, 12) * 100) / 100,
+    amount: 0.75,
+  };
 }

@@ -7,6 +7,7 @@ import { changeTempo, createMarker, edit, endGesture, redo, run, song, toggleLoo
 import { Button, Fader, IconButton, Menu, type MenuItem, Meter, NumberField, openMenu, Select, Switch } from './controls.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
 import { ExportDialog } from './dialogs/ExportDialog.tsx';
+import { MasterFilesDialog } from './dialogs/MasterFilesDialog.tsx';
 import { openReport } from './dialogs/ImportDialogs.tsx';
 import { changeKey } from './dialogs/KeyDialog.tsx';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
@@ -68,6 +69,7 @@ function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuI
     ...(song().origin ? [{ label: 'Import report', icon: 'info' as const, run: openReport }] : []),
     ...(exporting ? [{ label: 'Export', icon: 'send' as const, run: openExport }] : []),
     { label: 'Export project file', icon: 'file', run: () => run(saveBundle()) },
+    { label: 'Master files…', icon: 'effects', run: () => showDialog(<MasterFilesDialog />) },
     { label: 'MIDI controls', icon: 'effects', ...(useMapping.getState().on && { checked: true }), run: toggleMapping },
     { label: 'Keyboard shortcuts', icon: 'keys', shortcut: showKeys('Ctrl+/'), run: () => showDialog(<ShortcutsDialog />) },
     'line',

@@ -5,7 +5,8 @@ import type { DeletedInfo, ProjectInfo } from '../storage/db.ts';
 import { run } from './actions.ts';
 import { SendToOpenLabanda } from './bookmarklet.tsx';
 import { Button, Menu, type MenuItem } from './controls.tsx';
-import { askSure, askText } from './dialogs/ask.tsx';
+import { askSure, askText, showDialog } from './dialogs/ask.tsx';
+import { MasterFilesDialog } from './dialogs/MasterFilesDialog.tsx';
 import { DEADLINE, openBandlabDialog } from './dialogs/ImportDialogs.tsx';
 import { chooseFiles } from './files.ts';
 import { formatSize, formatWhen } from './format.ts';
@@ -85,6 +86,7 @@ export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
           <Button primary large icon="plus" onClick={() => run(newSong())}>New song</Button>
           <Button large icon="bring" onClick={openBandlabDialog}>Bring a song from BandLab</Button>
           <Button large icon="folder" onClick={() => void chooseFiles().then(openFiles)}>Open a file</Button>
+          <Button large icon="effects" onClick={() => showDialog(<MasterFilesDialog />)}>Master files</Button>
         </div>
         {!phone && <p className="dim">You can also drop files anywhere: songs, BandLab exports, audio and MIDI.</p>}
         <p className="dim">Songs stay in this browser, on this {phone ? 'device' : 'computer'}. {onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'}</p>

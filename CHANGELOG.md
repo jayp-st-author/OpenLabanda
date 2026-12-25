@@ -6,6 +6,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Whole-library import from BandLab: bring over your whole library in one run, with resume after a reload or interruption and originals kept alongside the studio's projects.
+- Imported songs become ready for edits faster (measuring BandLab's sound alongside the mix and saving while sounds load) and the rest of BandLab's mix joins a playing song without a jump.
+- Export and mastering upgrades: export one track directly from its menu or pick individual tracks in Export; export stems as WAV, MP3 or M4A; set mastering input level automatically to -18 LUFS; match mastering tone and loudness to a reference song file (storing only its curve and name); and batch master finished audio files into a single file or ZIP.
 - Phone and touch editing: choose several clips at once to merge, move, copy or delete together; tap automation lines to add points, drag them with 44-pixel touch targets or tap a point to inspect and delete it; stretch clips and pick grid sizes in the phone controls; move tracks up or down from the track menu on any screen size; and loop MIDI and drum clips from the Clip tab.
 - New effects: Flanger, Shimmer Reverb, seven One-Knob effects (Warmth, Air, Punch, Echo, Width, Crush, Glue), a Pedal mode for Auto Wah, Guitar & Bass Amps with eight amp characters and matched speaker cabinets, and a live frequency spectrum behind EQ curves while playing.
 - Metronome subdivisions (1 to 4 clicks per beat) and per-beat accent, normal or silent settings in Metronome and tempo options.

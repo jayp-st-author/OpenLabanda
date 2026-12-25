@@ -77,7 +77,7 @@ describe('a frozen track', () => {
   });
   it('is the same in stems before the fader', async () => {
     const stem = async () => {
-      const zip = await openZip(await exportStems(song(), ui.session.audio, { bits: 32, fader: 'pre', tail: 0 }));
+      const zip = await openZip((await exportStems(song(), ui.session.audio, { bits: 32, fader: 'pre', tail: 0 })).blob);
       return new OfflineAudioContext(1, 1, 44100).decodeAudioData(await (await zip.read('02 Keys.wav')).arrayBuffer());
     };
     await ui.session.audio.loadProject(song());

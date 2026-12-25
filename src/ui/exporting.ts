@@ -8,6 +8,7 @@ import { exportMidi } from '../export/midi.ts';
 import type { M4aBitrate } from '../export/m4a.ts';
 import { encodeMp3, type Mp3Bitrate } from '../export/mp3.ts';
 import { exportStems } from '../export/stems.ts';
+import type { StemFormat } from '../export/stems.ts';
 import { encodeWav, type WavBits } from '../export/wav.ts';
 import { restMeasured } from './rest-watch.ts';
 import { audio, syncPlayer } from './session.ts';
@@ -22,8 +23,10 @@ export interface ExportOptions {
   normalise: boolean;
   /** Stems with volume, pan and sends, or as they are before the fader. */
   fader: 'post' | 'pre';
+  trackIds?: string[];
+  trackFormat?: StemFormat;
 }
-export interface Exported { blob: Blob; ext: string; /** How many times quieter than the song it is, so that nothing is cut off; 1 when it isn't. */ lowered?: number }
+export interface Exported { blob: Blob; ext: string; name?: string; /** How many times quieter than the song it is, so that nothing is cut off; 1 when it isn't. */ lowered?: number }
 
 class Cancelled extends Error {}
 export const wasCancelled = (e: unknown): boolean => e instanceof Cancelled;
@@ -38,7 +41,7 @@ export function peakOf(buffer: Pick<AudioBuffer, 'numberOfChannels' | 'getChanne
 }
 
 export async function exportSong(project: Project, options: ExportOptions, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Exported> {
-  const { kind, bits, kbps, m4aKbps = 128, range, normalise, fader } = options;
+  const { kind, bits, kbps, m4aKbps = 128, range, normalise, fader, trackIds, trackFormat = 'wav' } = options;
   if (kind === 'midi') return { blob: exportMidi(project), ext: 'mid' };
   const stopped = new Promise<never>((_, reject) => { signal.addEventListener('abort', () => reject(new Cancelled()), { once: true }); });
   // Rendering can't be told to stop, but an error in its progress report keeps it from going on.
@@ -52,7 +55,7 @@ export async function exportSong(project: Project, options: ExportOptions, signa
     // Only a changed mix needs the correction being measured in the background.
     if (kind !== 'stems' && !usableMix(project)) await restMeasured();
     await syncPlayer();
-    if (kind === 'stems') return { blob: await exportStems(project, audio, { bits, fader, signal, onProgress: tell(0, 1) }), ext: 'zip' };
+    if (kind === 'stems') return exportStems(project, audio, { bits, kbps, m4aKbps, format: trackFormat, trackIds, fader, signal, onProgress: tell(0, 1) });
     const part = range === 'loop' ? { start: project.loop.start, end: project.loop.end, tail: 0 } : {};
     const share = kind === 'mp3' || kind === 'm4a' ? 0.7 : 1;
     // What was still being measured when the export began belongs to it as well.

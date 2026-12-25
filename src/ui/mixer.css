@@ -27,4 +27,6 @@ button.strip-effects:hover { border-color: #5a5048; }
 .strip-mastering { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; flex: none; font-size: 12px; }
 .strip-mastering > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mastering { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; width: 330px; max-width: 100%; }
-.mastering-knobs { display: flex; flex-wrap: wrap; gap: 6px; }
+.mastering-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.mastering-knobs { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+.mastering-input { display: flex; flex-direction: column; align-items: center; gap: 4px; }
