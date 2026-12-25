@@ -454,7 +454,10 @@ export async function check(s: Imported, { p, truth }: Edited): Promise<Result> 
       if (off > -60) findings.push({ what: 'changed where nothing was edited', at: w / 4, db: off });
     } else result.truth = Math.max(result.truth, db(energy(out, w, real) / Math.max(meant, theirs, floor)));
   }
-  // Loudness is judged by the second, a quarter further each time.
+  // Where an edit is heard, only loudness can be judged: our effects and instruments have other settings than theirs, so
+  // the waves differ however right they are, and the mastering turns everything by how loud the whole mix is by then.
+  // 3 dB is what two sounds of the same loudness that have nothing in common add up to: more than that above both the
+  // old mix and the truth means that something plays twice. It is judged by the second, a quarter further each time.
   for (let w = 0; w + 4 <= WINDOWS; w++) {
     const second = (x: Sides, gain = 1) => [0, 1, 2, 3].reduce((sum, i) => sum + energy(x, w + i), 0) / 4 * gain;
     const [theirs, meant, mine] = [second(mix, k * k), second(real), second(out)];
