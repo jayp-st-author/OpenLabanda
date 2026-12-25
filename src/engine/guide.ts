@@ -120,8 +120,6 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     this.sides = stereo(bins);
     this.changes = stereo(bins);
     this.top = 0;
-    /** Frames until all that has arrived is out again. */
-    this.busy = 0;
     this.port.onmessage = ({ data }) => { if (!data) this.dead = true; };
   }
   /** Get the spectrum of one input in the last SIZE frames before \`end\` ready. Gives its peak, or 0 for silence. */
@@ -202,9 +200,6 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
   process(inputs, [output], { grid }) {
     if (this.dead) return false;
     const n = output[0].length, at = currentFrame, { mask, waits, out, got } = this;
-    if (inputs.some((x) => x.length)) this.busy = mask + 1 + SIZE;
-    else if (this.busy <= 0) return true;
-    this.busy -= n;
     // Each arrives earlier than the last by its wait, and is written that much further on.
     inputs.forEach((x, j) => {
       for (const c of [0, 1]) {
@@ -218,7 +213,8 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     for (let i = 0; i < n; i++) {
       const p = (at - SIZE + i) & mask;
       for (const c of [0, 1]) {
-        output[c][i] = (got[p] && out[c][p] / got[p]) + own[c][p];
+        // Those from before it began got nearly nothing, and would only get their rounding made loud.
+        output[c][i] = out[c][p] / Math.max(1, got[p]) + own[c][p];
         out[c][p] = 0;
       }
       got[p] = 0;

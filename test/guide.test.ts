@@ -92,6 +92,21 @@ describe('the difference that a change makes', () => {
     expect(step(out[1]!)).toBeLessThanOrEqual(step(render[1]!) * 1.001);
   });
 
+  test('a sound after nothing at all is the same as after silence', async () => {
+    // In the workers, what has ended sends nothing. In the library of the tests, it sends zeros.
+    const [ours, theirs] = await both(async () => {
+      const ctx = new OfflineAudioContext(2, 2 * SR, SR), at = 30_100;
+      await prepareWorklets(ctx);
+      const guide = createGuide(ctx, [0, 0, 0, 0]);
+      const play = (x: Sides, i: number, from: number) => { const source = new AudioBufferSourceNode(ctx, { buffer: audio(...x as Float32Array<ArrayBuffer>[]) }); source.connect(guide.node, 0, i); source.start(from / SR); };
+      [render, one(), louder(sound(SR, 3), 0.5)].forEach((x, i) => { play(x.map((data) => data.slice(0, 500)), i, 0); play(x, i, at); });
+      guide.node.connect(ctx.destination);
+      const out = await ctx.startRendering();
+      return [0, 1].map((c) => out.getChannelData(c).slice(at, at + 2 * LATE));
+    });
+    expect(apart(ours, theirs)).toBeLessThan(-120);
+  });
+
   test('its windows can move while it plays', async () => {
     const ctx = new OfflineAudioContext(2, SR, SR);
     await prepareWorklets(ctx);
