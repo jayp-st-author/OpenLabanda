@@ -120,7 +120,7 @@ The exporter opens OpenLabanda at `#receive` and hands it the song with `postMes
 
 | From | `type` | Also holds | |
 |---|---|---|---|
-| OpenLabanda | `ready` | `again` | When it can listen, then every second until `begin`. `again` is true on the repeats; without it, a `ready` after `begin` means the tab was reloaded |
+| OpenLabanda | `ready` | `again` | When it can listen, then every second until `begin`. A browser that kept an older studio gets the newest one first, so this can take a moment. `again` is true on the repeats; without it, a `ready` after `begin` means the tab was reloaded |
 | Exporter | `begin` | `manifest`, `revision`, `total` | The manifest has no `files` or `problems` yet. `total` is the most files to expect, for the progress bar |
 | Exporter | `file` | `path`, `blob` | Paths are those of the ZIP |
 | OpenLabanda | `got` | `path` | The next file is sent only after this |

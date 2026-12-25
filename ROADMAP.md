@@ -31,11 +31,11 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| Bring a whole BandLab project over with one press | 🟡 | Works on a computer with the bookmark or the extension. A phone can't run them, but it can open the finished file. Sign in to BandLab first. |
+| Bring a whole BandLab project over with one press | 🟡 | Works on a computer with the bookmark or the extension. A phone can't run them, but it can open the finished file. Sign in to BandLab first. Tests; three songs of up to 19 tracks and 409 MB brought over by hand. |
 | Tempo, time signature, key, tracks, clips, fades and mixer settings come along | ✅ | Tests; checked by hand. |
 | Notes and drum patterns come along | ✅ | Tests; checked by hand. |
 | Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
-| Sounds exactly as on BandLab until you change it | ✅ | Plays BandLab's finished mix, and BandLab's version of each track you leave alone. Tests; checked by hand. |
+| Sounds exactly as on BandLab until you change it | ✅ | Plays BandLab's finished mix, and BandLab's version of each track you leave alone. Tests; checked by hand, by recording what the studio plays. |
 | A report that compares the song with BandLab's mix | ✅ | Tests; checked by hand. |
 | Start from BandLab's own downloads: separate tracks, MIDI and the mix | ✅ | You type in the tempo. Clips, effects and mixer settings aren't in those files. Tests. |
 | Import MP3, WAV, M4A, AAC and OGG | ✅ | Your browser has to know the format. Tests; WAV and M4A checked by hand. |
@@ -242,7 +242,7 @@ Working on a song together is written on Firebase, Backblaze B2 and a small Verc
 | Saved by itself | ✅ | In your browser. Tests; checked by hand. |
 | Get a deleted song back for 30 days | ✅ | Tests; checked by hand. |
 | Lyrics and notes next to the song | ✅ | Others see them too once working together is switched on. Tests; checked by hand. |
-| Work without internet | ✅ | After the first visit, with everything in the studio. Tests. |
+| Work without internet | ✅ | After the first visit, with everything in the studio. Tests; checked by hand. |
 | Invite people by name, email or link | 🟡 | Email and link are built on Firebase, not switched on in the public studio yet. No invites by username. |
 | Work on a song at the same time | 🟡 | Built on Firebase and tested on emulators, not switched on in the public studio yet. |
 | Share songs with a band | ⬜ | Not rebuilt on Firebase yet. |
