@@ -134,6 +134,25 @@ function startOf(x: Float32Array, at: number, rate: number): number {
   return Math.max(0, first < 0 ? at : from + first * block);
 }
 
+/**
+ * What the hats with no other drum under them are like: below how many dB per second one counts as open, how fast the
+ * closed ones usually fade, and how loud those still are 50 ms after the stroke. Hats differ more from one recording
+ * to the next than closed from open within one, so where there are two kinds, the line goes between them.
+ */
+function hatsAlone(hits: Hit[]): { ringing: number; least: number; usual: number; loudest: number } {
+  const hats = hits.filter((h) => h.bright && !h.low && h.fresh[BODY]! < Math.max(h.fresh[WIRE]!, h.fresh[AIR]!) - 10);
+  const falls = hats.map((h) => h.fall).filter((f) => f > 40).sort((a, b) => a - b);
+  let [ringing, widest] = [200, 1.5];
+  for (let i = 1; i < falls.length; i++) {
+    const [slow, fast] = [falls[i - 1]!, falls[i]!];
+    if (slow < 200 && fast > 150 && fast / slow > widest) [ringing, widest] = [Math.sqrt(slow * fast), fast / slow];
+  }
+  const closed = hats.filter((h) => h.fall >= ringing);
+  const speeds = closed.map((h) => h.fall).sort((a, b) => a - b);
+  const open = falls.filter((f) => f < ringing);
+  return { ringing, least: Math.min(155, 1.6 * (open[open.length >> 1] ?? Infinity)), usual: speeds[Math.floor(speeds.length / 4)] ?? Infinity, loudest: closed.reduce((m, h) => Math.max(m, h.after[WIRE]!), -Infinity) };
+}
+
 type Drum = 'kick' | 'snare' | 'closed' | 'open' | 'crash' | 'tom';
 interface Found { at: number; drum: Drum; /** dB */ level: number; hz?: number }
 
@@ -159,6 +178,7 @@ export function soundToDrums(channels: Float32Array[], rate: number): Note[] {
   const loudest = (value: (h: Hit) => number) => hits.reduce((m, h) => Math.max(m, value(h)), -Infinity);
   const lowTop = loudest((h) => Math.max(h.fresh[LOW]!, h.fresh[BODY]!));
   const brightTop = loudest((h) => Math.max(h.fresh[WIRE]!, h.fresh[AIR]!));
+  const { ringing, least, usual, loudest: loudestHat } = hatsAlone(hits);
   const found: Found[] = [];
   for (const h of hits) {
     const { fresh, after, soon } = h;
@@ -172,8 +192,10 @@ export function soundToDrums(channels: Float32Array[], rate: number): Note[] {
     // The click of a beater is duller, and gone at once.
     if ((kick || tom) && (soon[AIR]! < brightTop - 44 || (soon[AIR]! < soon[WIRE]! - 12 && soon[WIRE]! < fresh[WIRE]! - 12))) continue;
     // A snare has a body too, but not one that can be told from a kick's. Then its wires tell: they fade faster than a cymbal and slower than a closed hat.
-    const wires = kick || tom ? h.fall >= 155 && after[WIRE]! > fresh[WIRE]! - 22 : fresh[BODY]! > shine - 10;
-    const rings = h.fall < 250;
+    // A long closed hat under a kick is nearly like that. It fades as fast as the closed hats alone, or a little slower but no louder.
+    const hat = h.fall > usual * 0.85 || (h.fall > usual * 0.6 && after[WIRE]! < loudestHat + 5);
+    const wires = kick || tom ? h.fall >= least && after[WIRE]! > fresh[WIRE]! - 22 && !hat : fresh[BODY]! > shine - 10;
+    const rings = h.fall < ringing;
     if (wires) found.push({ at: h.at, drum: 'snare', level: fresh[WIRE]! });
     else if (rings) found.push({ at: h.at, drum: h.rest < 18 ? 'crash' : 'open', level: fresh[AIR]! });
     else found.push({ at: h.at, drum: 'closed', level: fresh[AIR]! });
@@ -187,7 +209,9 @@ function cutShort(open: number, next: number, bands: Float64Array[]): Found[] {
   const shine = (f: number) => dB((bands[WIRE]![f] ?? 0) + (bands[AIR - 1]![f] ?? 0) + (bands[AIR]![f] ?? 0));
   const reach = frames(0.045);
   for (let f = open + frames(0.06); f + reach < next - 3; f++) {
-    if (shine(f) - shine(f + reach) > 14) return shine(f) > shine(open + 2) - 25 ? [{ at: f + frames(0.012), drum: 'closed', level: dB(bands[AIR]![f]!) }] : [];
+    // What the open one would have lost by itself in that time.
+    const drop = shine(f) - shine(f + reach), alone = ((shine(open + 2) - shine(f)) * reach) / (f - open - 2);
+    if (drop > 14 || drop > Math.max(9, 2.5 * alone)) return shine(f) > shine(open + 2) - 25 ? [{ at: f + frames(0.012), drum: 'closed', level: dB(bands[AIR]![f]!) }] : [];
   }
   return [];
 }
@@ -259,5 +283,5 @@ export function soundsLikeDrums(channels: Float32Array[], rate: number): boolean
   }).sort((a, b) => b.high - a.high);
   const brightest = looks.slice(0, 25);
   // The noise of an empty recording is as even, but it doesn't come and go.
-  return dB(looks[7]!.high) - dB(looks[90]!.high) > 28 && brightest.reduce((sum, l) => sum + l.noise, 0) / 25 > -18;
+  return dB(looks[7]!.high) - dB(looks[90]!.high) > 18 && brightest.reduce((sum, l) => sum + l.noise, 0) / 25 > -18;
 }
