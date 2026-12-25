@@ -64,7 +64,7 @@ test('a filter rounds what it feeds back to 32 bits, as in Chromium', async () =
   for (const [frame, level] of [[128, 0.0040621], [1000, 0.19501], [10000, 0.98918], [40000, 0.94134]] as const) expect(out[frame]).toBeCloseTo(level, 5);
 });
 
-// The library's compressor is another one than the browsers', which ours is made after; it has a test of its own.
+// The library's compressor is another one than the browsers', which ours is made after. It is compared with samples from Chromium below.
 const others = effects.filter((e) => e.id !== 'compressor');
 describe('effects sound the same', () => {
   test.each(others)('$id', async (def) => {
@@ -98,6 +98,43 @@ test('the compressor does what the specification says about its curve and its ma
   const makeUp = 18 * 0.6;
   expect(await at(-40)).toBeCloseTo(-40 + makeUp, 1);
   expect(await at(-4)).toBeCloseTo(-24 + 20 / 4 + makeUp, 0);
+});
+
+/** Settings, and what Chromium gives with them: frame, left, right. They fall where the sound sets in loudly, while it stays loud, and after it got quieter. */
+const FROM_CHROMIUM: [DynamicsCompressorOptions, [number, number, number][]][] = [
+  [{ threshold: -24, knee: 30, ratio: 12, attack: 0.003, release: 0.25 }, [
+    [5985, 0.0003269004, -0.04411979], [22165, 0.04578962, 0.04906661], [22418, 0.5092468, 0.2043958], [22671, -0.4593397, -0.09675024],
+    [27919, -0.6606324, 0.443479], [49853, 0.03681289, -0.1387878], [66610, -0.02190026, 0.3525629], [82754, -0.2572612, 0.3217666],
+  ]],
+  [{ threshold: -30, knee: 0, ratio: 4, attack: 0.003, release: 0.1 }, [
+    [5985, 0.0006576183, -0.08875482], [22165, 0.02912304, 0.03120727], [22418, 0.2759252, 0.1107478], [22671, -0.2393142, -0.0504065],
+    [27919, -0.3429952, 0.2302508], [49853, 0.04271132, -0.1610254], [66610, -0.01221648, 0.1966679], [82754, -0.1431334, 0.1790225],
+  ]],
+  [{ threshold: -50, knee: 40, ratio: 20, attack: 0.05, release: 1 }, [
+    [5985, 0.0007680397, -0.1036577], [22165, 0.1174764, 0.1258837], [22418, 1.096575, 0.4401311], [22671, -0.7295948, -0.1536738],
+    [27919, -0.3910412, 0.2625039], [49853, 0.02611482, -0.09845516], [66610, -0.02548077, 0.4102041], [82754, -0.1647159, 0.2060167],
+  ]],
+  [{ threshold: -12, knee: 6, ratio: 2, attack: 0, release: 0.02 }, [
+    [5985, 0.0003343725, -0.04512826], [22165, 0.04137804, 0.04433931], [22418, 0.5322238, 0.2136181], [22671, -0.480225, -0.1011493],
+    [27919, -0.6934118, 0.4654836], [49853, 0.03607762, -0.1360158], [66610, -0.02295984, 0.3696207], [82754, -0.2721311, 0.340365],
+  ]],
+];
+test.each(FROM_CHROMIUM)('the compressor gives the samples of Chromium: %o', async (options, samples) => {
+  const level = (i: number) => (i < 400 ? 0 : i < 0.5 * SR ? 0.1 : i < SR ? 1 : i < 1.5 * SR ? 0.2 : 0.8);
+  const wave = (peak: number, step: number) => Float32Array.from({ length: 2 * SR }, (_, i) => peak * level(i) * Math.sin(i * step));
+  const out = await soft(async () => {
+    const ctx = new OfflineAudioContext(2, 2 * SR, SR);
+    const buffer = new AudioBuffer({ length: 2 * SR, numberOfChannels: 2, sampleRate: SR });
+    buffer.copyToChannel(wave(0.7, 0.0313), 0);
+    buffer.copyToChannel(wave(0.5, 0.0471), 1);
+    const source = new AudioBufferSourceNode(ctx, { buffer });
+    source.connect(new DynamicsCompressorNode(ctx, options)).connect(ctx.destination);
+    source.start();
+    return ctx.startRendering();
+  });
+  const theirs = [1, 2].map((c) => Float32Array.from(samples, (s) => s[c]!));
+  const ours = [0, 1].map((c) => Float32Array.from(samples, ([frame]) => out.getChannelData(c)[frame]!));
+  expect(apart(ours, theirs).off).toBeLessThan(-76);
 });
 
 test('what stays turned down is left out without a difference, and turning it up after all is an error', async () => {
