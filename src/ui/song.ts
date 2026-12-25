@@ -42,6 +42,9 @@ export const sharing = {
   goBack: (_project: Project): boolean => false,
 };
 
+/** Filled in by the Looper: what is being recorded there goes into the song before the song is left. */
+export const leaving = { finish: (): void => {} };
+
 const AUTOSAVE_MS = 1000;
 
 // --- Saving ---------------------------------------------------------------------------------
@@ -121,6 +124,7 @@ export const KEEP_DAYS = 30;
 export function watchLeaving(): () => void {
   const onHide = () => { if (document.visibilityState === 'hidden') void saveNow(); };
   const onLeave = (e: BeforeUnloadEvent) => {
+    leaving.finish();
     const unsaved = useStudio.getState().dirty || saving || isRecording();
     if (useApp.getState().screen !== 'studio' || !unsaved) return;
     void saveNow();
@@ -163,6 +167,7 @@ export async function settled(): Promise<boolean> {
     return isRecording();
   };
   if (recording()) return false;
+  leaving.finish();
   await saveNow();
   // Saving can take a while, and R works all the time.
   return !recording() && useApp.getState().save !== 'failed';

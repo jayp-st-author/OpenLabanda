@@ -2,7 +2,9 @@
 import { create } from 'zustand';
 import { prepareWorklets } from '../../engine/worklet.ts';
 import { defaultInstrumentParams, instrumentById } from '../../instruments/registry.ts';
-import { isBare, loopLength, loopNotes, recordingClip, settingFor, singleNote } from '../../sounds/fit.ts';
+import type { InstrumentNode } from '../../instruments/types.ts';
+import type { AudioRegion } from '../../model/types.ts';
+import { isBare, loopLength, loopNotes, recordingClip, settingFor, singleNote, wholeBeats } from '../../sounds/fit.ts';
 import type { Recording, Sound } from '../../sounds/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { song } from '../actions.ts';
@@ -74,11 +76,28 @@ function same(a: Surroundings, b: Surroundings): boolean {
   return a.bpm === b.bpm && a.key === b.key && a.playing === b.playing && Math.min(off, bar - off) < 0.005;
 }
 
+/** The instrument of a loop or a single sound as it is before anybody turns a knob. */
+export function instrumentOn(id: string, bpm: number, into: AudioNode): InstrumentNode {
+  const def = instrumentById(id)!;
+  const node = def.create(player.ctx, defaultInstrumentParams(def), { bpm, pads: [], getAudio: () => undefined });
+  node.output.connect(into);
+  return node;
+}
+
+/** What a clip of a recording plays, as `seconds` of sound, or as long as the clip. */
+export async function recordingBuffer(sound: Recording, clip: AudioRegion, signal: AbortSignal, seconds?: number): Promise<AudioBuffer> {
+  // One that is in the song is there already, and may be playing.
+  if (!song().assets[sound.id]) audio.put(sound.id, await sound.file());
+  const { channels, sampleRate } = await clipSamples(clip, signal);
+  audio.tidy();
+  const buffer = new AudioBuffer({ length: Math.max(1, seconds === undefined ? channels[0]!.length : Math.round(seconds * sampleRate)), numberOfChannels: channels.length, sampleRate });
+  channels.forEach((c, i) => buffer.copyToChannel(c.subarray(0, buffer.length) as Float32Array<ArrayBuffer>, i));
+  return buffer;
+}
+
 /** Notes on a live instrument: rounds of a loop, or a single one. */
 function playNotes(sound: Exclude<Sound, Recording>, { bpm, key }: Surroundings, at: number, into: number) {
-  const def = instrumentById(sound.on)!;
-  const node = def.create(player.ctx, defaultInstrumentParams(def), { bpm, pads: [], getAudio: () => undefined });
-  node.output.connect(output());
+  const node = instrumentOn(sound.on, bpm, output());
   node.sync(at, into);
   const single = sound.type === 'single';
   const notes = single ? [singleNote(sound, key, bpm)] : loopNotes(sound, key, bpm);
@@ -94,16 +113,9 @@ function playNotes(sound: Exclude<Sound, Recording>, { bpm, key }: Surroundings,
 }
 
 async function playRecording(sound: Recording, { bpm, key }: Surroundings, signal: AbortSignal, enter: () => { at: number; into: number }) {
-  // One that is in the song is there already, and may be playing.
-  if (!song().assets[sound.id]) audio.put(sound.id, await sound.file());
   const clip = recordingClip(sound, 0, bpm, key);
   const loops = !!sound.bpm && clip.duration <= LONGEST;
-  const { channels, sampleRate } = await clipSamples({ ...clip, duration: Math.min(LONGEST, clip.duration) }, signal);
-  audio.tidy();
-  // Files often end a little after their last beat, or before.
-  const beat = 60 / bpm, length = loops ? Math.max(1, Math.round(clip.duration / beat)) * beat : channels[0]!.length / sampleRate;
-  const buffer = new AudioBuffer({ length: Math.max(1, Math.round(length * sampleRate)), numberOfChannels: channels.length, sampleRate });
-  channels.forEach((c, i) => buffer.copyToChannel(c.subarray(0, buffer.length) as Float32Array<ArrayBuffer>, i));
+  const buffer = await recordingBuffer(sound, { ...clip, duration: Math.min(LONGEST, clip.duration) }, signal, loops ? wholeBeats(clip.duration, bpm) : undefined);
   const { at, into } = enter();
   const source = new AudioBufferSourceNode(player.ctx, { buffer, loop: loops });
   source.connect(output());

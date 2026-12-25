@@ -74,6 +74,8 @@ export function speedFor(own: number | null, bpm: number): number {
   const rate = [1, 0.5, 2].map((k) => k * bpm / own).reduce((a, b) => (Math.abs(Math.log(b)) < Math.abs(Math.log(a)) ? b : a));
   return Math.abs(rate - 1) < 1e-9 ? 1 : rate;
 }
+/** Files often end a little after their last beat, or before. */
+export const wholeBeats = (seconds: number, bpm: number): number => Math.max(1, Math.round(seconds * bpm / 60)) * 60 / bpm;
 /** Semitones to the song's key the shortest way, which is six at most. */
 export function recordingShift(sound: Recording, songKey: string | null): number {
   const [own, to] = [parseKey(sound.key), parseKey(keyInSong(sound, songKey))];
