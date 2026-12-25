@@ -15,7 +15,7 @@ import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Chain, Effect, Exact
 import { lane } from '../model/types.ts';
 import { addedTo, alone, automationAt, isAudible, isGuided, isOn, mixesAdded, regionEnd, soundOf, straightPoints, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
-import { createAutoPitch } from '../effects/autopitch.ts';
+import { createAutoPitch, tuningShape } from '../effects/autopitch.ts';
 import { type Hear, isMeasured, measureLeft } from './added.ts';
 import { neededAssets } from './audio-store.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
@@ -45,7 +45,7 @@ export interface EffectChain {
 /** The sound-making parts, replaceable in tests. */
 export interface GraphDeps {
   buildChain(ctx: BaseAudioContext, effects: Effect[], fxMix: number, env: EffectEnv): EffectChain;
-  createAutoPitch(ctx: BaseAudioContext, settings: AutoPitch): EffectNode & { update(settings: AutoPitch): void; cancel?(at: number): void };
+  createAutoPitch(ctx: BaseAudioContext, settings: AutoPitch, bpm?: number): EffectNode & { update(settings: AutoPitch): void; cancel?(at: number): void };
   instrumentById(id: string): InstrumentDef | undefined;
   fallbackInstrument(kind: TrackKind): InstrumentDef;
   /** At least the part of the source that `span` asks for, in its place in the whole. */
@@ -351,7 +351,7 @@ class Strip {
     if (!isWhole(track)) {
       const settings = pitchOn(track);
       if (settings) {
-        this.autoPitch = deps.createAutoPitch(ctx, settings);
+        this.autoPitch = deps.createAutoPitch(ctx, settings, graph.project.bpm);
         last.connect(this.autoPitch.input);
         last = this.autoPitch.output;
         this.latency += this.autoPitch.latency;
@@ -429,10 +429,10 @@ class Strip {
   static shapeOf(t: Track, p: Project): string {
     const instrument = t.kind === 'audio' ? null : [t.instrument?.id, t.instrument?.pads?.map(({ color: _, ...pad }) => pad)];
     const kinds = (effects: Effect[]) => effects.map((e) => [e.id, e.type, e.bypass]);
-    const added = addedTo(t);
+    const added = addedTo(t), tuning = pitchOn(t);
     const effects = [kinds(added.some(isOn) ? added : []), !!lanePoints(t, lane.fxMix)];
     if (isWhole(t)) return JSON.stringify(['exact', t.exact!.assetId, instrument, ...(isPlain(t) ? [] : [p.bpm, effects])]);
-    return JSON.stringify([isPieced(t) && t.exact!.assetId, isGuided(t), matchOf(t), p.bpm, t.kind, instrument, !!pitchOn(t), kinds(t.effects), effects]);
+    return JSON.stringify([isPieced(t) && t.exact!.assetId, isGuided(t), matchOf(t), p.bpm, t.kind, instrument, tuning && tuningShape(tuning), kinds(t.effects), effects]);
   }
 
   /** Seconds it is held back so that all tracks come out together. */

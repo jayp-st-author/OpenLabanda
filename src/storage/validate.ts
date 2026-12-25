@@ -20,6 +20,7 @@ const oneOf = (...values: unknown[]) => when((v) => values.includes(v));
 const orNull = (c: Check): Check => (v, path) => { if (v !== null) c(v, path); };
 const optional = (c: Check): Check => (v, path) => { if (v !== undefined) c(v, path); };
 const list = (c: Check): Check => (v, path) => { Array.isArray(v) ? v.forEach((x, i) => c(x, `${path}[${i}]`)) : fail(path); };
+const upTo = (most: number, c: Check): Check => (v, path) => { list(c)(v, path); if ((v as unknown[]).length > most) fail(path); };
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const record = (c: Check): Check => (v, path) => {
   if (!isObject(v)) return fail(path);
@@ -90,7 +91,12 @@ const track = object({
   id: str, name: str, kind: oneOf('audio', 'instrument', 'drums'), volume, pan: num, muted: bool, solo: bool,
   groupId: orNull(str), regions: list(region), instrument: orNull(object({ id: str, params, pads: optional(list(pad)), importedName: optional(str) })),
   sparePatterns: optional(list(object({ name: str, duration: positive, notes }))),
-  autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str) })),
+  autoPitch: orNull(object({
+    bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str),
+    way: optional(oneOf('natural', 'tight', 'gentle')), vibrato: optional(between(0, 1)), formant: optional(between(-5, 5)), character: optional(str),
+    voices: optional(upTo(2, object({ interval: whole(-12, 12), level: between(0, 1), pan: between(-1, 1) }))),
+    octave: optional(object({ up: bool, level: between(0, 1) })), colour: optional(upTo(8, object({ type: str, params }))),
+  })),
   effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
   playback: oneOf('exact', 'editable'), exact: orNull(exact),
 });

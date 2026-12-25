@@ -413,4 +413,27 @@ export interface AutoPitch {
   /** 0 = natural and slow, 1 = instant and hard. */
   strength: number;
   mix: number;
+  // Without what follows it sounds as it did before there was any of it.
+  /** How it goes after the notes. 'tight' is fast and firm, 'gentle' only corrects notes that are clearly off. */
+  way?: 'natural' | 'tight' | 'gentle';
+  /** How much of the voice's own vibrato stays, 0..1. */
+  vibrato?: number;
+  /** Up to two more voices, some steps of the scale above or below. */
+  voices?: TuningVoice[];
+  /** The same line an octave higher or lower. */
+  octave?: { up: boolean; level: number };
+  /** Semitones that the size of the voice moves without its pitch: below 0 is a bigger singer. */
+  formant?: number;
+  /** Effects that belong to the character, after the tuning. */
+  colour?: { type: string; params: Record<string, ParamValue> }[];
+  /** Which character all this came from. Only for showing it; the sound is in the settings. */
+  character?: string;
+}
+
+export interface TuningVoice {
+  /** Steps of the scale, -12..12. Two make a third. */
+  interval: number;
+  level: number;
+  /** -1..1 */
+  pan: number;
 }

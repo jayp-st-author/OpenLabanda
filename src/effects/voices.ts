@@ -10,7 +10,7 @@ class Voice {
     this.pan = 'pan'+n; this.spread = 'spread'+n;
     this.cents = [0, -8, 6, 10, -5][n]; this.delay = [0, 11, 17, 7, 21][n];
     this.phase = 1; this.a = this.b = 0; this.left = this.right = 0;
-    this.rate = 1; this.ratio = 1; this.period = 0;
+    this.rate = 1; this.ratio = 1; this.period = 0; this.size = 1;
   }
   update(p, note, correction, period) {
     const level = period ? p[this.level][0] : 0, pan = p[this.pan][0];
@@ -31,20 +31,22 @@ class Voice {
     this.extra = this.delay * spread * sampleRate / 1000;
     this.period = period;
   }
+  /** Reading faster or slower inside a grain makes the singer smaller or bigger. The grains still begin at the same pace. */
   read(s, low, d, offset) {
+    d += offset * (1 - this.size);
     const v = s.tap(s.sum, d);
-    if (this.ratio >= 1) return v;
+    if (this.ratio >= 1 && this.size === 1) return v;
     // Compensate the two smoothing poles' phase lag at the fundamental.
     const aligned = d - this.lag;
-    return v + s.tap(low, aligned + offset * (1 - this.ratio)) - s.tap(low, aligned);
+    return v + s.tap(low, aligned + offset * (this.size - this.ratio)) - s.tap(low, aligned);
   }
-  sample(s, low, inputPhase) {
+  sample(s, low, inputPhase, size) {
     this.left += (this.l - this.left) * 0.006;
     this.right += (this.r - this.right) * 0.006;
     if (!this.period || this.left + this.right < 1e-6) { this.phase = 1; this.b = 0; return 0; }
     if (this.phase >= 1) {
       this.phase -= 1;
-      this.ratio = this.rate;
+      this.ratio = this.rate; this.size = size;
       this.length = this.period / this.ratio;
       // Two poles at exp(-10 / period), evaluated at the fundamental.
       const w = 2 * Math.PI / this.period, pole = Math.exp(-10 / this.period);
@@ -60,7 +62,9 @@ class Voice {
   }
 }
 registerProcessor('ol-harmony', class extends PitchTracker {
-  static get parameterDescriptors() { return clocked(DESCRIPTORS); }
+  // Not of the effect, only for vocal tuning: \`size\` is how much smaller all voices sound, as a ratio, and with \`breath\`
+  // what has no pitch comes through as it is while a voice stands in for the original.
+  static get parameterDescriptors() { return clocked({ ...DESCRIPTORS, size: 1, breath: 0 }); }
   constructor() {
     super();
     this.voices = [new Voice(1), new Voice(2), new Voice(3), new Voice(4)];
@@ -75,7 +79,7 @@ registerProcessor('ol-harmony', class extends PitchTracker {
       for (let j = 0; j < 4; j++) this.voices[j].update(p, 0, 0, 0);
     }
     const s = this.s;
-    if (this.dry < 0) this.dry = p.dry[0];
+    if (this.dry < 0) this.dry = p.breath[0] || p.dry[0];
     for (let i = 0; i < out[0].length; i++) {
       const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a, was = this.voiced;
       if (this.track(a, b, true)) {
@@ -90,10 +94,10 @@ registerProcessor('ol-harmony', class extends PitchTracker {
       }
       this.lp = quiet(this.lp + this.alpha * (a + b - this.lp));
       this.low[s.w] = this.lp2 = quiet(this.lp2 + this.alpha * (this.lp - this.lp2));
-      this.dry += (p.dry[0] - this.dry) * 0.006;
+      this.dry += ((p.breath[0] && !this.voiced ? 1 : p.dry[0]) - this.dry) * 0.006;
       let l = this.dry * s.tap(s.ring[0], s.d), r = this.dry * s.tap(s.ring[1], s.d);
       for (let j = 0; j < 4; j++) {
-        const voice = this.voices[j], v = voice.sample(s, this.low, this.phase);
+        const voice = this.voices[j], v = voice.sample(s, this.low, this.phase, p.size[0]);
         l += v * voice.left; r += v * voice.right;
       }
       out[0][i] = l; out[1][i] = r;
