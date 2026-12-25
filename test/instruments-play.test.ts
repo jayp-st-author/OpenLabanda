@@ -149,6 +149,94 @@ test('sampler keys: one pad across the keyboard, from its root note', async () =
   expect(Math.abs(cents(s, 440))).toBeLessThan(1);
 });
 
+/** Something with no repeats in it, so that every place in it can be told. */
+const wander = (seconds: number, level = 0.5) => {
+  const b = new AudioBuffer({ length: Math.round(seconds * RATE), sampleRate: RATE, numberOfChannels: 1 });
+  let [seed, y] = [7, 0];
+  b.copyToChannel(Float32Array.from({ length: b.length }, () => { seed = (seed * 16807) % 2147483647; return y = 0.9 * y + 0.1 * level * (seed / 1073741823.5 - 1); }), 0);
+  return b;
+};
+/** How far one stretch of the output is from what it should be. */
+const off = (out: Float32Array, at: number, want: Float32Array) => want.reduce((m, v, i) => Math.max(m, Math.abs(out[at + i]! - v)), 0);
+
+test('sampler pads: one without any of the later settings plays its sound sample for sample', async () => {
+  const a = wander(0.5), x = a.getChannelData(0).slice();
+  const s = await render(sampler, 0.6, (n) => n.play(60, 1, 0, 0.05), { pads: [pad({})], audio: { a } });
+  expect(off(s[0], 0, x.subarray(0, 0.49 * RATE))).toBe(0);
+  expect(off(s[1], 0, s[0])).toBe(0);
+  expect(peak(cut(s, 0.5, 0.6))).toBe(0);
+});
+
+test('sampler pads: reversed, the part is played from its end to its start', async () => {
+  const a = wander(0.5), x = a.getChannelData(0).slice(), half = RATE / 10;
+  const s = await render(sampler, 0.6, (n) => n.play(60, 1, 0, 0.05), { pads: [pad({ reversed: true, offset: 0.1, length: 0.2 })], audio: { a } });
+  const part = x.slice(0.1 * RATE, 0.3 * RATE).reverse();
+  // The first and last moments fade, as they do forwards when the part is cut out of a longer sound.
+  expect(off(s[0], 100, part.subarray(100, half))).toBeLessThan(1e-6);
+  expect(off(s[0], half, part.subarray(half, part.length - 100))).toBeLessThan(1e-6);
+  expect(peak(cut(s, 0.2, 0.6))).toBe(0);
+});
+
+// A quarter of a wave too long, so that the end and the start of the part don't meet.
+const ROUND = 0.1 + 0.25 / 440;
+test.each([
+  ['sound before the part', { offset: 0.05, length: ROUND }, 1], ['sound only after it', { length: ROUND }, 1], ['the whole sound', {}, ROUND],
+  ['a part played backwards', { offset: 0.05, length: ROUND, reversed: true }, 1],
+])('sampler pads: a loop goes round without a click, until the key is let go: %s', async (_, part, seconds) => {
+  const play = (over: Partial<SamplerPad>, held = 1) => render(sampler, 1.4, (n) => n.play(60, 1, 0, held), { pads: [pad({ oneShot: false, loop: true, ...part, ...over })], audio: { a: tone(440, seconds) } });
+  const [s, once, whole] = await Promise.all([play({}), play({ loop: false }), play({ oneShot: true })]);
+  // A step of the wave itself is 0.031; without a crossfade the seam is one of 0.5. Fading out and in takes a millisecond.
+  expect(jump(cut(s, 0.01, 1))).toBeLessThan('offset' in part || 'length' in part ? 0.045 : 0.06);
+  for (const at of [0.2, 0.5, 0.9]) expect(rms(cut(s, at, at + 0.1))).toBeGreaterThan(0.3);
+  // Every round lasts as long as the part, so that it stays in time.
+  const next = Math.round(ROUND * RATE);
+  const [a, b] = [s[0].subarray(0.3 * RATE, 0.4 * RATE), s[0].subarray(0.3 * RATE + next, 0.4 * RATE + next)];
+  expect(off(b, 0, a)).toBeLessThan(0.02);
+  expect(peak(cut(s, 1.1, 1.4))).toBe(0);
+  expect(peak(cut(once, 0.11, 1.4))).toBe(0);
+  // One that plays to the end would never stop, so there it doesn't loop.
+  expect(peak(cut(whole, 0.11, 1.4))).toBe(0);
+});
+
+test('sampler pads: normalised, the loudest moment of the part is as loud as a pad can be and the sound stays as it was', async () => {
+  const a = wander(1, 0.05);
+  a.getChannelData(0)[30000] = 0.4;
+  const before = a.getChannelData(0).slice();
+  const play = (p: Partial<SamplerPad>) => render(sampler, 1, (n) => n.play(60, 1, 0, 0.9), { pads: [pad({ normalised: true, ...p }), pad({ pitch: 61 })], audio: { a } });
+  const [all, part, half] = await Promise.all([play({}), play({ length: 0.5 }), play({ gain: 0.5 })]);
+  // The one loud sample is outside the shorter part.
+  for (const [s, level] of [[all, 0.8], [part, 0.8], [half, 0.4]] as const) expect(peak(s)).toBeCloseTo(level, 3);
+  expect(off(a.getChannelData(0), 0, before)).toBe(0);
+});
+
+test('sampler pads: normalised too when the sound arrives after the sampler was made', async () => {
+  const audio: Record<string, AudioBuffer> = {};
+  const s = await render(sampler, 0.6, (n) => { audio.a = tone(440, 0.5); n.play(60, 1, 0.1, 0.05); }, { pads: [pad({ normalised: true })], audio });
+  expect(peak(s)).toBeCloseTo(0.8, 2);
+});
+
+test('sampler pads: attack, release and tone of its own, and the shared ones for the others', async () => {
+  const audio = { a: tone(4000, 2) }, own = { attack: 0.3, release: 0.4, tone: 800 };
+  const play = (pitch: number, params = {}) => render(sampler, 1.2, (n) => n.play(pitch, 1, 0, 0.6), { pads: [pad({ oneShot: false, ...own }), pad({ pitch: 61, oneShot: false })], audio, params });
+  const [mine, plain, shared, both] = await Promise.all([play(60), play(61), play(61, own), play(60, { attack: 0.01, release: 0.01, tone: 5000 })]);
+  expect(peak(cut(plain, 0, 0.05))).toBeGreaterThan(0.45);
+  expect(peak(cut(plain, 0.7, 1.2))).toBe(0);
+  // One pad with settings of its own sounds like all pads with those.
+  for (const other of [shared, both]) expect(off(mine[0], 0, other[0])).toBeLessThan(1e-6);
+  expect(db(rms(cut(plain, 0.4, 0.6)) / rms(cut(mine, 0.4, 0.6)))).toBeGreaterThan(20);
+  expect(rms(cut(mine, 0, 0.05))).toBeLessThan(0.3 * rms(cut(mine, 0.4, 0.6)));
+  expect(peak(cut(mine, 0.7, 0.75))).toBeGreaterThan(0.001);
+});
+
+test('sampler keys: loop, reverse and normalise as on a pad, also for one that plays to the end by itself', async () => {
+  const audio = { a: wander(0.3, 0.1) }, more = { loop: true, reversed: true, normalised: true, offset: 0.05, length: 0.1 };
+  const play = (oneShot: boolean, params: object) => render(sampler, 1, (n) => n.play(60, 1, 0, 0.8), { pads: [pad({ ...more, oneShot })], audio, params: { ...params } });
+  const [keys, pads] = await Promise.all([play(true, { mode: 'keys', pad: 60 }), play(false, {})]);
+  expect(off(keys[0], 0, pads[0])).toBeLessThan(1e-6);
+  expect(rms(cut(keys, 0.6, 0.8))).toBeGreaterThan(0.1);
+  expect(peak(cut(keys, 0.9, 1))).toBe(0);
+});
+
 // --- Playing ---
 
 test('two renders are identical, for every engine', async () => {

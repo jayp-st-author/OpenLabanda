@@ -7,7 +7,7 @@ import { noteName } from './music.ts';
 import { type PadInfo, flash, holdNote, usePlayedNotes } from './shared.tsx';
 
 export function PadGrid({ track, pads, selected, onSelect, onFile }: {
-  track: Track; pads: readonly (PadInfo & { empty?: boolean })[]; selected?: number; onSelect?(pitch: number): void; onFile?(pitch: number, file: File): void;
+  track: Track; pads: readonly (PadInfo & { empty?: boolean; color?: string })[]; selected?: number; onSelect?(pitch: number): void; onFile?(pitch: number, file: File): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   /** Ends the pad that a key holds down. */
@@ -20,6 +20,7 @@ export function PadGrid({ track, pads, selected, onSelect, onFile }: {
       {pads.map((p) => (
         <button
           key={p.pitch} type="button" data-pad={p.pitch} className={`${p.empty ? 'empty' : ''}${selected === p.pitch ? ' selected' : ''}`}
+          style={p.color ? { borderLeft: `5px solid ${p.color}` } : undefined}
           aria-pressed={onSelect ? selected === p.pitch : undefined} aria-label={p.empty ? `Empty pad ${noteName(p.pitch)}` : p.name}
           onPointerDown={(e) => {
             if (e.button !== 0) return;

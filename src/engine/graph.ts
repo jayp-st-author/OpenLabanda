@@ -385,7 +385,7 @@ class Strip {
 
   /** What needs new nodes when it changes. Everything else can be adjusted while playing. */
   static shapeOf(t: Track, p: Project): string {
-    const instrument = t.kind === 'audio' ? null : [t.instrument?.id, t.instrument?.pads];
+    const instrument = t.kind === 'audio' ? null : [t.instrument?.id, t.instrument?.pads?.map(({ color: _, ...pad }) => pad)];
     const kinds = (effects: Effect[]) => effects.map((e) => [e.id, e.type, e.bypass]);
     const added = addedTo(t);
     const effects = [kinds(added.some(isOn) ? added : []), !!lanePoints(t, lane.fxMix)];

@@ -365,32 +365,67 @@ class Sample extends Voice {
     this.at = pad.offset * audio.rate;
     this.end = Math.min(this.data[0].length, pad.length > 0 ? this.at + pad.length * audio.rate : Infinity);
     this.root = p.mode ? pitch - pad.pitch : 0;
+    // What there is of the sound before the part and after it, in the direction it plays.
+    let before = this.at, after = this.data[0].length - this.end;
+    // Backwards is the same way through a mirror: a place in the sound is counted from here.
+    this.mirror = pad.reversed ? this.at + this.end - 1 : -1;
+    if (pad.reversed) [before, after] = [after, before];
+    this.from = this.at;
+    // A pad that plays to the end would never stop.
+    this.round = pad.loop && (p.mode || !pad.oneShot) && this.end - this.at > 2 ? this.end - this.at : 0;
+    this.again = false;
+    // The seam: the end goes over into what comes before the start, or the start comes out of what follows the end.
+    // Either way a round lasts exactly as long as the part. A sound that has neither fades out and in.
+    this.seam = Math.min(0.005 * audio.rate, this.round / 2);
+    this.lead = before >= this.seam; this.trail = !this.lead && after >= this.seam;
+    this.rise = this.lead ? 0 : this.trail ? this.seam : this.seam / 5;
     // At the lowest attack a hit keeps its own start; starting mid-sample gets a very short fade.
-    this.up = 1 / ((p.attack > 0.0011 ? p.attack : pad.offset > 0 ? 0.001 : 1 / SR) * SR);
+    const attack = pad.attack ?? p.attack;
+    this.up = 1 / ((attack > 0.0011 ? attack : before > 0 ? 0.001 : 1 / SR) * SR);
     const pan = clamp(pad.pan * (p.width === undefined ? 1 : p.width), -1, 1);
     this.gl = pad.gain * Math.min(1, 1 - pan); this.gr = pad.gain * Math.min(1, 1 + pan);
     this.lp = [new Filter(), new Filter()];
     this.fade = 1;
   }
-  off() { if (this.p.mode || !this.pad.oneShot) super.off(); }
+  off() { if (this.p.mode || !this.pad.oneShot) this.release(this.pad.release ?? this.p.release); }
+  /** The sound at a place that may lie between two samples. */
+  look(d, at) {
+    if (this.mirror >= 0) at = Math.max(0, this.mirror - at);
+    const k = Math.floor(at), x1 = d[k], x0 = k ? d[k - 1] : x1, x2 = k + 1 < d.length ? d[k + 1] : 0, x3 = k + 2 < d.length ? d[k + 2] : 0;
+    return hermite(x0, x1, x2, x3, at - k);
+  }
+  /** The same in a loop, where one round goes over into the next. */
+  loop(d, at) {
+    const { round, seam, rise } = this, y = this.look(d, at), left = this.end - at, gone = at - this.from;
+    if (this.again && gone < rise) {
+      const w = gone / rise;
+      return y * w + (this.trail ? this.look(d, at + round) * (1 - w) : 0);
+    }
+    if (this.trail || left >= seam) return y;
+    const w = left / seam;
+    return y * w + (this.lead ? this.look(d, at - round) * (1 - w) : 0);
+  }
   render(L, R, s, e) {
-    const p = this.p, D = this.data, st = D.length > 1, left = this.at, end = this.end;
+    const p = this.p, D = this.data, st = D.length > 1, end = this.end, round = this.round;
+    let left = this.at;
     this.age += e - s;
     const inc = this.rate * 2 ** ((this.root + this.pad.tune + (p.tune || 0) + p.bend) / 12);
-    const fc = (p.tone || 20000) * (p.veltone ? 2 ** (3.2 * (this.vel - 1)) : 1), open = fc > 17000;
+    const fc = (this.pad.tone ?? (p.tone || 20000)) * (p.veltone ? 2 ** (3.2 * (this.vel - 1)) : 1), open = fc > 17000;
     if (!open) { this.lp[0].set(fc, 0.7); this.lp[1].set(fc, 0.7); }
     const tail = 0.002 * SR * inc, dk = p.length < 1 ? fall(0.03 * 100 ** p.length) : 1;
     this.envelope(s, e);
     for (let i = s; i < e; i++) {
-      const at = left + (i - s) * inc;
-      if (at >= end) { this.done = true; break; }
-      const k = Math.floor(at), f = at - k;
+      let at = left + (i - s) * inc;
+      if (at >= end) {
+        if (!round) { this.done = true; break; }
+        const back = Math.floor((at - this.from) / round) * round;
+        at -= back; left -= back; this.again = true;
+      }
       let g = env[i] * this.amp * this.fade;
       this.fade *= dk;
-      if (end - at < tail) g *= (end - at) / tail;
+      if (!round && end - at < tail) g *= (end - at) / tail;
       for (let c = 0; c < (st ? 2 : 1); c++) {
-        const d = D[c], x1 = d[k], x0 = k ? d[k - 1] : x1, x2 = k + 1 < d.length ? d[k + 1] : 0, x3 = k + 2 < d.length ? d[k + 2] : 0;
-        let y = hermite(x0, x1, x2, x3, f);
+        let y = round ? this.loop(D[c], at) : this.look(D[c], at);
         if (!open) y = this.lp[c].run(y);
         y *= g;
         if (!c) { L[i] += y * this.gl; if (!st) R[i] += y * this.gr; } else R[i] += y * this.gr;
@@ -433,7 +468,9 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     });
     this.line = new Float32Array(4096); this.w = 0; this.song = 0;
     this.port.onmessage = ({ data }) => {
-      if (data.dispose) { this.dead = true; this.voices = []; } else Object.assign(this.audio, data.audio);
+      if (data.dispose) { this.dead = true; this.voices = []; return; }
+      Object.assign(this.audio, data.audio);
+      if (data.pads) this.pads = data.pads;
     };
   }
   start(lane, code) {

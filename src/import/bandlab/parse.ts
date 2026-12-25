@@ -526,7 +526,11 @@ export function parseRevision(
         const pad: SamplerPad = {
           pitch, name, assetId: assetFor(path, name), offset, length: num(layer.endTime, offset, offset, DAY) - offset,
           gain: num(layer.volume, 1, 0, 4), pan: num(layer.pan, 0, -1, 1), tune: num(layer.pitchShift, 0, -24, 24),
-          chokeGroup: groups.get(group) ?? 0, oneShot: layer.launchMode !== 1,
+          chokeGroup: groups.get(group) ?? 0, oneShot: layer.launchMode !== 1 && layer.isLoop !== true,
+          ...(layer.isLoop === true && { loop: true }),
+          // A sound that stops from one sample to the next clicks.
+          ...(maybe(layer.attackTime) !== undefined && { attack: num(layer.attackTime, 0, 0.001, 10) }),
+          ...(maybe(layer.releaseTime) !== undefined && { release: num(layer.releaseTime, 0, 0.005, 10) }),
         };
         pads.push(pad);
         ranges.push([pad, num(layer.minKeyRange, pitch, 0, pitch), num(layer.maxKeyRange, pitch, pitch, 127)]);
@@ -544,7 +548,7 @@ export function parseRevision(
         note('missing', id, `Only ${loaded} of ${layers.length} sampler sounds on ${quoted} could be loaded${when}. Export again with the latest exporter to include pad sounds.`);
       }
       if (doubled) note('missing', id, `${doubled} sampler ${doubled > 1 ? 'sounds' : 'sound'} on ${quoted} ${doubled > 1 ? 'share a key with others' : 'shares a key with another'}. Only the first on each key plays here${when}.`);
-      if (pads.length) note('approximate', id, `The sampler on ${quoted} uses the original sounds. Tone, envelopes and how pads stop or repeat may differ${when}.`);
+      if (pads.length) note('approximate', id, `The sampler on ${quoted} uses the original sounds. Their tone and how they stop or repeat may differ${when}.`);
     } else if (kind !== 'audio') {
       // Pads whose own sounds are gone get a kit, not a piano.
       const match = deps.matchImported(soundbank || name, kind === 'drums' ? `${type} kit` : type);

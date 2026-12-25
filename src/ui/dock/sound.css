@@ -5,6 +5,7 @@
 .dock-picker .ctl-select { width: 96px; }
 .dock-picker-list { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 8px; }
 .dock-picker-list h3 { position: sticky; top: 0; z-index: 1; padding: 6px 6px 3px; background: var(--panel); color: var(--dim); font-weight: 500; }
+.dock-picker-hint { padding: 2px 8px 6px; }
 .dock-picker-row { display: flex; align-items: center; border-radius: 4px; }
 .dock-picker-row > button:first-child { flex: 1; height: 26px; padding: 0 8px; background: none; border: 0; border-radius: 4px; text-align: left; }
 .dock-picker-row:hover { background: var(--raised); }
@@ -33,7 +34,7 @@
 .dock-pads button small { font-size: 11px; color: var(--dim); line-height: 1.1; }
 .dock-pads button.dock-lit small { color: var(--ink); }
 .dock-pads button.empty { background: none; border-style: dashed; }
-.dock-pads button.selected { border-color: var(--lamp); }
+.dock-pads button.selected { border-color: var(--lamp); box-shadow: 0 0 0 1px var(--lamp); }
 .dock-pads button.over { background: #574e46; }
 
 .dock-sampler { flex: 1; min-height: 0; display: flex; }
