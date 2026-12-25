@@ -1,6 +1,6 @@
 /** Bringing our own sound of an imported track to the loudness and tone of the original render. */
 import { beforeEach, expect, test } from 'vitest';
-import { AudioStore } from '../src/engine/audio-store.ts';
+import { AudioStore, neededAssets } from '../src/engine/audio-store.ts';
 import { createGraph } from '../src/engine/graph.ts';
 import { piecesOf } from '../src/engine/kept.ts';
 import { CENTRES, createMatch, matches, matchOf } from '../src/engine/match.ts';
@@ -136,6 +136,9 @@ test('an imported song measures every track with a sound of ours, once, and is s
   let stop = watchMatches();
   await expect.poll(() => due.filter((id) => !matches.has(id)), { timeout: 60_000 }).toEqual([]);
   stop();
+  // The tracks play BandLab's renders, so the clips they were compared with aren't needed any more.
+  const needed = neededAssets(project);
+  await expect.poll(() => Object.keys(project.assets).filter((id) => ui.session.audio.has(id) && !needed.includes(id))).toEqual([]);
   expect([studio().project === project, studio().past.length, matches.size, [...matches.values()].some((m) => m.gains.length)]).toEqual([true, 0, due.length, true]);
   // This computer remembers them, but only for the version of ours they were measured with.
   const kept = new Map(matches);

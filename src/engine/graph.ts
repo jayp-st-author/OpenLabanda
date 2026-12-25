@@ -23,6 +23,7 @@ import { endOf, FADE, isPieced, isUncut, isWhole, levelAt, oursOfNote, ownLevel,
 import { createGuide, type GuideNode } from './guide.ts';
 import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type Kept, type MasteringNode, type Shares } from './mastering.ts';
+import { takeOut } from './memory.ts';
 import { addClip, addRegionAudio, clipOf, envelope, frameAt, laneValues, needsStretch, regionNotes, struckAt, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
 import { covers, forgetStretched, joinSpans, keepSpans, spanOf, spansFor, stretched, type Span } from './stretch.ts';
@@ -1699,7 +1700,7 @@ export const hearing = (audio: AudioSource, deps: GraphDeps): Hear => async (p, 
   const was = graph.kept(t, first, last, null, stillOf(t)) ?? silence(1, last - first);
   graph.schedule(from, 0, to);
   const late = Math.round(graph.latency * sampleRate);
-  const out = await ctx.startRendering();
+  const out = takeOut(await ctx.startRendering(), late, last - first);
   graph.dispose();
-  return { was, now: [0, 1].map((c) => out.getChannelData(c).subarray(late, late + last - first)) };
+  return { was, now: [0, 1].map((c) => out.getChannelData(c)) };
 };

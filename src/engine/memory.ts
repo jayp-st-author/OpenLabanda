@@ -21,8 +21,25 @@ export function isNoMemory(error: unknown): boolean {
 /** The error as it is, or when the memory was full, one that says what that means here. */
 export const inWords = (error: unknown, what: string): unknown => (isNoMemory(error) ? new NoMemory(what, error) : error);
 
+/** Gives the memory back now, instead of when the browser gets to it. */
+const free = (all: ArrayBufferLike): void => { if (all.byteLength) (all as { transfer?(size: number): void }).transfer?.(0); };
+
 /** Throws a RangeError unless this much memory can still be had, and gives it back at once. */
-export function needRoom(bytes: number): void {
-  const all = new ArrayBuffer(bytes);
-  (all as { transfer?(size: number): void }).transfer?.(0);
+export const needRoom = (bytes: number): void => free(new ArrayBuffer(bytes));
+
+/**
+ * Empties what an offline context has rendered. Chrome never frees a context that has loaded worklets, nor its result
+ * (seen in version 152), so every render of a song would keep about 100 MB until the page is closed.
+ */
+export function letGo(render: AudioBuffer): void {
+  for (let c = 0; c < render.numberOfChannels; c++) free(render.getChannelData(c).buffer);
+}
+
+/** A stretch of a render in a buffer of its own. The render is empty afterwards. */
+export function takeOut(render: AudioBuffer, from = 0, length = render.length): AudioBuffer {
+  const { numberOfChannels, sampleRate } = render;
+  const out = new AudioBuffer({ length, numberOfChannels, sampleRate });
+  for (let c = 0; c < numberOfChannels; c++) out.copyToChannel(render.getChannelData(c).subarray(from, from + length), c);
+  letGo(render);
+  return out;
 }

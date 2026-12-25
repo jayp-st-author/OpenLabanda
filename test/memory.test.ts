@@ -122,3 +122,39 @@ describe('when the memory is full', () => {
     await player.dispose();
   });
 });
+
+describe('an offline render', () => {
+  const drive = (id: string) => audioTrack(id, [{ duration: 2 }], { effects: [{ id: `${id}-fx`, type: 'overdrive', bypass: false, params: {} }] });
+  /** Renders, and says how many frames each of the browser's results still has. Chrome never frees those. */
+  const held = async (render: () => Promise<unknown>): Promise<number[]> => {
+    const results: AudioBuffer[] = [];
+    const start = OfflineAudioContext.prototype.startRendering;
+    vi.spyOn(OfflineAudioContext.prototype, 'startRendering').mockImplementation(async function (this: OfflineAudioContext) {
+      const out = await start.call(this);
+      // Browsers always hand out the same array, and Node a new one each time.
+      const own = Array.from({ length: out.numberOfChannels }, (_, c) => out.getChannelData(c).slice());
+      out.getChannelData = (c) => own[c]!;
+      results.push(out);
+      return out;
+    });
+    await render();
+    await vi.waitFor(() => expect(results.length).toBeGreaterThan(0));
+    await new Promise((done) => { setTimeout(done, 300); });
+    return results.flatMap((r) => Array.from({ length: r.numberOfChannels }, (_, c) => r.getChannelData(c).length));
+  };
+  const source = { get: () => audio(noise(2 * SR, 1), noise(2 * SR, 2)) };
+  it.each([[1], [2]])('leaves nothing behind, in %i groups', async (groups) => {
+    let peak = 0;
+    const left = await held(async () => {
+      const out = await renderProject(song(drive('a'), drive('b')), source, { groups, workers: false });
+      peak = Math.max(...out.getChannelData(0).slice(0, SR));
+    });
+    expect(peak).toBeGreaterThan(0.1);
+    expect(left).toEqual(Array(groups > 1 ? 6 : 2).fill(0));
+  });
+  it('leaves nothing behind when it is stopped', async () => {
+    const stop = new AbortController();
+    const left = await held(() => renderProject(song(drive('a')), source, { workers: false, signal: stop.signal, onProgress: () => stop.abort() }).catch(() => {}));
+    expect(left).toEqual([0, 0]);
+  });
+});

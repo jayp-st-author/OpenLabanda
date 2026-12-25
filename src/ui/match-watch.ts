@@ -64,6 +64,9 @@ async function measure({ exactMix }: Project, t: Track, signal: AbortSignal): Pr
     if (signal.aborted) return;
     console.error(e);
     failed.add(render);
+  } finally {
+    // The clips of all tracks together can take more memory than the song itself.
+    audio.tidy();
   }
 }
 

@@ -312,6 +312,14 @@ export class AudioStore implements AudioSource {
     this.own.set(id, audio);
   }
 
+  /** Release what was loaded for something other than playing the project. */
+  tidy(): void {
+    for (const id of this.loaded.keys()) if (this.wanted && !this.wanted.has(id) && !this.keep.has(id)) {
+      this.loaded.delete(id);
+      this.parts.delete(id);
+    }
+  }
+
   /**
    * Load what the project needs and release everything else. Files that can't be read don't stop the
    * others; the error names them afterwards, once for as long as the song stays open.
@@ -321,10 +329,7 @@ export class AudioStore implements AudioSource {
     this.song = project.id;
     const ids = neededAssets(project);
     this.wanted = new Set(ids);
-    for (const id of this.loaded.keys()) if (!this.wanted.has(id) && !this.keep.has(id)) {
-      this.loaded.delete(id);
-      this.parts.delete(id);
-    }
+    this.tidy();
     // Only whole renders can have silences left out; clips and pads need their audio in one piece.
     const whole = new Set(neededAssets({
       ...project, exactMix: null, tracks: project.tracks.map((t) => (t.playback === 'exact' && t.exact ? { ...t, exact: null, regions: isWhole(t) ? [] : t.regions } : t)),

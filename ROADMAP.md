@@ -83,7 +83,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Up to 32 tracks ◆ | ✅ | We set no limit. How many run smoothly depends on your computer or phone. Tests; 19 tracks checked by hand. |
-| Songs up to 15 minutes long | 🟡 | We set no limit. A made-up song of 15 minutes with 32 tracks came in whole in a test outside the browser and took 3.9 GB at most. Nobody has tried one that long in a browser yet. |
+| Songs up to 15 minutes long | 🟡 | We set no limit. A made-up song of 15 minutes came in whole with 8 tracks in Chrome, using 2 GB at most, and with 32 tracks in a test outside the browser, using 3.9 GB. |
 | Slice a clip | ✅ | Tests; checked by hand. |
 | Merge clips | 🟡 | Works on a computer. On a phone you can't choose more than one clip, so there is nothing to merge. |
 | Copy, cut and paste clips | ✅ | Tests. |
