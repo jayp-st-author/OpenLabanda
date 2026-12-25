@@ -5,6 +5,7 @@ import { lane } from '../model/types.ts';
 import { newId, updateTrack } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { effectById } from '../effects/registry.ts';
+import { AutoMixRow } from './automix/AutoMix.tsx';
 import { edit, endGesture, setPan, setVolume, toggleMute, toggleSolo, writeAutomation } from './actions.ts';
 import { Button, Fader, IconButton, Knob, Meter } from './controls.tsx';
 import { askText } from './dialogs/ask.tsx';
@@ -119,6 +120,7 @@ export function Mixer() {
         <div className="mixer-add"><Button icon="plus" onClick={addBus}>Bus</Button></div>
       </div>
       <section className="strip master" aria-label="Master">
+        <AutoMixRow />
         <MasteringButton />
         <div className="strip-level">
           <Fader vertical showValue midi="master" label="Master volume" value={project.masterVolume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(masterVolume) => edit('Change master volume', (p) => ({ ...p, masterVolume }), 'master')} onCommit={endGesture} />

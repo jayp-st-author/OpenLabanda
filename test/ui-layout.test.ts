@@ -10,6 +10,7 @@ import { toEffect } from '../src/ui/dock/chain.ts';
 Object.assign(globalThis, { location: { origin: '', pathname: '' } });
 const { SongName } = await import('../src/ui/TopBar.tsx');
 const { BottomBar, DockFrame } = await import('../src/ui/DockFrame.tsx');
+const { Pop } = await import('../src/ui/dock/shared.tsx');
 const { TrackHeads } = await import('../src/ui/TrackHeads.tsx');
 const { foldedOf, useView } = await import('../src/ui/view.ts');
 const { FOLDED_HEIGHT } = await import('../src/ui/timeline/layout.ts');
@@ -73,6 +74,24 @@ it('names the preset a track still has, until a setting is changed', () => {
   studio().edit('Add effects', (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, effects })) }));
   refresh();
   expect(ui.get(/^Effects of audio/).words).toBe(name);
+});
+
+it('puts a panel in its place again when it grows', () => {
+  const kept = globalThis.ResizeObserver;
+  let grown = () => {};
+  globalThis.ResizeObserver = class { constructor(changed: () => void) { grown = changed; } observe() {} disconnect() {} } as never;
+  Object.assign(globalThis, { innerWidth: 1000, innerHeight: 600 });
+  try {
+    const ui = show(Pop, { label: 'More', children: 'x' });
+    const panel = ui.all('[role="dialog"]')[0]!;
+    fire(panel, 'onToggle', { newState: 'open' });
+    refresh();
+    grown();
+    expect(panel.style.top).toBe('204px');
+    panel.offsetHeight = 500;
+    grown();
+    expect(panel.style.top).toBe('4px');
+  } finally { globalThis.ResizeObserver = kept; }
 });
 
 describe('the bar at the bottom', () => {

@@ -32,6 +32,7 @@ import { Timeline, viewRows } from './timeline/Timeline.tsx';
 import { rowAt } from './timeline/layout.ts';
 import { dismissToast, messageOf, type ShownToast, useToasts } from './toast.ts';
 import { nameVersion, TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
+import { AutoMixRow } from './automix/AutoMix.tsx';
 import { TrackHeads } from './TrackHeads.tsx';
 import { newerCameIn, watchUpdates } from './updates.ts';
 import { watchSound } from './wake.ts';
@@ -118,7 +119,8 @@ export function App() {
           <TopBar openFiles={openFiles} />
           <main className="studio-main">
             {!phone && <TimelineTools />}
-            {/* A row under Add track goes here, and the timeline moves down along with the track heads. */}
+            {/* Its row of the grid moves the timeline down along with the track heads. */}
+            {!phone && <AutoMixRow />}
             {!phone && <TrackHeads />}
             <Timeline>{phone ? <Lanes /> : <DropHint openFiles={openFiles} />}<Others /></Timeline>
             {phone && <ClipBar />}
