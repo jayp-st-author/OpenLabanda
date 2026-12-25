@@ -67,7 +67,7 @@ function Layer({ heads }: { heads: boolean }) {
       const { project } = useStudio.getState();
       const v = useView.getState();
       if (!room) return;
-      const now = [room.others, room.people, project.tracks, project.groups, v.pps, v.rowScale, v.automation, v.size];
+      const now = [room.others, room.people, project.tracks, project.groups, v.pps, v.rowScale, v.automation, v.size, v.folded];
       if (now.some((x, i) => x !== drawn[i])) {
         drawn = now;
         const others = [...room.others.values()].filter(({ who }) => who.person !== me?.id);

@@ -1,7 +1,7 @@
 /* A second column beside the timeline and the dock, there only while the panel is open. */
 html:not([data-size='phone']) .studio:has(> .notes) {
   grid-template-columns: minmax(0, 1fr) auto;
-  > .bar { grid-column: 1 / -1; }
+  > :is(.bar, .bottom) { grid-column: 1 / -1; }
   > :is(.studio-main, .dock) { grid-column: 1; }
 }
 .notes { grid-area: 2 / 2 / 4 / 3; position: relative; display: flex; flex-direction: column; min-height: 0; max-width: 50vw; background: var(--panel); border-left: 1px solid var(--line); }

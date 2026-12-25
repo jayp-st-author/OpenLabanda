@@ -10,9 +10,9 @@ import { isTyping, matches, pianoStep } from './keys.ts';
 import { letterScale, toggleTyping } from './midi-input.ts';
 import { toggleNotes } from './notes.ts';
 import { toggleRecording } from './recording.ts';
-import { gridSeconds, showDock, transport, useTransportState, useView } from './session.ts';
+import { gridSeconds, transport, useTransportState, useView } from './session.ts';
 import { saveVersion, useApp } from './song.ts';
-import { zoomTo } from './view.ts';
+import { openSounds, zoomTo } from './view.ts';
 
 export interface Shortcut {
   keys: string;
@@ -101,7 +101,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: 'Shift+A', label: 'Arm automation', group: 'Tracks', run: () => toggleAutomationArm() },
 
   { keys: 'A', label: 'Show or hide automation', group: 'View', run: toggle('automation') },
-  { keys: 'L', label: 'Sounds', group: 'View', run: () => showDock('sound') },
+  { keys: 'L', label: 'Sounds', group: 'View', run: openSounds },
   { keys: 'Shift+N', label: 'Lyrics and notes', group: 'View', run: toggleNotes },
   { keys: 'G', label: 'Snap on or off (hold Ctrl or Cmd while dragging to skip it)', group: 'View', run: toggle('snapOn') },
   { keys: 'Ctrl++', label: 'Zoom in', group: 'View', run: () => zoomTo(useView.getState().pps * 1.3) },

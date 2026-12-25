@@ -1,7 +1,7 @@
 .tl { position: relative; display: grid; grid-template-rows: 40px 1fr; min-width: 0; min-height: 0; overflow: hidden; }
 .tl-ruler { width: 100%; height: 40px; display: block; touch-action: none; }
 .tl-ruler:focus-visible, .tl-scroll:focus-visible { outline-offset: -2px; }
-.tl-scroll { overflow: auto; min-height: 0; background: var(--bg); }
+.tl-scroll { grid-row: -2; overflow: auto; min-height: 0; background: var(--bg); }
 .tl-sizer { position: relative; min-width: 100%; min-height: 100%; }
 .tl-view { position: sticky; left: 0; top: 0; width: fit-content; }
 .tl-canvas { display: block; touch-action: pan-x pan-y; }
@@ -15,4 +15,11 @@
 .tl-takes-foot .takes-foot { height: 48px; padding: 0; pointer-events: auto; }
 .tl-playhead { position: absolute; left: 0; top: 14px; bottom: 0; width: 1px; background: var(--lamp); pointer-events: none; will-change: transform; }
 .tl-playhead::before { content: ''; position: absolute; left: -5px; top: 0; border: 5.5px solid transparent; border-top: 8px solid var(--lamp); border-bottom: 0; }
-.tl-zoom { position: absolute; right: 20px; bottom: 20px; display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+.tl-tools { position: absolute; z-index: 1; top: 0; right: 0; display: flex; align-items: center; height: 39px; padding: 0 6px; background: var(--panel); border-left: 1px solid var(--line); }
+.tl-under { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.tl-drop {
+  position: absolute; pointer-events: auto; left: 12px; height: 60px; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 16px;
+  background: none; border: 1px dashed #5a5048; border-radius: 4px; color: var(--dim); font-size: 14px;
+}
+.tl-drop:hover, .tl-drop.empty { color: var(--text); }
+.tl-drop:hover { border-color: var(--lamp); }

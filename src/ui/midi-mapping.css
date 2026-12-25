@@ -6,7 +6,7 @@
   background: var(--lamp); color: var(--ink); border-radius: 3px; font: 600 10px/14px system-ui, sans-serif; white-space: nowrap; pointer-events: none;
 }
 .midi-mapping {
-  position: fixed; z-index: 40; top: 56px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box;
+  position: fixed; z-index: 40; top: calc(var(--topbar) + 8px); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 14px;
   background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008;
 }

@@ -2,13 +2,19 @@
 .heads-list { position: relative; }
 .heads-drop { position: absolute; left: 0; right: 0; height: 2px; background: var(--lamp); pointer-events: none; }
 .head { position: relative; display: grid; grid-template-columns: 10px 1fr; border-bottom: 1px solid var(--line); overflow: hidden; }
-.head.selected { background: var(--raised); }
+.head.selected { background: var(--raised); box-shadow: inset 4px 0 0 var(--track); }
 .head.in-group { padding-left: 10px; }
+.head-side { grid-row: 1 / span 3; padding-left: 4px; }
 .head-color { grid-row: 1 / span 3; display: flex; align-items: center; justify-content: center; }
-.head-grip { display: flex; align-items: center; width: 100%; height: 100%; color: #1714128c; cursor: grab; touch-action: none; overflow: hidden; justify-content: center; }
-.head-main { display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 6px 0 8px; min-width: 0; }
+.head-grip { display: flex; align-items: center; width: 100%; height: 100%; color: #6b6057; cursor: grab; touch-action: none; overflow: hidden; justify-content: center; }
+.head-main { display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 6px 0 4px; min-width: 0; }
 .head-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.head-kind { flex: none; color: var(--dim); }
+.head-kind { flex: none; color: var(--track); }
+.head-number { flex: none; color: var(--dim); font-size: 12px; }
+.head-gap { flex: 1; }
+.head-fx { flex: 0 1 auto; min-width: 0; height: 20px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--dim); font-size: 12px; }
+.head-fx.on { color: var(--text); }
+.head-fx:hover { color: var(--text); border-color: #5a5048; }
 .head-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 14px; }
 input.head-name { height: 22px; padding: 0 4px; }
 .head-letter {
@@ -17,9 +23,9 @@ input.head-name { height: 22px; padding: 0 4px; }
 }
 .head-letter:hover { color: var(--text); border-color: #5a5048; }
 .head-letter.on { background: var(--lamp); border-color: var(--lamp); color: var(--ink); }
+.head-controls .ctl-fader-fill { background: var(--track); }
 .head-controls .ctl-value { width: 50px; text-align: right; color: var(--dim); }
-.head-main .ctl-meter { height: 4px; }
-.head.small .head-main > .head-controls { display: none; }
+.head-main .ctl-meter { height: 3px; }
 .head-switch { display: flex; flex: none; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
 .head-switch button { display: flex; align-items: center; gap: 2px; height: 18px; padding: 0 5px; border: 0; background: var(--bg); color: var(--dim); font-size: 11px; }
 .head-switch button[aria-checked='true'] { background: var(--text); color: var(--ink); font-weight: 600; }
