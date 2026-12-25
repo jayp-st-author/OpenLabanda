@@ -6,7 +6,7 @@
  * straight lines that always add up to 1. For that, both need sound there, so a join sits where they have it.
  */
 import type { Asset, AudioRegion, Id, Project, Track } from '../model/types.ts';
-import { clamp, editTrack, findTrack, newId, regionEnd } from '../model/ops.ts';
+import { clamp, editTrack, findTrack, newId, regionEnd, withFades } from '../model/ops.ts';
 import { usedAssets } from '../storage/validate.ts';
 import { originalId, originalOf, soundsOf, takeNumber } from './edits.ts';
 
@@ -113,12 +113,17 @@ export interface Part {
   /** Fades at the outer edges and at gaps, which are someone's choice. Those of joins are made anew. */
   fadeIn: number;
   fadeOut: number;
+  /** Seconds of them that a cut left outside of the part. */
+  inCut: number;
+  outCut: number;
   /** Seconds of overlap with the next part. */
   join: number;
 }
 
 export function partsOf({ clips }: Comp): Part[] {
-  const parts = clips.map((clip): Part => ({ from: clip.start, to: regionEnd(clip), clip, fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, join: 0 }));
+  const parts = clips.map((clip): Part => ({
+    from: clip.start, to: regionEnd(clip), clip, fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, inCut: clip.fadeInCut ?? 0, outCut: clip.fadeOutCut ?? 0, join: 0,
+  }));
   for (const [i, b] of parts.entries()) {
     const a = parts[i - 1];
     if (!a || a.to - b.from < -EPS) continue;
@@ -138,9 +143,14 @@ export function partsOf({ clips }: Comp): Part[] {
 }
 
 const touch = (a: Part | undefined, b: Part | undefined): boolean => !!a && !!b && Math.abs(a.to - b.from) < EPS;
+/** Whether the fades of two parts that touch are those of one clip that was cut there, if they have any. */
+const fadesOn = (a: Part, b: Part): boolean => (
+  (b.fadeIn ? Math.abs(a.fadeIn - b.fadeIn) < EPS && Math.abs(a.inCut + b.from - a.from - b.inCut) < EPS : a.fadeIn - a.inCut < a.to - a.from + JOIN)
+  && (a.fadeOut ? Math.abs(a.fadeOut - b.fadeOut) < EPS && Math.abs(b.outCut + b.to - a.to - a.outCut) < EPS : b.fadeOut - b.outCut < b.to - b.from + JOIN)
+);
 /** Nobody could hear where the one ends and the other begins. */
 const goesOn = (a: Part, b: Part): boolean => (
-  touch(a, b) && !a.fadeOut && !b.fadeIn && a.clip.assetId === b.clip.assetId && a.clip.gain === b.clip.gain && a.clip.muted === b.clip.muted
+  touch(a, b) && fadesOn(a, b) && a.clip.assetId === b.clip.assetId && a.clip.gain === b.clip.gain && a.clip.muted === b.clip.muted
   && a.clip.pitchShift === b.clip.pitchShift && a.clip.preservePitch === b.clip.preservePitch
   && JSON.stringify(a.clip.pitchEdits ?? []) === JSON.stringify(b.clip.pitchEdits ?? [])
 );
@@ -150,7 +160,7 @@ function build(p: Project, comp: Comp, parts: readonly Part[]): Project {
   const joined: Part[] = [];
   for (const x of [...parts].sort((a, b) => a.from - b.from)) {
     const before = joined.at(-1);
-    if (before && goesOn(before, x)) Object.assign(before, { to: x.to, fadeOut: x.fadeOut, join: x.join });
+    if (before && goesOn(before, x)) Object.assign(before, { to: x.to, fadeOut: x.fadeOut, outCut: x.outCut, join: x.join });
     else joined.push({ ...x });
   }
   /** Seconds that each part overlaps the next. */
@@ -165,19 +175,18 @@ function build(p: Project, comp: Comp, parts: readonly Part[]): Project {
       a.to = Math.max(a.from, Math.min(a.to, last));
       b.from = Math.min(b.to, Math.max(b.from, first));
       a.fadeOut = b.fadeIn = softly;
+      a.outCut = b.inCut = 0;
       return 0;
     }
     a.to = b.from = clamp(a.to, lo, Math.max(lo, hi));
     return width;
   });
-  const clips = joined.map(({ from, to, clip, fadeIn, fadeOut }, i): AudioRegion => {
+  const clips = joined.map(({ from, to, clip, fadeIn, fadeOut, inCut, outCut }, i): AudioRegion => {
     const [before, after] = [widths[i - 1] ?? 0, widths[i]!];
     // Different sums may leave it a hair before the first sample.
     const start = Math.min(to, Math.max(from - before / 2, soundOf(comp, clip.assetId).from));
-    return {
-      ...clip, start, duration: to + after / 2 - start, offset: offsetAt(p, clip.assetId, start, comp.zero, clip),
-      fadeIn: before || Math.min(fadeIn, to - from), fadeOut: after || Math.min(fadeOut, to - from),
-    };
+    const placed = { ...clip, start, duration: to + after / 2 - start, offset: offsetAt(p, clip.assetId, start, comp.zero, clip) };
+    return withFades(placed, before || fadeIn, after || fadeOut, before ? 0 : inCut, after ? 0 : outCut);
   }).filter((r) => r.duration > EPS);
   const old = new Set(comp.clips.map((r) => r.id));
   return editTrack(p, comp.trackId, (t) => {
@@ -216,10 +225,10 @@ export function putTake(p: Project, comp: Comp, assetId: Id, from: number, to: n
   // Notes that were moved belong to the sound of one take.
   const { pitchEdits: _, ...bare } = under.clip;
   const clip = as ? { ...as, assetId } : { ...bare, id: covered?.clip.id ?? newId(), ...playing(p, comp, assetId, from, to) };
-  const last = parts.find((x) => Math.abs(x.to - to) < EPS);
+  const [first, last] = [parts.find((x) => Math.abs(x.from - from) < EPS), parts.find((x) => Math.abs(x.to - to) < EPS)];
   return build(p, comp, [...kept, {
     from, to, clip, join: last?.join || JOIN,
-    fadeIn: parts.find((x) => Math.abs(x.from - from) < EPS)?.fadeIn ?? 0, fadeOut: last?.fadeOut ?? 0,
+    fadeIn: first?.fadeIn ?? 0, inCut: first?.inCut ?? 0, fadeOut: last?.fadeOut ?? 0, outCut: last?.outCut ?? 0,
   }]);
 }
 
@@ -247,7 +256,7 @@ export function onlyTake(p: Project, comp: Comp, assetId: Id): Project {
   const [from, to] = [Math.max(comp.start, take?.from ?? 0), Math.min(comp.end, take?.to ?? 0)];
   if (to - from < SHORTEST) return build(p, comp, []);
   const { pitchEdits: _, ...bare } = clipsOf(p, comp, assetId)[0] ?? comp.clips[0]!;
-  return build(p, comp, [{ from, to, clip: { ...bare, ...playing(p, comp, assetId, from, to), muted: false }, fadeIn: 0, fadeOut: 0, join: 0 }]);
+  return build(p, comp, [{ from, to, clip: { ...bare, ...playing(p, comp, assetId, from, to), muted: false }, fadeIn: 0, fadeOut: 0, inCut: 0, outCut: 0, join: 0 }]);
 }
 
 // --- Joins ----------------------------------------------------------------------------------
@@ -278,7 +287,11 @@ export function moveJoin(p: Project, comp: Comp, index: number, to: number): Pro
   const hi = Math.min(b.to - SHORTEST, soundOf(comp, a.clip.assetId).to);
   if (lo > hi) return p;
   const at = clamp(to, lo, hi);
-  return build(p, comp, parts.map((x) => (x === a ? { ...x, to: at } : x === b ? { ...x, from: at } : x)));
+  // Between the parts of one clip that was cut inside a fade, the slope stays where it is.
+  const by = at - a.to;
+  return build(p, comp, parts.map((x) => (
+    x === a ? { ...x, to: at, outCut: x.outCut && x.outCut - by } : x === b ? { ...x, from: at, inCut: x.inCut && x.inCut + by } : x
+  )));
 }
 
 /** How long the one take fades into the other, in seconds. */

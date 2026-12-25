@@ -268,8 +268,13 @@ interface RegionBase {
   /** Timeline length of one repeat; 0 means the region does not loop. */
   loopLength: number;
   gain: number;
+  /** Seconds of the whole fades, which may reach beyond the clip: a cut inside one leaves its slope as it is. */
   fadeIn: number;
   fadeOut: number;
+  /** Seconds of the fade-in that lie before the clip begins, 0 if not given. */
+  fadeInCut?: number;
+  /** Seconds of the fade-out that lie after the clip ends, 0 if not given. */
+  fadeOutCut?: number;
   muted: boolean;
 }
 

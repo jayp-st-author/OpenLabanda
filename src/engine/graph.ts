@@ -23,7 +23,7 @@ import { endOf, FADE, isPieced, isUncut, isWhole, levelAt, oursOfNote, ownLevel,
 import { createGuide, type GuideNode } from './guide.ts';
 import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type Kept, type MasteringNode, type Shares } from './mastering.ts';
-import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, type AudioSource, type Clip } from './regions.ts';
+import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, struckAt, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
 import { covers, forgetStretched, joinSpans, keepSpans, spanOf, spansFor, stretched, type Span } from './stretch.ts';
 import { prepareWorklets } from './worklet.ts';
@@ -1520,9 +1520,10 @@ export class Run {
     for (const r of track.regions) {
       if (r.type !== 'midi' || r.muted || r.start >= to || regionEnd(r) <= voice.notes) continue;
       const level = envelope(r);
-      for (const n of regionNotes(r, { from: voice.notes, to, chase, drums: track.kind === 'drums' })) {
+      const begins: number[] = [];
+      for (const [i, n] of regionNotes(r, { from: voice.notes, to, chase, drums: track.kind === 'drums' }, (begin) => begins.push(begin)).entries()) {
         // Clips share the instrument, so a clip's gain and fades act on how hard its notes are played.
-        const velocity = Math.min(1, n.velocity * (level?.(n.start) ?? 1));
+        const velocity = Math.min(1, n.velocity * (level?.(struckAt(r, n.start, begins[i]!)) ?? 1));
         if (!(velocity > 0)) continue;
         const whole = { from: n.start, to: n.start + n.duration };
         // What the render plays must not ring in ours as well. ponytail: with changed effects it does, because all of it is

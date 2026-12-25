@@ -10,7 +10,7 @@ import type { AudioRegion, AutomationPoint, Effect, MidiRegion, Region, Track } 
 import { effectById } from '../effects/registry.ts';
 import { addedTo, clipWork, digest, isFrozen, isGuided, isMoved, isOn, MOST_MADE, playsClips, regionEnd } from '../model/ops.ts';
 import { borrow, type Played } from './borrow.ts';
-import { envelope, regionNotes, repeats } from './regions.ts';
+import { envelope, regionNotes, repeats, silentAt, struckAt } from './regions.ts';
 
 /** A stretch of the timeline. The original render plays `shift` seconds later than it was made for; null is our own sound. */
 export interface Piece {
@@ -68,13 +68,16 @@ export function audioSounds(r: AudioRegion): Sound[] {
   const { start, fadeIn, fadeOut } = r;
   const end = regionEnd(r);
   const content = contentOf(r);
-  const parts = fadeIn + fadeOut > r.duration
-    ? [{ a: start, b: end, what: `${content}/${even(fadeIn)}/${even(fadeOut)}/${even(r.duration)}`, edge: start }]
-    : [
-      { a: start, b: start + fadeIn, what: `${content}/${even(fadeIn)}`, edge: start },
-      { a: start + fadeIn, b: end - fadeOut, what: content, edge: 0 },
-      { a: end - fadeOut, b: end, what: `${content}\\${even(fadeOut)}`, edge: end },
-    ];
+  // Each fade is told by its whole slope, so the parts of a clip that was cut in one are what they were.
+  const [first, last] = silentAt(r);
+  let [open, close] = [first + fadeIn, last - fadeOut];
+  // They meet before it is fully open, and from there on the other one counts.
+  if (open > close) open = close = (first * fadeOut + last * fadeIn) / (fadeIn + fadeOut);
+  const parts = [
+    { a: start, b: open, what: `${content}/${even(fadeIn)}`, edge: first },
+    { a: open, b: close, what: content, edge: 0 },
+    { a: close, b: end, what: `${content}\\${even(fadeOut)}`, edge: last },
+  ];
   const out: Sound[] = [];
   for (const repeat of repeats(r, start, end)) {
     const anchor = repeat.start - r.offset / r.playbackRate;
@@ -97,7 +100,7 @@ export function noteSounds(r: MidiRegion, drums: boolean): NoteSound[] {
     const end = regionEnd(r);
     const begins: number[] = [];
     known.set(r, sounds = regionNotes(r, { drums }, (begin) => begins.push(begin)).map((n, i) => {
-      const loud = n.velocity * (level?.(n.start) ?? 1);
+      const loud = n.velocity * (level?.(struckAt(r, n.start, begins[i]!)) ?? 1);
       return {
         // How long a drum hit is written makes no difference.
         from: n.start, to: Math.min(end, n.start + Math.max(HIT, drums ? 0 : n.duration)), pitch: n.pitch, level: loud, edge: 0,
@@ -167,8 +170,9 @@ function distance(r: AudioRegion, old: AudioRegion): number | null {
   const start = r.start - d, end = regionEnd(r) - d;
   if (start < old.start - NEAR || end > regionEnd(old) + NEAR) return null;
   // A fade that isn't in the render, or one in it that the clip no longer has.
-  const begins = r.fadeIn ? near(start, old.start) && near(r.fadeIn, old.fadeIn) : !old.fadeIn || start > old.start + old.fadeIn - NEAR;
-  const ends = r.fadeOut ? near(end, regionEnd(old)) && near(r.fadeOut, old.fadeOut) : !old.fadeOut || end < regionEnd(old) - old.fadeOut + NEAR;
+  const [[first, last], [oldFirst, oldLast]] = [silentAt(r), silentAt(old)];
+  const begins = r.fadeIn ? near(first - d, oldFirst) && near(r.fadeIn, old.fadeIn) : !old.fadeIn || start > oldFirst + old.fadeIn - NEAR;
+  const ends = r.fadeOut ? near(last - d, oldLast) && near(r.fadeOut, old.fadeOut) : !old.fadeOut || end < oldLast - old.fadeOut + NEAR;
   return begins && ends ? d : null;
 }
 

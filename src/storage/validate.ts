@@ -41,7 +41,8 @@ const effects = list(object({ id: str, type: str, bypass: bool, params, imported
 const points = list(object({ time: num, value: num }));
 
 const regionBase = {
-  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: when((v) => v === 0 || (Number.isFinite(v) && (v as number) >= MIN_LOOP)), gain, fadeIn: min(0), fadeOut: min(0), muted: bool,
+  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: when((v) => v === 0 || (Number.isFinite(v) && (v as number) >= MIN_LOOP)), gain, fadeIn: min(0), fadeOut: min(0),
+  fadeInCut: optional(min(0)), fadeOutCut: optional(min(0)), muted: bool,
 };
 /** Notes of a clip with their own pitch. The engine joins them from left to right. */
 const pitchEdits: Check = (v, path) => {

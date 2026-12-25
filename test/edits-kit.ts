@@ -358,6 +358,17 @@ export const EDITS: Record<string, Change> = {
 };
 export type EditName = keyof typeof EDITS;
 
+/** Clips of their song that were only cut since, and the ones they were: that is no change to the sound. */
+const uncut = new WeakMap<Region[], Region[]>();
+function onlyCut(was: Project, now: Project, s: Imported): void {
+  for (const t of now.tracks) {
+    const old = was.tracks.find((x) => x.id === t.id)?.regions;
+    // Our own instrument strikes a note again that is held across a cut. The render doesn't.
+    const goesOn = t.kind === 'audio' || s.p.tracks.find((x) => x.id === t.id)?.playback === 'exact';
+    if (old && old !== t.regions && goesOn) uncut.set(t.regions, uncut.get(old) ?? old);
+  }
+}
+
 export interface Edited { p: Project; truth: Project; names: string[] }
 
 /** `count` edits one after the other, made to both songs through the undo history of the interface. */
@@ -381,6 +392,7 @@ export async function editSong(s: Imported, seed: number, count: number, only?: 
     const next = await EDITS[name]!(p, dice(roll), s);
     const real = await EDITS[name]!(truth, dice(roll), s);
     if (next === p) continue;
+    if (name === 'split' || name === 'split all') onlyCut(truth, real, s);
     history.push([p, truth]);
     edit(name, () => next);
     [p, truth] = [next, name === 'freeze' || name === 'unfreeze' ? truth : real];
@@ -417,7 +429,7 @@ export const db = (x: number): number => 10 * Math.log10(x + 1e-20);
 function changedTracks(was: Project, now: Project): [before: Id[], after: Id[]] {
   const busesOf = (p: Project, t: Track) => t.sends.flatMap((s) => { const b = p.buses.find((x) => x.id === s.busId); return b && s.level > 0 ? [[s.level, b.returnLevel, b.effects]] : []; });
   const describe = (p: Project, t: Track) => (ops.isAudible(p, t) ? JSON.stringify([
-    t.volume, t.pan, t.regions.map(({ id: _i, name: _n, ...r }) => r), t.instrument, t.effects, t.fxMix, Object.entries(t.automation).filter(([, x]) => x.length), busesOf(p, t),
+    t.volume, t.pan, (uncut.get(t.regions) ?? t.regions).map(({ id: _i, name: _n, ...r }) => r), t.instrument, t.effects, t.fxMix, Object.entries(t.automation).filter(([, x]) => x.length), busesOf(p, t),
   ]) : '');
   const [a, b] = [was, now].map((p) => new Map(p.tracks.map((t) => [t.id, describe(p, t)]))) as [Map<Id, string>, Map<Id, string>];
   const odd = (x: Map<Id, string>, y: Map<Id, string>) => [...x].filter(([id, text]) => text && y.get(id) !== text).map(([id]) => id);
