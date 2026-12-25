@@ -191,9 +191,10 @@ describe('which sound plays when', () => {
     const told = (t: Track) => piecesOf(t).map((p) => [p.from, p.to, p.shift ?? (p.gain === 0 ? 'silence' : 'ours'), p.tail]);
 
     // A long note under a melody: with one note of that gone, the long one goes on, and nothing of the other is heard.
+    // Ours lets go of it at once where the render has it again, or it would be heard twice.
     const [drone, melody] = [hit(0, 40, 16), Array.from({ length: 16 }, (_, i) => hit(i, 60 + i, 0.5))];
     const without = change('instrument', [drone, ...melody], [drone, ...melody.filter((n) => n.start !== 8)]);
-    expect(told(without)).toEqual([[0, 8, 0, undefined], [8, 9, 'ours', 3], [9, end, 0, undefined]]);
+    expect(told(without)).toEqual([[0, 8, 0, undefined], [8, 9, 'ours', 0.05], [9, end, 0, undefined]]);
     expect([oursOfNote(without, 0, 16), oursOfNote(without, 7, 7.5), oursOfNote(without, 10, 10.5)]).toEqual([[{ from: 0, to: 9 }], [], []]);
     expect(levelAt(piecesOf(without)[0]!, 8)).toBe(0);
 

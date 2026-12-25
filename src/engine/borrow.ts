@@ -47,6 +47,8 @@ const SHORTEST = 0.02;
 const EARLY = 0.15;
 /** Seconds in which a sound fades out that can't go on, because something else begins there in the render. */
 const SOFT = 0.2;
+/** Seconds after which a note that ended is hardly missed. */
+const LET = 1;
 /** Seconds in which a note is let go. */
 const RELEASE = 0.05;
 
@@ -222,12 +224,17 @@ export function borrow(pieces: Piece[], now: readonly Played[], old: readonly Pl
   // What rings on goes on ringing, unless the next piece has that already.
   out.forEach((p, i) => {
     const after = out.slice(i + 1, i + 9).find((x) => x.from > p.from);
+    // The render goes on with all that our instrument still holds. Ringing out as well, it would be heard twice.
+    if (p.tail && !drums && after && after.shift !== null) {
+      const held = now.filter((n) => n.from < p.to - 1e-3 && n.to > Math.max(p.from, p.to - LET));
+      if (held.length && held.every((n) => n.to > p.to + SLACK)) p.tail = RELEASE;
+    }
     if (p.shift === null || !after || whole.has(after)) return;
     const end = p.to - p.shift;
     const left = (old.find((n) => n.from > end - 1e-3)?.from ?? Infinity) - end;
     // One that is still held there is let go here.
     const held = !drums && old.some((n) => n.from < end - 1e-3 && n.to > end + SLACK);
-    const tail = Math.min(held ? RELEASE : 1, left);
+    const tail = Math.min(held ? RELEASE : LET, left);
     if (tail > SLACK) p.tail = tail;
     else if (after.gain === 0) p.fade = Math.min(held ? RELEASE : SOFT, (p.to - p.from) / 2);
   });
