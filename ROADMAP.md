@@ -57,7 +57,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Notes and drum patterns come along | ✅ | Tests; checked by hand. |
 | Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
 | Sounds exactly as on BandLab until you change it | ✅ | Plays BandLab's finished mix, and BandLab's version of each track you leave alone. Tests; checked by hand, by recording what the studio plays. |
-| A report that compares the song with BandLab's mix | ✅ | Tests; checked by hand. |
+| A report that compares the song with BandLab's mix | ✅ | It also lists how close our own instruments and effects come to BandLab's, track by track. Tests; the report itself checked by hand. |
 | Start from BandLab's own downloads: separate tracks, MIDI and the mix | ✅ | You type in the tempo. Clips, effects and mixer settings aren't in those files. Tests. |
 | Import MP3, WAV, M4A, AAC and OGG | ✅ | Your browser has to know the format. Tests; WAV and M4A checked by hand. |
 | Import a video and use its sound | ✅ | The pictures are left out. Tests; checked by hand. |
