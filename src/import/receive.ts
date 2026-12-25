@@ -60,8 +60,9 @@ export function receiveBandlab(win: Window, onProgress: OnProgress = () => {}): 
         if (typeof data.total === 'number' && data.total > 0) total = data.total;
         onProgress(0, 'Receiving the song');
       } else if (data.type === 'file') {
+        // A path can come twice, when a song has two tracks with one id. The last one counts, as in a ZIP.
         const { path, blob } = data;
-        if (!song || typeof path !== 'string' || !filePath.test(path) || !(blob instanceof Blob) || song.files.has(path)) return refuse();
+        if (!song || typeof path !== 'string' || !filePath.test(path) || !(blob instanceof Blob)) return refuse();
         take(path, blob, song).catch(() => {
           post({ type: 'cancel' });
           fail('A part of the song could not be read. This device may be out of memory. Close other tabs and try again.');

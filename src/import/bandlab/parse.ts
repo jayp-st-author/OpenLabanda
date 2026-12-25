@@ -1,4 +1,4 @@
-import { automationAt, barLength, clamp, MIN_LOOP, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, sortNotes, TRACK_COLORS } from '../../model/ops.ts';
+import { automationAt, barLength, clamp, MIN_LOOP, newAudioRegion, newId, newMastering, newMidiRegion, newProject, newTrack, sliceRegion, sortNotes, TRACK_COLORS } from '../../model/ops.ts';
 import { lane } from '../../model/types.ts';
 import type {
   Asset, AutomationPoint, AutoPitch, Bus, Effect, Id, ImportNote, InstrumentRef, Mastering, ParamValue, Project,
@@ -73,6 +73,8 @@ const TUNING_KINDS: Record<string, Json[]> = {
 const own = <T>(map: Record<string, T>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
 /** Seconds. No song is longer, and numbers up to here stay finite in every sum we make. */
 const DAY = 86_400;
+/** More repeats of one clip than this can't be drawn or saved. */
+const MOST_REPEATS = 100_000;
 /** Samples per second of BandLab's songs. */
 const RATE = 44100;
 /** Seconds, measured on clips at 0.6 to 1.5 times the speed and two semitones up and down, forwards and backwards. */
@@ -108,8 +110,12 @@ const known = {
   song: words(`audioVisualizer auxChannels canEdit canEditSettings canMaster canPublish clientId counters createdOn creator description duration
     genres id isFork isLiked isPublic key latestRevisionId lyrics mastering metronome mixdown modifiedOn name parentId place post postId samplerKits
     samples saveType song stamp trackGroups tracks volume`),
-  track: words(`autoPitch automation auxSends canEdit color colorName effects effectsData fxMix id isFrozen isMuted isSolo loopPack name order pan
+  track: words(`autoPitch automation auxSends canEdit color colorName effects effectsData fxMix id isFrozen isMuted isSolo name order pan
     patterns preset protected regions regionsMix revisionId sampleId samplerKit soundbank trackGroupId type volume`),
+  lanes: words('fxMix id pan volume'),
+  effect: words('automation bypass id params slug'),
+  group: words('color colorName id name order'),
+  shared: words('automation effects id name preset returnLevel'),
   clip: words(`endPosition fadeIn fadeOut gain id key loopLength name pitchShift pitchTimeCorrection playbackRate sampleId sampleOffset
     startPosition trackId`),
   tuning: words('algorithm bypass mix responseTime scale slug targetNotes tonic version'),
@@ -129,8 +135,10 @@ function readNoteName(text: string): { tonic: number; rest: string } | undefined
 
 function readKey(text: string): string | null {
   const found = readNoteName(text);
-  if (!found || !/^[\s_-]*(m|min|minor|maj|major)?$/i.test(found.rest)) return null;
-  const isMinor = found.rest.startsWith('m') && !/^maj/i.test(found.rest) || /^min/i.test(found.rest);
+  const mode = /^[\s_-]*(m|min|minor|maj|major)?$/i.exec(found?.rest ?? '?');
+  if (!found || !mode) return null;
+  // Alone, a small m is minor and a capital one major.
+  const isMinor = mode[1] === 'm' || /^min/i.test(mode[1] ?? '');
   return ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][found.tonic]! + (isMinor ? 'm' : '');
 }
 
@@ -173,6 +181,8 @@ export function parseRevision(
   const givenBpm = maybe(metronome.bpm);
   // What the tempo field in the app takes.
   const bpm = givenBpm && givenBpm > 0 ? clamp(givenBpm, 20, 400) : 120;
+  /** Clips keep their seconds when the song can't have its own tempo, so its notes have to keep theirs. */
+  const played = givenBpm && givenBpm > 0 ? clamp(givenBpm, 1, 1e4) : bpm;
   if (bpm !== givenBpm) {
     note('approximate', null, givenBpm && givenBpm > 0
       ? `OpenLabanda.Studio can't play at the song's own tempo, so it is set to ${bpm} BPM.` : 'The export has no tempo, so the song is set to 120 BPM.');
@@ -180,6 +190,9 @@ export function parseRevision(
   const beatsPerBar = Math.round(num(signature.notesCount, 4, 1, 32));
   const givenUnit = num(signature.noteValue, 4);
   const beatUnit = [1, 2, 4, 8, 16, 32].includes(givenUnit) ? givenUnit : 4;
+  if (beatUnit !== givenUnit || beatsPerBar !== (maybe(signature.notesCount) ?? 4)) {
+    note('approximate', null, `OpenLabanda.Studio doesn't have the song's own time signature, so it is set to ${beatsPerBar}/${beatUnit}. Nothing moves, only the bar lines differ.`);
+  }
 
   const points = (v: unknown, fix: (value: number) => number): AutomationPoint[] =>
     list(v).flatMap((p) => {
@@ -187,7 +200,13 @@ export function parseRevision(
       const value = maybe(p.value);
       return time === undefined || value === undefined ? [] : [{ time: clamp(time, 0, DAY), value: fix(value) }];
     }).sort((a, b) => a.time - b.time);
-  const within = (min: number, max: number) => (v: number) => num(v, 0, min, max);
+  /** `num` for a control whose name goes into `cut` when the value is out of our reach. */
+  const reach = (cut: Set<string>, what: string, min: number, max: number) => (v: unknown, fallback = 0) => {
+    const given = maybe(v) ?? fallback;
+    const kept = clamp(given, min, max);
+    if (kept !== given) cut.add(what);
+    return kept;
+  };
 
   const samples = new Map(list(rev.samples).map((s) => [str(s.id), s]));
 
@@ -200,7 +219,10 @@ export function parseRevision(
     const similar = new Set<string>();
     const changed = new Set<string>();
     const effects = list(Array.isArray(source) ? source : obj(source).effects).map((raw): Effect => {
-      const slug = str(raw.slug) || 'unknown';
+      const named = str(raw.slug) || 'unknown';
+      // Some names end in a version, like gater2. An older or newer one is closer to ours than no effect at all.
+      const base = named.replace(/\d+$/, '');
+      const slug = [named, base, `${base}2`].find((s) => deps.effectForBandlab(s)) ?? named;
       const given: Record<string, ParamValue> = Object.create(null);
       for (const [key, value] of Object.entries(obj(raw.params))) {
         if (typeof value === 'string' || typeof value === 'boolean' || maybe(value) !== undefined) given[key] = value as ParamValue;
@@ -210,7 +232,7 @@ export function parseRevision(
       const match = deps.effectForBandlab(slug);
       if (!match) {
         if (!bypass) note('missing', trackId, `OpenLabanda.Studio doesn't have the effect '${slug}' yet. It is kept on ${where} but changes nothing${when}.`);
-      } else if (match.def.match === 'similar' && !bypass) similar.add(match.def.name);
+      } else if ((match.def.match === 'similar' || slug !== named) && !bypass) similar.add(match.def.name);
 
       // Settings that mean something else here. The numbers without another reason were measured.
       const convert = (key: string, v: number) => {
@@ -349,15 +371,20 @@ export function parseRevision(
   const songEnd = num(rev.duration, 0, 0, DAY)
     || Math.max(0, ...rawTracks.flatMap((t) => list(t.regions).map((r) => num(r.endPosition, 0, 0, DAY))));
 
+  const rendered = new Set<string>();
   function readTrack(t: Json, index: number): Track {
     const track = newTrack('audio', written(t.name) || `Track ${index + 1}`, readColor(t, index));
     const { id, name } = track;
     const quoted = `'${name}'`;
     const type = str(t.type).toLowerCase();
-    const renderPath = own(files.renders, str(t.id));
+    // Two tracks with one id share one file, which can only be the sound of one of them.
+    const file = own(files.renders, str(t.id));
+    const renderPath = file && !rendered.has(file) ? file : undefined;
+    if (renderPath) rendered.add(renderPath);
     const when = renderPath ? ' when the track is set to Editable' : '';
 
     const isDrumType = /drum|creators-kit|sampler/.test(type);
+    const cut = new Set<string>();
     // A pattern points at a MIDI file. Only regions place it on the timeline.
     const patterns = (typeof t.patterns === 'string' ? [t.patterns] : Object.values(t.patterns ?? {}))
       .filter((p) => (typeof p === 'string' ? p.trim() : p && typeof p === 'object' && Object.keys(p).length));
@@ -381,6 +408,7 @@ export function parseRevision(
       sparePatterns.push({ name: `BandLab pattern ${i + 1}`, notes, duration });
     });
     let lost = 0;
+    let empty = 0;
     const wholeId = str(t.sampleId);
     const whole = samples.get(wholeId);
     if (!clips.length && wholeId && whole?.status !== 'Empty' && whole?.name !== 'regions-mix') {
@@ -394,18 +422,22 @@ export function parseRevision(
       const sampleId = str(r.sampleId);
       const sample = samples.get(sampleId) ?? {};
       const path = own(files.samples, sampleId);
-      const start = num(r.startPosition, 0, 0, DAY);
-      const duration = num(r.endPosition, 0, 0, DAY) - start;
-      if (duration <= 0) return [];
+      const start = num(r.startPosition, 0, -DAY, DAY);
+      // A negative speed plays the clip backwards.
+      const speed = num(r.playbackRate, 1) || 1;
+      const rate = reach(cut, 'speed', 0.05, 20)(Math.abs(speed));
+      // Without an end, a clip lasts as long as its sound.
+      const duration = num(r.endPosition, start + num(sample.duration, 0, 0, DAY) / rate, -DAY, DAY) - start;
+      if (duration <= 0 || start + duration <= 0) {
+        empty++;
+        return [];
+      }
       const midi = path === undefined ? undefined : deps.midi?.get(path);
       if (path === undefined || (!midi && (sample.isMidi === true || /\.midi?$/i.test(path)))) {
         lost++;
         return [];
       }
-      // A negative speed plays the clip backwards.
-      const speed = num(r.playbackRate, 1) || 1;
-      const rate = num(Math.abs(speed), 1, 0.05, 20);
-      const pitchShift = num(r.pitchShift, 0, -48, 48);
+      const pitchShift = reach(cut, 'pitch', -48, 48)(r.pitchShift);
       const clip = written(r.name) || written(sample.name) || name;
       // BandLab counts the offset in timeline seconds; we count it in the sound's own, and both from the end
       // of a sound played backwards. Notes are already on the timeline by the time they are placed.
@@ -414,28 +446,33 @@ export function parseRevision(
       // out one sample off, enough to dull the treble against its own mix.
       const origin = Math.round(start * RATE) - Math.round(offset * RATE);
       if (!midi && speed === 1 && origin !== Math.round((start - offset) * RATE)) offset = start - origin / RATE;
-      const loopLength = num(r.loopLength, 0, 0, DAY);
+      const givenLoop = num(r.loopLength, 0, 0, DAY);
+      const loopLength = givenLoop >= MIN_LOOP && duration / givenLoop < MOST_REPEATS ? givenLoop : 0;
+      if (loopLength !== givenLoop && givenLoop < duration) note('approximate', id, `Some repeats on ${quoted} are too short for OpenLabanda.Studio, so those clips play without repeating${when}.`);
       const preservePitch = r.pitchTimeCorrection !== false;
       // Its time stretching misses the beat by this much for every time longer it makes a sound, which is then higher
       // and shorter again. Ours doesn't, so the clip begins elsewhere in the sound. Repeats never begin with a gap.
       if (!midi && preservePitch) offset = Math.max(loopLength ? Math.min(0, offset) : -DAY, offset + STRETCH_LAG * (2 ** (pitchShift / 12) - rate));
       const placing = {
-        offset, loopLength: loopLength >= MIN_LOOP ? loopLength : 0, gain: num(r.gain, 1, 0, 100),
+        offset, loopLength, gain: reach(cut, 'clip gain', 0, 100)(r.gain, 1),
         fadeIn: num(r.fadeIn, 0, 0, duration), fadeOut: num(r.fadeOut, 0, 0, duration),
       };
-      if (!midi) {
-        return [{
-          ...newAudioRegion(assetFor(path, str(sample.name) || clip), start, duration, clip), ...placing,
-          playbackRate: rate, pitchShift, preservePitch, reversed: speed < 0,
-        }];
-      }
-      return [{ ...newMidiRegion(start, duration, notesOf(midi, rate, pitchShift), clip), ...placing }];
+      const region: Region = midi ? { ...newMidiRegion(start, duration, notesOf(midi, rate, pitchShift), clip), ...placing } : {
+        ...newAudioRegion(assetFor(path, str(sample.name) || clip), start, duration, clip), ...placing,
+        playbackRate: rate, pitchShift, preservePitch, reversed: speed < 0,
+      };
+      if (start >= 0) return [region];
+      // Our timeline has nothing before zero. What sounds after it stays where it is.
+      const after = sliceRegion(region, 0, DAY);
+      if (!after.length) empty++;
+      return after;
     });
+    if (empty) note('info', id, `${empty} ${empty > 1 ? 'clips' : 'clip'} on ${quoted} had no length or ended before the song begins, so nothing of ${empty > 1 ? 'them' : 'it'} was brought over.`);
 
     function notesOf(midi: MidiFile, rate: number, pitchShift: number) {
       // Notes sit on beats, so a file written at another tempo (or with none, read as 120) follows the
       // song's. If the clip's speed says the same thing again, it is applied once.
-      const tempo = midi.bpm > 0 ? bpm / midi.bpm : 1;
+      const tempo = midi.bpm > 0 ? played / midi.bpm : 1;
       const extra = Math.abs(rate / tempo - 1) < 0.01 ? 1 : rate;
       const transpose = isDrumType ? 0 : Math.round(pitchShift);
       if (transpose !== pitchShift) {
@@ -468,25 +505,47 @@ export function parseRevision(
     let instrument: InstrumentRef | null = null;
     if (kind !== 'audio' && layers.length) {
       const pads: SamplerPad[] = [];
+      const taken = new Set<number>();
+      const groups = new Map<string, number>();
+      let [loaded, doubled] = [0, 0];
+      const ranges: [pad: SamplerPad, from: number, to: number][] = [];
       for (const layer of layers) {
         const pitch = maybe(layer.pitch);
         const path = own(files.samples, str(layer.sampleId));
-        if (pitch === undefined || !Number.isInteger(pitch) || pitch < 0 || pitch > 127 || !path || /\.midi?$/i.test(path) || pads.some((p) => p.pitch === pitch)) continue;
+        if (pitch === undefined || !Number.isInteger(pitch) || pitch < 0 || pitch > 127 || !path || /\.midi?$/i.test(path)) continue;
+        loaded++;
+        if (taken.has(pitch)) { doubled++; continue; }
+        taken.add(pitch);
         const offset = num(layer.startTime, 0, 0, DAY);
         const name = str(layer.name) || `Pad ${pitch}`;
-        pads.push({
+        // A pad has one group here. Those that share one cut each other off.
+        const group = Array.isArray(layer.mutexGroups) ? str(layer.mutexGroups[0]) : '';
+        if (group && !groups.has(group)) groups.set(group, groups.size + 1);
+        const pad: SamplerPad = {
           pitch, name, assetId: assetFor(path, name), offset, length: num(layer.endTime, offset, offset, DAY) - offset,
           gain: num(layer.volume, 1, 0, 4), pan: num(layer.pan, 0, -1, 1), tune: num(layer.pitchShift, 0, -24, 24),
-          chokeGroup: 0, oneShot: layer.launchMode !== 1,
-        });
+          chokeGroup: groups.get(group) ?? 0, oneShot: layer.launchMode !== 1,
+        };
+        pads.push(pad);
+        ranges.push([pad, num(layer.minKeyRange, pitch, 0, pitch), num(layer.maxKeyRange, pitch, pitch, 127)]);
+      }
+      // A sound can also play on the keys around its own, higher and lower, where no other sound is.
+      for (const [pad, from, to] of ranges) {
+        for (let pitch = Math.ceil(from); pitch <= to; pitch++) {
+          if (taken.has(pitch)) continue;
+          taken.add(pitch);
+          pads.push({ ...pad, pitch, tune: pad.tune + (obj(kit.kit).transposable === false ? 0 : pitch - pad.pitch) });
+        }
       }
       instrument = { id: 'sampler', params: {}, pads };
-      if (pads.length !== layers.length) {
-        note('missing', id, `Only ${pads.length} of ${layers.length} sampler sounds on ${quoted} could be loaded${when}. Export again with the latest exporter to include pad sounds.`);
+      if (loaded !== layers.length) {
+        note('missing', id, `Only ${loaded} of ${layers.length} sampler sounds on ${quoted} could be loaded${when}. Export again with the latest exporter to include pad sounds.`);
       }
+      if (doubled) note('missing', id, `${doubled} sampler ${doubled > 1 ? 'sounds' : 'sound'} on ${quoted} ${doubled > 1 ? 'share a key with others' : 'shares a key with another'}. Only the first on each key plays here${when}.`);
       if (pads.length) note('approximate', id, `The sampler on ${quoted} uses the original sounds. Tone, envelopes and how pads stop or repeat may differ${when}.`);
     } else if (kind !== 'audio') {
-      const match = deps.matchImported(soundbank || name, type);
+      // Pads whose own sounds are gone get a kit, not a piano.
+      const match = deps.matchImported(soundbank || name, kind === 'drums' ? `${type} kit` : type);
       instrument = { id: match.id, params: {}, ...(soundbank ? { importedName: soundbank } : {}) };
       if (hasMidi) {
         note('approximate', id, kind === 'drums'
@@ -498,36 +557,47 @@ export function parseRevision(
     const automation: Track['automation'] = {};
     const addLane = (key: string, found: AutomationPoint[]) => { if (found.length) automation[key] = found; };
     const moves = obj(t.automation);
-    addLane(lane.volume, points(moves.volume, within(0, 2)));
-    addLane(lane.pan, points(moves.pan, within(-1, 1)));
-    addLane(lane.fxMix, points(moves.fxMix, within(0, 1)));
+    addLane(lane.volume, points(moves.volume, reach(cut, 'volume', 0, 2)));
+    addLane(lane.pan, points(moves.pan, reach(cut, 'panning', -1, 1)));
+    addLane(lane.fxMix, points(moves.fxMix, reach(cut, 'effect mix', 0, 1)));
     const sends = list(t.auxSends).flatMap((s) => {
       const busId = busIds.get(str(s.id));
-      if (!busId) return [];
-      addLane(lane.send(busId), points(s.automation, within(0, 2)));
-      return [{ busId, level: num(s.sendLevel, 0, 0, 2) }];
+      const level = reach(cut, 'send level', 0, 2);
+      if (!busId) {
+        if (num(s.sendLevel, 0) > 0 || points(s.automation, level).length) note('missing', id, `${quoted} is sent to a shared effect that BandLab doesn't name, so the send was left out.`);
+        return [];
+      }
+      addLane(lane.send(busId), points(s.automation, level));
+      return [{ busId, level: level(s.sendLevel) }];
     });
     const saved = Array.isArray(t.effects) ? t.effects : obj(t.effects).effects, tuning = obj(t.autoPitch);
     const chain = readEffects([...(tuning.bypass === true ? [] : own(TUNING_KINDS, str(tuning.slug)) ?? []), ...list(saved)], id, quoted, when);
     const strange = new Set([
       ...unknownIn(t, known.track), ...unknownIn(obj(t.autoPitch), known.tuning), ...list(t.regions).flatMap((r) => unknownIn(r, known.clip)),
+      ...unknownIn(moves, known.lanes), ...list(saved).flatMap((e) => unknownIn(e, known.effect)),
     ]);
     if (strange.size) note('info', id, `BandLab saved something with ${quoted} that OpenLabanda.Studio doesn't know: ${and([...strange])}.${renderPath ? ' You hear it as long as the track is set to Exact.' : ''}`);
 
+    // Older songs may only have the name of a preset, with none of its effects.
+    const preset = str(t.preset);
+    const hasOnlyPreset = !/^(none|custom|default)?$/i.test(preset) && !list(saved).length;
+    if (hasOnlyPreset) note('missing', id, `BandLab only saved the name of the effect preset '${preset}' on ${quoted}, not what is in it, so its effects are missing${when}.`);
+
     const autoPitch = readAutoPitch(obj(t.autoPitch), id, quoted, when);
     // With nothing but plain clips, playing them equals BandLab's render, which clips where they are boosted.
-    const isPlain = kind === 'audio' && regions.length > 0 && !lost && !hasUnread && (!autoPitch || autoPitch.bypass) && chain.effects.every((e) => e.bypass)
+    const isPlain = kind === 'audio' && regions.length > 0 && !lost && !hasUnread && !hasOnlyPreset && !strange.size && (!autoPitch || autoPitch.bypass) && chain.effects.every((e) => e.bypass)
       && regions.every((r) => r.type === 'audio' && r.playbackRate === 1 && !r.reversed && r.pitchShift === 0);
 
     if (!renderPath && regions.length) {
       note('approximate', id, `BandLab's own recording of ${quoted} is not in the export, so the track plays from its clips.`);
     }
+    const mixer = { volume: reach(cut, 'volume', 0, 2)(t.volume, 1), pan: reach(cut, 'panning', -1, 1)(t.pan), fxMix: reach(cut, 'effect mix', 0, 1)(t.fxMix, 1) };
+    if (cut.size) note('approximate', id, `BandLab goes further than OpenLabanda.Studio with the ${and([...cut])} on ${quoted}, so the nearest value is used.`);
     return {
-      ...track, kind,
-      volume: num(t.volume, 1, 0, 2), pan: num(t.pan, 0, -1, 1), muted: t.isMuted === true, solo: t.isSolo === true,
+      ...track, kind, ...mixer, muted: t.isMuted === true, solo: t.isSolo === true,
       groupId: groupIds.get(str(t.trackGroupId)) ?? null,
       regions: regions.sort((a, b) => a.start - b.start), instrument, ...(sparePatterns.length && { sparePatterns }),
-      autoPitch, effects: chain.effects, fxMix: num(t.fxMix, 1, 0, 1), sends, automation: { ...automation, ...chain.automation },
+      autoPitch, effects: chain.effects, sends, automation: { ...automation, ...chain.automation },
       playback: renderPath && !isPlain ? 'exact' : 'editable',
       exact: renderPath ? { assetId: assetFor(renderPath, name) } : null,
     };
@@ -537,9 +607,11 @@ export function parseRevision(
     if (!str(a.scale) && !str(a.tonic) && !str(a.slug) && !str(a.algorithm)) return null;
     const bypass = a.bypass === true;
     // `targetNotes` can be left over from an earlier key, so it only counts for scales without a name we know.
-    const tonic = readNoteName(str(a.tonic))?.tonic ?? 0;
+    const root = readNoteName(str(a.tonic));
+    const tonic = root?.tonic ?? 0;
     const chosen = [...new Set((Array.isArray(a.targetNotes) ? a.targetNotes : []).filter((n) => Number.isInteger(n)).map((n: number) => (((n - tonic) % 12) + 12) % 12))];
-    const scale = own(scales, str(a.scale).replace(/^scale_/i, '').replace(/[^a-z]/gi, '').toLowerCase())
+    // A scale that begins nobody knows where would pull the voice to wrong notes.
+    const scale = (root && own(scales, str(a.scale).replace(/^scale_/i, '').replace(/[^a-z]/gi, '').toLowerCase()))
       ?? (chosen.length ? chosen.sort((x, y) => x - y) : undefined);
     // Other kinds add voices or colour to the tuning.
     const kind = str(a.slug);
@@ -561,6 +633,9 @@ export function parseRevision(
   }
 
   const tracks = rawTracks.map(readTrack);
+  const cutSong = new Set<string>();
+  const masterVolume = reach(cutSong, 'master volume', 0, 2)(rev.volume, 1);
+  if (cutSong.size) note('approximate', null, `The master volume goes further in BandLab than here, so it is set to ${masterVolume * 100} %.`);
 
   const m = obj(rev.mastering);
   const preset = str(m.preset) || str(obj(m.preset).name);
@@ -580,15 +655,19 @@ export function parseRevision(
     note('info', null, 'BandLab\'s finished mix is not in the export, so the song plays from its tracks and can\'t be compared with it.');
   }
 
+  const key = readKey(str(rev.key));
+  if (!key && str(rev.key)) note('info', null, `The song's key '${str(rev.key)}' isn't one OpenLabanda.Studio has, so the key is left open.`);
   const songName = written(obj(rev.song).name) || written(rev.name) || 'Imported song';
   const lyrics = obj(rev.lyrics);
   const text = [written(rev.description), written(rev.lyrics) || written(lyrics.content) || written(lyrics.text)].filter(Boolean).join('\n\n');
-  const strange = unknownIn(rev, known.song);
+  const strange = [...new Set([
+    ...unknownIn(rev, known.song), ...list(rev.trackGroups).flatMap((g) => unknownIn(g, known.group)), ...channels.flatMap((c) => unknownIn(c, known.shared)),
+  ])];
   if (strange.length) note('info', null, `BandLab saved something with this song that OpenLabanda.Studio doesn't know: ${and(strange)}.`);
   if (text) note('info', null, 'Lyrics and description are under Lyrics and notes.');
   const project: Project = {
-    ...newProject(songName), bpm, timeSignature: [beatsPerBar, beatUnit], key: readKey(str(rev.key)),
-    masterVolume: num(rev.volume, 1, 0, 2), mastering, tracks, groups, buses, assets,
+    ...newProject(songName), bpm, timeSignature: [beatsPerBar, beatUnit], key,
+    masterVolume, mastering, tracks, groups, buses, assets,
     notes: text,
     origin: {
       app: 'bandlab', revisionId: str(rev.id), importedAt: new Date().toISOString(),

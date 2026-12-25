@@ -192,7 +192,7 @@ export async function makeSong({ seconds = 20 } = {}): Promise<Song> {
       regions.push({
         id: `region-${n}-${i}`, key: `k${i}`, name: i % 3 ? `${name} ${i + 1}` : null, trackId: id, sampleId,
         startPosition: start, endPosition: start + duration, sampleOffset: offset, loopLength: loop, playbackRate: rate,
-        pitchShift, pitchTimeCorrection: rate === 1 || corrected ? null : false, gain, fadeIn, fadeOut, somethingNew: { a: 1 },
+        pitchShift, pitchTimeCorrection: rate === 1 || corrected ? null : false, gain, fadeIn, fadeOut, ...(!isPlain && { somethingNew: { a: 1 } }),
       });
       const step = (2 * Math.PI * frequency * 2 ** (pitchShift / 12)) / (corrected ? rate : 1);
       const first = Math.round(start * RATE);

@@ -76,6 +76,12 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Unusual BandLab projects come over whole. Checked with more than 20,000 made-up ones: every clip, note, effect and automation point is in the song or named in the import report.
+- One damaged sound no longer keeps an imported song from being lined up with BandLab's mix. The song plays BandLab's recording of that track if there is one, and the report names what is missing.
+- Imported tracks of which BandLab only saved the name of an effect preset, or something we don't know, play BandLab's recording instead of the bare clips.
+- Sampler sounds from BandLab play on all of their keys and cut each other off where they do in BandLab. A sampler without its sounds gets a drum kit instead of a piano.
+- Older and newer versions of BandLab's effects get the version we have, instead of none.
+- Clips that begin before the song keep their place, minor keys in more spellings are read as minor, and a song whose tracks share an id no longer plays one recording twice or stops on its way from BandLab's tab.
 - After a change to an imported song, playing no longer begins too quietly. Wherever playback began in the middle of sound, the first half second was turned down by up to 6 dB. Measured with a made-up song of 24 tracks that is at full volume from its first sample: the first second now differs from BandLab's mix by -51 dB, before by -23.
 - Exports of a changed import and the numbers in its report could lack a part of BandLab's sound in the first second, depending on how busy the computer was. Measured there in two real songs: -25.9 and -31.4 dB, now -61 dB or less.
 - An imported track that is soloed and muted at once is silent, and no longer costs the whole song a part of BandLab's sound after a change.

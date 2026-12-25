@@ -76,6 +76,34 @@ A region on an instrument track points at a `.mid` file. Notes sit on beats, so 
 
 `automation {volume, pan, fxMix}` on a track, `automation {parameter}` on an effect and `automation` on a send hold points `{position, value}`. `position` counts **seconds** on the timeline. *Measured for track volume against the mix and individual tracks at 84 and 120 BPM. Assumed for the other lanes.* Automation replaces the fixed value. Between two points of a volume lane it is the place of the fader that moves evenly, and its gain is that place squared: `(√a + (√b − √a)·u)²`. *Measured on seven fades between 1 and 15 seconds long, in two songs.* Sends are taken to do the same, and the other lanes to be straight. *Assumed.*
 
+## Unusual projects
+
+What the import does with values that are rare, odd or missing. Everything that can't stay as it was is named in the import report. `test/odd-songs.ts` makes up projects that mix all of this, and `test/import-odd.test.ts` checks that each clip, note, effect and automation point is in the song or in the report. How BandLab itself treats these values is *assumed*.
+
+| In the project | Here |
+|---|---|
+| Tempo outside 20 to 400, or none | The nearest, or 120. Clips and notes keep their seconds |
+| Time signature we don't have, such as 5/3 | The nearest. Only the bar lines differ |
+| Key we can't read, such as `A dorian` | Left open |
+| `startPosition` below 0 | The part before 0 is cut off; the rest stays in place |
+| No `endPosition` | The clip lasts as long as its sample's `duration` |
+| Clip without a length, or over before 0 | Left out and counted |
+| Clip whose file is missing or damaged | Left out and counted. If the track has a render, that plays |
+| `loopLength` under 10 ms, or more than 100,000 repeats | No repeats |
+| Volume, pan, gain, send, speed or pitch out of our range | The nearest value |
+| Fades longer than the clip | As long as the clip |
+| Automation out of order, at one time, or after the end | Sorted. Two points at one time are a jump. All are kept |
+| Automation lane, or field, nobody knows | Named in the report. The track plays its render |
+| Effect we don't know | Kept as `bandlab:<slug>`, passes sound through |
+| Another version of an effect we know, such as `gater` for `gater2` | The one we have |
+| `preset` with a name but no `effects` | Named in the report. The track plays its render |
+| `tonic` of the vocal tuning can't be read | Tunes to `targetNotes`, or to the nearest note of any kind |
+| Sampler layer with `minKeyRange` and `maxKeyRange` around its `pitch` | Also plays on those keys, higher and lower unless the kit has `transposable: false` |
+| `mutexGroups` of a layer | The first one becomes the pad's choke group |
+| Several layers on one key | Only the first |
+| Send to a channel that isn't listed | Gets a shared effect of its own. Without an `id`, left out |
+| Two tracks with one `id` | The first gets the render, the other plays its clips |
+
 ## Effects
 
 When a control has different units or choices here, the import keeps the original value in `importedParams` alongside the working controls. A dotted sixteenth, for example, lasts 3/8 of a beat in both studios. The octaver knobs are read on a 0–10 scale, and the leveler uses the magnitude of the threshold. These conversions also apply to automation. The preset name for vocal tuning is kept in `autoPitch.importedName`. Switching to Editable uses OpenLabanda.Studio's processors, so the sound may change even with matching controls.
