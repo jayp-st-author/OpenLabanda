@@ -17,12 +17,20 @@ class Voice {
     this.l = level * Math.sqrt(1 - pan); this.r = level * Math.sqrt(1 + pan);
     if (!period) return;
     let steps = Math.round(p[this.interval][0]), shift = steps;
-    if (!p[this.mode][0]) {
+    const mode = p[this.mode][0];
+    if (mode !== 1) {
       const dir = Math.sign(steps), tonic = p.tonic[0], scale = (Math.round(p.scale[0]) & 4095) || 4095;
+      const has = (s) => scale & (1 << ((note + s - tonic + 120) % 12));
       shift = 0;
-      while (steps) {
+      if (mode === 2) {
+        // As far as in a major scale, then to the nearest note there is. Of two equally near, the one closer to the singer.
+        const far = Math.abs(steps), goal = dir * (12 * Math.floor(far / 7) + [0, 2, 4, 5, 7, 9, 11][far % 7]);
+        let d = 0;
+        while (d < 12 && !has(goal - dir * d) && !has(goal + dir * d)) d++;
+        shift = has(goal - dir * d) ? goal - dir * d : goal + dir * d;
+      } else while (steps) {
         shift += dir;
-        if (scale & (1 << ((note + shift - tonic + 120) % 12))) steps -= dir;
+        if (has(shift)) steps -= dir;
       }
       shift += correction;
     }
@@ -63,7 +71,8 @@ class Voice {
 }
 registerProcessor('ol-harmony', class extends PitchTracker {
   // Not of the effect, only for vocal tuning: \`size\` is how much smaller all voices sound, as a ratio, and with \`breath\`
-  // what has no pitch comes through as it is while a voice stands in for the original.
+  // what has no pitch comes through as it is while a voice stands in for the original. A mode of 2 is also only for that:
+  // steps as in a major scale, for scales whose own steps don't make thirds and fifths.
   static get parameterDescriptors() { return clocked({ ...DESCRIPTORS, size: 1, breath: 0 }); }
   constructor() {
     super();

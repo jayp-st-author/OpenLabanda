@@ -60,6 +60,25 @@ test('voices sing steps of the scale on their own side, and the octave is where 
   for (const c of [0, 1]) expect(at(c, 52)).toBeGreaterThan(0.2 * at(c, 64));
 });
 
+test('a third and a fifth are what they say, in every scale and without a key', async () => {
+  const NOTES = [60, 62, 57], x = sing(1.8, (t) => (t % 0.6 > 0.5 ? NaN : NOTES[Math.floor(t / 0.6)]!));
+  const every = Array.from({ length: 12 }, (_, i) => i), major = plain.scale, minor = [0, 2, 3, 5, 7, 8, 10], five = [0, 2, 4, 7, 9];
+  // Semitones from C, D and A.
+  const cases: [scale: number[], steps: number, sung: number[]][] = [
+    [every, 2, [4, 4, 4]], [every, -2, [-4, -4, -4]], [every, 4, [7, 7, 7]], [every, 7, [12, 12, 12]],
+    [five, 2, [4, 5, 3]], [five, 4, [7, 7, 7]], [five, -2, [-3, -5, -5]],
+    [major, 2, [4, 3, 3]], [major, -2, [-3, -3, -4]], [minor, 2, [3, 3]], [minor, 4, [7, 6]],
+  ];
+  const [alone, ...outs] = await render([x], tune({ voices: [{ interval: 2, level: 0, pan: 0 }] }), ...cases.map(([scale, interval]) => tune({ scale, voices: [{ interval, level: 1, pan: 0 }] })));
+  outs.forEach((out, i) => {
+    const [scale, steps, sung] = cases[i]!, voice = out[0]!.map((v, k) => v - alone![0]![k]!);
+    sung.forEach((shift, n) => {
+      const want = NOTES[n]! + shift;
+      expect.soft(Math.abs(middle(pitchOf(voice, want), n * 0.6 + 0.15, n * 0.6 + 0.4) - want), `${steps} steps from ${NOTES[n]} in ${scale}`).toBeLessThan(0.15);
+    });
+  });
+});
+
 test('another size of voice keeps the note, moves the vowel and lets breath through', async () => {
   const hiss = samples(0.5, () => 0.05 * Math.random() - 0.025);
   const note = sing(1.5, (t) => (t < 0.5 ? NaN : 57)), x = note.map((v, i) => v + (hiss[i] ?? 0));

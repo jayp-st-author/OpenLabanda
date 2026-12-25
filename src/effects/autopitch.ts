@@ -71,13 +71,15 @@ export function createAutoPitch(ctx: BaseAudioContext, settings: AutoPitch, bpm 
     set('dry', formant ? 0 : 1);
     step(harmony, 'breath', formant ? 1 : 0, at);
     const { voices = [], octave } = now;
+    // Two steps only make a third where a scale has seven notes. See `mode` in voices.ts.
+    const steps = maskOf(now).toString(2).replaceAll('0', '').length === 7 ? 0 : 2;
     const parts = [
-      { fixed: 1, interval: 0, level: formant ? 1 : 0, pan: 0, spread: 0 },
-      ...[0, 1].map((i) => ({ fixed: 0, interval: 2, level: 0, pan: 0, ...voices[i], spread: 0.3 })),
-      { fixed: 1, interval: octave?.up ? 12 : -12, level: octave?.level ?? 0, pan: 0, spread: 0 },
+      { mode: 1, interval: 0, level: formant ? 1 : 0, pan: 0, spread: 0 },
+      ...[0, 1].map((i) => ({ mode: steps, interval: 2, level: 0, pan: 0, ...voices[i], spread: 0.3 })),
+      { mode: 1, interval: octave?.up ? 12 : -12, level: octave?.level ?? 0, pan: 0, spread: 0 },
     ];
     parts.forEach((v, i) => {
-      step(harmony, `mode${i + 1}`, v.fixed, at);
+      step(harmony, `mode${i + 1}`, v.mode, at);
       step(harmony, `interval${i + 1}`, clean(v.interval, 0, -12, 12), at);
       set(`level${i + 1}`, clean(v.level, 0));
       set(`pan${i + 1}`, clean(v.pan, 0, -1, 1));
