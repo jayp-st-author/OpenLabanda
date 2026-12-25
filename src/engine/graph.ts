@@ -769,7 +769,9 @@ export class Graph {
   private masterLevel = (): number => (this.options.includeMaster === false ? 1 : this.project.masterVolume);
   /** Some tracks of a render in parts. What needs the whole mix is left to the last pass. */
   private get isPart(): boolean { return !!this.options.part && 'only' in this.options.part; }
-  private mastering = (p: Project) => (this.options.includeMaster === false || this.isPart ? null : p.mastering ?? (this.rest ? UNMASTERED : null));
+  private mastering = (p: Project) => (this.options.includeMaster === false || this.isPart ? null : p.mastering ?? (this.rest || this.restComes(p) ? UNMASTERED : null));
+  /** The step that joins the rest delays the sound. While playing it is there from the start, or the song would jump when the rest arrives. */
+  private restComes = ({ exactMix }: Project): boolean => !this.options.render && !!exactMix?.untouched && exactMix.rest !== null;
 
   private findRest(): void {
     const { audio, options, project: { exactMix } } = this;
@@ -846,7 +848,8 @@ export class Graph {
   private reroute(now: number): void {
     const { mastering, gate } = this.route;
     this.route = this.openRoute(0);
-    const ready = now + (this.route.mastering?.latency ?? 0);
+    // On a busy computer a new mastering step begins a little later than it was asked to.
+    const ready = now + (this.route.mastering ? this.route.mastering.latency + LEAD : 0);
     const level = gate.gain.value;
     gate.gain.cancelScheduledValues(now);
     for (const [param, from, to] of [[gate.gain, level, 0], [this.route.gate.gain, 0, 1]] as const) {
