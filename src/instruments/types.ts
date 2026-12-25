@@ -15,6 +15,8 @@ export interface InstrumentNode {
   set(key: string, value: ParamValue | undefined): void;
   /** Song second `songTime` sounds at context time `at`: chorus and tremolo move in step with the song. */
   sync(at: number, songTime: number): void;
+  /** Take back every note that was to begin from context time `at` on, and let go of those held then. */
+  cut?(at: number): void;
   /** Silence everything immediately. */
   stopAll(): void;
   dispose(): void;

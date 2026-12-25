@@ -9,6 +9,7 @@ import { Button, Fader, IconButton, NumberField, openMenu, Select, Switch } from
 import { askText } from '../dialogs/ask.tsx';
 import { keyName } from '../dock/music.ts';
 import { formatPercent, formatSize, plural } from '../format.ts';
+import { openPack } from '../looper/play.ts';
 import { SideEdge } from '../NotesPanel.tsx';
 import { db, toast, toastError, useView } from '../session.ts';
 import { type Ghost, type PlaceOf, watchDrops } from './drag.ts';
@@ -120,6 +121,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
             <Button onClick={() => go('Packs')}>All packs</Button>
             <h3>{pack.name}</h3>
             <p className="dim">{[pack.genre, `${pack.bpm} bpm`, ...(pack.key ? [keyName(pack.key)] : [])].join(', ')}. {pack.about}</p>
+            <Button icon="loop" onClick={() => openPack(pack.id)}>Play in the Looper</Button>
           </div>
         )}
         {collection && (

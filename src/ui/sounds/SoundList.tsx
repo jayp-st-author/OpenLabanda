@@ -9,6 +9,7 @@ import { askText, showDialog } from '../dialogs/ask.tsx';
 import { keyName } from '../dock/music.ts';
 import { formatTime, plural } from '../format.ts';
 import { Icon } from '../icons.tsx';
+import { addToLooper, fitsPad } from '../looper/play.ts';
 import { toast, toastError, useView } from '../session.ts';
 import { barLength } from '../../model/ops.ts';
 import { startDrag } from './drag.ts';
@@ -38,6 +39,7 @@ function menuOf(sound: Sound): MenuItem[] {
   const mine = useMine.getState().stored.find((m) => m.id === sound.id);
   return [
     { label: 'Add at the playhead', icon: 'plus', run: () => { add(sound).catch(toastError); } },
+    ...(fitsPad(sound) ? [{ label: 'Add to the Looper', icon: 'loop' as const, run: () => addToLooper(sound) }] : []),
     'line', { heading: 'Collections' },
     ...collections.map((c) => ({ label: c.name, checked: c.sounds.includes(sound.id), run: () => toggleInCollection(c.id, sound.id) })),
     { label: 'New collection', run: () => newCollection(sound) },

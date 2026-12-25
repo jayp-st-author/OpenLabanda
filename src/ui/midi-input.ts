@@ -67,6 +67,8 @@ export const MAP_KEY = 'openlab:midi-map';
 /** Filled in by midi-map.ts once it is loaded. `note` says whether the note was a button and not music. */
 export const controller = {
   note: (_pitch: number, _channel: number, _device?: string): boolean => false,
+  /** Filled in by the Looper, which takes the notes of its pads while it has the focus. */
+  pad: (_pitch: number): boolean => false,
   control: (_number: number, _value: number, _channel: number, _device?: string): void => {},
 };
 /** While on, clicking a control maps it. */
@@ -75,7 +77,10 @@ const isMapped = (): boolean => (localStorage.getItem(MAP_KEY) ?? '{}') !== '{}'
 
 /** Somebody who mapped a controller or gave a track a keyboard expects it to work as soon as the studio is open. Asks for nothing. */
 export async function watchController(): Promise<void> {
-  if (!isMapped() && !anyGiven()) return;
+  if (isMapped() || anyGiven()) await startIfAllowed();
+}
+/** For somebody who has allowed MIDI before. */
+export async function startIfAllowed(): Promise<void> {
   const allowed = await navigator.permissions?.query({ name: 'midi' as PermissionName }).catch(() => null);
   if (allowed?.state === 'granted') await startMidi();
 }
@@ -98,7 +103,7 @@ export async function startMidi(): Promise<void> {
     const play = handlers(from);
     return {
       ...play,
-      noteOn: (pitch, velocity, channel = 1, device) => { if (!controller.note(pitch, channel, device)) play.noteOn(pitch, velocity); },
+      noteOn: (pitch, velocity, channel = 1, device) => { if (!controller.note(pitch, channel, device) && !controller.pad(pitch)) play.noteOn(pitch, velocity); },
       control: (number, value, channel, device) => controller.control(number, value, channel, device),
     };
   };
