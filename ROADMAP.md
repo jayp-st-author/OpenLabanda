@@ -23,9 +23,9 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
-| [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
+| [Phones](#phones) | 2 | 2 | 2 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 146 | 20 | 14 | 9 | 189 |
+| **All** | 147 | 20 | 13 | 9 | 189 |
 
 ## Milestones
 
@@ -280,7 +280,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Listen, record and make small edits on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
 | The full editor on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
 | Automation on a phone | ✅ | Arm a track while playing, or tap the line to add points, drag to move and tap a point to see its value or delete it. Tests. |
-| Looper | ⬜ |  |
+| Looper | ✅ | On computers and phones. 16 pads: the 8 loops of a pack and 8 of your own. They start and stop on the bar, and what you play goes into the song as clips. Tests; tried by hand in the browser, nobody has judged it by ear yet. |
 | Performance effects for the looper: filter and gate pads, stutter, tape stop | ⬜ |  |
 | A safe sound mode for Android phones with trouble | ⬜ |  |
 
