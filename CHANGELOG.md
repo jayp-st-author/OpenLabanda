@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Sounds panel (L, or Sounds at the bottom): 16 packs of 128 loops and 201 single sounds, plus your own sound files kept in this browser. Search and filter by kind, genre, instrument, major or minor and tempo, keep favourites and collections, hear loops in the song's key and tempo, and drag or double-click them into the song, onto a sampler pad or onto a drum row. The first loop in an empty song sets its tempo, and the first loop with a key sets its key while only drums are there. Your own sounds follow the song's key and tempo.
 - The Library is the home page. It shows your songs with their picture, length, tempo, key, last change and people, the one changed last first. You can search and sort them, play one without opening it, give it a picture, and rename, copy, export or delete it from its menu. Songs from BandLab are marked. Each song has an address of its own, so Back and reloading work, and the logo leads home.
 - Bring your whole BandLab Library over: press the bookmark on BandLab's Library page and choose the songs, and they come one after the other. Songs keep their picture, date and the names of the people on them. After a stop or a reload it goes on where it was. Measured with three real songs of up to 19 tracks: each is as close to BandLab's mix as when it comes alone.
 - The studio is arranged like BandLab's: two rows at the top, foldable tracks, a bar with every panel at the bottom, and a New track dialog.

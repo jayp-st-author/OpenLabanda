@@ -18,14 +18,14 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 24 | 0 | 0 | 3 | 27 |
-| [Instruments and sounds](#instruments-and-sounds) | 11 | 2 | 6 | 4 | 23 |
-| [Effects](#effects) | 35 | 3 | 3 | 1 | 42 |
+| [Instruments and sounds](#instruments-and-sounds) | 15 | 3 | 1 | 4 | 23 |
+| [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 140 | 20 | 20 | 9 | 189 |
+| **All** | 145 | 21 | 14 | 9 | 189 |
 
 ## Milestones
 
@@ -162,11 +162,11 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Starter kits for the sampler | ✅ | Six kits of 16 pads in different styles, made from our own drums and instruments when you choose one. Tests. |
 | Make a drum kit with AI | ➖ | We don't make music or sounds with AI. |
 | Play one sound across the keyboard | ✅ | With loop, normalise and reverse. It takes your own files, which BandLab's doesn't. Tests. |
-| Library of free loops and single sounds | ⬜ | Planned, from public sources with clear licences. BandLab's own library stays with BandLab. |
-| Packs, favourites and collections | ⬜ | Comes with the library. |
-| Find sounds by genre, instrument, tempo and key | ⬜ | Comes with the library. |
-| Listen to sounds and drag them into the song | ⬜ | Comes with the library. The L key opens the instruments for now. |
-| Your own sounds online, with tags ◆ | ⬜ | For now, add files to each song. |
+| Library of free loops and single sounds | ✅ | 16 packs of 128 loops and 201 single sounds made from our own instruments and kits, plus your own files. BandLab's own library stays with BandLab. Tests. |
+| Packs, favourites and collections | ✅ | 16 packs, hearts for favourites, named collections and recently used sounds, kept in this browser. Tests. |
+| Find sounds by genre, instrument, tempo and key | ✅ | Search by name, pack, genre, instrument or mood, and filter by kind, genre, instrument, major or minor, and tempo range. Tests. |
+| Listen to sounds and drag them into the song | ✅ | Hear loops in the song's key and tempo, and drag or double-click them into the song or onto a sampler pad or drum row. Press L to open. Tests. |
+| Your own sounds online, with tags ◆ | 🟡 | Add your own files with tempo, key, genre and mood, and have them follow the song's key and tempo. Kept in this browser, not synced online yet. Tests. |
 | Finished beats to sing or rap over | ⬜ | You can import a beat you have. |
 | Weekly limits on sounds | ➖ | We have no paid plans, so there is nothing to limit. |
 | SongStarter | ➖ | It makes song ideas for you. Our tools work on what you made. |
@@ -214,7 +214,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | 24 named vocal tuning effects ◆ | ✅ | 24 characters of our own, in four groups, and three ways of tuning. Tests. |
 | Tune a voice to a key and scale, also while you record | ✅ | The key can be found from a clip. Tests; controls checked by hand. |
 | Choose the notes to tune to ◆ | ✅ | Tests; controls checked by hand. |
-| Choose how the tuning works ◆ | ⬜ | There is one way of tuning, no choice. |
+| Choose how the tuning works ◆ | ✅ | Natural, Tight and Gentle. Tests. |
 | Harmonies mixed in with the tuned voice ◆ | ✅ | Up to two extra voices in the song's scale, with level and side. Tests. |
 | Voice Cleaner: noise, room echo and tone ◆ | ✅ | Made for rooms. In a hall that rings for more than about a second it helps little. Tests. |
 | Voice Changer ◆ | ➖ | Not now, and probably never: an AI voice in place of your own. |
