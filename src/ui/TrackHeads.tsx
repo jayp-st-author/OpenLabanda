@@ -32,6 +32,7 @@ import { lanesOf, shownLane } from './lanes.ts';
 import { useLongPress } from './long-press.ts';
 import { Others } from './online/Others.tsx';
 import { keyboardLabel } from './keyboards.ts';
+import { AutoMixRow } from './automix/AutoMix.tsx';
 import { arm, useInput } from './recording.ts';
 import { player, showDock, useView } from './session.ts';
 import type { Row, TrackRow } from './timeline/layout.ts';
@@ -299,6 +300,8 @@ export function TrackHeads() {
   }, []);
   const dragging = useRef<Dragging>({ place, show: setDrop }).current;
   return (
+    <>
+    <AutoMixRow />
     <div className="heads" ref={list} role="region" aria-label="Tracks">
       <div className="heads-list" style={{ transform: `translateY(${-scrollY}px)` }}>
         {rows.map((row) => (row.type === 'group' ? <GroupHead key={row.group.id} row={row} /> : <TrackHead key={row.track.id} row={row} dragging={dragging} />))}
@@ -306,5 +309,6 @@ export function TrackHeads() {
         {drop && <div className="heads-drop" style={{ top: drop.y - 1 }} />}
       </div>
     </div>
+    </>
   );
 }
