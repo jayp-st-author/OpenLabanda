@@ -9,7 +9,7 @@ import { askSure } from './dialogs/ask.tsx';
 import { writeBundle } from '../storage/bundle.ts';
 import { songLock } from '../storage/db.ts';
 import { isRecording, type LostRecording, lostRecordings, releaseInput } from './recording.ts';
-import { audio, db, player, syncPlayer, toast, toastError, transport, useTransportState, useView } from './session.ts';
+import { audio, db, player, syncPlayer, toast, toastError, transport, useView } from './session.ts';
 import { keepFile, soundFile, soundsSaved, unsavedSounds } from './sounds.ts';
 import { choosePoints } from './timeline/points.ts';
 
@@ -267,4 +267,3 @@ export async function duplicateSong(): Promise<void> {
   toast({ text: 'This is the copy. The original is on the start screen.' });
 }
 
-export const isLoading = (): boolean => useTransportState.getState().loading || audio.needed(useStudio.getState().project).some((id) => !audio.has(id));

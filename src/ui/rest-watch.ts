@@ -10,7 +10,7 @@ import { isCurrent } from '../engine/rest.ts';
 import { isFrozen, thaw, usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { audio, useTransportState } from './session.ts';
-import { isLoading, useApp } from './song.ts';
+import { useApp } from './song.ts';
 import { keepFile, soundFile } from './sounds.ts';
 
 let working: { song: Id; done: Promise<void>; control: AbortController } | null = null;
@@ -80,9 +80,12 @@ export function watchRest(): () => void {
     if (working && working.song !== project.id) {
       working.control.abort();
       working = null;
+      useRestProgress.setState({ percent: 0 });
     }
     if (working || !isLearning(project)) return;
-    if (useApp.getState().screen !== 'studio' || isLoading()) return;
+    // The finished mix may come and go while the two mixes are compared, and is loaded here when it is needed.
+    const missing = audio.needed({ ...project, exactMix: null }).some((id) => !audio.has(id));
+    if (useApp.getState().screen !== 'studio' || useTransportState.getState().loading || missing) return;
     const control = new AbortController();
     const mine = working = { song: project.id, control, done: Promise.resolve() };
     mine.done = measure(project, control.signal).finally(() => { if (working === mine) { working = null; look(); } });

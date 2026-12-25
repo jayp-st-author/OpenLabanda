@@ -110,6 +110,22 @@ describe('a song from BandLab', () => {
     expect(told.length).toBeGreaterThan(3);
     expect(useRestFailed.getState()).toEqual({});
   });
+  it('learns each of two songs brought in one after the other, also while their report is open', async () => {
+    const stop = watchRest();
+    // The report lets go of the finished mix, so that the tracks are heard.
+    const close = ui.session.holdTracks();
+    for (const name of ['one', 'two']) {
+      const { zip } = await makeSong({ seconds: 4 });
+      await ui.files.takeFiles([new File([zip], `${name}.zip`)], () => {}, () => {});
+      expect(isLearning(studio().project)).toBe(true);
+      // Not the number of the song before.
+      expect(useRestProgress.getState().percent).toBeLessThan(100);
+      await expect.poll(() => isLearning(studio().project)).toBe(false);
+      expect(studio().project.exactMix!.rest).toMatchObject({ mixer: MIXER });
+    }
+    close();
+    stop();
+  });
   it('learns again, also for a changed song, when our mixer sounds different than when it learned', async () => {
     const { zip } = await makeSong({ seconds: 4 });
     await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});

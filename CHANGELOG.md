@@ -65,6 +65,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Fixed
 
+- OpenLabanda also learns BandLab's sound for your changes when you bring in a second song with another one open, or change something while the import report is open. It could wait forever.
 - Volume that moves from one point to the next follows the fader evenly, like in BandLab. Halfway through a fade to silence, imported songs were 6 dB too loud after an edit.
 - Songs imported earlier keep BandLab's sound when a new version of OpenLabanda sounds different: they learn it again when you open them.
 - An imported song no longer gets our shared reverb after an edit. BandLab's own mix has none of it, so it starts turned down.
