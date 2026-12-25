@@ -61,6 +61,11 @@
 }
 
 .dock-tuner-button.ctl-button { padding: 0 6px; }
+.dock-tuner-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.dock-tuner-strings { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 12px; }
+.dock-tuner-strings .ctl-button { min-width: 42px; }
+.dock-tuner-strings .ctl-button.hit { border-color: var(--lamp); }
+.dock-tuner-strings .ctl-button[aria-pressed='true'] { background: var(--lamp); color: var(--ink); border-color: var(--lamp); }
 .dock-tuner { display: grid; justify-items: center; gap: 16px; font-size: 20px; }
 .dock-tuner strong { font: 500 76px/1 var(--display); }
 .dock-tuner-scale { position: relative; width: 92%; height: 12px; border-inline: 1px solid var(--dim); }

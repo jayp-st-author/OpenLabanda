@@ -17,7 +17,9 @@ import { plural } from './format.ts';
 import { divisionSeconds } from './grid.ts';
 import { audio, gridSeconds, toast, toastError, transport, useTransportState, useView } from './session.ts';
 import { keepFile, soundFile, storeSound } from './sounds.ts';
-import { deletePoints } from './timeline/points.ts';
+import {
+  canPastePoints, choosePoints, copyPoints, cutPoints, deletePoints, nudgePoints, pastePoints, selectAllPoints, usePoints,
+} from './timeline/points.ts';
 
 const studio = () => useStudio.getState();
 let together: string | undefined;
@@ -63,32 +65,45 @@ export function deleteSelection(): void {
   if (ids.size) edit(clips(ids.size, 'Delete'), (p) => removeRegions(p, ids));
 }
 
+export function clearSelection(): void {
+  if (usePoints.getState().chosen) { choosePoints(null); return; }
+  if (selectedIds().size) studio().selectRegions([]);
+}
+
 let clipboard: Clipboard = { items: [] };
 /** The files of copied sounds, because the song they came from may be deleted before they are pasted. */
 let copied = new Map<Id, Blob>();
-export const canPaste = (): boolean => clipboard.items.length > 0;
+let lastCopied: 'clips' | 'points' | null = null;
+export const canPaste = (): boolean => clipboard.items.length > 0 || canPastePoints();
 export function copy(): void {
+  if (copyPoints()) { lastCopied = 'points'; return; }
   if (!selectedIds().size) return;
   clipboard = copyRegions(song(), selectedIds());
+  lastCopied = 'clips';
   const files = copied = new Map();
   for (const { id } of clipboard.items.flatMap((i) => i.assets)) soundFile(id).then((file) => { if (file) files.set(id, file); }, console.error);
 }
 export function cut(): void {
+  if (cutPoints()) { lastCopied = 'points'; return; }
   const ids = selectedIds();
   if (!ids.size) return;
   copy();
   edit(clips(ids.size, 'Cut'), (p) => removeRegions(p, ids));
 }
 export function paste(at = transport.position()): void {
-  if (!canPaste()) return;
-  const { project, ids } = pasteRegions(song(), clipboard, at, currentTrack()?.id ?? null);
-  if (!ids.size) { toast({ text: 'There is no track here that can hold these clips.' }); return; }
-  for (const id of Object.keys(project.assets)) {
-    const file = copied.get(id);
-    if (file && !song().assets[id]) keepFile(id, file);
+  if (lastCopied === 'points' && canPastePoints()) { pastePoints(at); return; }
+  if (clipboard.items.length) {
+    const { project, ids } = pasteRegions(song(), clipboard, at, currentTrack()?.id ?? null);
+    if (!ids.size) { toast({ text: 'There is no track here that can hold these clips.' }); return; }
+    for (const id of Object.keys(project.assets)) {
+      const file = copied.get(id);
+      if (file && !song().assets[id]) keepFile(id, file);
+    }
+    edit(clips(ids.size, 'Paste'), () => project);
+    studio().selectRegions(ids);
+    return;
   }
-  edit(clips(ids.size, 'Paste'), () => project);
-  studio().selectRegions(ids);
+  if (canPastePoints()) pastePoints(at);
 }
 export function duplicateSelection(): void {
   const { project, ids } = duplicateRegions(song(), selectedIds());
@@ -96,7 +111,10 @@ export function duplicateSelection(): void {
   edit(clips(ids.size, 'Duplicate'), () => project);
   studio().selectRegions(ids);
 }
-export const selectAll = (): void => studio().selectRegions(allRegions(song()).map((r) => r.id));
+export const selectAll = (): void => {
+  if (selectAllPoints()) return;
+  studio().selectRegions(allRegions(song()).map((r) => r.id));
+};
 
 const change = (label: string, fn: (r: Region) => Region, mergeKey?: string): void => {
   const ids = selectedIds();
@@ -175,6 +193,7 @@ export async function mergeSelection(): Promise<void> {
 }
 
 export function transposeSelection(semitones: number): void {
+  if (nudgePoints(0, semitones > 0 ? (Math.abs(semitones) >= 12 ? 0.1 : 0.02) : (Math.abs(semitones) >= 12 ? -0.1 : -0.02))) return;
   const chosen = selectedRegions();
   if (!chosen.length) return;
   const tracks = new Set(chosen.map((r) => trackOf(song(), r.id)).filter((t) => t?.kind === 'drums').map((t) => t!.id));
@@ -198,15 +217,17 @@ export function quantizeSelection(): void {
   });
 }
 
-/** Move the chosen clips one snap step, or one track. */
+/** Move the chosen clips or automation points one snap step, or clips one track. */
 export function nudge(steps: number, tracks = 0): void {
   const seconds = steps * (gridSeconds(song()) || 0.01);
+  if (tracks === 0 && nudgePoints(seconds, 0)) return;
   const ids = selectedIds();
   if (ids.size) edit('Move clip', (p) => moveRegions(p, ids, seconds, tracks), `nudge ${[...ids].join()}`);
 }
 
-/** Move the chosen clips by milliseconds, whatever the grid. Holding the key down goes on with the same undo step. */
+/** Move the chosen clips or automation points by milliseconds, whatever the grid. Holding the key down goes on with the same undo step. */
 export function nudgeMs(ms: number, held = false): void {
+  if (nudgePoints(ms / 1000, 0, held)) return;
   const ids = selectedIds();
   if (!held) endGesture();
   if (ids.size) edit(clips(ids.size, 'Nudge'), (p) => moveRegions(p, ids, ms / 1000), 'nudge');

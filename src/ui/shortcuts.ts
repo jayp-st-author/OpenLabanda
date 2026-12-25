@@ -1,7 +1,7 @@
 /** Every shortcut, once: the key handler and the list behind Ctrl+/ both read this. */
 import { clamp } from '../model/ops.ts';
 import {
-  copy, copyTrack, createTrack, cut, deleteSelection, deleteTrack, duplicateSelection, mergeSelection, nudge, nudgeMs, paste, quantizeSelection, redo, run,
+  clearSelection, copy, copyTrack, createTrack, cut, deleteSelection, deleteTrack, duplicateSelection, mergeSelection, nudge, nudgeMs, paste, quantizeSelection, redo, run,
   selectAll, song, splitAt, stepClip, stepTrack, toggleAutomationArm, toggleLoop, toggleMute, toggleSolo, transposeSelection, undo,
 } from './actions.ts';
 import { leaveAlone, machine, playPattern, toggleLive } from './dock/pattern-play.ts';
@@ -63,11 +63,13 @@ export const SHORTCUTS: Shortcut[] = [
 
   { keys: 'S', label: 'Slice at the playhead', group: 'Clips and notes', run: () => splitAt(transport.position()) },
   { keys: 'Q', label: 'Quantize notes', group: 'Clips and notes', run: quantizeSelection },
-  { keys: 'Delete', label: 'Delete', group: 'Clips and notes', run: deleteSelection },
+  { keys: 'Delete', label: 'Delete chosen clips, notes or automation points', group: 'Clips and notes', run: deleteSelection },
   { keys: 'Backspace', label: 'Delete', group: 'Clips and notes', run: deleteSelection },
-  { keys: 'Ctrl+C', label: 'Copy', group: 'Clips and notes', run: copy },
-  { keys: 'Ctrl+X', label: 'Cut', group: 'Clips and notes', run: cut },
-  { keys: 'Ctrl+V', label: 'Paste at the playhead', group: 'Clips and notes', run: () => paste() },
+  { keys: 'Escape', label: 'Clear selection, or cancel a drag', group: 'Clips and notes', run: clearSelection },
+  { keys: 'Ctrl+C', label: 'Copy clips, notes or automation points', group: 'Clips and notes', run: copy },
+  { keys: 'Ctrl+X', label: 'Cut clips, notes or automation points', group: 'Clips and notes', run: cut },
+  { keys: 'Ctrl+V', label: 'Paste clips, notes or automation points at the playhead', group: 'Clips and notes', run: () => paste() },
+  { keys: 'Shift+click on automation', label: 'Add a point to the selection', group: 'Clips and notes' },
   { keys: 'Ctrl+D', label: 'Duplicate', group: 'Clips and notes', run: duplicateSelection },
   { keys: 'Ctrl+J', label: 'Merge clips', group: 'Clips and notes', run: () => run(mergeSelection()) },
   { keys: 'Ctrl+A', label: 'Select everything', group: 'Clips and notes', run: selectAll },

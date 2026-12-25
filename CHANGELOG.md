@@ -6,6 +6,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Metronome subdivisions (1 to 4 clicks per beat) and per-beat accent, normal or silent settings in Metronome and tempo options.
+- Tuner string modes for guitar, drop D, bass, ukulele and violin, plus an optional tone once a note stays in tune for half a second.
+- Copy, cut and paste chosen automation points at the playhead (scaling across lanes with different ranges), Shift+click on empty automation line to add a point to the selection, and Escape/arrow keys for chosen points and clips.
 - Imported clips with another speed or pitch now have BandLab's own waves, not only its loudness and tone. Measured on 11 clips without effects in three real songs: 94 to 100 % similar to BandLab's sound, where it was 0 to 15 % before. Clips you make in the studio stretch as before. Songs imported before this need a new import.
 - Sampler pads can repeat while they are held, play backwards and be normalised, and each can have an attack, release, tone and colour of its own. One sound across the keys can do the same. Pads from older songs sound exactly as before. Pads from BandLab keep their attack and release.
 - Sampler kits: save all pads with their sounds as a kit of your own for all your songs, or start from one of six starter kits, made from OpenLabanda.Studio's own drums and instruments.

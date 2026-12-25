@@ -16,7 +16,7 @@ import type { LaneInfo } from '../lanes.ts';
 import { chooseTake, type Comp, compOf, findComp, type Join, joinNear, moveJoin, setJoin } from '../takes.ts';
 import { flatten, openComp, toggleTakes } from '../takes-view.ts';
 import { gridSeconds, setNudge, showDock, toast, transport, useView } from '../session.ts';
-import { choosePoints, deletePoints } from './points.ts';
+import { canPastePoints, choosePoints, deletePoints, pastePoints, usePoints } from './points.ts';
 import type { TrackRow } from './layout.ts';
 
 const CROSSFADES = [5, 10, 20, 50, 100];
@@ -142,8 +142,14 @@ export function emptyMenu(row: TrackRow | null, time: number): MenuItem[] {
 }
 
 export function laneMenu(trackId: Id, info: LaneInfo, time: number | null): MenuItem[] {
+  const hasChosen = usePoints.getState().chosen?.trackId === trackId && usePoints.getState().chosen?.key === info.key && (usePoints.getState().chosen?.times.size ?? 0) > 0;
+  const pickPoint = () => { if (time !== null && !hasChosen) choosePoints({ trackId, key: info.key, times: new Set([time]) }); };
   return [
     { heading: info.label },
+    { label: 'Copy', icon: 'copy', shortcut: showKeys('Ctrl+C'), disabled: time === null && !hasChosen, run: () => { pickPoint(); copy(); } },
+    { label: 'Cut', icon: 'cut', shortcut: showKeys('Ctrl+X'), disabled: time === null && !hasChosen, run: () => { pickPoint(); cut(); } },
+    { label: 'Paste at playhead', shortcut: showKeys('Ctrl+V'), disabled: !canPastePoints(), run: () => { pastePoints(transport.position(), { trackId, key: info.key }); } },
+    'line',
     { label: 'Delete point', disabled: time === null, run: () => { if (time !== null) { choosePoints({ trackId, key: info.key, times: new Set([time]) }); deletePoints(); } } },
     { label: 'Clear lane', run: () => { choosePoints(null); edit('Clear automation', (p) => setAutomation(p, trackId, info.key, [])); } },
   ];

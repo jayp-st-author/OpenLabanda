@@ -157,6 +157,37 @@ describe('transport', () => {
     expect(player.timeAt(song0)).toBeCloseTo(2, 1);
   });
 
+  test('subdivides on the song clock, clicks only beats in the count-in, and keeps the pattern across loops', async () => {
+    const p = { ...long, bpm: 120, timeSignature: [3, 4] as [number, number], loop: { start: 0, end: 1.5, enabled: true } };
+    await open(p);
+    let now = 10;
+    Object.defineProperty(player.ctx, 'currentTime', { get: () => now, configurable: true });
+    player.metronome = true;
+    player.clicksLike = { sound: 'click', volume: 1, subdivisions: 3, accents: ['accent', 'normal', 'silent'] };
+    const heard: { at: number; length: number }[] = [];
+    const realStart = AudioBufferSourceNode.prototype.start;
+    const starts = vi.spyOn(AudioBufferSourceNode.prototype, 'start').mockImplementation(function (this: AudioBufferSourceNode, at = 0) {
+      if (this.buffer && this.buffer.duration < 0.1) heard.push({ at, length: this.buffer.duration });
+      realStart.call(this, at);
+    });
+    await player.play(0, { countIn: 1 });
+    now = 11.4;
+    (player as unknown as { tick(): void }).tick();
+    player.stop();
+    starts.mockRestore();
+    const first = Math.min(...heard.map((c) => c.at));
+    // Three beats of count-in, then thirds of a beat. The loop starts again at 1.5 seconds.
+    expect(heard.map((c) => +(c.at - first).toFixed(3))).toEqual([0, 0.5, 1, 1.5, 1.667, 1.833, 2, 2.167, 2.333, 2.667, 2.833, 3, 3.167, 3.333]);
+    const click = await import('../src/engine/clicks.ts');
+    const sounds = click.makeClicks(player.ctx, 'click');
+    const bufferAt = (time: number) => heard.find((c) => Math.abs(c.at - first - time) < 0.001)?.length;
+    expect(bufferAt(0)).toBe(sounds.accent.duration);
+    expect(bufferAt(1.667)).toBe(sounds.subdivision.duration);
+    // The silent third beat has no main click, but its subdivisions remain audible.
+    expect(bufferAt(2.5)).toBeUndefined();
+    expect(bufferAt(2.667)).toBe(sounds.subdivision.duration);
+  });
+
   test('an edit leaves the finished mix without a gap, and undoing it returns', async () => {
     const notes = midiTrack('k', [{ start: 0, duration: 4, pitch: 1, velocity: 0.1 }], {}, { volume: 0 });
     const plain = song(audioTrack('t', [{ duration: 6 }]), notes);

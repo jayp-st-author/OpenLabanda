@@ -6,11 +6,11 @@ import { studio, ui } from './ui-kit.ts';
 
 const metronome = () => import('../src/ui/metronome.ts');
 beforeEach(async () => {
-  (await metronome()).setMetronome({ sound: 'click', volume: 1, accent: true, countIn: 1, onlyRecording: false });
+  (await metronome()).setMetronome({ sound: 'click', volume: 1, subdivisions: 1, accents: ['accent'], countIn: 1, onlyRecording: false });
   ui.session.useTransportState.setState({ metronome: false, recording: false });
 });
 
-it('has four sounds that differ, stay below full scale and end in silence', () => {
+it('has four sounds with a softer subdivision, all below full scale and ending in silence', () => {
   const ctx = new OfflineAudioContext(1, 1, 44100);
   const heard = new Set<string>();
   for (const sound of Object.keys(CLICK_SOUNDS) as ClickSound[]) {
@@ -23,15 +23,30 @@ it('has four sounds that differ, stay below full scale and end in silence', () =
       heard.add(data.slice(20, 60).join());
     }
   }
-  expect(heard.size).toBe(8);
+  expect(heard.size).toBe(12);
+  for (const sound of Object.keys(CLICK_SOUNDS) as ClickSound[]) {
+    const { beat, subdivision } = makeClicks(new OfflineAudioContext(1, 1, 44100), sound);
+    const peak = (buffer: AudioBuffer) => Math.max(...buffer.getChannelData(0).map(Math.abs));
+    expect(peak(subdivision)).toBeLessThan(peak(beat));
+  }
 });
 
-it('passes sound, volume and accent on to the player, and remembers them on this computer', async () => {
+it('passes the click choices on to the player and remembers them on this computer', async () => {
   const { setMetronome } = await metronome();
-  setMetronome({ sound: 'wood', volume: 0.5, accent: false });
-  expect(ui.session.player.clicksLike).toEqual({ sound: 'wood', volume: 0.5, accent: false });
-  expect(JSON.parse(localStorage.getItem('openlab:metronome')!)).toMatchObject({ sound: 'wood', volume: 0.5, accent: false });
+  setMetronome({ sound: 'wood', volume: 0.5, subdivisions: 3, accents: ['normal', 'accent', 'silent'] });
+  expect(ui.session.player.clicksLike).toEqual({ sound: 'wood', volume: 0.5, subdivisions: 3, accents: ['normal', 'accent', 'silent'] });
+  expect(JSON.parse(localStorage.getItem('openlab:metronome')!)).toMatchObject({ sound: 'wood', volume: 0.5, subdivisions: 3, accents: ['normal', 'accent', 'silent'] });
   expect(JSON.stringify(studio().project)).not.toContain('wood');
+});
+
+it('cycles every beat through accent, normal and silent', async () => {
+  const { ClickSettings } = ui.top;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createElement } = await import('react');
+  const html = () => renderToStaticMarkup(createElement(ClickSettings));
+  expect(html()).toContain('Clicks per beat');
+  expect(html()).toContain('Beat 1: accent');
+  expect(html()).toContain('Beat 4: normal');
 });
 
 it('can stay silent while the song only plays', async () => {
