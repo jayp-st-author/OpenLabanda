@@ -71,14 +71,34 @@ export function updateTrack(p: Project, id: Id, change: Partial<Track> | ((t: Tr
 
 export const isFrozen = (t: Track): boolean => t.playback === 'exact' && t.exact?.before !== undefined;
 
+export const isOn = (e: Effect): boolean => !e.bypass;
+/**
+ * The effects that are in the original app's render of a track, and those turned on since, which play on top of it.
+ * Null when nothing can: all of them were in it as far as anyone knows, or its own no longer come first, as after
+ * another chain was chosen in Editable. The render then plays by itself.
+ */
+export function layers(t: Track): { inside: Effect[]; added: Effect[] } | null {
+  const ids = t.playback === 'exact' && !isFrozen(t) ? t.exact?.fx : undefined;
+  if (!ids) return null;
+  const on = t.effects.filter(isOn);
+  const [inside, added] = [t.effects.filter((e) => ids.includes(e.id)), t.effects.filter((e) => !ids.includes(e.id))];
+  // One wet/dry mix for all of them would have to reach into the render.
+  const fits = ids.every((id, i) => on[i]?.id === id) && !(ids.length && added.some(isOn) && (t.fxMix !== 1 || t.automation[lane.fxMix]?.length));
+  return fits ? { inside, added } : null;
+}
+/** Those that play on top of the render. */
+export const addedTo = (t: Track): Effect[] => layers(t)?.added ?? [];
+/** Whether the wet/dry mix of its effects is that of the added ones, because the render has none. */
+export const mixesAdded = (t: Track): boolean => addedTo(t).length > 0 && !t.exact!.fx!.length;
+
 const thaws = new WeakMap<Track, Track>();
 /** The track as it was before it was frozen, or the very same one when it isn't. */
 export function thawed(t: Track): Track {
   if (!isFrozen(t)) return t;
   let out = thaws.get(t);
   if (!out) {
-    const { before, made } = t.exact!;
-    thaws.set(t, out = { ...t, playback: 'editable', exact: before ? { assetId: before, ...(made && { made }) } : null });
+    const { before, made, fx } = t.exact!;
+    thaws.set(t, out = { ...t, playback: 'editable', exact: before ? { assetId: before, ...(made && { made }), ...(fx && { fx }) } : null });
   }
   return out;
 }
@@ -100,21 +120,24 @@ export const clipWork = (regions: readonly Region[]): number => regions.reduce((
 /** What a track remembers travels to others in one message, which has to stay below a megabyte, and is compared while clips are dragged. */
 export const MOST_MADE = 8000;
 /**
- * Every render with the clips it was made from, so that it can go on beside edited ones. From the moment a song is
- * opened, or undoing the first edit could forget them while someone else's edits stay.
+ * Every render with the clips and effects it was made from, so that it can go on beside edited clips and under new
+ * effects. From the moment a song is opened, or undoing the first edit could forget them while someone else's edits stay.
  */
 export function withOriginals(p: Project): Project {
   const { untouched } = p.exactMix ?? {};
   const tracks = p.tracks.map((t) => {
-    if (!t.exact || t.exact.made) return t;
+    if (!t.exact || (t.exact.made && t.exact.fx)) return t;
     const { exact } = t;
     const render = exact.before === undefined ? exact.assetId : exact.before;
     const old = render === null ? undefined : untouched?.tracks.find((x) => x.id === t.id && x.exact?.assetId === render);
     const plays = t.playback === 'exact' && !isFrozen(t);
+    const whose = plays ? t : old;
+    // Until now, a track could only have other effects than its render when it had been set back to Exact. They weren't heard then, and still aren't.
+    const next = exact.fx || !whose ? t : { ...t, exact: { ...exact, fx: whose.effects.filter(isOn).map((e) => e.id) } };
+    if (exact.made) return next;
     // Before renders knew their clips, a track could be edited and set back to Exact. It then plays all of the render, and the next edit makes it editable.
-    if (plays && old && JSON.stringify(old.regions) !== JSON.stringify(t.regions)) return t;
-    const was = plays ? t : old;
-    return was && clipWork(was.regions) < MOST_MADE ? { ...t, exact: { ...exact, made: { bpm: was === t ? p.bpm : untouched!.bpm, regions: was.regions } } } : t;
+    if (plays && old && JSON.stringify(old.regions) !== JSON.stringify(t.regions)) return next;
+    return whose && clipWork(whose.regions) < MOST_MADE ? { ...next, exact: { ...next.exact!, made: { bpm: plays ? p.bpm : untouched!.bpm, regions: whose.regions } } } : next;
   });
   return tracks.every((t, i) => t === p.tracks[i]) ? p : { ...p, tracks };
 }
@@ -126,9 +149,23 @@ export const setPlayback = (p: Project, id: Id, playback: Track['playback']): Pr
   updateTrack(p, id, (t) => (t.playback === playback || (playback === 'exact' && !(t.exact && fitsTempo(t, p.bpm))) ? t : { ...t, playback }))
 );
 
+const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether a render of the track as it was still has everything up to the effects added since, but for its clips. */
+function fits(was: Track, now: Track): boolean {
+  if (now.kind !== was.kind || now.instrument !== was.instrument || now.autoPitch !== was.autoPitch) return false;
+  if (now.effects === was.effects && now.fxMix === was.fxMix && now.automation === was.automation) return true;
+  const [before, after] = [layers(was), layers(now)];
+  if (!before || !after) return false;
+  const own = before.inside;
+  return !own.length || (same(own, after.inside) && now.fxMix === was.fxMix && Object.keys({ ...was.automation, ...now.automation }).every((key) => (
+    !(key === lane.fxMix || own.some((e) => key.startsWith(lane.effect(e.id, '')))) || same(was.automation[key] ?? [], now.automation[key] ?? [])
+  )));
+}
+
 /**
- * For changes to what a track is made of. A finished render of it goes on beside changes to its regions, as far as
- * it still fits, and steps aside for all others.
+ * For changes to what a track is made of. A finished render of it goes on beside changes to its regions and under
+ * effects added after its own, as far as it still fits, and steps aside for all others.
  */
 export function editTrack(p: Project, id: Id, change: (t: Track) => Track): Project {
   let changed = false;
@@ -136,9 +173,7 @@ export function editTrack(p: Project, id: Id, change: (t: Track) => Track): Proj
     const to = change(t);
     changed = to !== t;
     if (!changed || t.playback === 'editable' || to.playback === 'editable' || isFrozen(t)) return to;
-    const same = to.kind === t.kind && to.instrument === t.instrument && to.autoPitch === t.autoPitch && to.effects === t.effects
-      && to.fxMix === t.fxMix && to.automation === t.automation;
-    return same && t.exact?.made ? to : { ...to, playback: 'editable' };
+    return fits(t, to) && (to.regions === t.regions || t.exact?.made) ? to : { ...to, playback: 'editable' };
   });
   return changed ? thaw(next, (t) => t.id === id) : next;
 }
@@ -185,13 +220,16 @@ export function duplicateTrack(p: Project, id: Id): Project {
     ...t, id: newId(), name: `${t.name} copy`, solo: false, effects, automation,
     regions: t.regions.map((r) => ({ ...r, id: newId() })),
   };
+  const fx = t.exact?.fx?.map((id) => effects[t.effects.findIndex((e) => e.id === id)]?.id ?? id);
+  if (fx) copy.exact = { ...t.exact!, fx };
   // Its frozen sound still fits, but the new ids count in the fingerprint.
-  return addTrack(p, isFrozen(t) ? { ...copy, exact: { ...t.exact!, of: fingerprint(p, copy) } } : copy, i + 1);
+  return addTrack(p, isFrozen(t) ? { ...copy, exact: { ...copy.exact!, of: fingerprint(p, copy) } } : copy, i + 1);
 }
 
 /**
  * Keep the original app's sound but make it editable as plain audio: the render becomes clips, cut
  * where the original clips began. Cuts are seamless, so nothing changes until a clip is moved.
+ * Effects that were added to the render stay.
  */
 export function renderToClips(p: Project, id: Id): Project {
   return updateTrack(p, id, (t) => {
@@ -206,8 +244,12 @@ export function renderToClips(p: Project, id: Id): Project {
     const regions = cuts.slice(0, -1).map((s, i): AudioRegion => (
       { ...newAudioRegion(assetId, s, cuts[i + 1]! - s, nameAt(s)), offset: s }
     ));
-    const automation = Object.fromEntries(Object.entries(t.automation).filter(([k]) => !k.startsWith('fx:') && k !== 'fxMix'));
-    return { ...t, kind: 'audio', instrument: null, autoPitch: null, effects: [], fxMix: 1, automation, regions, playback: 'editable', exact: render && { assetId: render.assetId } };
+    const effects = addedTo(t);
+    const mixed = mixesAdded(t);
+    const automation = Object.fromEntries(Object.entries(t.automation).filter(([k]) => (
+      k === lane.fxMix ? mixed : !k.startsWith('fx:') || effects.some((e) => k.startsWith(lane.effect(e.id, '')))
+    )));
+    return { ...t, kind: 'audio', instrument: null, autoPitch: null, effects, fxMix: mixed ? t.fxMix : 1, automation, regions, playback: 'editable', exact: render && { assetId: render.assetId, ...(render.fx && { fx: [] }) } };
   });
 }
 
@@ -399,7 +441,7 @@ export function setAutomation(p: Project, trackId: Id, key: string, points: Auto
     const { [key]: _old, ...rest } = t.automation;
     return { ...t, automation: points.length ? { ...rest, [key]: [...points].sort((a, b) => a.time - b.time) } : rest };
   };
-  // Fader, pan and sends also shape the original render; effect settings are baked into it.
+  // Fader, pan and sends also shape the original render; settings of its own effects are baked into it.
   return key.startsWith('fx') ? editTrack(p, trackId, change) : updateTrack(p, trackId, change);
 }
 
@@ -468,7 +510,7 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
 }
 
 /** What a render was made from only counts through the clips there are now. */
-const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns', 'made']);
+const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns', 'made', 'fx']);
 /** Settings of effects and instruments always count, whatever they are called. */
 const describe = (part: unknown): string => JSON.stringify(part, (key, value: unknown) => (
   key === 'params' ? JSON.stringify(value) : SILENT.has(key) ? undefined : value

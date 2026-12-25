@@ -85,7 +85,7 @@ const track = object({
   sparePatterns: optional(list(object({ name: str, duration: positive, notes }))),
   autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str) })),
   effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
-  playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str, before: optional(orNull(str)), of: optional(str), made: optional(made) })),
+  playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str, before: optional(orNull(str)), of: optional(str), made: optional(made), fx: optional(list(str)) })),
 });
 
 const project = object({

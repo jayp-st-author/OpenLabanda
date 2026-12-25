@@ -8,7 +8,7 @@
  */
 import type { AudioRegion, AutomationPoint, MidiRegion, Region, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { clipWork, digest, isFrozen, MOST_MADE, regionEnd } from '../model/ops.ts';
+import { addedTo, clipWork, digest, isFrozen, isOn, MOST_MADE, regionEnd } from '../model/ops.ts';
 import { borrow, type Played } from './borrow.ts';
 import { envelope, regionNotes, repeats } from './regions.ts';
 
@@ -196,24 +196,29 @@ function moves(was: AudioRegion[], now: AudioRegion[], changed: Span[], ring: nu
   return out;
 }
 
+const isSilent = (p: Piece): boolean => p.shift === null && p.gain === 0;
+
 /** The render fades in before a piece. Where it has another sound there, the piece begins a little later, after ours has. */
 function clean(pieces: Piece[], old: readonly Span[]): Piece[] {
+  const isOurs = (p?: Piece) => p?.shift === null && !isSilent(p);
   return pieces.flatMap((p, i) => {
     const { shift } = p;
     const other = (x: Piece) => x.shift !== null && x.from > 0 && old.some((s) => overlap(s, { from: x.from - x.shift! - FADE, to: x.from - x.shift! }));
     const next = pieces[i + 1];
-    const to = shift === null && next && other(next) ? p.to + FADE : p.to;
+    const to = isOurs(p) && next && other(next) ? p.to + FADE : p.to;
     if (!other(p)) return [{ ...p, to }];
-    const from = p.from + (pieces[i - 1]?.shift === null ? FADE : 3 * FADE);
-    return [{ from: p.from, to: from, shift: null }, { from, to, shift }].slice(pieces[i - 1]?.shift === null ? 1 : 0);
+    const after = isOurs(pieces[i - 1]);
+    const from = p.from + (after ? FADE : 3 * FADE);
+    return [{ from: p.from, to: from, shift: null }, { from, to, shift }].slice(after ? 1 : 0);
   });
 }
 
-/** Leaves out what is too short to fade in and out, and joins what goes on. */
+/** Leaves out what is too short to fade in and out, unless it is silent, and joins what goes on. */
 function tidy(pieces: Piece[]): Piece[] {
   const out: Piece[] = [];
   for (const p of pieces) {
     const last = out.at(-1);
+    if (isSilent(p) || (last && isSilent(last))) { out.push({ ...p }); continue; }
     if (last && last.to - last.from < 2 * FADE) last.shift = p.shift;
     if (last && (last.shift === p.shift || p.to - p.from < 2 * FADE)) last.to = p.to;
     else out.push({ ...p });
@@ -238,7 +243,8 @@ function plan(t: Track): Piece[] {
   const spans = changes(old, mine);
   if (!spans.length) return original;
 
-  const ring = t.kind !== 'audio' || t.effects.some((e) => !e.bypass) ? RING : SHORT;
+  const inside = t.effects.filter((e) => isOn(e) && !addedTo(t).includes(e));
+  const ring = t.kind !== 'audio' || inside.length ? RING : SHORT;
   const all = [...old, ...mine];
   const starts = all.map((s) => s.from).sort((a, b) => a - b);
   /** Another instrument shouldn't take over in the middle of a note, if there is a moment close by where none is held. */
@@ -253,12 +259,17 @@ function plan(t: Track): Piece[] {
   )), ring);
 
   // Automation of effects stays where it is in the song, so a clip or note sounds different anywhere else.
-  const still = Object.entries(t.automation).some(([key, points]) => points.length && (key === lane.fxMix || key.startsWith('fx:')));
+  const still = inside.some((e) => Object.entries(t.automation).some(([key, points]) => points.length && (key === lane.fxMix || key.startsWith(lane.effect(e.id, '')))));
   const audio = (regions: Region[]) => regions.filter((r) => r.type === 'audio');
   const moved = still ? [] : moves(audio(was), audio(now), changed, ring);
   const pieces: Piece[] = [];
   let at = 0;
-  const go = (to: number, shift: number | null) => { if (to > at) pieces.push({ from: at, to: at = to, shift }); };
+  const go = (to: number, shift: number | null) => {
+    if (!(to > at)) return;
+    // Ours is too short to fade in and out here. If there is nothing to hear, the old sound must still go: a clip moved by a hair would begin twice.
+    const silent = shift === null && to - at < 2 * FADE && !mine.some((s) => overlap(s, { from: at, to }));
+    pieces.push({ from: at, to: at = to, shift, ...(silent && { gain: 0 }) });
+  };
   for (const c of changed) {
     go(c.from, 0);
     for (const m of moved) {
@@ -288,7 +299,7 @@ export function piecesOf(t: Track): Piece[] {
   return known;
 }
 
-/** Whether nothing but the render of the original app, or a frozen one, is heard. */
+/** Whether nothing but the render of the original app, or a frozen one, is heard, be it through effects added since. */
 export function isWhole(t: Track): boolean {
   if (t.playback !== 'exact' || !t.exact) return false;
   const [first, ...others] = piecesOf(t);

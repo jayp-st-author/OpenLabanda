@@ -1,7 +1,8 @@
 /** One part of a render, worked out by our own mixer in a Web Worker: a track, or all that needs the whole mix. See pool.ts. */
-import type { Id, Project } from '../../model/types.ts';
+import type { Id, Project, Track } from '../../model/types.ts';
+import { type Left, measured } from '../added.ts';
 import { createGraph, realDeps } from '../graph.ts';
-import { isPieced } from '../kept.ts';
+import { isPieced, isWhole } from '../kept.ts';
 import type { Shares } from '../mastering.ts';
 import type { AudioSource, Clip } from '../regions.ts';
 import type { Span } from '../stretch.ts';
@@ -32,6 +33,8 @@ export interface Job {
   step: number;
   onlyTracks?: Id[];
   includeMaster: boolean;
+  /** What is known of effects on top of the original app's renders; see added.ts. */
+  measured: Map<string, Left>;
   /** The track this is about, or null for the last pass. */
   track: Id | null;
   /** The tracks that others work on. */
@@ -101,13 +104,18 @@ const asContext = (ctx: OfflineAudioContext) => ctx as unknown as BaseAudioConte
 
 /** How late the effects of these tracks make them, found out by building them without anything to play. */
 async function latencyOf(project: Project, ids: Id[], sampleRate: number): Promise<number> {
-  const tracks = project.tracks.filter((t) => ids.includes(t.id)).map((t) => ({ ...t, kind: 'audio' as const, instrument: null, regions: [], sends: [], playback: 'editable' as const }));
+  const tracks = project.tracks.filter((t) => ids.includes(t.id)).map((t): Track => ({
+    ...t, kind: 'audio', instrument: null, regions: [], sends: [],
+    // Where only the render plays, its own effects delay nothing.
+    ...(isWhole(t) ? { exact: { ...t.exact!, made: undefined } } : { playback: 'editable' }),
+  }));
   const graph = await createGraph(asContext(new OfflineAudioContext(2, 1, sampleRate)), { ...project, tracks, buses: [], exactMix: null, mastering: null }, new Map(), { render: true });
   graph.dispose();
   return graph.trackLatency;
 }
 
-async function work({ project, buses, sounds, sampleRate, start, end, total, step, onlyTracks, includeMaster, track, heavy }: Job): Promise<void> {
+async function work({ project, buses, sounds, sampleRate, start, end, total, step, onlyTracks, includeMaster, track, heavy, ...job }: Job): Promise<void> {
+  for (const [key, left] of job.measured) measured.set(key, left);
   const { audio, idOf } = sourceOf(sounds);
   const latency = track === null ? await latencyOf(project, heavy, sampleRate) : 0;
   if (track === null) post({ latency });

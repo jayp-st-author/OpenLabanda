@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import * as ops from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
-import type { Project, Region } from '../src/model/types.ts';
+import type { Effect, Project, Region, Track } from '../src/model/types.ts';
 import { lane } from '../src/model/types.ts';
 
 /** Where in the content a region is at a timeline moment: the definition of "sounds the same". */
@@ -83,8 +83,54 @@ describe('imported tracks', () => {
     expect(ops.updateTrack(p, track, { volume: 0.5 }).tracks[0]!.playback).toBe('exact');
     expect(ops.setAutomation(p, track, lane.volume, [{ time: 0, value: 1 }]).tracks[0]!.playback).toBe('exact');
     const moved = ops.moveRegions(p, new Set([id]), 1).tracks[0]!;
-    expect([moved.playback, moved.exact]).toEqual(['exact', { assetId: 'render', made: { bpm: p.bpm, regions: p.tracks[0]!.regions } }]);
-    expect(ops.addEffect(p, track, { id: 'e', type: 'x', bypass: false, params: {} }).tracks[0]!.playback).toBe('editable');
+    expect([moved.playback, moved.exact]).toEqual(['exact', { assetId: 'render', fx: [], made: { bpm: p.bpm, regions: p.tracks[0]!.regions } }]);
+    expect(ops.editTrack(p, track, (t) => ({ ...t, autoPitch: { bypass: false, tonic: 0, scale: [0], strength: 1, mix: 1 } })).tracks[0]!.playback).toBe('editable');
+  });
+
+  test('new effects play on top of the render, as long as they come after its own', () => {
+    const s = imported();
+    const fx = (id: string, bypass = false): Effect => ({ id, type: 'x', bypass, params: { a: 1 } });
+    const plain = ops.updateTrack(s.p, s.track, { effects: [fx('one'), fx('off', true), fx('two')], exact: { assetId: 'render' } });
+    const p = ops.withOriginals(plain);
+    const is = (q: Project) => { const t = q.tracks[0]!; return [t.playback, ...ops.addedTo(t).map((e) => e.id)]; };
+    const add = (index?: number) => ops.addEffect(p, s.track, fx('new'), index);
+    const at = lane.effect('new', 'a'), line = [{ time: 0, value: 1 }];
+    expect(ops.soundSignature(p)).toBe(ops.soundSignature(plain));
+    expect([p, add(), add(2), add(0)].map(is)).toEqual([['exact', 'off'], ['exact', 'off', 'new'], ['editable'], ['editable']]);
+    expect(is(ops.setAutomation(ops.updateEffect(add(), s.track, 'new', { params: { a: 2 } }), s.track, at, line))).toEqual(['exact', 'off', 'new']);
+    expect(is(ops.removeEffect(add(), s.track, 'new'))).toEqual(['exact', 'off']);
+    expect(ops.soundSignature(ops.removeEffect(add(), s.track, 'new'))).toBe(ops.soundSignature(p));
+    // One that was off makes no difference until it is turned on, and that has to be behind the others.
+    expect(is(ops.updateEffect(p, s.track, 'off', { params: {} }))).toEqual(['exact', 'off']);
+    expect(is(ops.updateEffect(p, s.track, 'off', { bypass: false }))).toEqual(['editable']);
+    expect(is(ops.updateEffect(ops.moveEffect(p, s.track, 'off', 2), s.track, 'off', { bypass: false }))).toEqual(['exact', 'off']);
+    // What is in the render can't be changed any more, and one wet/dry mix can't take part of it back.
+    const others = [
+      ops.updateEffect(add(), s.track, 'one', { params: { a: 2 } }), ops.updateEffect(add(), s.track, 'two', { bypass: true }), ops.removeEffect(add(), s.track, 'one'),
+      ops.setAutomation(p, s.track, lane.effect('one', 'a'), line), ops.editTrack(add(), s.track, (t) => ({ ...t, fxMix: 0.5 })), ops.setAutomation(add(), s.track, lane.fxMix, line),
+    ];
+    expect(others.map((q) => q.tracks[0]!.playback)).toEqual(others.map(() => 'editable'));
+    const half = ops.withOriginals(ops.updateTrack(plain, s.track, { fxMix: 0.5 }));
+    expect([is(ops.addEffect(half, s.track, fx('new', true))), is(ops.addEffect(half, s.track, fx('new')))]).toEqual([['exact', 'off', 'new'], ['editable']]);
+    // Without effects in the render, it is that of the new ones.
+    const mixed = ops.setAutomation(ops.editTrack(ops.addEffect(s.p, s.track, fx('new')), s.track, (t) => ({ ...t, fxMix: 0.5 })), s.track, lane.fxMix, line);
+    expect([is(mixed), ops.mixesAdded(mixed.tracks[0]!)]).toEqual([['exact', 'new'], true]);
+
+    const copy = ops.duplicateTrack(add(), s.track).tracks[1]!;
+    expect(ops.layers(copy)!.inside.map((e) => copy.effects.indexOf(e))).toEqual([0, 2]);
+    const clips = ops.renderToClips(ops.setAutomation(add(), s.track, at, line), s.track).tracks[0]!;
+    expect([clips.effects.map((e) => e.id), Object.keys(clips.automation)]).toEqual([['off', 'new'], [at]]);
+    expect(ops.addedTo({ ...clips, playback: 'exact' }).map((e) => e.id)).toEqual(['off', 'new']);
+
+    // After another chain was chosen in Editable, Exact is the render alone, and the next change to the effects makes it Editable again.
+    const swapped = (change: Partial<Track>) => ops.setPlayback(ops.updateTrack(add(), s.track, { playback: 'editable', ...change }), s.track, 'exact');
+    const exact = [swapped({}), swapped({ effects: [fx('other')] }), swapped({ effects: [fx('new'), fx('one'), fx('two')] }), swapped({ fxMix: 0.5 })];
+    expect(exact.map(is)).toEqual([['exact', 'off', 'new'], ['exact'], ['exact'], ['exact']]);
+    expect(is(ops.addEffect(exact[1]!, s.track, fx('more')))).toEqual(['editable']);
+    expect(ops.moveRegions(exact[1]!, new Set([s.id]), 1).tracks[0]!.playback).toBe('exact');
+    // A song from before renders knew their effects. The untouched one tells, where a track plays our own sound.
+    const old: Project = { ...ops.updateTrack(add(), s.track, { playback: 'editable', exact: { assetId: 'render' } }), exactMix: { assetId: 'render', delay: 0, signature: '', masterVolume: 1, untouched: plain } };
+    expect(is(ops.setPlayback(ops.withOriginals(old), s.track, 'exact'))).toEqual(['exact', 'off', 'new']);
   });
 
   test('turning the render into clips covers all of it, seamlessly', () => {

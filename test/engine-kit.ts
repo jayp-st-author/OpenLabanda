@@ -63,7 +63,8 @@ export function standIns(): GraphDeps & { played: Played[]; sets: [string, unkno
       const [input, output, wet, dry] = [ctx.createGain(), ctx.createGain(), ctx.createGain(), ctx.createGain()];
       const nodes = new Map(effects.map((e) => {
         const latency = e.type === 'late' ? Number(e.params.frames) / SR : 0;
-        const node = latency ? ctx.createDelay(1) : ctx.createGain();
+        // Where its input falls silent, the audio library of the tests would make one channel of what is still in the line.
+        const node = latency ? new DelayNode(ctx, { maxDelayTime: 1, channelCount: 2, channelCountMode: 'explicit' }) : ctx.createGain();
         if (node instanceof DelayNode) node.delayTime.value = latency;
         else node.gain.value = Number(e.params.gain ?? 1);
         const set = (key: string, value: unknown, at?: number) => {

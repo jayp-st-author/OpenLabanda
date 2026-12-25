@@ -44,6 +44,7 @@
 .dock-fx { height: 100%; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; }
 .dock-fx header { flex: none; display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 4px; border-bottom: 1px solid var(--line); }
 .dock-fx h3 { flex: 1; min-width: 90px; padding: 0 6px 0 2px; white-space: nowrap; }
+.dock-fx-lock { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--dim); }
 .dock-fx.bypassed h3 { color: var(--dim); text-decoration: line-through; }
 .dock-fx.bypassed .dock-fx-body { opacity: .5; }
 .dock-fx .ctl-icon:hover:not(:disabled) { background: #40382f; }

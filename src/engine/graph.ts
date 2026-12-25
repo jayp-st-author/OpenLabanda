@@ -12,9 +12,10 @@ import type { EffectEnv, EffectNode } from '../effects/types.ts';
 import type { InstrumentDef, InstrumentNode } from '../instruments/types.ts';
 import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { automationAt, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
+import { addedTo, automationAt, isOn, mixesAdded, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch } from '../effects/autopitch.ts';
+import { isMeasured, measureLeft } from './added.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
 import { endOf, FADE, isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf } from './kept.ts';
 import { createMastering, type MasteringNode, type Shares } from './mastering.ts';
@@ -92,7 +93,7 @@ const pitchOn = (t: Track): AutoPitch | null => (t.autoPitch && !t.autoPitch.byp
 const lanePoints = (t: Track, key: string): AutomationPoint[] | undefined => (t.automation[key]?.length ? straightPoints(key, t.automation[key]) : undefined);
 
 /** Nothing but recorded sound going through the mixer. */
-export const isPlain = (t: Track): boolean => isWhole(t) || (t.kind === 'audio' && !t.effects.length && !pitchOn(t));
+export const isPlain = (t: Track): boolean => (isWhole(t) ? !addedTo(t).some(isOn) : t.kind === 'audio' && !t.effects.length && !pitchOn(t));
 /** Sends that do something. Imported songs have many that are turned all the way down. */
 export const openSends = (t: Track) => t.sends.filter((s) => s.level > 0 || lanePoints(t, lane.send(s.busId)));
 
@@ -223,11 +224,18 @@ class Strip {
   readonly sends = new Map<Id, { node: GainNode; bus: BusStrip }>();
   private meter: Meter | null = null;
   readonly shape: string;
-  chain: EffectChain | null = null;
+  /** Effects that are in the original app's render, and those that it goes through as well. `after` is how many seconds later sound gets there than to `input`. */
+  readonly chains: { chain: EffectChain; after: number }[] = [];
+  /** The one that has the wet/dry mix. */
+  private mixing: EffectChain | null = null;
   autoPitch: ReturnType<GraphDeps['createAutoPitch']> | null = null;
   instrument: InstrumentNode | null = null;
   /** Only where the original render is heard in some places: closes our own sound there. */
   own: GainNode | null = null;
+  /** Where the original render comes in. */
+  render: AudioNode;
+  /** How many seconds later than to `input` sound gets there. */
+  renderAfter = 0;
   /** Then keys played by hand need an instrument that doesn't go through that. */
   private keys: InstrumentNode | null = null;
   /** Only tracks that pan get these: even centred, they can alter the last bits of the sound. */
@@ -236,7 +244,7 @@ class Strip {
   panner: StereoPannerNode | null = null;
   private panSource: ConstantSourceNode | null = null;
   /** Only when the wet/dry mix is automated. */
-  wetDry: { wet: GainNode; dry: GainNode; sum: GainNode } | null = null;
+  wetDry: { wet: GainNode; dry: GainNode; sum: GainNode; /** Seconds, as in `chains`. */ after: number } | null = null;
   /** Whether the gate is open, or opening. */
   open: boolean;
   /** Samples the instrument needs that weren't loaded when it was built. */
@@ -256,9 +264,23 @@ class Strip {
     this.open = graph.audible(track);
     this.gate = new GainNode(ctx, { ...stereo, gain: this.open ? 1 : 0 });
     this.input = isPlain(track) ? this.gate : new GainNode(ctx, stereo);
+    this.render = this.gate;
     this.fader = new GainNode(ctx, { ...stereo, gain: this.start(lane.volume, track.volume) });
 
     let last: AudioNode = this.input;
+    const added = addedTo(track);
+    const through = (effects: Effect[], mixes: boolean) => {
+      if (!effects.length) return;
+      const mix = mixes && lanePoints(track, lane.fxMix);
+      const chain = deps.buildChain(ctx, effects, mix || !mixes ? 1 : track.fxMix, { bpm: graph.project.bpm });
+      this.chains.push({ chain, after: this.latency });
+      if (mixes) this.mixing = chain;
+      const before = last;
+      last.connect(chain.input);
+      last = chain.output;
+      this.latency += chain.latency;
+      if (mix) last = this.blend(before, last, chain.latency);
+    };
     if (!isWhole(track)) {
       const settings = pitchOn(track);
       if (settings) {
@@ -267,18 +289,15 @@ class Strip {
         last = this.autoPitch.output;
         this.latency += this.autoPitch.latency;
       }
-      if (track.effects.length) {
-        const mix = lanePoints(track, lane.fxMix);
-        this.chain = deps.buildChain(ctx, track.effects, mix ? 1 : track.fxMix, { bpm: graph.project.bpm });
-        const before = last;
-        last.connect(this.chain.input);
-        last = this.chain.output;
-        if (mix) last = this.blend(before, last, this.chain.latency);
-        this.latency += this.chain.latency;
-      }
+      through(added.length ? track.effects.filter((e) => !added.includes(e)) : track.effects, !mixesAdded(track));
       if (track.kind !== 'audio') this.instrument = this.newInstrument(this.input);
       // Without anything on the way to the gate, `mix` does it.
       if (isPieced(track) && last !== this.gate) last = last.connect(this.own = new GainNode(ctx, { ...stereo, gain: ownLevel(track)[0]!.value }));
+    }
+    this.renderAfter = this.latency;
+    if (added.some(isOn)) {
+      if (this.own) this.render = last = last.connect(new GainNode(ctx, stereo));
+      through(added, mixesAdded(track));
     }
     if (last !== this.gate) last.connect(this.gate);
     this.gate.connect(this.fader).connect(graph.dry);
@@ -291,7 +310,7 @@ class Strip {
   private blend(dry: AudioNode, wet: AudioNode, latency: number): AudioNode {
     const { ctx } = this.graph;
     const value = this.start(lane.fxMix, 1);
-    this.wetDry = { wet: new GainNode(ctx, { gain: value }), dry: new GainNode(ctx, { gain: 1 - value }), sum: new GainNode(ctx) };
+    this.wetDry = { wet: new GainNode(ctx, { gain: value }), dry: new GainNode(ctx, { gain: 1 - value }), sum: new GainNode(ctx), after: this.latency };
     wet.connect(this.wetDry.wet).connect(this.wetDry.sum);
     const wait = latency > 0 ? dry.connect(new DelayNode(ctx, { delayTime: latency, maxDelayTime: latency + 0.01 })) : dry;
     wait.connect(this.wetDry.dry).connect(this.wetDry.sum);
@@ -301,22 +320,33 @@ class Strip {
   /** What needs new nodes when it changes. Everything else can be adjusted while playing. */
   static shapeOf(t: Track, p: Project): string {
     const instrument = t.kind === 'audio' ? null : [t.instrument?.id, t.instrument?.pads];
-    if (isWhole(t)) return JSON.stringify(['exact', t.exact!.assetId, instrument]);
-    return JSON.stringify([
-      isPieced(t) && t.exact!.assetId, p.bpm, t.kind, instrument, !!pitchOn(t),
-      t.effects.map((e) => [e.id, e.type, e.bypass]), !!lanePoints(t, lane.fxMix),
-    ]);
+    const kinds = (effects: Effect[]) => effects.map((e) => [e.id, e.type, e.bypass]);
+    const added = addedTo(t);
+    const effects = [kinds(added.some(isOn) ? added : []), !!lanePoints(t, lane.fxMix)];
+    if (isWhole(t)) return JSON.stringify(['exact', t.exact!.assetId, instrument, ...(isPlain(t) ? [] : [p.bpm, effects])]);
+    return JSON.stringify([isPieced(t) && t.exact!.assetId, p.bpm, t.kind, instrument, !!pitchOn(t), kinds(t.effects), effects]);
   }
 
   /** Seconds it is held back so that all tracks come out together. */
   get wait(): number { return this.graph.trackLatency - this.latency; }
-  /** The same for when its sound reaches the effects, which come after auto pitch. */
-  get chainWait(): number { return this.wait + (this.autoPitch?.latency ?? 0); }
+  /** The running effect, or undefined when it is off, unknown or in the original render. */
+  effect(id: Id): EffectNode | undefined {
+    for (const { chain } of this.chains) {
+      const node = chain.node(id);
+      if (node) return node;
+    }
+    return undefined;
+  }
+
+  /** Tell the effects that timeline second `time` begins at context time `at`. */
+  sync(at: number, time: number, unlessBefore = -Infinity): void {
+    for (const { chain, after } of this.chains) if (at + this.wait + after > unlessBefore) chain.sync?.(at + this.wait + after, time);
+  }
 
   /** Forget what the effects were told about sound that plays from context time `at` on. */
   cancel(at: number): void {
     this.autoPitch?.cancel?.(at + this.wait);
-    this.chain?.cancel?.(at + this.chainWait);
+    for (const { chain, after } of this.chains) chain.cancel?.(at + this.wait + after);
   }
 
   private start(key: string, value: number): number {
@@ -326,7 +356,7 @@ class Strip {
   /** Play a key by hand. A track that plays its original render only gets an instrument when this asks for it. */
   keyDown(pitch: number, velocity: number): ((at: number) => void) | null {
     if (this.track.kind === 'audio') return null;
-    const instrument = this.own ? this.keys ??= this.newInstrument(this.gate) : this.instrument ??= this.newInstrument(this.input);
+    const instrument = this.own ? this.keys ??= this.newInstrument(this.render) : this.instrument ??= this.newInstrument(this.input);
     return instrument.play(pitch, velocity, this.graph.ctx.currentTime, null);
   }
 
@@ -447,23 +477,24 @@ class Strip {
       }
     }
 
-    if (this.chain) {
+    if (this.chains.length) {
       if (hasSteps(old) && (next.effects !== old.effects || next.automation !== old.automation)) {
         // Planned steps know nothing of the new settings. Those of a lane that is gone must not outlast it;
         // others go on until the new ones begin, or a lane would stand still while a knob is turned.
         const gone = next.effects.some((e) => Object.keys(e.params).some((key) => freed(lane.effect(e.id, key))));
-        if (gone) this.chain.cancel?.(now);
+        if (gone) for (const { chain } of this.chains) chain.cancel?.(now);
         else this.cancel(now + LEAD);
       }
-      if (!this.wetDry && next.fxMix !== old.fxMix) this.chain.setMix(next.fxMix);
-      next.effects.forEach((e, i) => {
-        const before = old.effects[i]!;
-        const node = this.chain!.node(e.id);
-        for (const [key, value] of Object.entries(e.params)) {
+      if (!this.wetDry && next.fxMix !== old.fxMix) this.mixing?.setMix(next.fxMix);
+      for (const e of next.effects) {
+        const node = this.effect(e.id);
+        // Those that are only in the render may come and go.
+        const before = old.effects.find((x) => x.id === e.id)?.params;
+        for (const [key, value] of node ? Object.entries(e.params) : []) {
           const id = lane.effect(e.id, key);
-          if (free(id) && (value !== before.params[key] || freed(id))) node?.set(key, value);
+          if (free(id) && (value !== before?.[key] || freed(id))) node!.set(key, value);
         }
-      });
+      }
     }
     const settings = pitchOn(next);
     if (settings && settings !== old.autoPitch) this.autoPitch?.update(settings);
@@ -481,10 +512,10 @@ class Strip {
     this.instrument?.dispose();
     this.keys?.dispose();
     this.autoPitch?.dispose();
-    this.chain?.dispose();
+    for (const { chain } of this.chains) chain.dispose();
     this.panSource?.stop();
     this.meter?.drop();
-    for (const node of [this.input, this.own, this.gate, this.fader, this.sides?.split, ...(this.sides?.levels ?? []), this.sides?.join, this.panSource, this.panner, ...[...this.sends.values()].map((s) => s.node)]) node?.disconnect();
+    for (const node of [this.input, this.own, this.render, this.gate, this.fader, this.sides?.split, ...(this.sides?.levels ?? []), this.sides?.join, this.panSource, this.panner, ...[...this.sends.values()].map((s) => s.node)]) node?.disconnect();
   }
 
   retire(now: number): void {
@@ -556,6 +587,7 @@ export class Graph {
   /** What of an imported song's finished mix our tracks lack, once it is loaded. */
   rest: { rest: MixRest; clip: Clip; shares: Shares } | null = null;
   private restKey = '';
+  private listening = false;
   private restUntil = 0;
   private disposed = false;
   /** Open while the tracks are what you hear. */
@@ -673,13 +705,34 @@ export class Graph {
 
   /** Keep the rest running in time with the tracks, and tell the mastering step how much of it still belongs to the song. */
   private joinRest(): void {
-    const { rest, project, ctx } = this;
+    const { rest, ctx } = this;
     const key = rest ? `${rest.rest.assetId} ${this.restWait}` : '';
     if (key !== this.restKey) for (const run of this.runs) run.restartRest(ctx.currentTime + LEAD);
     this.restKey = key;
+    this.keepRest();
+    if (rest) void this.listen();
+  }
+
+  private keepRest(): void {
+    const { rest, project } = this;
     const kept = rest && keptParts(project, rest.rest, rest.shares, rest.clip.sampleRate);
     this.restUntil = rest ? restEnd(kept, rest.shares, rest.clip) : 0;
     if (rest) this.route.mastering?.keep(kept);
+  }
+
+  /** Measure how much of the original render effects on top of it leave, for the rest to go by. */
+  private async listen(): Promise<void> {
+    const next = () => (this.disposed ? undefined : this.tracks().find((t) => !isMeasured(t, this.project.bpm) && this.clip(t.exact!.assetId)));
+    // A render has it done before; see renderProject.
+    if (this.listening || this.options.render || !next()) return;
+    this.listening = true;
+    // While a knob is turned, only where it stops matters.
+    await new Promise((done) => { setTimeout(done, 200); });
+    for (let t = next(); t; t = next()) {
+      await measureLeft(t, this.project.bpm, this.clip(t.exact!.assetId)!, this.deps);
+      if (!this.disposed) this.keepRest();
+    }
+    this.listening = false;
   }
 
   private openRoute(level: number): Graph['route'] {
@@ -918,18 +971,20 @@ export class Graph {
   }
 
   /** The faders a track's automation moves, with the points they follow. */
-  lanes(strip: Strip): { param: AudioParam; points: AutomationPoint[] }[] {
+  lanes(strip: Strip): Lane[] {
     const { track, fader, panner, sends, wetDry, own } = strip;
     const mix = lanePoints(track, lane.fxMix) ?? [];
-    const all: [AudioParam | undefined, AutomationPoint[] | undefined][] = [
-      [own?.gain, own ? ownLevel(track) : undefined],
+    const mixLate = strip.wait + (wetDry?.after ?? 0);
+    // Faders sit behind the effects, so they are late by all of the track latency.
+    const all: [AudioParam | undefined, AutomationPoint[] | undefined, late?: number][] = [
+      [own?.gain, own ? ownLevel(track) : undefined, strip.wait + strip.renderAfter],
       [fader.gain, lanePoints(track, lane.volume)],
       [panner?.pan, lanePoints(track, lane.pan)],
-      [wetDry?.wet.gain, mix],
-      [wetDry?.dry.gain, mix.map((p) => ({ ...p, value: 1 - p.value }))],
+      [wetDry?.wet.gain, mix, mixLate],
+      [wetDry?.dry.gain, mix.map((p) => ({ ...p, value: 1 - p.value })), mixLate],
       ...[...sends].map(([id, { node }]): [AudioParam, AutomationPoint[] | undefined] => [node.gain, lanePoints(track, lane.send(id))]),
     ];
-    return all.flatMap(([param, points]) => (param && points ? [{ param, points }] : []));
+    return all.flatMap(([param, points, late = this.trackLatency]) => (param && points ? [{ param, points, late }] : []));
   }
 
   /**
@@ -982,6 +1037,7 @@ export class Graph {
     if (waiting.size) this.refresh(waiting);
     const { rest } = this;
     this.findRest();
+    if (rest && this.rest === rest) void this.listen();
     if (this.rest !== rest) {
       if ((this.rest?.shares ?? null) !== this.route.shares) this.reroute(now);
       if (this.align()) this.refresh(new Set(this.strips.keys()));
@@ -1176,6 +1232,9 @@ export class Graph {
   }
 }
 
+/** What automation moves smoothly. Sound gets there `late` seconds after it is due. */
+interface Lane { param: AudioParam; points: AutomationPoint[]; late: number }
+
 /** Recorded sound of a run that has been scheduled so far. */
 interface Stream {
   gain: GainNode;
@@ -1195,11 +1254,11 @@ interface Stream {
 
 /** What one track of a run has scheduled so far. */
 interface Voice extends Stream {
-  /** What an edited track still plays of the original render, straight into the gate. */
+  /** What an edited track still plays of the original render, past its own effects. */
   kept: Stream | null;
   /** Next timeline second that needs notes. */
   notes: number;
-  ramps: { param: AudioParam; points: AutomationPoint[]; next: number }[];
+  ramps: (Lane & { next: number })[];
   /** Next timeline second that needs steps. */
   stepTime: number;
   steps: { points: AutomationPoint[]; last: number | undefined; set(value: number, at: number): void }[];
@@ -1267,10 +1326,10 @@ export class Run {
   }
 
   private begin(strip: Strip, since: number, fade: boolean): void {
-    strip.chain?.sync?.(this.contextTime(since) + strip.chainWait, since);
+    strip.sync(this.contextTime(since), since);
     this.voices.set(strip.track.id, {
       ...this.open(strip.input, since, strip.wait, fade, (from, to) => this.graph.mix(strip.track, from, to)),
-      kept: strip.own && this.open(strip.gate, since, this.graph.trackLatency, fade, (from, to) => this.graph.kept(strip.track, from, to)),
+      kept: strip.own && this.open(strip.render, since, strip.wait + strip.renderAfter, fade, (from, to) => this.graph.kept(strip.track, from, to)),
       notes: since, ...this.beginLanes(strip, since, fade),
     });
   }
@@ -1290,26 +1349,24 @@ export class Run {
     const { track } = strip;
     const start = this.contextTime(since);
     const ramps: Voice['ramps'] = [];
-    for (const { param, points } of this.graph.lanes(strip)) {
+    for (const { param, points, late } of this.graph.lanes(strip)) {
       const value = automationAt(points, since)!;
-      // Faders sit behind the effects, so they are late by all of the track latency.
-      if (smooth) param.linearRampToValueAtTime(value, start + this.graph.trackLatency);
-      else param.setValueAtTime(value, start + this.graph.trackLatency);
+      if (smooth) param.linearRampToValueAtTime(value, start + late);
+      else param.setValueAtTime(value, start + late);
       const next = points.findIndex((p) => p.time > since);
-      ramps.push({ param, points, next: next < 0 ? points.length : next });
+      ramps.push({ param, points, late, next: next < 0 ? points.length : next });
     }
     const steps: Voice['steps'] = [];
     const step = (key: string, set: (value: number, at: number) => void) => {
       const points = lanePoints(track, key);
       if (points) steps.push({ points, last: undefined, set });
     };
-    const { chain } = strip;
-    if (chain) {
+    for (const { chain, after } of strip.chains) {
       for (const e of track.effects) {
         const node = chain.node(e.id);
         for (const key of Object.keys(track.automation)) {
           const head = lane.effect(e.id, '');
-          if (node && key.startsWith(head)) step(key, (v, at) => node.set(key.slice(head.length), v, at));
+          if (node && key.startsWith(head)) step(key, (v, at) => node.set(key.slice(head.length), v, at + after));
         }
       }
     }
@@ -1335,7 +1392,7 @@ export class Run {
     this.playAudio(voice);
     if (voice.kept) this.playAudio(voice.kept);
     this.playNotes(strip, voice, time);
-    this.playLanes(voice, time, strip.chainWait);
+    this.playLanes(voice, time, strip.wait);
   }
 
   private playAudio(voice: Stream): void {
@@ -1394,9 +1451,8 @@ export class Run {
   }
 
   private playLanes(voice: Voice, to: number, wait: number): void {
-    const late = this.graph.trackLatency;
     for (const r of voice.ramps) {
-      const { points, param } = r;
+      const { points, param, late } = r;
       // Always one point past the window, because a ramp is drawn towards its end.
       for (; r.next < points.length; r.next++) {
         const before = points[r.next - 1];
@@ -1436,7 +1492,7 @@ export class Run {
       this.begin(strip, since, playing);
     } else {
       // Runs yet to begin, or only just begun, may have lost their start along with the old steps.
-      if (this.at + strip.chainWait > this.graph.ctx.currentTime - LEAD) strip.chain?.sync?.(this.at + strip.chainWait, this.from);
+      strip.sync(this.at, this.from, this.graph.ctx.currentTime - LEAD);
       Object.assign(voice, this.beginLanes(strip, since, playing));
     }
     if (this.scheduled > time) this.fill(strip, this.voices.get(id)!);
@@ -1478,7 +1534,7 @@ export class Run {
     if (!voice) return;
     this.voices.delete(id);
     this.fadeOut(voice, at);
-    // It doesn't go through the effects, so it is as late as they are.
+    // It doesn't go through the effects it already has, so it is as late as they are.
     if (voice.kept) this.fadeOut(voice.kept, at + voice.kept.wait - voice.wait);
   }
 

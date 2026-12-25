@@ -6,8 +6,8 @@
  * does what needs the whole mix, at the same time. Plain tracks are added up here, so their sounds need no copies.
  */
 import type { Id, Project, Track } from '../../model/types.ts';
+import { measured } from '../added.ts';
 import { createGraph, heardBuses, realDeps } from '../graph.ts';
-import { isPieced } from '../kept.ts';
 import { clipOf, needsStretch, type AudioSource, type Clip } from '../regions.ts';
 import { BLOCK } from './core.ts';
 import type { Job, Reply, Sent, Sound } from './worker.ts';
@@ -58,7 +58,7 @@ function soundOf(audio: AudioSource, id: Id, play: boolean, pad = false): Sound[
 function soundsOf(audio: AudioSource, t: Track): Sound[] {
   const regions = t.regions.flatMap((r) => (r.type === 'audio' && !r.muted ? [r] : []));
   const pads = t.kind === 'audio' ? [] : t.instrument?.pads ?? [];
-  const play = new Set([...pads.map((p) => p.assetId), ...regions.filter((r) => !needsStretch(r)).map((r) => r.assetId), ...(isPieced(t) ? [t.exact!.assetId] : [])]);
+  const play = new Set([...pads.map((p) => p.assetId), ...regions.filter((r) => !needsStretch(r)).map((r) => r.assetId), ...(t.playback === 'exact' && t.exact ? [t.exact.assetId] : [])]);
   const shapes = new Set(regions.map((r) => r.assetId).filter((id) => !play.has(id)));
   return [
     ...[...play].flatMap((id) => soundOf(audio, id, true, pads.some((p) => p.assetId === id))),
@@ -90,7 +90,7 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
   const { project, audio, heavy, plain, buses, sampleRate, start, end, total, frames, onlyTracks, includeMaster, onProgress, signal } = options;
   const step = Math.ceil((PIECE * sampleRate) / BLOCK) * BLOCK;
   const pieces = Math.ceil(total / step);
-  const base = { sampleRate, start, end, total, step, onlyTracks, includeMaster, heavy: heavy.map((t) => t.id) };
+  const base = { sampleRate, start, end, total, step, onlyTracks, includeMaster, measured, heavy: heavy.map((t) => t.id) };
 
   const jobs = heavy.map((t) => {
     const sounds = soundsOf(audio, t);

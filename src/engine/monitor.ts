@@ -116,7 +116,7 @@ export class Monitor {
     if (!strip) return [];
     return [
       { name: 'Vocal tuning', seconds: strip.autoPitch?.latency ?? 0 },
-      ...strip.track.effects.map((e) => ({ name: effectById(e.type)?.name ?? e.type, seconds: strip.chain?.node(e.id)?.latency ?? 0 })),
+      ...strip.track.effects.map((e) => ({ name: effectById(e.type)?.name ?? e.type, seconds: strip.effect(e.id)?.latency ?? 0 })),
     ].filter((c) => c.seconds > 0).sort((a, b) => b.seconds - a.seconds);
   }
 

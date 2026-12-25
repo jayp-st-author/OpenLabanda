@@ -39,7 +39,7 @@ OpenLabanda is a static web app: audio is processed, stored and exported on the 
 
 ```
 editable:  regions / instrument -> auto pitch -> effects (fxMix wet/dry) --+
-exact:     the original app's render of the track ------------------------+-> mute/solo -> volume -> pan -> mastering -> master -+-> out
+exact:     the original app's render of the track -> effects added since --+-> mute/solo -> volume -> pan -> mastering -> master -+-> out
                                                                            \-> send level -> bus effects -> return ^         |
 finished:  the original app's mix of the whole song ---------------------------------------------------------------------------+
 ```
@@ -79,9 +79,17 @@ after an edit:  tracks -> mastering --(+)-> limiter -> master
 - Our instrument plays exactly the notes that are ours (`oursOfNote`), and what they leave ringing goes on for 3 seconds beside the render. It is never let in for the end of a note that BandLab's began: the render fades out there, and then there is silence.
 - How good that is was measured by hiding six stretches of 6 seconds in each of 18 real drum and instrument tracks and putting them together from the rest. 98 % of the time was found. It is off by 0.4 dB in loudness and 0.6 dB in tone on average, where our own instruments are off by 10 and 14 dB.
 - Our own chain runs all along and is only closed (`Strip.own`) while the render plays. So its effects are in full swing when a piece of ours begins.
-- A change to effects, tuning, instrument or their automation concerns everything, so it switches the whole track to `editable`, and so does a change of tempo.
+- A clip moved by less than 20 ms leaves no room to fade in and out, so the old sound just stops there. It would begin twice otherwise.
+- A change to the effects that are in the render, to tuning, instrument or their automation concerns everything, so it switches the whole track to `editable`, and so does a change of tempo.
 - At most `MOST_MADE` clips and notes are remembered in `made`, because it travels to others in one message and is compared at every step of a drag.
 - `made` is there from the moment a song is opened (`withOriginals`), not from the first edit. Otherwise undoing that edit could remove it while someone else's edits stay.
+
+### Effects added to an Exact track
+
+`exact.fx` holds the effects that are in the render. What is turned on after the last of them plays on top of the render, and the track stays Exact (`layers` and `fits` in `src/model/ops.ts`). One wet/dry mix can't reach into the render, so with the mix anywhere but at 100 % that only works if the render has no effects of its own.
+
+- A `Strip` then has two chains: one for our own sound, up to where the render comes in, and one that both go through. Each delays the sound by its own latency, so automation in them is timed separately (`chains[].after`, `Lane.late`).
+- The track's part of the rest is added behind mastering and can't go through the new effects. It becomes louder or softer with how much of the render they leave: `src/engine/added.ts` plays the loudest 4 seconds of the render through them and projects the result onto the original. An effect that does nothing leaves the finished mix as it was, below -60 dB.
 
 The mastering itself is learned from the finished mix: gains and delays for 16 bands, by level (`learnMastering`). Its sums, and those that line the two mixes up, are done in the same workers, one part of the song each. They are always added up in the same order, so the result doesn't depend on how many workers there are.
 

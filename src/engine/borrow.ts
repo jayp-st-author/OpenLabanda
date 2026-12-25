@@ -208,9 +208,11 @@ export function borrow(pieces: Piece[], now: readonly Played[], old: readonly Pl
     if (p.shift === null || !after || whole.has(after)) return;
     const end = p.to - p.shift;
     const left = (old.find((n) => n.from > end - 1e-3)?.from ?? Infinity) - end;
-    const tail = Math.min(!drums && old.some((n) => n.from < end - 1e-3 && n.to > end + SLACK) ? RELEASE : 1, left);
+    // One that is still held there is let go here.
+    const held = !drums && old.some((n) => n.from < end - 1e-3 && n.to > end + SLACK);
+    const tail = Math.min(held ? RELEASE : 1, left);
     if (tail > SLACK) p.tail = tail;
-    else if (after.gain === 0) p.fade = Math.min(SOFT, (p.to - p.from) / 2);
+    else if (after.gain === 0) p.fade = Math.min(held ? RELEASE : SOFT, (p.to - p.from) / 2);
   });
   return out;
 }
