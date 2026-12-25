@@ -17,6 +17,7 @@
 .dock-instrument .dock-params, .dock-sampler .dock-params { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; }
 
 .dock-play { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--line); border-bottom: 0; }
+.dock-play .ctl-field { flex-direction: row; align-items: center; }
 .dock-last { min-width: 72px; padding: 0 6px; text-align: right; }
 .dock-keyboard { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; }
 .dock-keys { position: relative; flex: 1; height: 76px; touch-action: none; user-select: none; }
