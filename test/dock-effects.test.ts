@@ -8,9 +8,10 @@ import { freeName, parsePresets, writePresets } from '../src/ui/dock/userPresets
 
 describe('presets', () => {
   test('there are enough, in every group, with their own names', () => {
-    expect(presets.length).toBeGreaterThanOrEqual(40);
+    expect(presets.length).toBeGreaterThanOrEqual(130);
     expect(new Set(presets.map((p) => p.name)).size).toBe(presets.length);
-    for (const group of PRESET_GROUPS) expect(presets.filter((p) => p.group === group).length).toBeGreaterThanOrEqual(4);
+    for (const group of PRESET_GROUPS) expect(presets.filter((p) => p.group === group).length).toBeGreaterThanOrEqual({ Vocals: 60, Guitar: 25, Bass: 15, Creative: 7 }[group as string] ?? 10);
+    for (const p of presets) expect(p.part, p.name).toBeTruthy();
   });
 
   test.each(presets.map((p) => [p.name, p] as const))('%s uses real effects and settings', (_, preset) => {

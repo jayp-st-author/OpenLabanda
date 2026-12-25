@@ -7,12 +7,19 @@ import { plural } from '../format.ts';
 import { toast, toastError } from '../session.ts';
 import { download } from '../song.ts';
 import { type Chain, effectName, replaceChain, toChain } from './chain.ts';
-import { PRESET_GROUPS, presets } from './presets.ts';
+import { PRESET_GROUPS, type Preset, presets } from './presets.ts';
 import { type UserPreset, freeName, parsePresets, updatePresets, useUserPresets, writePresets } from './userPresets.ts';
 import { Choice, Pop, changeChain } from './shared.tsx';
 
 const TABS = [{ value: 'Mine', label: 'Mine' }, ...PRESET_GROUPS.map((g) => ({ value: g, label: g }))];
 const contents = (c: Chain) => c.effects.map((e) => effectName(e.type)).join(', ');
+
+/** The presets in the order of the list, under the heading each is found by. */
+function sections(list: readonly Preset[], heading: (p: Preset) => string): [title: string, presets: Preset[]][] {
+  const found = new Map<string, Preset[]>();
+  for (const p of list) found.set(heading(p), [...found.get(heading(p)) ?? [], p]);
+  return [...found];
+}
 
 function attempt(change: (list: UserPreset[]) => UserPreset[]): boolean {
   try { updatePresets(change); return true; } catch (e) { toastError(e); return false; }
@@ -25,6 +32,7 @@ export function PresetPop({ track, bus }: { track: Track; bus?: boolean }) {
 function PresetList({ track, bus, close }: { track: Track; bus?: boolean; close(): void }) {
   const mine = useUserPresets((s) => s.presets);
   const [tab, setTab] = useState<string>(() => (mine.length ? 'Mine' : bus ? 'Mix' : track.kind === 'drums' ? 'Drums' : track.kind === 'instrument' ? 'Keys' : 'Vocals'));
+  const [search, setSearch] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const use = (chain: Chain, name: string) => changeChain(`Use preset ${name}`, track.id, (p) => replaceChain(p, track.id, chain));
 
@@ -62,24 +70,41 @@ function PresetList({ track, bus, close }: { track: Track; bus?: boolean; close(
     } catch (e) { toastError(e); }
   };
 
+  // A search goes through every group, and also finds presets by the effects in them.
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const fits = (...text: string[]) => words.every((w) => text.join(' ').toLowerCase().includes(w));
+  const shownMine = words.length ? mine.filter((p) => fits(p.name, 'mine', contents(p))) : tab === 'Mine' ? mine : [];
+  const shown = words.length
+    ? sections(presets.filter((p) => fits(p.name, p.group, p.part, contents(p))), (p) => `${p.group}, ${p.part}`)
+    : sections(presets.filter((p) => p.group === tab), (p) => p.part);
+
   return (
     <div className="dock-browser">
-      <Choice label="Preset group" value={tab} options={TABS} onChange={setTab} />
+      <input className="ctl-input" type="search" aria-label="Search presets" placeholder="Search all presets" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <Choice label="Preset group" value={words.length ? null : tab} options={TABS} onChange={(to) => { setSearch(''); setTab(to); }} />
       <div className="dock-browser-list">
-        {tab === 'Mine' ? (
-          <>
+        {(shownMine.length > 0 || (tab === 'Mine' && !words.length)) && (
+          <section aria-label="Mine">
+            {words.length > 0 && <h3>Mine</h3>}
             {!mine.length && <p className="dim">Nothing saved yet. Build a chain you like, then save it here to use it in any song.</p>}
-            {mine.map((p) => (
+            {shownMine.map((p) => (
               <div key={p.name} className="dock-preset">
                 <button type="button" onClick={() => use(p, p.name)}><strong>{p.name}</strong><span>{contents(p) || 'No effects'}</span></button>
                 <IconButton small icon="pencil" label={`Rename ${p.name}`} onClick={() => rename(p)} />
                 <IconButton small icon="trash" label={`Delete ${p.name}`} onClick={() => remove(p)} />
               </div>
             ))}
-          </>
-        ) : presets.filter((p) => p.group === tab).map((p) => (
-          <button key={p.name} type="button" onClick={() => use(p, p.name)}><strong>{p.name}</strong><span>{contents(p)}</span></button>
+          </section>
+        )}
+        {shown.map(([title, list]) => (
+          <section key={title} aria-label={title}>
+            <h3>{title}</h3>
+            {list.map((p) => (
+              <button key={p.name} type="button" onClick={() => use(p, p.name)}><strong>{p.name}</strong><span>{contents(p)}</span></button>
+            ))}
+          </section>
         ))}
+        {words.length > 0 && !shown.length && !shownMine.length && <p className="dim">Nothing matches “{search}”.</p>}
       </div>
       <div className="dock-row">
         <Button disabled={!track.effects.length} onClick={saveCurrent}>Save this chain</Button>
