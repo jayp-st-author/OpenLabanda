@@ -9,6 +9,11 @@ import { soft } from './soft-kit.ts';
 export const PARTS = 4;
 /** How loud the first seventy play a chord at velocity 0.8, on average, in dB. */
 const USUAL = -22.2;
+/** SOUND_TABLE=<id pattern> measures and prints only matching sounds, for tuning them. */
+const table = process.env.SOUND_TABLE;
+
+/** What a peak would be without the ceiling at the end of the synth, which keeps everything below 0.98 and so hides how hard a sound runs into it. */
+const unbent = (p: number) => (p > 0.8 ? 0.8 + 0.18 * Math.atanh(Math.min(1 - 1e-9, (p - 0.8) / 0.18)) : p);
 
 async function measure({ id, arp }: Preset) {
   const def = instrumentById(id)!, low = def.category === 'bass', release = Number(defaultInstrumentParams(def).release);
@@ -31,7 +36,7 @@ async function measure({ id, arp }: Preset) {
   const b6 = 440 * 2 ** (26 / 12), high = part(6);
   const between = Math.max(...[0.27, 0.41, 0.62, 0.78].map((r) => probe(high[0], b6 * r, 4410, Math.floor(0.2 * RATE)).level));
   return {
-    id, pattern: !!arp, noisy: def.params.some((p) => p.key === 'noise') || /string/.test(id), loud: db(rms(part(0))), five: peak(part(1)), a3: cents(part(2), 220), a4: cents(part(3), 440),
+    id, pattern: !!arp, noisy: def.params.some((p) => p.key === 'noise') || /string/.test(id), loud: db(rms(part(0))), five: unbent(peak(part(1))), a3: cents(part(2), 220), a4: cents(part(3), 440),
     louder: db(rms(part(5)) / rms(part(4))), brighter: brightness(part(5)) / brightness(part(4)), tail: Math.max(...tails), click: Math.max(...clicks), alias: db(between / rms(high)),
   };
 }
@@ -40,7 +45,8 @@ type Measured = Awaited<ReturnType<typeof measure>>;
 export function checkPart(part: number): void {
   const all: Measured[] = [];
   beforeAll(() => soft(async () => {
-    for (const [i, p] of morePresets.entries()) if (i % PARTS === part) all.push(await measure(p));
+    for (const [i, p] of morePresets.entries()) if (i % PARTS === part && new RegExp(table ?? '').test(p.id)) all.push(await measure(p));
+    if (table) for (const m of all) console.log(m.id.padEnd(18), Object.entries(m).filter(([, v]) => typeof v === 'number').map(([key, v]) => `${key} ${(v as number).toFixed(2)}`).join(' '));
   }), 120_000);
   /** Every sound that fails, with its number, so one run shows them all. */
   const failures = (good: (m: Measured) => boolean, show: (m: Measured) => number) => all.filter((m) => !good(m)).map((m) => `${m.id} ${show(m).toFixed(2)}`);
@@ -49,7 +55,8 @@ export function checkPart(part: number): void {
     expect(all.length).toBeGreaterThan(40);
     expect(failures((m) => Math.abs(m.loud - USUAL) < 3, (m) => m.loud)).toEqual([]);
   });
-  test('five notes at once stay below full scale', () => expect(failures((m) => m.five < 0.985, (m) => m.five)).toEqual([]));
+  // The hardest plucks of the first seventy reach 1.5 as well, the xylophone aside.
+  test('five notes at once don\'t run far into the ceiling', () => expect(failures((m) => m.five < 1.5, (m) => m.five)).toEqual([]));
   test('in tune within five cents', () => {
     // The other notes of a pattern blur this measurement of the one that was played.
     const near = (m: Measured) => (m.pattern ? 10 : 5);
