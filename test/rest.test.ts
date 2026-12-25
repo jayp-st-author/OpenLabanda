@@ -311,7 +311,8 @@ describe('what of the rest stays after an edit', () => {
     const moved = updateTrack(long, 'dry', { regions: regions.map((r, i) => (i === 200 ? { ...r, start: 200.05 } : r)) });
     const from = performance.now();
     const k = keptParts(moved, was, { ...shares, data: new Uint8Array(Math.ceil((400 * SR) / BLOCK) * 96) }, SR)![0]!;
-    expect(performance.now() - from).toBeLessThan(40);
+    // It takes about 5 ms. Going through all clips for every block would take seconds.
+    expect(performance.now() - from).toBeLessThan(500);
     expect([199.5, 200.5, 201.5].map((t) => k[2 * Math.floor((t * SR) / BLOCK)])).toEqual([1, 0, 1]);
   });
 

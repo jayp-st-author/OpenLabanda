@@ -58,7 +58,8 @@ test('one more note in five seconds of singing is ready in time, and only that o
   const one = await time(edits.map((e, i) => (i === 4 ? { ...e, shift: 3, drift: 1 } : e)));
   const again = await time(edits);
   console.log(`ten notes ${first.toFixed(0)} ms, one more ${one.toFixed(0)} ms, back to before ${again.toFixed(0)} ms`);
-  expect(one).toBeLessThan(300);
+  // Against the ten, because computers differ and may be busy.
+  expect(one).toBeLessThan(0.8 * first);
   expect(again).toBeLessThan(Math.max(20, one));
 });
 
