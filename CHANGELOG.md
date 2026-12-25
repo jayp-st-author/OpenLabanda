@@ -52,6 +52,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 - Export one clip as WAV or MIDI, several as a ZIP, and the notes of one track as a MIDI file.
 - Turn a recording of drums into a drum track with kick, snare, hats, toms and crashes.
 - The ruler numbers beats when zoomed in and always shows the bar at the left edge.
+- Freeze a track to save computing power, and unfreeze it with everything still there.
 
 ### Changed
 

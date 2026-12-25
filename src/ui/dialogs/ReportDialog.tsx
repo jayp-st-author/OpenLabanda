@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react';
 import type { Comparison } from '../../engine/compare.ts';
 import type { Id, ImportNote, Project } from '../../model/types.ts';
+import { thawed } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { abPlay, abPosition, abStop, abSwitch, compareWithMixdown, isCurrent, stopComparing, uncompared, useComparison, verdict } from '../comparison.ts';
 import { run } from '../actions.ts';
@@ -17,7 +18,7 @@ const LEVELS = { missing: 'Missing', approximate: 'Approximate', info: 'Good to 
 
 /** `later` holds what can't be heard yet: a track in Exact plays BandLab's own recording. */
 function groupNotes(p: Project): { groups: { name: string; notes: ImportNote[] }[]; later: ImportNote[] } {
-  const exact = new Set<Id | null>(p.tracks.filter((t) => t.playback === 'exact').map((t) => t.id));
+  const exact = new Set<Id | null>(p.tracks.filter((t) => thawed(t).playback === 'exact').map((t) => t.id));
   const isLater = (n: ImportNote) => n.level === 'approximate' && exact.has(n.trackId);
   const all = p.origin?.notes ?? [];
   const notes = all.filter((n) => !isLater(n));

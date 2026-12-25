@@ -233,7 +233,8 @@ export const apply = (project: Project, changes: readonly Change[]): Project => 
 function applyOne(p: Project, c: Change): Project {
   if ('tempo' in c) {
     const next = setTempo(p, c.tempo, c.stretch);
-    return next === p ? p : { ...next, loop: p.loop };
+    // It drops the sounds of frozen tracks, which someone else may just have copied.
+    return next === p ? p : { ...next, loop: p.loop, assets: p.assets };
   }
   let { at } = c;
   let start = p;

@@ -208,7 +208,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Volume, pan, mute and solo | ✅ | Tests. |
 | Rename, duplicate and delete tracks | ✅ | Tests. |
 | Master volume and meter | ✅ | Tests. |
-| Freeze a track to save computing power | ⬜ |  |
+| Freeze a track to save computing power | ✅ | Tests. |
 | Master a song with a preset | ✅ | Seven presets of our own. Tests. |
 | More mastering styles, and how strong they are ◆ | ✅ | Tests. |
 | Low, mid and high in the mastering ◆ | ✅ | Tests. |

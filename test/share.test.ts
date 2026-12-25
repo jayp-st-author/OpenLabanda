@@ -586,6 +586,38 @@ describe('undo with others around', () => {
   });
 });
 
+describe('frozen tracks', () => {
+  const freeze = (p: Project, before: Id | null = null) => ops.updateTrack({ ...p, assets: { ...p.assets, ice: asset('ice') } }, 'keys', { playback: 'exact', exact: { assetId: 'ice', before } });
+  const keys = (p: Project) => p.tracks.find((t) => t.id === 'keys')!;
+
+  test.each([null, 'render'])('freezing, editing, a new tempo and undo reach everyone (before: %s)', (before) => {
+    const { a, b, sync, server, people } = studio(2);
+    a.edit((p) => freeze(p, before));
+    sync();
+    expect(keys(b.project).exact).toEqual({ assetId: 'ice', before });
+    const { regions } = keys(b.project);
+    for (const change of [(p: Project) => ops.removeRegions(p, only('n1')), (p: Project) => ops.setTempo(p, 90), (p: Project) => ops.thaw(p)]) {
+      b.edit(change);
+      sync();
+      expect(keys(a.project)).toMatchObject({ playback: 'editable', exact: before && { assetId: before } });
+      b.undo();
+      sync();
+      expect(keys(a.project)).toMatchObject({ playback: 'exact', exact: { assetId: 'ice', before }, regions });
+      expectAgreement(server, people);
+    }
+  });
+
+  test('a copy made while someone else changes the tempo keeps its sound', () => {
+    const { a, b, sync, server, people } = studio(2, freeze(smallSong()));
+    a.edit((p) => ops.setTempo(p, 90));
+    b.edit((p) => ops.duplicateTrack(p, 'keys'));
+    sync();
+    expect(server.song().tracks.filter((t) => t.name.startsWith('keys'))).toHaveLength(2);
+    expect(server.song().assets).toHaveProperty('ice');
+    expectAgreement(server, people);
+  });
+});
+
 describe('the store takes in others\' changes', () => {
   const s = () => useStudio.getState();
   const volume = (v: number) => (p: Project) => ops.updateTrack(p, 'vox', { volume: v });

@@ -5,10 +5,10 @@ import { defaultInstrumentParams } from '../instruments/registry.ts';
 import { sampler } from '../instruments/sampler.ts';
 import type { Id, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { TRACK_COLORS } from '../model/ops.ts';
+import { isFrozen, TRACK_COLORS } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import {
-  changeTrack, copyTrack, createDrums, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
+  changeTrack, copyTrack, createDrums, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, run, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
 } from './actions.ts';
 import { exportTrackMidi } from './clip-work.ts';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
@@ -21,6 +21,7 @@ import { bassRig, guitarRig } from './dock/presets.ts';
 import { dropTrack, groupVolume, setGroup, setGroupVolume, ungroup, updateGroup } from './edits.ts';
 import { chooseFiles, takeFiles } from './files.ts';
 import { formatDb, formatPan } from './format.ts';
+import { canFreeze, freezeTrack, playsRender, unfreezeTrack } from './freeze.ts';
 import type { IconName } from './icons.tsx';
 import { Icon } from './icons.tsx';
 import { inputLevel } from './inputs.ts';
@@ -100,6 +101,10 @@ export function trackMenu(t: Track): MenuItem[] {
     { label: 'Rename', icon: 'pencil', run: () => askText({ title: 'Rename track', label: 'Name', value: t.name, action: 'Rename', done: (name) => changeTrack('Rename track', t.id, { name }) }) },
     { label: 'Duplicate', icon: 'copy', shortcut: 'Shift+D', run: () => copyTrack(t.id) },
     { label: 'Delete', icon: 'trash', shortcut: 'Shift+Delete', run: () => deleteTrack(t.id) },
+    isFrozen(t) ? { label: 'Unfreeze', icon: 'snowflake', run: () => unfreezeTrack(t.id) } : {
+      label: 'Freeze', icon: 'snowflake', about: playsRender(t) ? 'Not needed: BandLab\'s own sound already costs almost no computing power' : 'Saves computing power',
+      disabled: !canFreeze(t), run: () => run(freezeTrack(t.id)),
+    },
     { label: 'Arm automation', icon: 'automation', shortcut: 'Shift+A', run: () => toggleAutomationArm(t.id) },
     ...(t.kind === 'audio' ? [{ label: 'Recording input', icon: 'mic' as const, run: () => showDialog(<InputDialog trackId={t.id} />) }]
       : [{ label: 'Export MIDI', icon: 'send' as const, disabled: !t.regions.some((r) => r.type === 'midi' && !r.muted && r.notes.length), run: () => exportTrackMidi(t) }]),
@@ -112,6 +117,7 @@ export function trackMenu(t: Track): MenuItem[] {
 }
 
 export function PlaybackSwitch({ track }: { track: Track }) {
+  if (isFrozen(track)) return <IconButton small icon="snowflake" label={`Unfreeze ${track.name}`} onClick={() => unfreezeTrack(track.id)} />;
   if (!track.exact) return null;
   const set = (playback: Track['playback']) => { if (playback !== track.playback) changeTrack(playback === 'exact' ? 'Play Exact' : 'Play Editable', track.id, { playback }); };
   return (
@@ -184,7 +190,7 @@ const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }
       <div className="head-color" style={{ background: t.color }}><Grip id={t.id} dragging={dragging} /></div>
       <div className="head-main" style={{ height: row.clipHeight - 1 }}>
         <div className="head-row">
-          {!t.exact && <Icon name={KIND_ICON[t.kind]} className="head-kind" />}
+          {(!t.exact || isFrozen(t)) && <Icon name={KIND_ICON[t.kind]} className="head-kind" />}
           <Name value={t.name} label="Track name" onChange={(name) => changeTrack('Rename track', t.id, { name })} />
           <PlaybackSwitch track={t} />
           <Menu label={`More for ${t.name}`} items={() => trackMenu(t)} className="ctl-icon small"><Icon name="more" /></Menu>

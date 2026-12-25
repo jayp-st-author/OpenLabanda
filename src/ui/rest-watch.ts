@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import type { ExactMix, Id, MixRest, Project } from '../model/types.ts';
 import { AudioStore } from '../engine/audio-store.ts';
 import { isCurrent } from '../engine/rest.ts';
-import { usableMix } from '../model/ops.ts';
+import { isFrozen, thaw, usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { audio, useTransportState } from './session.ts';
 import { isLoading, useApp } from './song.ts';
@@ -44,7 +44,7 @@ function attach(signature: string, untouched: Project, rest: MixRest | null): vo
 async function measure(project: Project, signal: AbortSignal): Promise<void> {
   const { assetId, signature } = project.exactMix!;
   const { exactMix: _, ...plain } = project;
-  const untouched = project.exactMix!.untouched ?? plain;
+  const untouched = project.exactMix!.untouched ?? thaw(plain);
   useRestProgress.setState({ percent: 0 });
   const onProgress = (fraction: number) => {
     const percent = Math.floor(fraction * 100);
@@ -54,8 +54,8 @@ async function measure(project: Project, signal: AbortSignal): Promise<void> {
     let song = project;
     // Before anything else, because the next edit may let go of sounds.
     let sounds = audio.hold();
-    if (!usableMix(project)) {
-      // Edited and closed before this was done: go back to the song as it was, which needs its own sounds.
+    if (!usableMix(project) || project.tracks.some(isFrozen)) {
+      // Edited and closed before this was done, or frozen: go back to the song as it was, which needs its own sounds.
       song = { ...untouched, exactMix: project.exactMix };
       const own = new AudioStore(soundFile);
       await own.loadProject(song);

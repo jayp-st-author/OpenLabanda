@@ -1,6 +1,6 @@
 /** Moving a whole song to another key. Pure: a song in, a new song out. */
 import type { Effect, Project, Region, Track } from '../model/types.ts';
-import { renderToClips } from '../model/ops.ts';
+import { renderToClips, thaw, thawed } from '../model/ops.ts';
 import { effectById } from '../effects/registry.ts';
 import { instrumentById } from '../instruments/registry.ts';
 import { parseKey } from './dock/music.ts';
@@ -37,7 +37,7 @@ const movedClip = (pitchShift: number, by: number) => moved(pitchShift, by, -24,
 /** How many notes and audio clips can't go that far. They stay where they are. */
 export function leftOut(p: Project, semitones: number): { notes: number; clips: number } {
   // What plays the original app's render becomes clips that weren't shifted before.
-  const regions = p.tracks.filter((t) => moves(t) && !(t.playback === 'exact' && t.exact)).flatMap((t) => t.regions);
+  const regions = p.tracks.map(thawed).filter((t) => moves(t) && !(t.playback === 'exact' && t.exact)).flatMap((t) => t.regions);
   return {
     notes: regions.reduce((n, r) => n + (r.type === 'midi' ? r.notes.filter((x) => movedNote(x.pitch, semitones) === null).length : 0), 0),
     clips: regions.filter((r) => r.type === 'audio' && movedClip(r.pitchShift, semitones) === null).length,
@@ -57,6 +57,7 @@ const moveRegion = (r: Region, semitones: number): Region => (r.type === 'midi'
 
 /** Every note and sound but the drums. What plays the original app's render keeps that sound, as clips that can be shifted. */
 export function transposeSong(p: Project, semitones: number, key: string): Project {
+  p = thaw(p, (t) => !isDrums(t));
   const exact = p.tracks.filter((t) => moves(t) && t.playback === 'exact' && t.exact);
   const from = exact.reduce((x, t) => renderToClips(x, t.id), p);
   return {

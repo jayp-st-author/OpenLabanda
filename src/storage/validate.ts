@@ -79,7 +79,7 @@ const track = object({
   sparePatterns: optional(list(object({ name: str, duration: positive, notes }))),
   autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str) })),
   effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
-  playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str })),
+  playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str, before: optional(orNull(str)) })),
 });
 
 const project = object({
@@ -109,7 +109,7 @@ const project = object({
 /** Sounds that clips, pads and renders of the project play. Others are only listed, such as those of deleted clips. */
 export function usedAssets(p: Project): Set<Id> {
   return new Set([p.exactMix?.assetId, p.exactMix?.rest?.assetId, ...p.tracks.flatMap((t) => [
-    t.exact?.assetId, ...t.regions.map((r) => (r.type === 'audio' ? r.assetId : undefined)), ...(t.instrument?.pads ?? []).map((x) => x.assetId),
+    t.exact?.assetId, t.exact?.before ?? undefined, ...t.regions.map((r) => (r.type === 'audio' ? r.assetId : undefined)), ...(t.instrument?.pads ?? []).map((x) => x.assetId),
   ]), ...(p.exactMix?.untouched ? usedAssets(p.exactMix.untouched) : [])].filter((id) => id !== undefined));
 }
 
@@ -160,6 +160,7 @@ export function validateProject(value: unknown): Project {
   if (p.exactMix?.untouched && validateProject(p.exactMix.untouched).exactMix) fail('exactMix.untouched');
   p.tracks.forEach((t, i) => {
     if (t.exact) known(t.exact.assetId, `tracks[${i}].exact`);
+    if (t.exact?.before) known(t.exact.before, `tracks[${i}].exact.before`);
     if (t.playback === 'exact' && !t.exact) fail(`tracks[${i}].exact`);
     t.regions.forEach((r, n) => { if (r.type === 'audio') known(r.assetId, `tracks[${i}].regions[${n}].assetId`); });
     t.instrument?.pads?.forEach((x, n) => known(x.assetId, `tracks[${i}].instrument.pads[${n}]`));

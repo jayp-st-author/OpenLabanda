@@ -69,12 +69,48 @@ export function updateTrack(p: Project, id: Id, change: Partial<Track> | ((t: Tr
   };
 }
 
-/** For changes to what a track is made of. They can't be heard in the original app's render, so it steps aside. */
+export const isFrozen = (t: Track): boolean => t.playback === 'exact' && t.exact?.before !== undefined;
+
+const thaws = new WeakMap<Track, Track>();
+/** The track as it was before it was frozen, or the very same one when it isn't. */
+export function thawed(t: Track): Track {
+  if (!isFrozen(t)) return t;
+  let out = thaws.get(t);
+  if (!out) {
+    const { before } = t.exact!;
+    thaws.set(t, out = { ...t, playback: 'editable', exact: before ? { assetId: before } : null });
+  }
+  return out;
+}
+
+/** Unfreeze tracks and let go of their frozen sounds, which are large. Undo brings them back. */
+export function thaw(p: Project, which: (t: Track) => boolean = () => true): Project {
+  const tracks = p.tracks.map((t) => (which(t) ? thawed(t) : t));
+  const were = p.tracks.filter((t, i) => t !== tracks[i]).map((t) => t.exact!.assetId);
+  if (!were.length) return p;
+  // A copy of the track may still play the same sound.
+  const gone = new Set(were.filter((id) => !tracks.some((t) => t.exact?.assetId === id)));
+  return { ...p, tracks, assets: Object.fromEntries(Object.entries(p.assets).filter(([id]) => !gone.has(id))) };
+}
+
+/** For changes to what a track is made of. They can't be heard in a finished render of it, so that steps aside. */
 export function editTrack(p: Project, id: Id, change: (t: Track) => Track): Project {
-  return updateTrack(p, id, (t) => {
-    const next = change(t);
-    return next === t || next.playback === 'editable' ? next : { ...next, playback: 'editable' };
+  let changed = false;
+  const next = updateTrack(p, id, (t) => {
+    const to = change(t);
+    changed = to !== t;
+    return !changed || to.playback === 'editable' || isFrozen(to) ? to : { ...to, playback: 'editable' };
   });
+  return changed ? thaw(next, (t) => t.id === id) : next;
+}
+
+/** The track as it sounds before its fader, by itself. */
+export function beforeFader(t: Track): Track {
+  const mixing = (key: string) => key === lane.volume || key === lane.pan || key.startsWith(lane.send(''));
+  return {
+    ...t, volume: 1, pan: 0, sends: [], muted: false, solo: false,
+    automation: Object.fromEntries(Object.entries(t.automation).filter(([key]) => !mixing(key))),
+  };
 }
 
 export function addTrack(p: Project, track: Track, index = p.tracks.length): Project {
@@ -122,7 +158,7 @@ export function renderToClips(p: Project, id: Id): Project {
       { ...newAudioRegion(assetId, s, cuts[i + 1]! - s, nameAt(s)), offset: s }
     ));
     const automation = Object.fromEntries(Object.entries(t.automation).filter(([k]) => !k.startsWith('fx:') && k !== 'fxMix'));
-    return { ...t, kind: 'audio', instrument: null, autoPitch: null, effects: [], fxMix: 1, automation, regions, playback: 'editable' };
+    return { ...t, kind: 'audio', instrument: null, autoPitch: null, effects: [], fxMix: 1, automation, regions, playback: 'editable', exact: thawed(t).exact };
   });
 }
 
@@ -357,11 +393,12 @@ export function automationAt(points: readonly AutomationPoint[], time: number): 
 
 /**
  * Change the tempo and keep everything on its beat. Notes follow. Audio keeps its speed unless
- * `stretchAudio` is set. Renders from another app only fit the old tempo, so those tracks become editable.
+ * `stretchAudio` is set. Finished renders only fit the old tempo, so those tracks become editable.
  */
 export function setTempo(p: Project, bpm: number, stretchAudio = false): Project {
   const k = p.bpm / bpm;
   if (k === 1) return p;
+  p = thaw(p);
   const scaleRegion = (r: Region): Region => {
     const moved = { ...r, start: r.start * k };
     return r.type === 'midi' || stretchAudio ? stretchTo(moved, r.duration * k) : moved;
@@ -391,16 +428,17 @@ const trackSounds = new WeakMap<Track, string>();
 /**
  * Changes whenever something audible changes, and returns to its old value when that is undone.
  * Saved songs hold the result, so another way of computing it would cut them off from their finished mix.
- * Names, colours, track order, markers, the master fader, and tracks and buses without sound don't count.
+ * Names, colours, track order, markers, the master fader, whether a track is frozen, and tracks and buses without sound don't count.
  */
 export function soundSignature(p: Project): string {
   const heard = (t: Track) => t.solo || (!t.muted && (t.regions.length > 0 || t.playback === 'exact'));
-  const tracks = p.tracks.filter(heard).map((t) => {
+  const all = p.tracks.map(thawed);
+  const tracks = all.filter(heard).map((t) => {
     // Edits replace a track instead of changing it, so an unchanged track is only described once.
     if (!trackSounds.has(t)) trackSounds.set(t, describe(t));
     return trackSounds.get(t)!;
   }).sort();
-  const fed = (id: Id) => p.tracks.some((t) => heard(t) && t.sends.some((s) => s.busId === id && (s.level > 0 || t.automation[lane.send(id)])));
+  const fed = (id: Id) => all.some((t) => heard(t) && t.sends.some((s) => s.busId === id && (s.level > 0 || t.automation[lane.send(id)])));
   return digest(describe([p.bpm, p.mastering, p.buses.filter((b) => fed(b.id))]) + tracks.join());
 }
 

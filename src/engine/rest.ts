@@ -13,7 +13,7 @@
  */
 import type { AutomationPoint, Bus, Mastering, MixRest, Project, Region, RestTrack, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { automationAt, digest, newMastering, regionEnd, straightPoints } from '../model/ops.ts';
+import { automationAt, digest, newMastering, regionEnd, straightPoints, thawed } from '../model/ops.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
 
 /**
@@ -74,8 +74,9 @@ function soundsOf(r: Region, after: string, rate: number): RestTrack['sounds'] {
   return parts.filter((p) => p.to > p.from).map((p) => ({ ...p, what: p.what + after }));
 }
 
-/** What a track sounds like, short enough to keep with the song. */
-export function describeTrack(t: Track, { bpm, buses }: Pick<Project, 'bpm' | 'buses'>, rate: number): RestTrack {
+/** What a track sounds like, short enough to keep with the song. A frozen one sounds like what it was made from. */
+export function describeTrack(track: Track, { bpm, buses }: Pick<Project, 'bpm' | 'buses'>, rate: number): RestTrack {
+  const t = thawed(track);
   const after = processing(t, bpm) + sending(t, buses);
   return {
     id: t.id, volume: t.volume, pan: t.pan, volumes: t.automation[lane.volume] ?? [], pans: t.automation[lane.pan] ?? [],

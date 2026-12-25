@@ -8,7 +8,7 @@ import { createGraph } from '../src/engine/graph.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { describeTrack, keptParts, readShares } from '../src/engine/rest.ts';
 import { encodeWav } from '../src/export/wav.ts';
-import { newMastering, splitRegions, updateTrack, usableMix } from '../src/model/ops.ts';
+import { beforeFader, newMastering, splitRegions, thaw, updateTrack, usableMix } from '../src/model/ops.ts';
 import type { Mastering, MixRest, Project } from '../src/model/types.ts';
 import type { Shares } from '../src/engine/mastering.ts';
 import { validateProject } from '../src/storage/validate.ts';
@@ -74,6 +74,23 @@ describe.each([['with mastering', newMastering('punchy', 0.6)], ['without master
     const late = await s.play(touched(s.p), { start: 1.2345 });
     const same = audio(...[0, 1].map((c) => s.mix.getChannelData(c).slice(Math.round(1.2345 * SR))));
     expect(left(late, same, 0.1, SECONDS - 1.5)).toBeLessThan(-75);
+  });
+
+  test('a frozen track changes neither, and leaves the finished mix in use', async () => {
+    const [a] = s.p.tracks;
+    const alone = { ...s.p, tracks: [beforeFader(a!)] };
+    s.store.put('frozen', await s.play(alone, { includeMaster: false, end: SECONDS }));
+    const freeze = (p: Project) => updateTrack({ ...p, assets: { ...p.assets, frozen: { id: 'frozen', name: '', kind: 'audio', ext: 'wav', duration: SECONDS } } }, a!.id, { playback: 'exact', exact: { assetId: 'frozen', before: null } });
+    const frozen = freeze(s.p);
+    expect(usableMix(frozen)).toBe(s.p.exactMix);
+    expect(usableMix(thaw(frozen))).toBe(s.p.exactMix);
+    expect(describeTrack(frozen.tracks[0]!, frozen, SR)).toEqual(describeTrack(a!, s.p, SR));
+    // Another track is edited, so the tracks play with the rest. The frozen one keeps all of its part.
+    const edited = updateTrack(s.p, s.p.tracks[2]!.id, { volume: 0.3 });
+    const db = left(await s.play(freeze(edited)), await s.play(edited));
+    console.info(`With the rest, frozen against live: ${db.toFixed(1)} dB`);
+    expect(db).toBeLessThan(-80);
+    expect(left(await s.play(touched(frozen)), s.mix)).toBeLessThan(-75);
   });
 
   test('rendering tracks in groups joins the rest once, in the final mix', async () => {

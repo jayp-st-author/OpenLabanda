@@ -1,5 +1,5 @@
-import type { Project, Track } from '../model/types.ts';
-import { lane } from '../model/types.ts';
+import type { Project } from '../model/types.ts';
+import { beforeFader } from '../model/ops.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { projectEnd, renderProject, type RenderOptions } from '../engine/offline.ts';
 import { writeZip, type ZipEntry } from '../storage/zip.ts';
@@ -14,21 +14,12 @@ export interface StemOptions extends Pick<RenderOptions, 'deps' | 'sampleRate' |
   fader?: 'pre' | 'post';
 }
 
-/** The track as it sounds before its fader, by itself. */
-function beforeFader(t: Track): Track {
-  const mixing = (key: string) => key === lane.volume || key === lane.pan || key.startsWith(lane.send(''));
-  return {
-    ...t, volume: 1, pan: 0, sends: [],
-    automation: Object.fromEntries(Object.entries(t.automation).filter(([key]) => !mixing(key))),
-  };
-}
-
 /** One WAV per track in a ZIP, all starting at zero and equally long. Muted tracks are included. */
 export async function exportStems(project: Project, audio: AudioSource, options: StemOptions = {}): Promise<Blob> {
   const { bits = 24, fader = 'post', tail = 2, onProgress = () => {}, ...render } = options;
   const tracks = project.tracks
     .filter((t) => t.regions.length || t.exact)
-    .map((t) => ({ ...(fader === 'pre' ? beforeFader(t) : t), muted: false, solo: false }));
+    .map((t) => (fader === 'pre' ? beforeFader(t) : { ...t, muted: false, solo: false }));
   if (!tracks.length) throw new Error('There are no tracks with sound to export yet.');
   const song = { ...project, tracks };
   const end = projectEnd(song);

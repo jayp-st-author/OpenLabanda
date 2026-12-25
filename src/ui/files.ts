@@ -1,6 +1,6 @@
 /** Files coming in, by dialog or by drop: project files, BandLab exports, sounds and MIDI. */
 import type { Asset, Id, Project, Track } from '../model/types.ts';
-import { addTrack, barLength, findTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, setTempo, TRACK_COLORS } from '../model/ops.ts';
+import { addTrack, barLength, editTrack, findTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, setTempo, TRACK_COLORS } from '../model/ops.ts';
 import { effectForBandlab, resolveParams } from '../effects/registry.ts';
 import { finishImport } from '../import/finish.ts';
 import type { ImportDeps, OnProgress } from '../import/types.ts';
@@ -164,7 +164,7 @@ async function addFiles(files: File[], place?: DropPlace): Promise<void> {
       const target = place?.trackId ? findTrack(next, place.trackId) : undefined;
       for (const [i, m] of made.entries()) {
         if (i === 0 && m.asset && target?.kind === 'audio') {
-          next = { ...next, tracks: next.tracks.map((t) => (t === target ? { ...t, playback: 'editable', regions: [...t.regions, ...m.track.regions] } : t)) };
+          next = editTrack(next, target.id, (t) => ({ ...t, regions: [...t.regions, ...m.track.regions] }));
         } else next = addTrack(next, m.track);
       }
       return next;

@@ -55,6 +55,7 @@ const shapes = {
   power: line('M8 2v5.500M4.700 4.200a5 5 0 1 0 6.600 0'),
   grip: <>{dot(6, 4, 1)}{dot(10, 4, 1)}{dot(6, 8, 1)}{dot(10, 8, 1)}{dot(6, 12, 1)}{dot(10, 12, 1)}</>,
   group: line('M2.500 3.500h11M5 7h8.500M5 10h8.500M5 13h8.500M2.500 3.500V13'),
+  snowflake: line('M8 1.500v13M2.400 4.700l11.200 6.600M13.600 4.700 2.400 11.300M6.200 2.600 8 4.400l1.800-1.800M6.200 13.400 8 11.600l1.800 1.800'),
   pause: solid('M4 3h2.800v10H4V3Zm5.200 0H12v10H9.200V3Z'),
 } satisfies Record<string, ReactNode>;
 
