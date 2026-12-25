@@ -20,7 +20,7 @@ import { BANDS, type Kept, type Shares } from './mastering.ts';
  * Raise this when anything of ours sounds different than before: the mixer, an effect, an instrument, tuning or
  * stretching. A rest only completes the mixer it was measured with, so songs then measure theirs again.
  */
-export const MIXER = 1;
+export const MIXER = 2;
 /** Whether the rest was measured with the mixer of now, or a newer one. */
 export const isCurrent = (rest: MixRest): boolean => (rest.mixer ?? 0) >= MIXER;
 
