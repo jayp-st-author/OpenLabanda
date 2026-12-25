@@ -27,6 +27,14 @@ export function toast(message: Toast): () => void {
   return () => dismissToast(id);
 }
 
+/** Long work that a reload would throw away. What fills the screen is `busy` in song.ts instead. */
+export const useWork = create<{ running: number }>(() => ({ running: 0 }));
+export async function during<T>(work: () => Promise<T>): Promise<T> {
+  const count = (by: number) => useWork.setState((s) => ({ running: s.running + by }));
+  count(1);
+  try { return await work(); } finally { count(-1); }
+}
+
 /** Do something long while the studio stays in use, with a message that shows how far it is and can stop it. Undefined when stopped. */
 export async function inBackground<T>(text: string, work: (signal: AbortSignal, tell: (fraction: number) => void) => Promise<T>): Promise<T | undefined> {
   const stop = new AbortController();
@@ -34,7 +42,7 @@ export async function inBackground<T>(text: string, work: (signal: AbortSignal, 
   let done = 0;
   const dismiss = toast({ text, progress: () => done, closed: cancel, actions: [{ label: 'Cancel', run: cancel }] });
   try {
-    const result = await work(stop.signal, (fraction) => { done = fraction; });
+    const result = await during(() => work(stop.signal, (fraction) => { done = fraction; }));
     return stop.signal.aborted ? undefined : result;
   } catch (e) {
     if (!stop.signal.aborted) throw e;

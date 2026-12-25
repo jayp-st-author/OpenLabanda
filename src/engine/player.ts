@@ -1,7 +1,7 @@
 /** Live playback: transport, looping, metronome, live keys and meters. */
 import type { Id, Project } from '../model/types.ts';
 import { barLength } from '../model/ops.ts';
-import { Graph, SILENT_END, realDeps, type GraphDeps, type Level, type Run } from './graph.ts';
+import { Graph, QUANTUM, SILENT_END, realDeps, type GraphDeps, type Level, type Run } from './graph.ts';
 import type { AudioStore } from './audio-store.ts';
 import { type ClickSound, makeClicks } from './clicks.ts';
 import { prepareWorklets } from './worklet.ts';
@@ -189,7 +189,10 @@ export class Player {
     const graph = this.graph!;
     const { loop } = this.project!;
     if (this.clickOn || wait) this.makeClicks();
-    const at = this.ctx.currentTime + LEAD;
+    // A few ms later at most, the song gets the place within the blocks that effects work in that it has in an export.
+    const { sampleRate } = this.ctx, soon = Math.ceil((this.ctx.currentTime + LEAD) * sampleRate);
+    const off = from === undefined || this.runs.length ? 0 : Math.round((from - wait) * sampleRate) - soon;
+    const at = (soon + (((off % QUANTUM) + QUANTUM) % QUANTUM)) / sampleRate;
     // The timeline second that belongs at `at`; before the first sound during a count-in.
     const zero = from === undefined ? this.timeAt(at + graph.latency) : from - wait;
     const start = from ?? Math.max(zero, at < this.runs[0]!.at ? this.runs[0]!.from : 0);

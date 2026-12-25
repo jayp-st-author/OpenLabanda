@@ -1,5 +1,6 @@
 /** Shared parts for building effects: parameter handling, a small graph builder and note lengths. */
 import type { ParamValue } from '../model/types.ts';
+import { ARRIVE } from './processors.ts';
 import type { ChoiceParam, EffectDef, EffectNode, NumberParam, ParamDef, SwitchParam } from './types.ts';
 
 // Parameters
@@ -156,6 +157,8 @@ export class Graph {
   /** Song second at context time 0. Until told otherwise, the song starts with the effect. */
   private origin: number;
   private restarts: ((at: number) => void)[] = [];
+  /** Tell processors how many frames the song is ahead of the context. */
+  private clocks: ((ahead: number, at: number) => void)[] = [];
   readonly ctx: BaseAudioContext;
   readonly bpm: number;
   readonly values: Record<string, ParamValue>;
@@ -261,19 +264,6 @@ export class Graph {
     return node;
   }
 
-  /** A running LFO; `phase` in radians, 0 is a sine starting upwards. */
-  lfo(hz: number, phase = 0): OscillatorNode {
-    const node = this.own(this.ctx.createOscillator());
-    node.frequency.value = hz;
-    if (phase) {
-      const real = new Float32Array([0, Math.sin(phase)]);
-      const imag = new Float32Array([0, Math.cos(phase)]);
-      node.setPeriodicWave(this.ctx.createPeriodicWave(real, imag, { disableNormalization: true }));
-    }
-    node.start();
-    return node;
-  }
-
   /** A repeating control signal in step with the song; `shape` gets 0..1 through the cycle. */
   cycle(shape: (x: number) => number): { node: AudioNode; tempo: Tempo } {
     const node = this.worklet('ol-cycle', { shape: Float32Array.from({ length: 2048 }, (_, i) => shape(i / 2048)) }, 0);
@@ -293,7 +283,8 @@ export class Graph {
       this.onUndo(() => { [rate, late, turn] = was; });
     };
     const place = (at: number) => {
-      const cycles = this.origin * rate + turn - late;
+      // One with a clock knows where the song is.
+      const cycles = (node.parameters.has('song') ? 0 : this.origin * rate) + turn - late;
       for (const [name, value] of [['rate', rate], ['offset', cycles - Math.floor(cycles)]] as const) {
         const param = audioParam(node, name);
         if (at < 0) param.value = value;
@@ -315,13 +306,17 @@ export class Graph {
   /** Song second `songTime` sounds at context time `at`, and reaches what moves `delay` seconds later. */
   sync(at: number, songTime: number, delay = 0): void {
     if (!Number.isFinite(at) || !Number.isFinite(songTime)) return;
-    // Processors read settings once per block, so be a block early to be in place on time.
-    this.plan((from) => {
+    const { sampleRate } = this.ctx;
+    const ahead = Math.round(songTime * sampleRate) - Math.round(at * sampleRate);
+    // Processors read settings once per block. This is for the one that `at` is in.
+    if (this.clocks.length) this.plan((from) => this.clocks.forEach((set) => set(ahead, from)), at, at - 127.5 / sampleRate);
+    // What moves glides to its new place, so be early to be there on time.
+    if (this.restarts.length) this.plan((from) => {
       const was = this.origin;
       this.onUndo(() => { this.origin = was; });
       this.origin = songTime - at - delay;
       this.restarts.forEach((restart) => restart(from));
-    }, at, at + delay - 128 / this.ctx.sampleRate);
+    }, at, at + delay - ARRIVE - 128 / sampleRate);
   }
 
   /** A control signal that stays the same. */
@@ -357,9 +352,20 @@ export class Graph {
 
   /** One of our processors. They all put out two channels and stop when sent any message. */
   worklet(name: string, processorOptions: object = {}, inputs = 1): AudioWorkletNode {
-    return this.own(new AudioWorkletNode(this.ctx, name, {
+    const node = this.own(new AudioWorkletNode(this.ctx, name, {
       numberOfInputs: inputs, numberOfOutputs: 1, outputChannelCount: [2], processorOptions,
     }));
+    if (node.parameters.has('song')) {
+      this.clocks.push((ahead, at) => {
+        const song = Math.fround(ahead);
+        for (const [name, value] of [['song', song], ['fine', ahead - song]] as const) {
+          const param = audioParam(node, name);
+          if (at < 0) param.value = value;
+          else param.setValueAtTime(value, at);
+        }
+      });
+    }
+    return node;
   }
 
   slot(): Slot {
@@ -416,8 +422,6 @@ export interface Built {
    * once at the start; `at` goes straight to `glide` or `Slot.load`.
    */
   on: Record<string, (at: number) => void>;
-  /** Clear analysis history when a new run enters the effect. */
-  reset?: AudioParam;
   /** Seconds. */
   latency?: number;
 }
@@ -535,7 +539,6 @@ export function effect(
         for (const key of keys.split(' ')) handlers.set(key, run);
         run(INIT);
       }
-      let run = 0;
       const output = g.gain();
       built.output.connect(output);
       series(built.output, g.gain(1 / 4096), g.shaper(EXCESS), output);
@@ -554,12 +557,7 @@ export function effect(
           }, at);
         },
         // Whatever moves sits behind the effect's own delay.
-        sync(at, songTime) {
-          if (!built.reset) return g.sync(at, songTime, built.latency);
-          if (Number.isFinite(at) && Number.isFinite(songTime)) {
-            g.plan((from) => built.reset!.setValueAtTime(++run, Math.max(0, from)), at);
-          }
-        },
+        sync: (at, songTime) => g.sync(at, songTime, built.latency),
         cancel: (at) => g.cancel(at),
         dispose: () => g.dispose(),
       };

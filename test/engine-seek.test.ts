@@ -7,8 +7,8 @@ import { audio, audioTrack, song, SR, standIns } from './engine-kit.ts';
 
 const store = Object.assign(new Map([['a', audio(new Float32Array(8 * SR).fill(0.5))]]), { loadProject: async () => {} }) as unknown as AudioStore;
 const long = song(audioTrack('t', [{ duration: 8 }]));
-/** Playback begins this long after it is asked for. */
-const LEAD = 0.05;
+/** Playback begins this long after it is asked for: 50 ms, and on from there to a whole block. */
+const LEAD = (18 * 128) / SR;
 
 /** Plays from 0 for a second and calls `change` half-way, and `then` one processing block later. */
 async function play(p: Project, change: (player: Player) => void = () => {}, then: typeof change = () => {}): Promise<Float32Array> {

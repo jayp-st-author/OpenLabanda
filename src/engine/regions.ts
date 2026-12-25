@@ -5,8 +5,8 @@
  * between two processing blocks with fractional arithmetic, which changes the last bits of the sound;
  * doing it here gives the same samples everywhere, live and in an export.
  */
-import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit } from '../model/types.ts';
-import { regionEnd } from '../model/ops.ts';
+import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit, Region } from '../model/types.ts';
+import { clamp, regionEnd } from '../model/ops.ts';
 import type { Shares } from './mastering.ts';
 
 /** Audio with long silences left out. Everything outside the segments is silent. */
@@ -61,6 +61,14 @@ function between(d: Float32Array, i: number, f: number): number {
   return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - e + f * (3 * (b - c) + e - a)));
 }
 
+/**
+ * A position in frames, to 1/4096 of one. Cutting, moving and saving a clip changes the last digits of its times, and
+ * exactly halfway between two samples those would decide which one is heard.
+ */
+const inFrames = (seconds: number, sampleRate: number): number => Math.round(seconds * sampleRate * 4096) / 4096;
+/** The one rule for which frame a position belongs to, so all parts of a clip that was cut read the samples the whole one did. */
+export const frameAt = (seconds: number, sampleRate: number): number => Math.round(inFrames(seconds, sampleRate));
+
 /** A stretch of timeline being filled: frame 0 of `channels` is timeline frame `from`. */
 export interface Window {
   channels: Float32Array[];
@@ -81,15 +89,14 @@ export function addClip(
   if (hi <= lo) return;
   const step = (speed * clip.sampleRate) / w.sampleRate;
   const plain = Math.abs(step - 1) < 1e-9;
-  const originFrame = origin * w.sampleRate;
-  // Clip position of frame lo, and how far it moves per frame.
-  let p0 = plain ? lo - Math.round(originFrame) : (lo - originFrame) * step;
-  let dp = plain ? 1 : step;
-  if (reversed) {
-    p0 = clip.length - 1 - p0;
-    dp = -dp;
-  }
-  const last = p0 + (hi - lo - 1) * dp;
+  const zero = plain ? frameAt(origin, w.sampleRate) : inFrames(origin, w.sampleRate);
+  /** Clip position of a timeline frame. Never counted on from another one, which would depend on where a part begins. */
+  const placeOf = (frame: number): number => {
+    const p = plain ? frame - zero : (frame - zero) * step;
+    return reversed ? clip.length - 1 - p : p;
+  };
+  const p0 = placeOf(lo);
+  const last = placeOf(hi - 1);
   const base = Math.floor(Math.min(p0, last)) - 1;
   const count = Math.floor(Math.max(p0, last)) + 3 - base;
   if (base + count <= 0 || base >= clip.length) return;
@@ -112,20 +119,37 @@ export function addClip(
   w.channels.forEach((out, c) => {
     if (!mono || !data) data = read(clip, mono ? 0 : c, base, count);
     for (let i = 0, o = lo - w.from; i < hi - lo; i++, o++) {
-      const p = p0 + i * dp - base;
+      const p = placeOf(lo + i);
       const j = Math.floor(p);
-      const v = p === j ? data[j]! : between(data, j, p - j);
+      const v = p === j ? data[j - base]! : between(data, j - base, p - j);
       out[o]! += level ? v * level((lo + i) / w.sampleRate) : v;
     }
   });
 }
 
+export type Faded = Pick<Region, 'start' | 'duration' | 'gain' | 'fadeIn' | 'fadeOut' | 'fadeInCut' | 'fadeOutCut'>;
+/** Where a clip's fade-in begins and its fade-out ends: outside of it, if it was cut inside of them. */
+export const silentAt = ({ start, duration, fadeInCut = 0, fadeOutCut = 0 }: Faded): [number, number] => [start - fadeInCut, start + duration + fadeOutCut];
+
 /** Straight fades. Where they overlap, the quieter one counts. */
-export function envelope(r: AudioRegion | MidiRegion): ((t: number) => number) | undefined {
-  const { start, duration, gain, fadeIn, fadeOut } = r;
+export function envelope(r: Faded): ((t: number) => number) | undefined {
+  const { gain, fadeIn, fadeOut } = r;
   if (!(fadeIn > 0) && !(fadeOut > 0)) return gain === 1 ? undefined : () => gain;
-  return (t) => gain * Math.max(0, Math.min(1, fadeIn > 0 ? (t - start) / fadeIn : 1, fadeOut > 0 ? (start + duration - t) / fadeOut : 1));
+  const [begin, end] = silentAt(r);
+  return (t) => gain * Math.max(0, Math.min(1, fadeIn > 0 ? (t - begin) / fadeIn : 1, fadeOut > 0 ? (end - t) / fadeOut : 1));
 }
+
+/** What shows of one fade: how many seconds it reaches into the clip, and how open it is at the clip's edge and there. */
+export interface Slope { reach: number; low: number; high: number }
+export function slopeOf(r: Faded, side: 'in' | 'out'): Slope {
+  const isIn = side === 'in';
+  const reach = clamp(isIn ? r.fadeIn - (r.fadeInCut ?? 0) : r.fadeOut - (r.fadeOutCut ?? 0), 0, r.duration);
+  const level = envelope({ ...r, gain: 1, [isIn ? 'fadeOut' : 'fadeIn']: 0 });
+  const at = (into: number) => level?.(isIn ? r.start + into : r.start + r.duration - into) ?? 1;
+  return { reach, low: at(0), high: at(reach) };
+}
+/** Notes don't fade, they are as loud as the clip was where they began, also when it has been cut since. */
+export const struckAt = (r: MidiRegion, start: number, begin: number): number => (begin < r.start ? begin : start);
 
 /** An automation lane as one value for each timeline frame of a window. */
 export function laneValues(points: AutomationPoint[], from: number, frames: number, sampleRate: number): Float32Array {
@@ -173,7 +197,7 @@ export function addRegionAudio(w: Window, r: AudioRegion, clip: Clip): void {
   for (const { start, end } of repeats(r, w.from / sr, until + 1 / sr)) {
     // The offset counts seconds of the original content, which plays `playbackRate` times as fast.
     const origin = start - r.offset / r.playbackRate;
-    addClip(w, clip, Math.round(start * sr), Math.round(end * sr), origin, r.playbackRate / stretchRate(r), r.reversed, level);
+    addClip(w, clip, frameAt(start, sr), frameAt(end, sr), origin, r.playbackRate / stretchRate(r), r.reversed, level);
   }
 }
 

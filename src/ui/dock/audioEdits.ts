@@ -1,7 +1,8 @@
 /** Edits to an audio clip that keep it playing the same stretch of its recording. */
 import { middlePitch, type Sung } from '../../analysis/index.ts';
-import type { AudioRegion, PitchEdit } from '../../model/types.ts';
-import { clamp, MIN_LOOP, regionEnd, stretchTo } from '../../model/ops.ts';
+import type { AudioRegion, PitchEdit, Region } from '../../model/types.ts';
+import { slopeOf } from '../../engine/regions.ts';
+import { clamp, MIN_LOOP, regionEnd, stretchTo, withFades } from '../../model/ops.ts';
 import { reverseRegion, trimWithin } from '../edits.ts';
 import { inScale } from './music.ts';
 import type { ScaleLock } from './noteEdits.ts';
@@ -17,7 +18,7 @@ export const setSpeed = (r: AudioRegion, rate: number): AudioRegion => (
 /** Undo every sound change: speed, pitch, single notes, level, fades, direction. Place, trim and loop stay. */
 export function resetClip(r: AudioRegion, contentLength: number): AudioRegion {
   const forward = withoutEdits(r.reversed ? reverseRegion(r, contentLength) as AudioRegion : r);
-  return { ...setSpeed(forward, 1), pitchShift: 0, preservePitch: true, gain: 1, fadeIn: 0, fadeOut: 0 };
+  return withFades({ ...setSpeed(forward, 1), pitchShift: 0, preservePitch: true, gain: 1 }, 0, 0);
 }
 
 /** Loop on: the clip repeats what it holds and grows to twice its length, or up to the next clip. Loop off: one round is left. */
@@ -27,11 +28,10 @@ export function setLoop(r: AudioRegion, on: boolean, limit = Infinity): AudioReg
   return { ...r, loopLength: r.duration, duration: end - r.start };
 }
 
-/** Drag a fade. The two fades never cross. */
-export function setFade(r: AudioRegion, side: 'in' | 'out', seconds: number): AudioRegion {
-  const other = side === 'in' ? r.fadeOut : r.fadeIn;
-  const length = clamp(seconds, 0, r.duration - other);
-  return side === 'in' ? { ...r, fadeIn: length } : { ...r, fadeOut: length };
+/** Drag a fade, which then begins at the clip's own edge. The two fades never cross. */
+export function setFade<R extends Region>(r: R, side: 'in' | 'out', seconds: number): R {
+  const length = clamp(seconds, 0, r.duration - slopeOf(r, side === 'in' ? 'out' : 'in').reach);
+  return side === 'in' ? withFades(r, length, r.fadeOut, 0, r.fadeOutCut) : withFades(r, r.fadeIn, length, r.fadeInCut);
 }
 
 /** Choose which part of the recording the clip plays, in seconds of the recording. */

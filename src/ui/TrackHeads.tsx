@@ -5,7 +5,7 @@ import { defaultInstrumentParams } from '../instruments/registry.ts';
 import { sampler } from '../instruments/sampler.ts';
 import type { Id, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { fitsTempo, isFrozen, setPlayback, TRACK_COLORS } from '../model/ops.ts';
+import { fitsTempo, isFrozen, playsClips, setPlayback, TRACK_COLORS } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import {
   changeTrack, copyTrack, createDrums, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, run, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
@@ -122,7 +122,7 @@ export function PlaybackSwitch({ track }: { track: Track }) {
   if (!track.exact) return null;
   const set = (playback: Track['playback']) => { if (playback !== track.playback) edit(playback === 'exact' ? 'Play Exact' : 'Play Editable', (p) => setPlayback(p, track.id, playback)); };
   const options = [
-    ['exact', 'Exact', fits ? `BandLab\'s own sound${track.exact.made ? '. Only clips you change play with OpenLabanda.Studio\'s effects' : ' of this track'}` : 'BandLab\'s own sound only fits the tempo the song had'],
+    ['exact', 'Exact', fits && playsClips(track) ? 'No effects are on, so the track plays its own clips. BandLab\'s sound comes back when you turn them on again' : fits ? `BandLab\'s own sound${track.exact.made ? '. Only what isn\'t in it plays with OpenLabanda.Studio\'s effects' : ' of this track'}` : 'BandLab\'s own sound only fits the tempo the song had'],
     ['editable', 'Editable', 'All of your clips with OpenLabanda.Studio\'s effects'],
   ] as const;
   return (

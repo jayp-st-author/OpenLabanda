@@ -150,6 +150,17 @@ export function Menu({ label, items, children, className = 'ctl-icon' }: {
   );
 }
 
+/** The open dialogs, the topmost last. The browser lets nobody press or hear anything outside that one, not even in its top layer. */
+const useOpen = create<{ dialogs: HTMLDialogElement[] }>(() => ({ dialogs: [] }));
+const without = (el: HTMLDialogElement | null) => useOpen.setState((s) => ({ dialogs: s.dialogs.filter((d) => d !== el) }));
+export const topDialog = (): HTMLDialogElement | undefined => useOpen.getState().dialogs.at(-1);
+
+/** For what has to stay in reach whatever is open: draws it inside the topmost dialog, or in place when there is none. */
+export function OnTop({ children }: { children: ReactNode }) {
+  const dialog = useOpen((s) => s.dialogs.at(-1));
+  return dialog ? createPortal(children, dialog) : children;
+}
+
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose(): void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -157,19 +168,21 @@ export function Dialog({ title, onClose, wide, children }: { title: string; onCl
     const el = ref.current;
     if (el && !el.open) {
       el.showModal();
+      useOpen.setState((s) => ({ dialogs: [...s.dialogs, el] }));
       el.querySelector<HTMLElement>('.ctl-dialog-body :is(input, select, [aria-checked="true"], button, a)')?.focus();
     }
-    return () => el?.close();
+    return () => { el?.close(); without(el); };
   }, []);
   return (
     <dialog
       ref={ref} className={`ctl-dialog${wide ? ' wide' : ''}`} aria-labelledby={id}
-      onCancel={(e) => { e.preventDefault(); onClose(); }} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}
+      onCancel={(e) => { e.preventDefault(); onClose(); }} onClose={() => without(ref.current)} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}
     >
       <div className="ctl-dialog-head">
         <h2 id={id}>{title}</h2>
         <IconButton icon="close" label="Close" onClick={onClose} />
       </div>
+      <div className="sr-only" aria-live="polite" data-said="" />
       <div className="ctl-dialog-body">{children}</div>
     </dialog>
   );

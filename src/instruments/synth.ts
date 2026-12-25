@@ -56,9 +56,12 @@ export function createSynth(ctx: BaseAudioContext, options: SynthOptions): Instr
     play(pitch, velocity, at, duration) {
       const key = Math.round(pitch), target = map ? map(key, node) : key;
       if (target === null || !(target >= 0 && target <= 127 && velocity > 0) || !Number.isFinite(at) || Number.isNaN(duration)) return () => {};
-      const from = Math.max(at, ctx.currentTime);
+      // On the nearest frame, a hair early: rounding would make a note a frame late or not depending on where playing started.
+      // The same goes for those halfway between two, like every other sixteenth at 120.
+      const onFrame = (time: number) => Math.max(0, Math.round(time * ctx.sampleRate - 0.01) - 0.25) / ctx.sampleRate;
+      const from = Math.max(onFrame(at), ctx.currentTime);
       const single = oneShot?.(target) ?? false;
-      const note = { from, to: single ? from + 0.005 : duration === null ? Infinity : from + Math.max(duration, 0.003) };
+      const note = { from, to: single ? from + 0.005 : duration === null ? Infinity : Math.max(onFrame(at + duration), from + 0.003) };
       for (const l of lanes) if (l.notes[0] && l.notes[0].to < ctx.currentTime) l.notes = l.notes.filter((n) => n.to >= ctx.currentTime);
       const before = (a: typeof note, b: typeof note) => a.to + GAP <= b.from;
       let lane = lanes.find((l) => l.notes.every((n) => before(n, note) || before(note, n)));
@@ -89,6 +92,13 @@ export function createSynth(ctx: BaseAudioContext, options: SynthOptions): Instr
       const i = defs.findIndex((d) => d.key === key);
       if (i >= 0) param(`m${i}`).setValueAtTime(number(defs[i]!, value), ctx.currentTime);
       else if (key === 'bend' && Number.isFinite(Number(value))) param('bend').setValueAtTime(Number(value), ctx.currentTime);
+    },
+    sync(at, songTime) {
+      // A little early: it is read once a block, and a note may begin in the middle of one.
+      const ahead = songTime - at, song = Math.fround(ahead), from = Math.max(at - 0.01, ctx.currentTime);
+      param('song').setValueAtTime(song, from);
+      // What a parameter's 24 bits leave out: after minutes in an open player that is more than a frame.
+      param('fine').setValueAtTime(ahead - song, from);
     },
     stopAll() {
       const now = ctx.currentTime;

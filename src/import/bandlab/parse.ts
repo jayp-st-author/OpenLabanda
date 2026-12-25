@@ -5,6 +5,7 @@ import type {
   Region, SamplerPad, Track, TrackGroup, TrackKind,
 } from '../../model/types.ts';
 import type { EffectDef } from '../../effects/types.ts';
+import { frameAt } from '../../engine/regions.ts';
 import type { ImportDeps, MidiFile } from '../types.ts';
 
 export interface ManifestFiles {
@@ -448,7 +449,7 @@ export function parseRevision(
       // It rounds the start and the offset to samples one by one. We round their difference, which can come
       // out one sample off, enough to dull the treble against its own mix.
       const origin = Math.round(start * RATE) - Math.round(offset * RATE);
-      if (!midi && speed === 1 && origin !== Math.round((start - offset) * RATE)) offset = start - origin / RATE;
+      if (!midi && speed === 1 && origin !== frameAt(start - offset, RATE)) offset = start - origin / RATE;
       const givenLoop = num(r.loopLength, 0, 0, DAY);
       const loopLength = givenLoop >= MIN_LOOP && duration / givenLoop < MOST_REPEATS ? givenLoop : 0;
       if (loopLength !== givenLoop && givenLoop < duration) note('approximate', id, `Some repeats on ${quoted} are too short for OpenLabanda.Studio, so those clips play without repeating${when}.`);

@@ -1,7 +1,8 @@
 /** Draws the clip area. Only what is on screen, straight from the song. */
 import type { AudioRegion, Id, MidiRegion, Project, Region } from '../../model/types.ts';
 import { automationAt, regionEnd, straightPoints } from '../../model/ops.ts';
-import { isOurs, isWhole, pieceOf } from '../../engine/kept.ts';
+import { isOurs, isUncut, pieceOf } from '../../engine/kept.ts';
+import { envelope, type Faded, slopeOf } from '../../engine/regions.ts';
 import { originalId } from '../edits.ts';
 import { gridLines } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
@@ -77,7 +78,7 @@ export function paintTimeline(s: Scene): void {
     ctx.fillStyle = INK.line;
     ctx.fillRect(0, row.y + row.height - 1 - scrollY, width, 1);
     if (row.type === 'group') { if (row.group.collapsed) paintGroup(s, row); continue; }
-    if (!row.track.regions.length && isWhole(row.track)) paintRender(s, row);
+    if (!row.track.regions.length && isUncut(row.track)) paintRender(s, row);
     for (const r of row.track.regions) if (r.start < to && regionEnd(r) > from) paintClip(s, row, r);
     for (const take of s.live) if (take.trackId === row.track.id) paintLive(s, row, take);
     const info = s.lane(row);
@@ -213,7 +214,7 @@ function paintHeader({ ctx, takeLabel }: Scene, r: Region, left: number, right: 
   ctx.restore();
 }
 
-type Wave = Pick<AudioRegion, 'start' | 'duration' | 'offset' | 'loopLength' | 'gain' | 'fadeIn' | 'fadeOut' | 'playbackRate' | 'reversed' | 'assetId'>;
+type Wave = Faded & Pick<AudioRegion, 'offset' | 'loopLength' | 'playbackRate' | 'reversed' | 'assetId'>;
 
 /** In Exact a clip shows the part of the original render it plays, which may have moved along with it. */
 const asRendered = (r: Region, assetId: Id, shift: number): Wave => ({
@@ -230,12 +231,13 @@ function paintWave({ ctx, pps, scrollX, width, peaks: find }: Scene, r: Wave, to
   const level = levelFor(peaks, peaks.sampleRate * r.playbackRate / pps);
   const length = peaks.length / peaks.sampleRate;
   const step = r.playbackRate / pps;
+  const loud = envelope(r);
   ctx.beginPath();
   for (let x = x0; x < x1; x++) {
     const t = Math.max(0, (scrollX + x) / pps - r.start);
     const content = r.offset + (r.loopLength > 0 ? t % r.loopLength : t) * r.playbackRate;
     const [lo, hi] = r.reversed ? peakBetween(peaks, level, length - content - step, length - content) : peakBetween(peaks, level, content, content + step);
-    const g = r.gain * Math.min(1, r.fadeIn > 0 ? t / r.fadeIn : 1, r.fadeOut > 0 ? Math.max(0, r.duration - t) / r.fadeOut : 1);
+    const g = loud?.(r.start + t) ?? 1;
     const a = Math.min(1, hi * g) * half;
     const b = Math.max(-1, lo * g) * half;
     ctx.rect(x, mid - a, 1, Math.max(1, a - b));
@@ -271,17 +273,19 @@ function paintNotes({ ctx, pps, scrollX, width }: Scene, r: MidiRegion, top: num
 
 function paintFades({ ctx, pps }: Scene, r: Region, left: number, right: number, top: number, height: number, handles: boolean, radius: number): void {
   if (r.type !== 'audio') return;
-  const edges = [[left, r.fadeIn * pps, 1], [right, r.fadeOut * pps, -1]] as const;
-  for (const [x, w, dir] of edges) {
+  const edges = [[left, slopeOf(r, 'in'), 1], [right, slopeOf(r, 'out'), -1]] as const;
+  for (const [x, { reach, low, high }, dir] of edges) {
+    const w = reach * pps;
+    const y = (level: number) => top + height * (1 - level);
     if (w >= 1) {
       ctx.fillStyle = '#171412a0';
       ctx.beginPath();
-      ctx.moveTo(x, top); ctx.lineTo(x + w * dir, top); ctx.lineTo(x, top + height);
+      ctx.moveTo(x, top); ctx.lineTo(x + w * dir, top); ctx.lineTo(x + w * dir, y(high)); ctx.lineTo(x, y(low));
       ctx.fill();
       ctx.strokeStyle = INK.text;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(x, top + height); ctx.lineTo(x + w * dir, top);
+      ctx.moveTo(x, y(low)); ctx.lineTo(x + w * dir, y(high));
       ctx.stroke();
     }
     if (handles && right - left > 40) {

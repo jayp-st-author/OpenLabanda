@@ -1,6 +1,6 @@
 /** Checks a project from outside before the rest of the app trusts it. */
-import { clipWork, MIN_LOOP, MOST_MADE, TRACK_COLORS } from '../model/ops.ts';
-import { lane, type Id, type MadeFrom, type Project } from '../model/types.ts';
+import { chainWork, clipWork, MIN_LOOP, MOST_MADE, TRACK_COLORS } from '../model/ops.ts';
+import { lane, type Id, type Project, type Track } from '../model/types.ts';
 
 type Check = (v: unknown, path: string) => void;
 
@@ -41,7 +41,8 @@ const effects = list(object({ id: str, type: str, bypass: bool, params, imported
 const points = list(object({ time: num, value: num }));
 
 const regionBase = {
-  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: when((v) => v === 0 || (Number.isFinite(v) && (v as number) >= MIN_LOOP)), gain, fadeIn: min(0), fadeOut: min(0), muted: bool,
+  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: when((v) => v === 0 || (Number.isFinite(v) && (v as number) >= MIN_LOOP)), gain, fadeIn: min(0), fadeOut: min(0),
+  fadeInCut: optional(min(0)), fadeOutCut: optional(min(0)), muted: bool,
 };
 /** Notes of a clip with their own pitch. The engine joins them from left to right. */
 const pitchEdits: Check = (v, path) => {
@@ -73,10 +74,14 @@ const lanes: Check = (v, path) => {
   }
 };
 
-const madeFrom = object({ bpm: between(1, 1000), regions: list(region) });
-const made: Check = (v, path) => {
-  madeFrom(v, path);
-  if (clipWork((v as MadeFrom).regions) >= MOST_MADE) fail(path);
+const render = object({
+  assetId: str, before: optional(orNull(str)), of: optional(str), tempo: optional(between(1, 1000)), left: optional(bool), fx: optional(list(str)),
+  made: optional(object({ bpm: between(1, 1000), regions: list(region) })), was: optional(object({ effects, fxMix: between(0, 1), automation: lanes })),
+});
+const exact: Check = (v, path) => {
+  render(v, path);
+  const { made, was } = v as NonNullable<Track['exact']>;
+  if (clipWork(made?.regions ?? []) + (was ? chainWork(was) : 0) >= MOST_MADE) fail(`${path}.made`);
 };
 
 const track = object({
@@ -85,7 +90,7 @@ const track = object({
   sparePatterns: optional(list(object({ name: str, duration: positive, notes }))),
   autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str) })),
   effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
-  playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str, before: optional(orNull(str)), of: optional(str), made: optional(made), tempo: optional(between(1, 1000)), left: optional(bool), fx: optional(list(str)) })),
+  playback: oneOf('exact', 'editable'), exact: orNull(exact),
 });
 
 const project = object({

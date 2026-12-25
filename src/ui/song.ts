@@ -13,6 +13,7 @@ import { isRecording, type LostRecording, lostRecordings, releaseInput } from '.
 import { audio, db, player, syncPlayer, toast, toastError, transport, useView } from './session.ts';
 import { keepFile, soundFile, soundsSaved, unsavedSounds } from './sounds.ts';
 import { choosePoints } from './timeline/points.ts';
+import { during } from './toast.ts';
 
 export type SaveState = 'saved' | 'waiting' | 'saving' | 'failed';
 interface App {
@@ -240,7 +241,7 @@ export function download(blob: Blob, name: string): void {
 
 export async function saveBundle(): Promise<void> {
   const { project } = useStudio.getState();
-  download(await writeBundle(project, soundFile), fileName(project.name, 'olab'));
+  download(await during(() => writeBundle(project, soundFile)), fileName(project.name, 'olab'));
 }
 
 export async function keepVersion(label: string): Promise<void> {

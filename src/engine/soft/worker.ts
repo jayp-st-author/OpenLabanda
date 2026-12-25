@@ -1,12 +1,13 @@
 /** One part of a render, worked out by our own mixer in a Web Worker: a track, or all that needs the whole mix. See pool.ts. */
 import type { Id, Project, Track } from '../../model/types.ts';
+import { isGuided } from '../../model/ops.ts';
 import { type Left, measured } from '../added.ts';
 import { createGraph, realDeps } from '../graph.ts';
-import { isPieced, isWhole } from '../kept.ts';
+import { isPieced, isUncut, isWhole } from '../kept.ts';
 import { type Match, matches } from '../match.ts';
 import type { Shares } from '../mastering.ts';
 import type { AudioSource, Clip } from '../regions.ts';
-import type { Span } from '../stretch.ts';
+import { keepSpans, type Span } from '../stretch.ts';
 import { names, OfflineAudioContext } from './context.ts';
 import { AudioBuffer } from './core.ts';
 
@@ -18,6 +19,8 @@ export interface Sound {
   /** Not there when only stretched copies of it are played. */
   clip?: Clip;
   shares?: Shares;
+  /** What of it was stretched in the untouched song. */
+  spans?: Span[];
 }
 
 export interface Job {
@@ -29,6 +32,8 @@ export interface Job {
   /** Seconds of the song. */
   start: number;
   end: number;
+  /** Seconds of silence before it. */
+  lead: number;
   /** Frames to work out, and how many at a time. */
   total: number;
   step: number;
@@ -97,6 +102,7 @@ function sourceOf(sounds: Sound[]): { audio: AudioSource; idOf: Map<object, Id> 
       if (clip && !whole) clip.channels.forEach((data, c) => { for (const s of clip.segments) buffer!.copyToChannel(data.subarray(s.from, s.from + s.frames), c, s.at); });
       buffers.set(id, buffer);
       idOf.set(buffer, id);
+      if (sound.spans) keepSpans(buffer as unknown as globalThis.AudioBuffer, sound.spans);
     }
     return buffer as unknown as globalThis.AudioBuffer;
   };
@@ -109,15 +115,15 @@ const asContext = (ctx: OfflineAudioContext) => ctx as unknown as BaseAudioConte
 async function latencyOf(project: Project, ids: Id[], sampleRate: number): Promise<number> {
   const tracks = project.tracks.filter((t) => ids.includes(t.id)).map((t): Track => ({
     ...t, kind: 'audio', instrument: null, regions: [], sends: [],
-    // Where only the render plays, its own effects delay nothing.
-    ...(isWhole(t) ? { exact: { ...t.exact!, made: undefined } } : { playback: 'editable' }),
+    // Where only the render plays, its own effects delay nothing. Changed ones do.
+    ...(isWhole(t) || isGuided(t) ? { exact: { ...t.exact!, made: undefined } } : { playback: 'editable' }),
   }));
   const graph = await createGraph(asContext(new OfflineAudioContext(2, 1, sampleRate)), { ...project, tracks, buses: [], exactMix: null, mastering: null }, new Map(), { render: true });
   graph.dispose();
   return graph.trackLatency;
 }
 
-async function work({ project, buses, sounds, sampleRate, start, end, total, step, onlyTracks, includeMaster, track, heavy, ...job }: Job): Promise<void> {
+async function work({ project, buses, sounds, sampleRate, start, end, lead, total, step, onlyTracks, includeMaster, track, heavy, ...job }: Job): Promise<void> {
   for (const [key, left] of job.measured) measured.set(key, left);
   for (const [id, match] of job.matches) matches.set(id, match);
   const { audio, idOf } = sourceOf(sounds);
@@ -141,10 +147,10 @@ async function work({ project, buses, sounds, sampleRate, start, end, total, ste
   const graph = await createGraph(asContext(ctx), project, audio, { deps, onlyTracks, includeMaster, render: true, part });
   if (track !== null) graph.trackLatency = (await next('latency')).latency;
   // Only automation could still turn something up that begins at zero.
-  ctx.settled = track === null || (!isPieced(project.tracks[0]!) && Object.values(project.tracks[0]!.automation).every((points) => !points.length));
-  const late = Math.round(graph.latency * sampleRate);
+  ctx.settled = track === null || ((!isPieced(project.tracks[0]!) || isUncut(project.tracks[0]!)) && Object.values(project.tracks[0]!.automation).every((points) => !points.length));
+  const late = Math.round((lead + graph.latency) * sampleRate);
   const ahead = (2 * step) / sampleRate;
-  const run = graph.schedule(start, 0, end, Math.min(end, start + ahead));
+  const run = graph.schedule(start, lead, end, Math.min(end, start + ahead));
   for (let at = 0; at * step < total; at++) {
     const from = at * step;
     if (from) run.advance(from / sampleRate + ahead);

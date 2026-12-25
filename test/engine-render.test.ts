@@ -271,6 +271,9 @@ test('beat-synced effects on tracks and buses move the same wherever playback st
 describe('notes', () => {
   const n = (start: number, duration: number, pitch = 60, velocity = 0.5) => ({ start, duration, pitch, velocity });
 
+  /** A render from the middle begins a little earlier, on the grid of blocks that the song has from its start. */
+  const leadOf = (start: number) => (Math.round(start * SR) % 1024) / SR;
+
   test('repeat, get cut at the end, and are picked up in the middle', async () => {
     const t = midiTrack('k', [n(0, 0.5), n(0.75, 1)], { start: 1, duration: 2.5, loopLength: 1 });
     const deps = standIns();
@@ -279,14 +282,15 @@ describe('notes', () => {
     const middle = standIns();
     await renderProject(song(t), sounds, { deps: middle, start: 1.2, end: 2.1 });
     const close = (v: number) => expect.closeTo(v, 4);
-    expect(middle.played.map((p) => [p.at, p.duration])).toEqual([[0, close(0.3)], [close(0.55), 0.25], [close(0.8), close(0.1)]]);
+    const lead = leadOf(1.2);
+    expect(middle.played.map((p) => [p.at, p.duration])).toEqual([[close(lead), close(0.3)], [close(lead + 0.55), 0.25], [close(lead + 0.8), close(0.1)]]);
   });
 
   test('drum hits are never started late, and clip gain shapes the playing', async () => {
     const deps = standIns();
     const t = midiTrack('d', [n(0, 0.5), n(1, 0.5)], { gain: 0.5 }, { kind: 'drums' });
     await renderProject(song(t), sounds, { deps, start: 0.2, end: 2 });
-    expect(deps.played).toEqual([{ pitch: 60, velocity: 0.25, at: expect.closeTo(0.8, 4), duration: 0.5 }]);
+    expect(deps.played).toEqual([{ pitch: 60, velocity: 0.25, at: expect.closeTo(leadOf(0.2) + 0.8, 4), duration: 0.5 }]);
   });
 
   test('every note of a long song plays once', async () => {

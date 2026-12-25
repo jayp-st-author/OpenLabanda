@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, RefObject } from 'react';
 import type { Id } from '../../model/types.ts';
+import type { Slope } from '../../engine/regions.ts';
 import { clamp } from '../../model/ops.ts';
 import { IconButton } from '../controls.tsx';
 import { audio, toastError } from '../session.ts';
@@ -21,8 +22,8 @@ export interface WaveformProps {
   start: number;
   end: number;
   onEdge(edge: 'start' | 'end', to: number): void;
-  /** Seconds of the sound, measured inward from each edge. */
-  fades?: { in: number; out: number; onFade(side: 'in' | 'out', seconds: number): void };
+  /** In seconds of the sound, measured inward from each edge, and how open they are at a second of it. */
+  fades?: { in: Slope; out: Slope; level(second: number): number; onFade(side: 'in' | 'out', seconds: number): void };
   marks?: readonly number[];
   onCommit(): void;
   /** Second of the sound being heard now, or null. */
@@ -112,7 +113,7 @@ export function Waveform(props: WaveformProps) {
         if (a > length) break;
         const [lo, hi] = reversed ? peakBetween(peaks, level, length - b, length - a) : peakBetween(peaks, level, a, b);
         const inside = b >= start && a <= end;
-        const fade = fades && inside ? Math.min(1, fades.in > 0 ? (a - start) / fades.in : 1, fades.out > 0 ? (end - a) / fades.out : 1) : 1;
+        const fade = fades && inside ? fades.level(a) : 1;
         const top = clamp(hi * scale * fade, 0, middle);
         const bottom = clamp(-lo * scale * fade, 0, middle);
         ctx.fillStyle = inside ? color : '#574e46';
@@ -123,8 +124,10 @@ export function Waveform(props: WaveformProps) {
       ctx.strokeStyle = '#f3eadb';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      if (fades.in > 0) { ctx.moveTo(start * pps - left, height); ctx.lineTo((start + fades.in) * pps - left, 1); }
-      if (fades.out > 0) { ctx.moveTo((end - fades.out) * pps - left, 1); ctx.lineTo(end * pps - left, height); }
+      const y = (level: number) => height + (1 - height) * level;
+      for (const [x, { reach, low, high }, dir] of [[start, fades.in, 1], [end, fades.out, -1]] as const) {
+        if (reach > 0) { ctx.moveTo(x * pps - left, y(low)); ctx.lineTo((x + reach * dir) * pps - left, y(high)); }
+      }
       ctx.stroke();
     }
     ctx.fillStyle = '#f3eadb';
@@ -150,12 +153,12 @@ export function Waveform(props: WaveformProps) {
           {fades && (
             <>
               <Handle
-                {...edge} name="Fade in" kind="fade-in" at={start + fades.in} min={start} max={end - fades.out}
-                says={seconds(fades.in)} onMove={(v) => fades.onFade('in', v - start)}
+                {...edge} name="Fade in" kind="fade-in" at={start + fades.in.reach} min={start} max={end - fades.out.reach}
+                says={seconds(fades.in.reach)} onMove={(v) => fades.onFade('in', v - start)}
               />
               <Handle
-                {...edge} name="Fade out" kind="fade-out" at={end - fades.out} min={start + fades.in} max={end}
-                says={seconds(fades.out)} onMove={(v) => fades.onFade('out', end - v)}
+                {...edge} name="Fade out" kind="fade-out" at={end - fades.out.reach} min={start + fades.in.reach} max={end}
+                says={seconds(fades.out.reach)} onMove={(v) => fades.onFade('out', end - v)}
               />
             </>
           )}
