@@ -217,6 +217,8 @@ interface Kit {
   hits: Record<number, Hit>;
   finish?: Finish;
   names?: Record<number, string>;
+  /** More words to find it by. */
+  words?: string;
 }
 
 const small = { 54: tambourine(), 56: cowbell(), 70: shaker(), 75: claves() };
@@ -241,7 +243,46 @@ const list: Kit[] = [
       67: agogo(920, 0.3), 68: agogo(660, 0.3), 75: claves(), 76: { peak: 0.5, pan: -0.25, layers: [modes(880, 1, 0.1, [[1, 1, 1], [2.45, 0.5, 0.5], [4.1, 0.2, 0.3]])] }, 81: triangle(2.4),
     },
   },
+  { id: 'glass-trap-kit', name: 'Glassy Trap Kit', words: 'hip hop 808 rage crisp', hits: { ...small, 36: kick(41, 230, 0.02, 1.3, 0.7, 0.3), 37: rim(2600, 0.03), 38: snare(225, 0.7, 0.1, 1.2, 0.17, 3300), 39: clap(2100, 0.15), ...hats((d) => machineHat(540, 9400, d, 0.5), 0.42, 0.05), ...machineToms(62, 1, 0.2), 49: machineCymbal(520, 2.6, 0.42, -0.3), 51: machineCymbal(680, 0.8, 0.26, 0.35), 56: { ...cowbell(620, 0.22), pan: 0 }, 70: shaker(9500, 0.035, 0.008) } },
+  { id: 'cold-drill-kit', name: 'Cold Drill Kit', words: 'uk hip hop dark 808', finish: { drive: 0.12 }, hits: { ...small, 36: kick(46, 150, 0.035, 0.7, 0.9, 0.5), 37: rim(1550, 0.09), 38: snare(172, 1, 0.14, 0.8, 0.13, 2900), 39: clap(1350, 0.12), ...hats((d) => machineHat(450, 8200, d, 0.8), 0.3, 0.05), ...machineToms(82, 0.9, 0.35), 49: machineCymbal(280, 3, 0.42, -0.3), 51: machineCymbal(380, 1.4, 0.26, 0.35), 75: claves(1900) } },
+  { id: 'dembow-kit', name: 'Dembow Street Kit', words: 'reggaeton latin perreo urbano dancehall', hits: { ...small, 36: kick(55, 190, 0.026, 0.42, 0.35, 0.35, 0.02), 37: rim(1250, 0.08), 38: { peak: 0.75, layers: [tone(285, 400, 0.012, 0.9, 0.09), modes(420, 0.5, 0.07), noise(1, 0.13, { hp: 2000 }), noise(0.5, 0.06, { bp: 1500, q: 0.8 })] }, 39: clap(1500, 0.14), ...hats((d) => machineHat(380, 7800, d, 1), 0.34, 0.05), ...skinToms(150, 0.35), 49: machineCymbal(410, 1.4, 0.42, -0.3), 51: ride(36, 1.4), 56: { ...cowbell(700, 0.25), pan: 0 }, 70: shaker(7000, 0.08, 0.03) } },
+  { id: 'afrobeat-kit', name: 'Afrobeat Groove Kit', words: 'africa lagos amapiano dance world percussion', hits: { ...small, 36: skinKick(64, 0.3, 0.5), 37: rim(1050, 0.1), 38: skinSnare(235, 0.12, 0.6, 0.13), 39: clap(1150, 0.13), ...hats((d) => skinHat(d, 43), 0.4, 0.07), 41: hand(130, 0.45, 0.25, -0.35), 45: hand(205, 0.35, 0.35, 0), 48: hand(310, 0.22, 0.5, 0.35), 49: crash(45, 1.8, 380), 51: ride(46, 1.6), 54: tambourine(0.14), 56: agogo(760, -0.2), 70: shaker(5800, 0.1, 0.03), 75: claves(2100) } },
+  { id: 'brushed-kit', name: 'Brushed Jazz Kit', words: 'brushes swing soft acoustic quiet club', hits: { ...small, 36: { peak: 0.8, layers: [tone(68, 100, 0.02, 1, 0.42), modes(118, 0.35, 0.25), noise(0.16, 0.03, { lp: 1800 })] }, 37: rim(1900, 0.05), 38: { peak: 0.6, layers: [modes(215, 0.45, 0.16), noise(1, 0.3, { hp: 1600, lp: 9000, attack: 0.006 }), noise(0.5, 0.14, { bp: 2600, q: 0.5, attack: 0.004 })] }, 39: { peak: 0.45, layers: [noise(1, 0.4, { bp: 3600, q: 0.5, attack: 0.06, hold: 0.09 })] }, ...hats((d) => ({ ...skinHat(d, 53), peak: 0.28 }), 0.5, 0.1), ...skinToms(105, 0.75), 49: { ...crash(55, 3.2, 300), peak: 0.4 }, 51: ride(56, 3) }, names: { ...names, 39: 'Brush Sweep' } },
+  { id: 'voltage-kit', name: 'Loose Voltage Kit', words: 'electronic modular glitch idm synth techno experimental', hits: { ...small, 36: kick(50, 420, 0.012, 0.36, 0.25, 0.5), 37: { peak: 0.5, layers: [tone(1800, 5200, 0.006, 1, 0.05)] }, 38: { peak: 0.72, layers: [tone(200, 950, 0.011, 0.8, 0.12), noise(1.1, 0.16, { hp: 2300 }), noise(0.6, 0.08, { bp: 4800, q: 3 })] }, 39: clap(2600, 0.1), ...hats((d) => machineHat(690, 8800, d, 0.2), 0.45, 0.04), ...Object.fromEntries([[41, 95, -0.35], [45, 160, 0], [48, 270, 0.35]].map(([p, hz, pan]) => [p, { peak: 0.7, pan, layers: [tone(hz!, hz! * 5, 0.03, 1, 0.3), { src: 'tri', hz: hz! * 1.5, from: hz! * 6, sweep: 0.02, gain: 0.4, decay: 0.15 }] }])), 49: machineCymbal(610, 2, 0.42, -0.3), 51: machineCymbal(840, 0.7, 0.28, 0.35), 56: { peak: 0.45, pan: -0.2, layers: [modes(810, 1, 0.3, [[1, 1, 1], [1.41, 0.8, 0.7], [2.23, 0.5, 0.4]])] } } },
+  { id: 'sleepy-kit', name: 'Sleepy Attic Kit', words: 'lofi lo-fi chill tape vinyl soft study hip hop', finish: { drive: 0.15, hold: 2, steps: 110, lp: 7000 }, hits: { ...small, 36: skinKick(50, 0.5, 0.15), 37: rim(1000, 0.07), 38: skinSnare(180, 0.18, 0.9, 0.24), 39: clap(850, 0.12), ...hats((d) => skinHat(d, 63), 0.4, 0.08), ...skinToms(72, 0.6), 49: crash(65, 1.2, 260), 51: ride(66, 1.1), 70: shaker(4200, 0.09, 0.03) } },
+  { id: 'pixel-kit', name: 'Pixel Drum Kit', words: '8 bit chiptune game retro console', finish: { hold: 5, steps: 8 }, hits: { ...small, 36: kick(60, 520, 0.022, 0.22, 0.2), 37: rim(1700, 0.03), 38: { peak: 0.7, layers: [tone(230, 520, 0.02, 0.6, 0.07), noise(1, 0.15)] }, 39: { peak: 0.55, layers: [noise(1, 0.09, { bursts: [0.02] })] }, 42: { peak: 0.3, layers: [noise(1, 0.045, { hp: 6000 })] }, 44: { peak: 0.24, layers: [noise(1, 0.03, { hp: 6000 })] }, 46: { peak: 0.3, layers: [noise(1, 0.28, { hp: 6000 })] }, ...machineToms(110, 0.3), 49: { peak: 0.45, layers: [noise(1, 0.9, { hp: 1500 })] }, 51: { peak: 0.3, layers: [noise(1, 0.35, { hp: 4500 }), modes(3100, 0.4, 0.25, [[1, 1, 1]])] } } },
+  {
+    id: 'orchestra-kit', name: 'Orchestra Percussion Kit', words: 'orchestral cinematic film epic concert timpani gong',
+    names: { 36: 'Concert Bass Drum', 37: 'Snare Rim', 38: 'Concert Snare', 41: 'Low Timpani', 42: 'Finger Cymbal', 43: 'Mid Timpani', 45: 'High Timpani', 46: 'Hanging Cymbal', 47: 'Taiko', 49: 'Clash Cymbals', 52: 'Gong', 54: 'Tambourine', 75: 'Castanets', 76: 'Woodblock', 80: 'Sleigh Bells', 81: 'Triangle' },
+    hits: {
+      36: { peak: 0.9, layers: [tone(42, 58, 0.05, 1, 1.5), modes(62, 0.5, 1), noise(0.25, 0.05, { lp: 700 })] }, 37: rim(1500, 0.05), 38: { peak: 0.7, layers: [modes(205, 0.6, 0.22), noise(1, 0.26, { hp: 2200 }), noise(0.5, 0.1, { bp: 1300, q: 0.6 })] },
+      ...Object.fromEntries([[41, 73, -0.3], [43, 98, 0], [45, 131, 0.3]].map(([p, hz, pan]) => [p, { peak: 0.75, pan, layers: [modes(hz!, 1, 1.5, [[1, 1, 1], [1.5, 0.6, 0.8], [1.98, 0.4, 0.6], [2.44, 0.25, 0.45]]), noise(0.25, 0.04, { lp: 900 })] }])),
+      42: { peak: 0.3, pan: 0.3, layers: [modes(3300, 1, 0.5, [[1, 1, 1], [1.51, 0.5, 0.7], [2.4, 0.4, 0.5]])] }, 46: { peak: 0.42, pan: -0.2, layers: [modes(300, 0.9, 3.2, cymbal(75), { hp: 700, attack: 0.02 }), noise(0.5, 1.2, { hp: 5000, attack: 0.03 })] },
+      47: { peak: 0.85, layers: [tone(66, 105, 0.03, 1, 0.7), modes(92, 0.6, 0.5), noise(0.4, 0.03, { bp: 900, q: 0.7 })] }, 49: crash(77, 3.4, 290), 52: { peak: 0.55, layers: [modes(88, 1, 5, cymbal(78, 60, 22), { attack: 0.01 }), tone(70, 74, 0.1, 0.5, 2.5)] },
+      54: tambourine(0.3), 75: { peak: 0.45, pan: 0.2, layers: [modes(1500, 1, 0.05, [[1, 1, 1], [1.9, 0.6, 0.7]], { bursts: [0.035] }), noise(0.6, 0.02, { bp: 2600, q: 1, bursts: [0.035] })] }, 76: { peak: 0.5, pan: -0.25, layers: [modes(760, 1, 0.12, [[1, 1, 1], [2.45, 0.5, 0.5]])] },
+      80: { peak: 0.3, pan: 0.35, layers: [modes(3900, 1, 0.3, cymbal(79, 26, 2.4), { bursts: [0.03, 0.055] }), noise(0.3, 0.12, { hp: 7000, bursts: [0.03] })] }, 81: triangle(3),
+    },
+  },
+  {
+    id: 'effects-kit', name: 'Sound Effects Kit', words: 'fx sfx riser impact sweep laser transition cinematic whoosh',
+    names: { 36: 'Deep Impact', 37: 'Click', 38: 'Metal Slam', 39: 'Glass Break', 41: 'Falling Bomb', 42: 'Short Zap', 51: 'Power Down', 46: 'Laser', 48: 'Power Up', 49: 'Explosion', 70: 'Riser', 45: 'Whoosh', 54: 'Alarm', 75: 'Steam', 56: 'Water Drop', 81: 'Magic Sparkle' },
+    hits: {
+      36: { peak: 0.9, drive: 0.3, layers: [tone(34, 120, 0.09, 1, 2.6), noise(0.5, 0.5, { lp: 500 }), noise(0.3, 0.04, { bp: 1800 })] }, 37: { peak: 0.5, layers: [modes(2200, 1, 0.02, [[1, 1, 1], [1.7, 0.6, 1]]), noise(0.5, 0.004, { hp: 3000 })] },
+      38: { peak: 0.75, layers: [modes(210, 1, 1.4, cymbal(91, 40, 18)), noise(0.6, 0.08, { bp: 1500, q: 0.6 }), tone(80, 160, 0.03, 0.6, 0.3)] }, 39: { peak: 0.55, layers: [modes(2700, 1, 0.5, cymbal(92, 36, 4), { bursts: [0.03, 0.05, 0.11] }), noise(0.6, 0.12, { hp: 5000, bursts: [0.03, 0.07] })] },
+      41: { peak: 0.7, layers: [tone(180, 1800, 0.45, 1, 1.8)] }, 42: { peak: 0.45, layers: [tone(500, 6500, 0.02, 1, 0.1)] }, 51: { peak: 0.6, layers: [{ src: 'tri', hz: 45, from: 420, sweep: 0.4, gain: 1, decay: 1.6 }] }, 46: { peak: 0.5, layers: [tone(220, 4800, 0.08, 1, 0.45), { src: 'tri', hz: 180, from: 3600, sweep: 0.07, gain: 0.5, decay: 0.35 }] },
+      48: { peak: 0.55, layers: [{ src: 'tri', hz: 1300, from: 160, sweep: 0.3, gain: 1, decay: 1.4, hold: 0.4 }] }, 49: { peak: 0.9, drive: 0.4, layers: [noise(1, 2.2, { lp: 900 }), noise(0.5, 0.9, { bp: 2200, q: 0.5 }), tone(38, 110, 0.06, 0.9, 1.4)] },
+      70: { peak: 0.6, layers: [tone(2600, 180, 1.1, 1, 0.5, { hold: 1.8, attack: 0.02 }), noise(1, 0.4, { bp: 3200, q: 0.6, hold: 1.8, attack: 0.6 })] }, 45: { peak: 0.55, layers: [noise(1, 0.5, { bp: 1400, q: 0.8, attack: 0.09, hold: 0.25 })] },
+      54: { peak: 0.45, layers: [{ src: 'metal', hz: 620, gain: 1, decay: 0.25, bp: 1500, q: 2, bursts: [0.12, 0.24], hold: 0.05 }] }, 75: { peak: 0.4, layers: [noise(1, 0.7, { hp: 5500, attack: 0.01, hold: 0.3 })] }, 56: { peak: 0.55, layers: [tone(1500, 480, 0.03, 1, 0.12)] },
+      81: { peak: 0.35, pan: 0.3, layers: [modes(2100, 1, 1.4, [[1, 0.6, 1], [1.26, 0.6, 0.9], [1.5, 0.6, 0.8], [2, 0.7, 0.8], [2.52, 0.5, 0.6], [3, 0.5, 0.5]], { bursts: [0.05, 0.1, 0.16] })] },
+    },
+  },
 ];
+
+/** More words to find the first kits by. */
+const oldWords: Record<string, string> = {
+  'studio-kit': 'acoustic pop live natural', 'rock-kit': 'acoustic loud metal', 'boom-kit': '808 hip hop electro retro', 'club-kit': '909 dance edm', 'trap-kit': '808 hip hop', 'dusty-kit': 'lofi lo-fi hip hop vinyl',
+  'warehouse-kit': 'techno industrial', 'house-kit': 'dance disco', 'percussion-kit': 'latin congas bongos world',
+};
 
 // --- Instruments ---------------------------------------------------------------------------------
 
@@ -289,7 +330,7 @@ export function drumSound(value: ParamValue | undefined): { kit: Kit; pitch: num
   return kit?.hits[pitch] ? { kit, pitch, name: (kit.names ?? names)[pitch]! } : null;
 }
 
-const families = [[41, 45, 48, 60, 61, 62, 63, 64], [36, 41], [38, 37, 39], [54, 70, 75, 56, 76, 67, 68, 81], [42, 44, 46, 70], [49, 51]];
+const families = [[41, 45, 48, 60, 61, 62, 63, 64, 43, 47], [36, 41], [38, 37, 39], [54, 70, 75, 56, 76, 67, 68, 81, 80], [42, 44, 46, 70], [49, 51, 52]];
 
 /** What can take a drum's place: first the same drum of the other kits, then related ones. A sound that kits share is listed once. */
 export function soundsFor(kitId: string, pitch: number): { drum: string; sounds: { value: string; label: string }[] }[] {
@@ -315,6 +356,7 @@ export const kits: InstrumentDef[] = list.map((kit) => ({
   id: kit.id,
   name: kit.name,
   category: 'drums',
+  words: kit.words ?? oldWords[kit.id],
   params: defs,
   pads: Object.keys(kit.hits).map(Number).map((pitch) => ({ pitch, name: (kit.names ?? names)[pitch]! })),
   /** `pads` are drums the user has given a sound from a file. */

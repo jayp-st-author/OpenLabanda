@@ -6,12 +6,15 @@
  * sample-accurate and also reliable on offline contexts. A lane holds 0 (nothing) or
  * 1 + velocity(12 bits) + pitch(7 bits) << 12 + the lane's note count(4 bits) << 19, so that a note
  * taking over from an equal one still shows as a change.
- * Macros arrive on k-rate params m0..m11, in the order of processorOptions.keys.
+ * Macros arrive on k-rate params m0..m15, in the order of processorOptions.keys. The first `own` of them are the preset's;
+ * the rest are the knobs every instrument has, which leave the sound exactly as it is until they are turned.
+ *
+ * A preset can add `layers`: more voices for the same note, each with settings of its own on top of the preset's.
  */
 import { defineWorklet } from '../engine/worklet.ts';
 
 export const LANES = 24;
-export const MACROS = 12;
+export const MACROS = 16;
 
 defineWorklet('openlabanda-synth', `
 const LANES = ${LANES}, MACROS = ${MACROS}, MAX_VOICES = 40, CHUNK = 32;
@@ -19,6 +22,8 @@ const SR = sampleRate, TAU = Math.PI * 2, SIZE = 4096, MASK = SIZE - 1;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 /** Per-sample factor that falls 60 dB in t seconds. */
 const fall = (t) => Math.exp(-6.9078 / (Math.max(t, 0.001) * SR));
+/** Goes from 0 to 1 without a corner. */
+const soft = (x) => (x >= 1 ? 1 : x * x * (3 - 2 * x));
 /** Counting numbers, spread evenly over 0..1. */
 const spread = (n) => (n * 0.618034) % 1;
 const random = (seed) => () => { seed = (Math.imul(seed, 1664525) + 1013904223) | 0; return (seed >>> 0) / 4294967296; };
@@ -43,6 +48,14 @@ for (let j = 0; j <= 18; j++) {
   waves.sine.push(j ? waves.sine[0] : table(1, () => 1));
 }
 waves.pulse = waves.saw;
+/** A wave given as the levels of its harmonics. Its tables are made when they are first heard. */
+const drawn = new Map();
+const custom = (amps) => {
+  const key = amps.join();
+  if (!drawn.has(key)) drawn.set(key, []);
+  const list = drawn.get(key);
+  return (l) => (list[l] = list[l] || table(Math.min(amps.length, Math.floor(512 / 2 ** (l / 2))), (k) => amps[k - 1]));
+};
 /** Smooth curve through b and c, f of the way along. */
 const hermite = (a, b, c, d, f) => b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
 const level = (hz) => clamp(Math.ceil(2 * Math.log2((1024 * hz) / SR)), 0, 18);
@@ -91,7 +104,7 @@ const env = new Float64Array(128), tl = new Float64Array(128), tr = new Float64A
 
 class Voice {
   constructor(p, pitch, vel, rnd) {
-    this.p = p; this.pitch = this.cur = pitch; this.vel = vel; this.rnd = rnd;
+    this.p = p; this.pitch = this.cur = pitch; this.off = 0; this.beat = 0; this.vel = vel; this.rnd = rnd;
     this.age = 0; this.held = true; this.killed = false; this.done = false; this.amp = vel ** 1.4;
     this.v = 0; this.pos = 0; this.stage = 0; this.drv = null;
     this.up = 1 / (Math.max(p.attack || 0, 0.0015) * SR);
@@ -102,8 +115,21 @@ class Voice {
     if (this.burst) this.burst.f.set(p.knockhz || 200, 0.8);
   }
   release(t) { this.held = false; this.stage = 2; this.rk = fall(t); }
-  off() { this.release(this.p.release); }
+  letGo() { this.release(this.p.release); }
   kill() { this.killed = true; this.release(0.007); }
+  /** How far into the current step of a pattern it is, in steps. */
+  get into() { return this.beat - Math.floor(this.beat); }
+  /** Opens and shuts the sound in the rhythm of the pattern, down to nothing between the steps. */
+  gate(s, e) {
+    const p = this.p, inc = p.arprate * p.bpm / (60 * SR), rise = 0.004 * SR * inc, open = clamp(p.arpgate || 0.8, 0.1, 0.98);
+    let b = this.beat;
+    for (let i = s; i < e; i++) {
+      const at = Math.floor(b), u = b - at;
+      env[i] *= u < open ? soft(u / rise) * soft((open - u) / (2 * rise)) * (1 - u / open) ** (p.arpfall || 0) * p.arp[at % p.arp.length][1] : 0;
+      b += inc;
+    }
+    this.beat = b;
+  }
   /** Amplitude for samples s..e. Releases aim just below zero so they really end. */
   envelope(s, e) {
     let v = this.v;
@@ -118,6 +144,7 @@ class Voice {
     }
     this.v = v;
     if (this.stage === 1 && v < 1e-5) this.done = true;
+    if (this.p.arp && this.p.arprate > 0.01) this.gate(s, e);
   }
   hz(n) {
     const p = this.p, t = this.age / SR;
@@ -128,6 +155,8 @@ class Voice {
     let x = this.cur + p.bend;
     if (p.vibrato) x += (p.vibrato / 100) * clamp((t - (p.vibdelay || 0)) / 0.5, 0, 1) * Math.sin(TAU * (p.vibrate || 5.2) * t + (p.vibdelay ? 0 : this.vph));
     if (p.sweep) x += p.sweep * Math.exp(-t / (p.sweeptime || 0.03));
+    if (p.siren) x += p.siren * Math.sin(TAU * (p.sirenrate || 2) * t);
+    if (p.arp && p.arprate > 0.01) x += p.arp[Math.floor(this.beat) % p.arp.length][0];
     this.age += n;
     return 440 * 2 ** ((x - 69) / 12);
   }
@@ -157,11 +186,11 @@ class Subtractive extends Voice {
     this.units = [];
     const n = p.unison || 1;
     for (const [wave, semis, gain, width] of p.oscs) {
-      const count = wave === 'sine' ? 1 : n;
+      const count = wave === 'sine' ? 1 : n, own = Array.isArray(wave) && custom(wave);
       for (let u = 0; u < count; u++) {
         const pos = count > 1 ? (2 * u) / (count - 1) - 1 : 0;
         this.units.push({
-          t: waves[wave], r: 2 ** (semis / 12), g: gain / Math.sqrt(count), w: wave === 'pulse' ? width || 0.5 : 0,
+          t: own ? null : waves[wave], own, r: 2 ** (semis / 12), g: gain / Math.sqrt(count), w: wave === 'pulse' ? width || 0.5 : 0,
           pos: pos + (count > 2 ? (rnd() - 0.5) * 0.15 : 0), pan: pos * (u & 1 ? -1 : 1), ph: n > 1 ? spread(this.units.length) : 0,
         });
       }
@@ -175,7 +204,7 @@ class Subtractive extends Voice {
     const p = this.p, t = this.age / SR, hz = this.hz(e - s), st = this.stereo;
     for (let i = s; i < e; i++) tl[i] = tr[i] = 0;
     for (const u of this.units) {
-      const f = hz * u.r * 2 ** ((u.pos * (p.detune || 0)) / 1200), inc = f / SR, tab = u.t[level(f)];
+      const f = hz * u.r * 2 ** ((u.pos * (p.detune || 0)) / 1200), inc = f / SR, tab = u.own ? u.own(level(f)) : u.t[level(f)];
       const gl = u.g * (st ? 1 - u.pan * p.width * 0.8 : 1), gr = u.g * (1 + u.pan * p.width * 0.8);
       const width = u.w ? clamp(u.w + (p.pwm ? p.pwm * 0.3 * Math.sin(TAU * 0.7 * t + this.vph) : 0), 0.05, 0.95) : 0;
       let w = u.last || width;
@@ -202,7 +231,7 @@ class Subtractive extends Voice {
     if (p.cutoff) {
       const fa = p.fattack || 0.001, fs = p.fsustain || 0;
       // Where the filter should be at the end of the step, however long that is: blocks cut the steps differently each time.
-      const t = this.age / SR, fe = t < fa ? t / fa : fs + (1 - fs) * Math.exp((-6.9 * (t - fa)) / (p.fdecay || 1));
+      const t = p.arp && p.arprate > 0.01 ? this.into * 60 / (p.arprate * p.bpm) : this.age / SR, fe = t < fa ? t / fa : fs + (1 - fs) * Math.exp((-6.9 * (t - fa)) / (p.fdecay || 1));
       const track = p.track === undefined ? 0.5 : p.track, velf = p.velf === undefined ? 2 : p.velf;
       const oct = Math.log2(p.cutoff) + (track * (this.cur - 60)) / 12 + (p.envamt || 0) * fe + velf * (this.vel - 0.6)
         + (p.wah ? p.wah * Math.sin(TAU * (p.wahrate || 0.2) * t + this.vph) : 0);
@@ -387,7 +416,7 @@ class Sample extends Voice {
     this.lp = [new Filter(), new Filter()];
     this.fade = 1;
   }
-  off() { if (this.p.mode || !this.pad.oneShot) this.release(this.pad.release ?? this.p.release); }
+  letGo() { if (this.p.mode || !this.pad.oneShot) this.release(this.pad.release ?? this.p.release); }
   /** The sound at a place that may lie between two samples. */
   look(d, at) {
     if (this.mirror >= 0) at = Math.max(0, this.mirror - at);
@@ -440,7 +469,11 @@ const delayed = (line, w, ms) => {
   const x = w - ms * 0.001 * SR + 4096, k = Math.floor(x);
   return hermite(line[(k - 1) & 4095], line[k & 4095], line[(k + 1) & 4095], line[(k + 2) & 4095], x - k);
 };
+/** Keeps a note inside the range of MIDI by whole octaves. */
+const fold = (x) => { while (x > 127) x -= 12; while (x < 0) x += 12; return x; };
+const switches = { octave: true, mono: true };
 const kinds = { sub: Subtractive, fm: Fm, modal: Modal, pluck: Pluck, sample: Sample };
+const WIDE = Math.min(1000, Math.round(0.0113 * SR));
 const laneNames = Array.from({ length: LANES }, (_, i) => 'l' + i);
 const macroNames = Array.from({ length: MACROS }, (_, i) => 'm' + i);
 
@@ -457,7 +490,10 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
   }
   constructor({ processorOptions: o }) {
     super();
-    this.p = { ...o.preset, bend: 0 }; this.keys = o.keys; this.Kind = kinds[o.preset.kind];
+    this.p = { ...o.preset, bend: 0 }; this.keys = o.keys;
+    // A parameter only holds 24 bits. For the knobs that presets didn't have before, it stands for the preset's own number.
+    this.own = o.own === undefined ? o.keys.length : o.own; this.usual = o.keys.map((k) => this.p[k]);
+    this.layers = [this.p, ...(o.preset.layers || []).map((layer) => Object.assign(Object.create(this.p), layer))];
     this.pads = o.pads || []; this.audio = o.audio || {};
     this.voices = []; this.held = []; this.events = [];
     this.last = new Float32Array(LANES); this.killed = 0; this.quiet = 1e9; this.first = true; this.dead = false;
@@ -467,6 +503,9 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       const f = [new Filter(), new Filter()]; f.forEach((x) => x.set(hz, q)); return { f, gain: gain / q };
     });
     this.line = new Float32Array(4096); this.w = 0; this.song = 0;
+    this.toned = false; this.tone = [new Filter(), new Filter()]; this.thin = [new Filter(), new Filter()];
+    if (this.p.lowcut) for (const f of this.thin) f.set(this.p.lowcut, 0.7);
+    this.side = new Float32Array(1024); this.sideAt = 0;
     this.port.onmessage = ({ data }) => {
       if (data.dispose) { this.dead = true; this.voices = []; return; }
       Object.assign(this.audio, data.audio);
@@ -474,7 +513,8 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     };
   }
   start(lane, code) {
-    const p = this.p, pitch = ((code - 1) >> 12) & 127, vel = ((code - 1) & 4095) / 4095;
+    const p = this.p, key = ((code - 1) >> 12) & 127, vel = ((code - 1) & 4095) / 4095;
+    const pitch = p.octave ? fold(key + 12 * Math.round(p.octave)) : key;
     for (const v of this.voices) if (v.held && v.lane === lane) v.kill();
     this.held = this.held.filter((h) => h.lane !== lane);
     this.held.push({ lane, pitch });
@@ -484,28 +524,40 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       audio = pad && this.audio[pad.assetId];
       if (!audio) return;
       if (pad.chokeGroup && !p.mode) for (const v of this.voices) if (v.pad.chokeGroup === pad.chokeGroup) v.kill();
-    } else if (p.glide > 0.001) {
-      // Overlapping notes slide; notes struck together stay a chord.
-      const v = this.voices.find((x) => x.held && x.age > 0.03 * SR);
-      if (v) { v.pitch = pitch; v.lane = lane; return; }
+    } else if (p.glide > 0.001 || p.mono) {
+      // Overlapping notes slide; notes struck together stay a chord, unless there is only one voice.
+      const v = this.voices.find((x) => x.held && (p.mono || x.age > 0.03 * SR));
+      if (v) { this.move(v.lane, pitch, lane); return; }
+      if (p.mono) for (const x of this.voices) if (!x.killed) x.kill();
     }
     const live = this.voices.filter((v) => !v.killed);
     if (live.length >= MAX_VOICES) (live.find((v) => !v.held) || live[0]).kill();
     // Chance of its own for each note: the same note sounds the same wherever playing started and whatever
     // was played before it. What our sound is missing from an imported song was measured against it.
-    const v = new this.Kind(p, pitch, vel, random(Math.imul(pitch, 0x9e3779b1)), pad, audio);
-    v.lane = lane;
-    this.voices.push(v);
+    this.layers.forEach((q, i) => {
+      const at = i ? fold(pitch + (q.semis || 0)) : pitch;
+      const v = new kinds[q.kind](q, at, vel, random(Math.imul(pitch, 0x9e3779b1) + i), pad, audio);
+      if (i) { v.off = at - pitch; v.amp *= (q.level === undefined ? 1 : q.level) * (p.blend === undefined ? 1 : p.blend); }
+      v.lane = lane;
+      this.voices.push(v);
+    });
+  }
+  /** All that sounds for one key goes to another pitch, and from now on belongs to the lane "to". */
+  move(from, pitch, to) {
+    for (const v of this.voices) if (v.held && v.lane === from) {
+      v.pitch = pitch + v.off; v.lane = to;
+      // Struck at the same moment: nothing has been heard yet, so there is nothing to slide from.
+      if (!v.age) v.cur = v.pitch;
+    }
   }
   stop(lane) {
     this.held = this.held.filter((h) => h.lane !== lane);
-    for (const v of this.voices) if (v.held && v.lane === lane) {
-      // Letting go of a slide returns to the note still held under it.
-      const back = this.p.glide > 0.001 && this.held.findLast((h) => !this.voices.some((x) => x.held && x.lane === h.lane));
-      if (back) { v.pitch = back.pitch; v.lane = back.lane; }
-      // A one-shot rings on, but no longer belongs to the lane, whose next note must not cut it.
-      else { v.off(); v.lane = -1; }
-    }
+    if (!this.voices.some((v) => v.held && v.lane === lane)) return;
+    // Letting go of a slide returns to the note still held under it.
+    const back = (this.p.glide > 0.001 || this.p.mono) && this.held.findLast((h) => !this.voices.some((x) => x.held && x.lane === h.lane));
+    if (back) this.move(lane, back.pitch, back.lane);
+    // A one-shot rings on, but no longer belongs to the lane, whose next note must not cut it.
+    else for (const v of this.voices) if (v.held && v.lane === lane) { v.letGo(); v.lane = -1; }
   }
   render(s, end) {
     // In steps counted from the start of the song, or a note would sound a little different wherever playing starts.
@@ -531,6 +583,17 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       if (d > 0) for (let i = 0; i < n; i++) b[i] = this.drive[c].run(b[i] * g * 0.4) * o * 2.5;
       if (p.cab) { this.cab[c].set(p.cab, 0.75); for (let i = 0; i < n; i++) b[i] = this.cab[c].run(b[i]); }
     }
+    if (p.lowcut) for (let c = 0; c < 2; c++) {
+      const b = B[c], f = this.thin[c];
+      for (let i = 0; i < n; i++) { const v = b[i]; f.run(v); b[i] = v - f.bp / 0.7 - f.lp; }
+    }
+    // Samples have a tone of their own, for each pad. Fully open it isn't there at all. Once turned, it stays until the instrument is silent, or it would click.
+    const tone = p.kind === 'sample' ? 20000 : p.tone;
+    if (tone < 19999 && !this.toned) {
+      this.toned = true;
+      for (let c = 0; c < 2; c++) { this.tone[c] = new Filter(); this.tone[c].y = B[c][0]; }
+    } else if (this.toned && !this.voices.length && this.quiet > 0.1 * SR) this.toned = tone < 19999;
+    if (this.toned) for (let c = 0; c < 2; c++) this.tone[c].sweep(B[c], 0, n, tone, 0.7);
     const ch = p.chorus || 0, tm = p.trem || 0, W = this.line, rate = p.chorusrate || 0.6;
     for (let i = 0; i < n; i++) {
       let l = this.L[i], r = this.R[i];
@@ -545,6 +608,12 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
         const m = Math.sin(TAU * (p.tremrate || 5) * t) * 0.5, k = p.trempan ? -1 : 1;
         l *= 1 - tm * (0.5 + m); r *= 1 - tm * (0.5 + k * m);
       }
+      if (p.widen !== undefined) {
+        // The middle a moment later, added to one side and taken from the other: together they are what they were.
+        const S = this.side, d = S[(this.sideAt + 1024 - WIDE) & 1023] * p.widen * 0.7;
+        S[this.sideAt] = (l + r) * 0.5; this.sideAt = (this.sideAt + 1) & 1023;
+        l += d; r -= d;
+      }
       l *= p.gain; r *= p.gain;
       // A ceiling just under full scale; everything below 0.8 passes untouched.
       if (l > 0.8 || l < -0.8) l = Math.sign(l) * (0.8 + 0.18 * Math.tanh((Math.abs(l) - 0.8) / 0.18));
@@ -556,8 +625,9 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     if (this.dead) return false;
     const p = this.p, events = this.events, n = oL.length;
     for (let i = 0; i < this.keys.length; i++) {
-      const key = this.keys[i], to = params[macroNames[i]][0], d = to - p[key];
-      if (d) p[key] = this.first || Math.abs(d) < 1e-4 * Math.abs(to) + 1e-6 ? to : p[key] + d * 0.3;
+      const key = this.keys[i], usual = this.usual[i], set = params[macroNames[i]][0];
+      const to = i >= this.own && set === Math.fround(usual) ? usual : set, d = to - p[key];
+      if (d) p[key] = this.first || switches[key] || Math.abs(d) < 1e-4 * Math.abs(to) + 1e-6 ? to : p[key] + d * 0.3;
     }
     p.bend = params.bend[0];
     this.first = false;

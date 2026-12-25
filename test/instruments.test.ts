@@ -1,17 +1,14 @@
 import { beforeAll, expect, test } from 'vitest';
 import type { InstrumentDef } from '../src/instruments/types.ts';
 import { defaultInstrumentParams, instruments } from '../src/instruments/registry.ts';
-import { RATE, cents, cut, db, each, jump, peak, probe, render, rms, type Sound } from './instruments-render.ts';
-
-/** Share of the sound's energy in fast movement: rises with brightness, whatever the level. */
-const brightness = (s: Sound) => {
-  const d = s.map((c) => c.map((v, i) => (i ? v - c[i - 1]! : 0))) as Sound;
-  return rms(d) / rms(s);
-};
+import { presets } from '../src/instruments/presets.ts';
+import { RATE, brightness, cents, cut, db, each, jump, peak, probe, render, rms } from './instruments-render.ts';
 
 /** SOUND_TABLE=<pattern> prints the measurements of matching instruments, for tuning presets. */
 const table = process.env.SOUND_TABLE;
-const melodic = instruments.filter((i) => i.category !== 'drums' && i.category !== 'sampler' && new RegExp(table ?? '').test(i.id));
+// The later ones are measured the same way, and more strictly, in new-sounds-1 to 4.
+const first = new Set(presets.map((p) => p.id));
+const melodic = instruments.filter((i) => first.has(i.id) && new RegExp(table ?? '').test(i.id));
 
 interface Measured {
   def: InstrumentDef; release: number; loud: number; ffPeak: number; a3: number; a4: number;
@@ -58,9 +55,9 @@ beforeAll(async () => {
 /** Every instrument that fails a condition, with its number, so one run shows them all. */
 const failures = (bad: (m: Measured) => boolean, show: (m: Measured) => number) => all.filter(bad).map((m) => `${m.def.id} ${show(m).toFixed(2)}`);
 
-test('there are at least 40 melodic instruments, each with 4 to 8 knobs', () => {
+test('there are at least 40 melodic instruments, each with 4 to 16 knobs', () => {
   expect(all.length).toBeGreaterThanOrEqual(40);
-  expect(instruments.filter((i) => i.category !== 'drums' && (i.params.length < 4 || i.params.length > 8)).map((i) => i.id)).toEqual([]);
+  expect(instruments.filter((i) => i.category !== 'drums' && (i.params.length < 4 || i.params.length > 16)).map((i) => i.id)).toEqual([]);
 });
 test('A3 and A4 are in tune, bells included', () => {
   expect(failures((m) => !(Math.abs(m.a3) < 10), (m) => m.a3)).toEqual([]);

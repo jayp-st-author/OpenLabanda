@@ -25,7 +25,9 @@ const say = ({ played, missed, invented, wrong }: Score) => (
 
 describe('drums in a recording', () => {
   // The percussion kit has congas and shakers where the others have kicks and snares.
-  const kits = instruments.filter((i) => i.category === 'drums' && i.id !== 'percussion-kit');
+  // So have the orchestra and the sound effects, and the kits of beeps and noise don't sound like a drummer at all.
+  const others = ['percussion-kit', 'orchestra-kit', 'effects-kit', 'pixel-kit', 'voltage-kit'];
+  const kits = instruments.filter((i) => i.category === 'drums' && !others.includes(i.id));
 
   it.each(BEATS.map((b) => [b.name, b] as const))('are found with every kit: %s', async (_, beat) => {
     const notes = notesOf(beat);

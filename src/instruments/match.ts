@@ -114,6 +114,36 @@ const kits = compile([
 
 export const rules = { melodic, kits };
 
+/**
+ * Names that the rules above know nothing or little about. They are only asked then, so that a song brought over again
+ * gets the instruments it had. The last word is the family: where the rules above still guess one, it has to be the same.
+ */
+type More = [words: RegExp, id: string, family: string];
+const family = (name: string, list: [words: string, id: string][]): More[] => compile(list).map(([re, id]) => [re, id, name]);
+
+export const more = {
+  melodic: [
+    ...family('guitar', [
+      ['charangos?', 'andean-charango'], ['cuatro puertorrique ?n?o', 'island-cuatro'], ['cuatros?', 'plains-cuatro'], ['requintos?', 'requinto-guitar'], ['tres cubano|cuban tres', 'cuban-tres'],
+      ['ouds?', 'desert-oud'], ['(slide|lap|pedal) .. guitar', 'slide-guitar'], ['resonator', 'cone-guitar'],
+    ]),
+    ...family('bass', [
+      ['guitarron', 'guitarron'], ['dub bass', 'dub-bass'], ['organ bass', 'organ-bass'], ['(trance|psy|psytrance) bass', 'trance-bass'], ['donk .. bass', 'donk-bass'], ['(muted|damped) bass', 'damped-bass'],
+      ['(distorted|fuzz|overdriven|dirty|gritty) .. bass', 'gritty-bass'], ['sine bass', 'sine-sub'],
+    ]),
+    ...family('synth', [['(fuzz|fuzzy|distorted|gritty) .. leads?', 'fuzz-lead'], ['fifths? leads?', 'fifth-lead'], ['octave leads?', 'octave-lead'], ['g ?funk .. leads?', 'whine-lead']]),
+    ...family('organ', [['musette', 'musette-accordion'], ['concertinas?|squeezebox', 'button-accordion']]),
+    ...family('wind', [['bansuri|quena', 'bamboo-flute'], ['zamponas?|zampo as?|siku', 'andean-pipes'], ['bag ?pipes?', 'highland-pipes'], ['tubas?|sousaphones?', 'low-brass']]),
+    ...family('mallet', [['santur', 'hammered-dulcimer'], ['timpani|kettledrums?', 'tuned-timpani'], ['singing bowls?', 'singing-bowl'], ['handbells?', 'brass-handbells']]),
+    ...family('strings', [['koras?', 'river-kora']]),
+    ...family('voice', [['monks?|gregorian', 'monk-choir'], ['humming', 'humming-choir'], ['whispers?|whispering', 'whisper-choir'], ['vocoder|talk ?box', 'robot-voice']]),
+  ],
+  kits: family('drums', [
+    ['reggaeton|dembow|perreo|moombahton|dancehall', 'dembow-kit'], ['orchestras?|orchestral|cinematic|timpani|taikos?', 'orchestra-kit'], ['sfx|fx|sound effects', 'effects-kit'],
+    ['chip|chiptunes?|8 ?bit|pixel|arcade', 'pixel-kit'], ['glitch|idm|modular', 'voltage-kit'], ['amapiano', 'afrobeat-kit'],
+  ]),
+};
+
 /** Track types, used when the name says nothing. */
 export const typeRules: Rule[] = [
   [/bass/, 'synth-bass'],
