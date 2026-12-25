@@ -31,7 +31,8 @@ test('a badly balanced song ends near its targets, with room above it', async ()
   expect(peak).toBeGreaterThan(-12);
 
   // The other side of the comparison is as loud.
-  const before = await work.asLoud(apply.removeMix(mixed), mixed, sounds);
+  const { song: before, equal } = await work.asLoud(apply.removeMix(mixed), mixed, sounds);
+  expect(equal).toBe(true);
   const loud = async (x: Project) => integratedLufs(await renderProject(x, sounds, { start: 0, end: 8, tail: 0 }))!;
   expect(Math.abs(await loud(before) - await loud(mixed))).toBeLessThan(1);
 });

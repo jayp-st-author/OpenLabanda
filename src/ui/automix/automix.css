@@ -5,16 +5,17 @@
 
 .strip .automix-row > .dock-pop-button > svg:first-child { display: none; }
 
-/* A row of its own between the tools and the tracks. The clips begin as much lower, so they stay beside their tracks. */
-.studio-main:has(> .automix-row) { grid-template-rows: 40px 30px minmax(0, 1fr); }
+/* A row of its own between the tools and the tracks. The timeline shares the rows, so its clips begin lower too, right below the ruler. */
 .studio-main > .automix-row { grid-area: 2 / 1; background: var(--panel); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .studio-main > .automix-row > .dock-pop-button { height: 29px; padding: 0 10px; border: 0; border-radius: 0; background: none; font-weight: 500; }
 .studio-main > .automix-row > .dock-pop-button:hover { background: var(--raised); }
 .studio-main > .automix-row > .dock-pop-button.on > svg:first-child { color: var(--lamp); }
 .studio-main > .automix-row > .dock-pop-button > svg:last-child { transform: rotate(-90deg); }
-.studio-main:has(> .automix-row) > .heads { grid-area: 3 / 1; }
-.studio-main:has(> .automix-row) > .tl { grid-area: 1 / 2 / 4 / 3; }
-.studio-main:has(> .automix-row) .tl-scroll { margin-top: 30px; }
+.studio-main:has(> .automix-row) {
+  .tl-ruler { grid-row: 1 / 3; align-self: end; }
+  .tl-tools { grid-row: 1 / 3; top: auto; bottom: 1px; }
+  .tl-playhead { grid-row: 3; top: -26px; }
+}
 
 .automix { display: flex; flex-direction: column; gap: 10px; width: 460px; max-width: 100%; }
 .automix-line { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }

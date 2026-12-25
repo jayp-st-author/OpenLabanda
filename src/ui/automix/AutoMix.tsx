@@ -54,7 +54,7 @@ function Tracks() {
 }
 
 export function AutoMixPanel() {
-  const { style, amount, plan, working, before, matching } = useAutoMix();
+  const { style, amount, plan, working, before, matching, equal } = useAutoMix();
   const made = useStudio((s) => hasMix(s.project));
   const { playing, recording } = useTransportState();
   // Nobody should go on with the old mix in their ears without knowing.
@@ -84,7 +84,7 @@ export function AutoMixPanel() {
         <div className="automix-line">
           <Choice label="Listen to the song before or after AutoMix" value={before ? 'before' : 'after'} options={SIDES} onChange={(side) => (side === 'before' ? run(hearBefore()) : hearAfter())} />
           <Button icon={playing ? 'stop' : 'play'} disabled={recording} onClick={() => (playing ? transport.stop() : run(transport.play()))}>{playing ? 'Stop' : 'Play'}</Button>
-          <span className="dim" role="status">{matching ? 'Making both equally loud' : 'Both are equally loud'}</span>
+          <span className="dim" role="status">{matching ? 'Making both equally loud' : equal ? 'Both are equally loud' : equal === false && 'Before and After may differ in loudness'}</span>
         </div>
       )}
       <Tracks />

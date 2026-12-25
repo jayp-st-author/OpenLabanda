@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Plan } from '../src/analysis/automix.ts';
-import { duplicateTrack, updateTrack } from '../src/model/ops.ts';
+import { duplicateTrack, fingerprint, newMidiRegion, updateTrack } from '../src/model/ops.ts';
 import { lane, type Project, type Track } from '../src/model/types.ts';
 import { validateProject } from '../src/storage/validate.ts';
 import { toChain } from '../src/ui/dock/chain.ts';
@@ -111,6 +111,113 @@ describe('AutoMix in the song', () => {
   });
 });
 
+describe('settings from a damaged file', () => {
+  const good = { style: 'warm', amount: 0.5, was: { volume: 0.4, pan: 0 }, set: { volume: 1, pan: 0 } };
+  const now = (memo: unknown, more: Partial<Track> = {}): Track => ({ ...named('Guitar'), volume: 1, pan: 0, effects: [{ id: 'x', type: 'cuts-and-bell-eq', bypass: false, params: { automix: JSON.stringify(memo) } }], ...more });
+  const points = [{ time: 0, value: 0.5 }, { time: 1, value: 1 }];
+  it('is read when it is whole', () => expect(apply.withoutMix(now(good))).toMatchObject({ volume: 0.4, effects: [] }));
+  it.each<[string, unknown]>([
+    ['nothing', null], ['a style every object has', { ...good, style: 'toString' }], ['another', { ...good, style: '__proto__' }], ['a role every object has', { ...good, role: 'constructor' }],
+    ['no volume', { ...good, was: { volume: null, pan: 0 } }], ['a text as volume', { ...good, was: { volume: '0.4', pan: 0 } }], ['no side', { ...good, was: { volume: 0.4, pan: null } }],
+    ['no amount', { ...good, amount: null }], ['a list as amount', { ...good, amount: [0.5] }], ['texts as points', { ...good, was: { ...good.was, points: ['1', null] }, set: { ...good.set, scale: 1 } }],
+    ['a text as scale', { ...good, set: { ...good.set, scale: '2' } }], ['no scale', { ...good, set: { ...good.set, scale: null } }],
+  ])('counts for nothing with %s', (_, memo) => {
+    const t = now(memo, { automation: { [lane.volume]: points } });
+    expect(apply.withoutMix(t)).toMatchObject({ volume: 1, pan: 0, effects: [], automation: { [lane.volume]: points } });
+    expect(apply.mixOf({ ...song(), tracks: [t] })).toBeNull();
+  });
+  it('a track with the name of something every object has gets no role from it', async () => {
+    studio().open({ ...song(), id: 'odd', tracks: song().tracks.map((t) => (t.name === 'Guitar' ? { ...t, id: 'constructor' } : t)) });
+    await work.mix();
+    expect(state().plan!.tracks.find((t) => t.id === 'constructor')!.role).toBe('chords');
+    for (const t of song().tracks) expect([t.volume, t.pan].every(Number.isFinite), t.name).toBe(true);
+  });
+});
+
+describe('what changed since the mix', () => {
+  const lanes = () => named('Guitar').automation[lane.volume]!;
+  const draw = (points: { time: number; value: number }[]) => {
+    studio().endGesture();
+    studio().edit('Draw', (p) => updateTrack(p, named('Guitar').id, (t) => ({ ...t, automation: { ...t.automation, [lane.volume]: points } })));
+  };
+  it.each([3, 2500])('Remove keeps points that were drawn, and brings back the others (%i of them)', async (count) => {
+    const points = Array.from({ length: count }, (_, i) => ({ time: (3 * i) / count, value: 0.3 + 0.2 * Math.sin(i) }));
+    change('Guitar', { automation: { [lane.volume]: points } });
+    await work.mix();
+    expect(lanes()[0]!.value).not.toBeCloseTo(0.3, 3);
+    const mixed = song();
+    // As it comes back from a file.
+    const back = apply.removeMix(JSON.parse(JSON.stringify(mixed)) as Project);
+    named('Guitar', back).automation[lane.volume]!.forEach((pt, i) => { if (Math.abs(pt.value - points[i]!.value) > 1e-9) throw new Error(`Point ${i} is ${pt.value}`); });
+    const drawn = lanes().map((pt, i) => (i === 1 ? { ...pt, value: 0.77 } : pt));
+    draw(drawn);
+    work.takeOut();
+    expect(lanes()).toEqual(drawn);
+  });
+  it('a track that is muted now doesn\'t decide what an opened song shows', async () => {
+    await work.mix();
+    const { id } = named('Vocals');
+    studio().edit('Mute', (p) => updateTrack(p, id, { muted: true }));
+    const before = named('Vocals');
+    work.choose({ style: 'punchy', amount: 0.6 });
+    expect(named('Vocals')).toMatchObject({ volume: before.volume, pan: before.pan });
+    expect(apply.mixOf(song())).toMatchObject({ style: 'punchy', amount: 0.6 });
+    work.takeOut();
+    expect(named('Vocals')).toMatchObject({ volume: 1, effects: [] });
+  });
+});
+
+describe('frozen tracks', () => {
+  const freeze = async () => { await (await import('../src/ui/freeze.ts')).freezeTrack(named('Guitar').id); expect(named('Guitar').playback).toBe('exact'); };
+  const same = (exact: Track['exact']) => {
+    expect(named('Guitar')).toMatchObject({ playback: 'exact', exact: { assetId: exact!.assetId } });
+    expect(song().assets).toHaveProperty(exact!.assetId);
+    // Or sharing the song would unfreeze it.
+    expect(named('Guitar').exact!.of).toBe(fingerprint(song(), named('Guitar')));
+  };
+  it('stay frozen, and only their volume and side change', async () => {
+    await freeze();
+    const before = song();
+    const { exact, volume } = named('Guitar');
+    await work.mix();
+    same(exact);
+    expect(named('Guitar').volume).not.toBe(volume);
+    expect(made(named('Guitar')).every((e) => e.bypass)).toBe(true);
+    work.takeOut();
+    expect(song()).toEqual(before);
+  });
+  it('that were mixed before can be mixed, compared and removed without their clips', async () => {
+    const { volume, pan } = named('Guitar');
+    await work.mix();
+    await freeze();
+    const { exact } = named('Guitar');
+    const saved = JSON.parse(JSON.stringify(song())) as Project;
+    studio().open({ ...saved, id: 'reopened' });
+    await ui.session.syncPlayer();
+    // After a reload only what is played is loaded.
+    (ui.session.audio as unknown as { loaded: Map<string, unknown> }).loaded.delete('low');
+    await work.mix();
+    work.choose({ style: 'punchy' });
+    expect(state()).toMatchObject({ working: null, style: 'punchy' });
+    expect(apply.mixOf(song())!.style).toBe('punchy');
+    same(exact);
+    expect(new Set(named('Guitar').effects.map((e) => e.id)).size).toBe(named('Guitar').effects.length);
+    await work.hearBefore();
+    expect(state().before).toBe(true);
+    expect(ui.toast.useToasts.getState().toasts.filter((t) => t.tone === 'error')).toEqual([]);
+    work.takeOut();
+    same(exact);
+    expect(named('Guitar')).toMatchObject({ volume, pan });
+    expect(apply.hasMix(song())).toBe(false);
+    // Once it is unfrozen, the effects that were in its sound can go too.
+    const { unfreezeTrack } = await import('../src/ui/freeze.ts');
+    unfreezeTrack(named('Guitar').id);
+    expect(apply.hasMix(song())).toBe(true);
+    work.takeOut();
+    expect(named('Guitar').effects).toEqual([]);
+  });
+});
+
 describe('tracks that play BandLab\'s sound', () => {
   const render = (more: Partial<Track>) => change('Vocals', { playback: 'exact', exact: { assetId: 'tone', fx: ['own'] }, effects: [{ id: 'own', type: 'gain', bypass: false, params: {} }], ...more });
   it('stay exact, with the effects on top', async () => {
@@ -137,10 +244,10 @@ describe('tracks that play BandLab\'s sound', () => {
 
 describe('the panel', () => {
   it('is offered with two tracks that sound, at the tracks and in the mixer', () => {
-    expect(html(ui.heads.TrackHeads)).toContain('AutoMix');
+    expect(html(view.AutoMixRow)).toContain('AutoMix');
     expect(html(ui.mixer.Mixer)).toContain('AutoMix');
     studio().open({ ...song(), id: 'one', tracks: song().tracks.map((t) => ({ ...t, muted: t.name !== 'Vocals' })) });
-    expect(html(ui.heads.TrackHeads)).not.toContain('AutoMix');
+    expect(html(view.AutoMixRow)).not.toContain('AutoMix');
   });
   it('says what was changed, and names all of its controls', async () => {
     expect(html(view.AutoMixPanel)).toContain('Listen and mix');
@@ -157,6 +264,52 @@ describe('the panel', () => {
     await working;
     expect(song()).toBe(before);
     expect(state()).toMatchObject({ working: null, plan: null });
+  });
+  it('After stops working on the comparison, and pressing Before again doesn\'t begin it twice', async () => {
+    await work.mix();
+    const first = work.hearBefore();
+    expect(state().matching).toBe(true);
+    let over = false;
+    await work.hearBefore().then(() => { over = true; });
+    expect(over && state().matching).toBe(true);
+    work.hearAfter();
+    expect(state()).toMatchObject({ matching: false, before: false });
+    await first;
+    expect(state()).toMatchObject({ matching: false, before: false, equal: null });
+    expect(ui.toast.useToasts.getState().toasts.filter((t) => t.tone === 'error')).toEqual([]);
+    await work.hearBefore();
+    expect(state()).toMatchObject({ matching: false, before: true, equal: true });
+    expect(html(view.AutoMixPanel)).toContain('Both are equally loud');
+  });
+  it('compares where a soloed track sounds, and claims nothing when it can\'t tell', async () => {
+    change('Guitar', { solo: true, regions: named('Guitar').regions.map((r) => ({ ...r, start: 20 })) });
+    // Nobody has listened yet, so it doesn't know where to look, and finds the silence at the beginning.
+    expect((await work.asLoud(song(), song(), ui.session.audio.hold())).equal).toBe(false);
+    await work.mix();
+    expect(html(view.AutoMixPanel)).not.toContain('equally loud');
+    await work.hearBefore();
+    expect(state().equal).toBe(true);
+  });
+  it('one track that fails stops the others, and little memory means one at a time', async () => {
+    const long = { ...newMidiRegion(0, 40, [{ start: 0, duration: 39, pitch: 50, velocity: 0.7 }]) };
+    change('Keys', { regions: [long] });
+    const held = ui.session.audio.hold();
+    const asked = new Set<string>();
+    const sounds = { ...held, get: () => undefined, clip: (id: string) => { asked.add(id); return undefined; } };
+    let told = 0;
+    const listen = () => work.listen(song(), sounds, new AbortController().signal, () => { told++; });
+    await expect(listen()).rejects.toThrow('isn\'t loaded');
+    const then = told;
+    await new Promise((r) => { setTimeout(r, 2500); });
+    expect(told).toBe(then);
+    // The second track was begun beside the first one.
+    expect(asked).toContain('low');
+    asked.clear();
+    Object.defineProperty(navigator, 'deviceMemory', { value: 0.01, configurable: true });
+    try {
+      await expect(listen()).rejects.toThrow('isn\'t loaded');
+      expect([...asked]).toEqual(['tone']);
+    } finally { delete (navigator as { deviceMemory?: number }).deviceMemory; }
   });
   it('Before plays the old mix without an edit, until something changes', async () => {
     const before = song();

@@ -69,7 +69,7 @@ function workOf(t: Track): number {
  * elsewhere. Browsers that don't tell how much memory there is count as a computer, or with a touch screen
  * as a phone with 4 GB.
  */
-function room(): number {
+export function room(): number {
   const { maxTouchPoints, deviceMemory = maxTouchPoints > 0 ? 4 : 8 } = navigator as Navigator & { deviceMemory?: number };
   return (Math.min(8, deviceMemory) / 8) * 2 ** 30;
 }

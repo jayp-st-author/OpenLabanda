@@ -5,10 +5,10 @@ import { listenToTrack } from '../../analysis/index.ts';
 import { effectById } from '../../effects/registry.ts';
 import { integratedLufs } from '../../engine/mastering.ts';
 import { letGo } from '../../engine/memory.ts';
-import { projectEnd, renderProject } from '../../engine/offline.ts';
+import { projectEnd, renderProject, room } from '../../engine/offline.ts';
 import type { AudioSource } from '../../engine/regions.ts';
 import { instrumentById } from '../../instruments/registry.ts';
-import { alone, fingerprint, isOn, straightPoints } from '../../model/ops.ts';
+import { alone, fingerprint, isAudible, isOn, straightPoints } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import type { Id, Project, Track } from '../../model/types.ts';
 import { lane } from '../../model/types.ts';
@@ -18,7 +18,7 @@ import { audio, instead, syncPlayer, toast, useTransportState } from '../session
 // It decides what is played instead too, and has to be there first.
 import '../takes-view.ts';
 import { during, messageOf } from '../toast.ts';
-import { applyMix, type Chosen, hasMix, mixOf, removeMix, takesEffects, withoutMix } from './apply.ts';
+import { applyMix, type Chosen, hasMix, mixOf, removeMix, roleOf, takesEffects, withoutMix } from './apply.ts';
 
 interface State extends Chosen {
   /** Tracks that AutoMix leaves alone. */
@@ -30,8 +30,10 @@ interface State extends Chosen {
   before: boolean;
   /** Working out how loud that has to be. */
   matching: boolean;
+  /** Whether that worked. Null while nobody knows. */
+  equal: boolean | null;
 }
-const fresh: State = { style: 'balanced', amount: 1, roles: {}, out: new Set(), plan: null, working: null, before: false, matching: false };
+const fresh: State = { style: 'balanced', amount: 1, roles: {}, out: new Set(), plan: null, working: null, before: false, matching: false, equal: null };
 export const useAutoMix = create<State>(() => ({ ...fresh, ...mixOf(song()) }));
 
 /** Whether a track has anything for AutoMix to hear. */
@@ -43,7 +45,7 @@ export const offersMix = (p: Project): boolean => hasMix(p) || p.tracks.filter(c
 /** What tracks sounded like, by everything they are made of. */
 const heard = new Map<string, Sound>();
 const MANY = 300;
-/** Tracks at a time. Each takes about 130 MB for six minutes. */
+/** Tracks at a time, if there is memory for that many. */
 const AT_ONCE = 3;
 
 /** The tracks to listen to, as they are without AutoMix. */
@@ -53,11 +55,15 @@ const partsOf = (p: Project) => p.tracks.filter(canSound).map((t) => {
 });
 
 /** Measure every track once, before its fader and without AutoMix. */
-export async function listen(p: Project, sounds: AudioSource, signal: AbortSignal, tell: (fraction: number) => void): Promise<void> {
+export async function listen(p: Project, sounds: AudioSource, cancelled: AbortSignal, tell: (fraction: number) => void): Promise<void> {
   const parts = partsOf(p);
   const waiting = parts.filter(({ key }) => !heard.has(key));
   if (heard.size > MANY) for (const key of heard.keys()) if (!parts.some((x) => x.key === key)) heard.delete(key);
   const done = waiting.map(() => 0);
+  // Two sides of 32-bit samples each, like the groups of a render.
+  const count = Math.max(1, Math.min(AT_ONCE, waiting.length, Math.floor(room() / (8 * 44100 * Math.max(1, projectEnd(p))))));
+  const failed = new AbortController();
+  const signal = AbortSignal.any([cancelled, failed.signal]);
   let next = 0;
   const work = async () => {
     while (next < waiting.length) {
@@ -76,7 +82,8 @@ export async function listen(p: Project, sounds: AudioSource, signal: AbortSigna
       done[i] = 1;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(AT_ONCE, waiting.length) }, work));
+  // When one fails, the others needn't go on.
+  await Promise.all(Array.from({ length: count }, () => work().catch((e: unknown) => { failed.abort(e); throw e; })));
 }
 
 /** The fader of a track while it sounds, on average, and the highest it could be with the same moves. */
@@ -109,7 +116,7 @@ export function planFor(p: Project, { style, roles, out }: Pick<State, 'style' |
     const def = t.instrument && instrumentById(t.instrument.id);
     tracks.push({
       id: t.id, name: t.name, kind: t.kind, instrument: [t.instrument?.importedName, def?.name, def?.category].filter(Boolean).join(' '), sound, gain, most,
-      role: roles[t.id], out: out.has(t.id), fixed: !takesEffects(p, t),
+      role: roleOf(roles, t.id), out: out.has(t.id), fixed: !takesEffects(p, t),
       wet: t.effects.some((e) => isOn(e) && ['reverb', 'delay'].includes(effectById(e.type)?.category ?? '')),
     });
   }
@@ -179,40 +186,55 @@ let shown: { of: Project; song: Project } | null = null;
 const playOther = instead.play;
 instead.play = (p) => (useAutoMix.getState().before && shown?.of === p ? shown.song : playOther(p));
 
+let comparing: AbortController | null = null;
+/** Play the song as it is, and stop working on the comparison. */
 export function hearAfter(): void {
+  if (comparing) {
+    comparing.abort(new Error('Cancelled.'));
+    comparing = null;
+    useAutoMix.setState({ matching: false });
+  }
   if (!useAutoMix.getState().before) return;
   useAutoMix.setState({ before: false });
   void syncPlayer();
 }
 
 export async function hearBefore(): Promise<void> {
+  if (comparing) return;
   const now = song();
   if (shown?.of !== now) {
+    const mine = comparing = new AbortController();
+    const { signal } = mine;
     useAutoMix.setState({ matching: true });
     try {
       await syncPlayer();
-      shown = { of: now, song: await asLoud(removeMix(now), now, audio.hold()) };
+      signal.throwIfAborted();
+      const made = await asLoud(removeMix(now), now, audio.hold(), signal);
+      signal.throwIfAborted();
+      shown = { of: now, song: made.song };
+      useAutoMix.setState({ equal: made.equal });
     } catch (e) {
-      toast({ text: messageOf(e), tone: 'error' });
+      if (!signal.aborted) toast({ text: messageOf(e), tone: 'error' });
       return;
-    } finally { useAutoMix.setState({ matching: false }); }
+    } finally { if (comparing === mine) { comparing = null; useAutoMix.setState({ matching: false }); } }
   }
   if (song() !== now) return;
   useAutoMix.setState({ before: true });
   await syncPlayer();
 }
 
-/** `p` with a master volume that makes it as loud as `than`, or as loud as it can be without distorting. */
-export async function asLoud(p: Project, than: Project, sounds: AudioSource): Promise<Project> {
+/** `p` with a master volume that makes it as loud as `than`, or as loud as it can be without distorting, and whether they are equal then. */
+export async function asLoud(p: Project, than: Project, sounds: AudioSource, signal?: AbortSignal): Promise<{ song: Project; equal: boolean }> {
   const seconds = projectEnd(than);
   const sum = new Float64Array(Math.ceil(seconds) + 1);
-  for (const { key } of partsOf(than)) heard.get(key)?.power.forEach((v, f) => { sum[Math.floor((f * HOP) / 44100)]! += v; });
+  // Beside a soloed track the others are silent.
+  for (const { track, key } of partsOf(than)) if (isAudible(than, track)) heard.get(key)?.power.forEach((v, f) => { sum[Math.floor((f * HOP) / 44100)]! += v; });
   let [start, most] = [0, -1];
   for (let s = 0; s + COMPARED <= seconds; s++) {
     const power = sum.subarray(s, s + COMPARED).reduce((a, b) => a + b, 0);
     if (power > most) [start, most] = [s, power];
   }
-  const range = { start, end: Math.max(start + 0.5, Math.min(seconds, start + COMPARED)), tail: 0 };
+  const range = { start, end: Math.max(start + 0.5, Math.min(seconds, start + COMPARED)), tail: 0, signal };
   const measure = async (x: Project) => {
     const render = await renderProject(x, sounds, range);
     let peak = 0;
@@ -222,15 +244,20 @@ export async function asLoud(p: Project, than: Project, sounds: AudioSource): Pr
     return { peak, loudness };
   };
   const [was, is] = [await measure(p), await measure(than)];
-  if (was.loudness === null || is.loudness === null) return p;
-  return { ...p, masterVolume: p.masterVolume * Math.min(fromDb(is.loudness - was.loudness), Math.max(1, 1 / was.peak)) };
+  if (was.loudness === null || is.loudness === null) return { song: p, equal: false };
+  const [needed, loudest] = [fromDb(is.loudness - was.loudness), Math.max(1, 1 / was.peak)];
+  return { song: { ...p, masterVolume: p.masterVolume * Math.min(needed, loudest) }, equal: needed <= loudest * 1.06 };
 }
 
 useStudio.subscribe((s, old) => {
   if (s.project === old.project) return;
   if (s.project.id !== old.project.id) {
     cancelMix();
+    hearAfter();
     shown = null;
     useAutoMix.setState({ ...fresh, ...mixOf(s.project) });
-  } else if (useAutoMix.getState().before) hearAfter();
+  } else {
+    hearAfter();
+    if (useAutoMix.getState().equal !== null) useAutoMix.setState({ equal: null });
+  }
 });
