@@ -880,9 +880,9 @@ test('brings a library over, shows where it is, and says what is missing', async
     const during = [...seen].join(' ');
     for (const part of ['Song 1 of 2: Tune', 'Track 1 of 2: \'Vox\'', 'Stop', 'Everything that came over is kept', 'about 0.1 GB free', 'may be too little, because about 0.5 GB']) expect(during).toContain(part);
     expect(p.log.find(({ data }) => data.type === 'library')!.data).toMatchObject({ songs: [{ revisionId: 'rev-000001', title: 'Tune' }, { title: 'Gone' }], skipped: ['rev-000003'] });
-    expect(p.status()).toBe('1 of 2 songs are in OpenLabanda.Studio. Go on in its tab.');
+    expect(p.status()).toBe('1 of 2 songs are in OpenLabanda.Studio. Something is missing. The button tries that again.');
     expect(p.words()).toContain('\'Gone\': BandLab didn\'t find this project');
-    expect(p.main().hidden).toBe(true);
+    expect(p.main().hidden).toBe(false);
     expect([p.frames.length, p.isUntouched()], 'signed in once').toEqual([1, true]);
 
     // The second time it learns that the first is there, and stopping leaves everything ready to go on.

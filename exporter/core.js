@@ -15,6 +15,8 @@ const TAB_LIMIT = 120_000; // ms OpenLabanda.Studio's tab may take to answer
 const SIGN_IN_LIMIT = 20_000; // ms BandLab's page may take to make a call
 const PAUSE = 60_000; // ms to wait when BandLab says "too many requests" without saying how long
 const LONGEST_PAUSE = 300_000; // ms; when BandLab asks for more, the export stops
+const WAITS = [5, 10, 20, 40, 60, 120]; // seconds between tries while there is no connection, for a whole library
+const ASLEEP = 90_000; // ms without a look at the clock. Browsers let timers in the background run once a minute
 
 /**
  * Calls `f` every `ms` until the function it returns is called.
@@ -66,6 +68,22 @@ export function createTimers(win) {
         worker?.postMessage([id, 0]);
       };
     },
+  };
+}
+
+/**
+ * A clock that stands still while the computer sleeps, so nobody seems to have been silent for hours after that.
+ * It has to be looked at more often than every ASLEEP.
+ * @param {() => number} [now] @returns {() => number}
+ */
+export function awake(now = Date.now) {
+  let last = now();
+  let slept = 0;
+  return () => {
+    const time = now();
+    if (time - last > ASLEEP) slept += time - last;
+    last = time;
+    return time - slept;
   };
 }
 
@@ -169,8 +187,8 @@ export function createZip(write, at = 0) {
  * @typedef {{
  *   begin: (manifest: any, revision: any, total: number) => unknown,
  *   file: (path: string, bytes: Uint8Array) => unknown,
- *   end: (manifest: any, stopped?: string | null) => unknown,
- * }} Sink `stopped` says why BandLab wants no more requests, if that ended the export early
+ *   end: (manifest: any, isStopped?: boolean) => unknown,
+ * }} Sink `isStopped` when BandLab wanted no more requests before everything was asked for
  *
  * Many songs over one line. `library` answers with what is already there, `song` is the sink of one of them.
  * @typedef {{
@@ -233,6 +251,7 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
     else if (data.type === 'have') answered('have', data);
     else if (data.type === 'saved') answered(`saved ${data.revisionId}`);
     else if (data.type === 'busy' && waiting) waiting.since = now();
+    else if (data.type === 'taken') fail('Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.');
     else if (data.type === 'full') fail('There is no room left for songs in this browser. Free up disk space, or delete songs you don\'t need for good in OpenLabanda.Studio.');
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.
@@ -293,7 +312,7 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
       begin: (manifest, revision, total) => post({ type: 'begin', revisionId, part, manifest, revision, total }),
       file,
       // Without an `end` the other side knows that this song isn't complete.
-      end: ({ problems, files }, stopped) => (stopped ? undefined : ask(`saved ${revisionId}`, { type: 'end', problems, files })),
+      end: ({ problems, files }, isStopped) => (isStopped ? undefined : ask(`saved ${revisionId}`, { type: 'end', problems, files })),
     }),
     finish(stopped, failed) {
       post({ type: 'library-end', stopped, failed });
@@ -317,11 +336,14 @@ function typeOf(b) {
 
 /** BandLab wants no more requests, or not from us. Ends the export early but keeps what was saved. */
 class Stopped extends Error {}
+/** The sign-in wasn't accepted. For a library that may be about this one song. */
+class Refused extends Stopped {}
 
 /**
  * What songs that are read one after the other share: when the API was last called, how often BandLab
- * asked for fewer requests, and the page's headers.
- * @returns {{ lastCall: number, slowDowns: number, headers: Record<string, string> | null }}
+ * asked for fewer requests, and the page's headers. With `answered`, the sites that have answered so far, a
+ * lost connection is waited for. Other sites may just not let this page read a file.
+ * @returns {{ lastCall: number, slowDowns: number, headers: Record<string, string> | null, answered?: Set<string> }}
  */
 const newPace = () => ({ lastCall: -Infinity, slowDowns: 0, headers: null });
 
@@ -347,17 +369,18 @@ const sleeper = (every) => (ms, signal) => new Promise((resolve, reject) => {
  *   onProgress?: (p: { done: number, total: number, text: string }) => void,
  *   base?: string, staticBase?: string, fetch?: typeof fetch,
  *   now?: () => number, every?: Every, sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>,
- *   parts?: 'all' | Part, have?: Map<string, string>, pace?: ReturnType<typeof newPace>,
+ *   clock?: () => number, parts?: 'all' | Part, have?: Map<string, string>, pace?: ReturnType<typeof newPace>,
  * }} options `getHeaders` gives the page's own API headers; `again` asks for
- * new ones, because BandLab refused the last. `parts` leaves out the tracks' WAVs, or everything else.
+ * new ones, because BandLab refused the last. `clock` is for how long something may take. `parts` leaves out the tracks' WAVs, or everything else.
  * `have` holds the files the other side has, path without ending to whole path; what is sent is added.
- * @returns {Promise<{ title: string, problems: string[], stopped: string | null }>}
+ * @returns {Promise<{ title: string, problems: string[], stopped: Stopped | null, isStuck: boolean }>}
+ * `isStuck` when none of the tracks it asked for came
  */
 export async function exportSong({
   revisionId, sink, getHeaders, signal = new AbortController().signal, onProgress = () => {},
   base = 'https://www.bandlab.com/api/v1.3', staticBase = 'https://static.bandlab.com',
   fetch = globalThis.fetch.bind(globalThis), now = Date.now, every = pageTimer(globalThis), sleep = sleeper(every),
-  parts = 'all', have = new Map(), pace = newPace(),
+  clock = now, parts = 'all', have = new Map(), pace = newPace(),
 }) {
   let done = 0;
   let total = 1;
@@ -366,10 +389,11 @@ export async function exportSong({
   /**
    * One request, strictly after the previous one, and its answer: `data` is JSON from the API and
    * bytes from elsewhere, or null when it broke off. No answer at all counts as status 0. A `guess`
-   * is an address that may not exist: it is not worth a new sign-in or a second try.
+   * is an address that may not exist: it is not worth a new sign-in or a second try. In a library, `steady`
+   * is worth another try after an error of BandLab's.
    */
-  async function request(/** @type {string} */ url, { api = false, method = 'GET', guess = false } = {}) {
-    for (let refused = 0; ;) {
+  async function request(/** @type {string} */ url, { api = false, method = 'GET', guess = false, steady = false } = {}) {
+    for (let refused = 0, tries = 0; ;) {
       signal.throwIfAborted();
       if (api) {
         pace.headers ??= await getHeaders(signal, false);
@@ -378,11 +402,12 @@ export async function exportSong({
         pace.lastCall = now();
       }
       const limit = new AbortController();
-      const end = now() + (api ? 60_000 : 900_000);
-      const stopLimit = every(() => { if (now() >= end) limit.abort(); }, 1000);
+      const end = clock() + (api ? 60_000 : 900_000);
+      const stopLimit = every(() => { if (clock() >= end) limit.abort(); }, 1000);
       let status = 0;
       let after = null;
       let data = null;
+      let isCut = false;
       try {
         const res = await fetch(url, {
           method,
@@ -396,8 +421,21 @@ export async function exportSong({
         else await res.body?.cancel();
       } catch {
         signal.throwIfAborted();
+        isCut = true;
       } finally {
         stopLimit();
+      }
+      if (pace.answered) {
+        const { origin } = new URL(url);
+        const isLost = isCut && (api ? !status : pace.answered.has(origin));
+        const wait = WAITS[tries++];
+        if ((isLost && wait) || (steady && status >= 500 && tries < 4)) {
+          say(`${isLost ? 'There is no connection' : `BandLab answered with error ${status}`}. Trying again in ${wait} seconds.`);
+          await sleep(wait * 1000, signal);
+          continue;
+        }
+        if (isLost && api) throw new Stopped('There is no connection to BandLab. Check your internet connection.');
+        if (isLost) pace.answered.delete(origin); else if (status) pace.answered.add(origin);
       }
       if (status === 429) {
         if (++pace.slowDowns > 2) throw new Stopped('BandLab asked for fewer requests several times, so the export stopped there. Wait an hour before you try again.');
@@ -413,7 +451,7 @@ export async function exportSong({
         say('Checking your BandLab sign-in again');
         pace.headers = ++refused > 2 ? null : await getHeaders(signal, true).catch(() => null);
         signal.throwIfAborted();
-        if (!pace.headers) throw new Stopped('BandLab did not accept your sign-in. Sign in to BandLab again, then start over.');
+        if (!pace.headers) throw new Refused('BandLab did not accept your sign-in. Sign in to BandLab again, then start over.');
         continue;
       }
       return { ok: status >= 200 && status < 300, status, data };
@@ -432,7 +470,7 @@ export async function exportSong({
   }
 
   say('Reading the project');
-  const { ok, status, data: revision } = await request(`${base}/revisions/${encodeURIComponent(revisionId)}?edit=true`, { api: true });
+  const { ok, status, data: revision } = await request(`${base}/revisions/${encodeURIComponent(revisionId)}?edit=true`, { api: true, steady: true });
   if (!ok) {
     throw new Error(status === 403 || status === 404
       ? 'BandLab didn\'t find this project, or your account can\'t open it.'
@@ -517,10 +555,10 @@ export async function exportSong({
    */
   async function prepared(/** @type {string} */ path, guess = false) {
     const url = `${base}/revisions/${encodeURIComponent(revisionId)}${path}/download-options/wav-44100-16bit`;
-    const end = now() + (guess ? MIX_LIMIT : TRACK_LIMIT);
+    const end = clock() + (guess ? MIX_LIMIT : TRACK_LIMIT);
     let method = 'POST';
     let failures = 0;
-    while (now() < end) {
+    while (clock() < end) {
       const { ok, status, data } = await request(url, { api: true, method, guess });
       if (ok) {
         const link = data?.url;
@@ -540,16 +578,19 @@ export async function exportSong({
   }
 
   let failedInARow = 0;
+  let asked = 0;
+  let isStuck = false;
   async function saveRender(/** @type {any} */ t, /** @type {number} */ n) {
     const name = `'${text(t.name) || `Track ${n}`}'`;
     say(`Track ${n} of ${filled.length}: ${name}`);
     const got = await prepared(`/tracks/${encodeURIComponent(t.id)}`);
     failedInARow = typeof got === 'string' ? failedInARow + 1 : 0;
+    isStuck = typeof got === 'string' && failedInARow === ++asked;
     if (typeof got === 'string') return problems.push(`The track ${name} could not be saved: ${got}.`);
     files.renders[t.id] = await send(`renders/${safe(t.id)}`, got);
   }
 
-  /** @type {string | null} */
+  /** @type {Stopped | null} */
   let stopped = null;
   try {
     if (withProject) {
@@ -571,19 +612,22 @@ export async function exportSong({
     }
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
-    problems.push(stopped = error.message);
+    stopped = error;
+    problems.push(error.message);
   }
   signal.throwIfAborted();
-  await sink.end({ ...about, files, problems }, stopped);
-  return { title, problems, stopped };
+  await sink.end({ ...about, files, problems }, !!stopped);
+  return { title, problems, stopped, isStuck };
 }
 
 /**
  * Reads many projects, one after the other, in two rounds: first what makes each of them a song, then
  * BandLab's WAV of every track. A song that can't be read is noted and left out. The queue ends early when
- * BandLab wants it to, or after three such songs in a row, and `stopped` says why.
+ * BandLab wants it to, without a connection, or after three such songs in a row, and `stopped` says why.
+ * `getHeaders` also gets the song's revision id.
  *
- * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'pace'> & {
+ * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'pace' | 'getHeaders'> & {
+ *   getHeaders: (signal: AbortSignal, again: boolean, revisionId: string) => Promise<Record<string, string>>,
  *   songs: Song[], skipped?: string[], sink: LibrarySink,
  *   onHave?: (have: Awaited<ReturnType<LibrarySink['library']>>) => void,
  *   onProgress?: (p: { fraction: number, song: string, text: string }) => void,
@@ -592,11 +636,12 @@ export async function exportSong({
  * that are there now, `failed` says what is missing of which
  */
 export async function exportLibrary({
-  songs, skipped = [], sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, ...options
+  songs, skipped = [], sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, ...options
 }) {
+  const clock = awake(options.now);
   const there = await sink.library(songs, skipped);
   onHave(there);
-  const pace = newPace();
+  const pace = { ...newPace(), answered: new Set() };
   const queue = songs.map((song) => {
     const { files, done } = there.songs[song.revisionId] ?? { files: [], done: 'no' };
     return { ...song, done, have: new Map(files.map((path) => [path.replace(/\.\w+$/, ''), path])), isLost: false };
@@ -606,6 +651,8 @@ export async function exportLibrary({
   const failed = [];
   /** @type {string | null} */
   let stopped = null;
+  /** What was said when the last song was refused. @type {string | null} */
+  let refused = null;
   let lostInARow = 0;
   for (const [round, part] of /** @type {Part[]} */ (['project', 'renders']).entries()) {
     for (const [n, song] of queue.entries()) {
@@ -614,24 +661,35 @@ export async function exportLibrary({
       const { revisionId, title, have } = song;
       try {
         const result = await exportSong({
-          ...options, signal, revisionId, parts: part, have, pace, sink: sink.song(revisionId, part),
+          ...options, signal, clock, revisionId, parts: part, have, pace, sink: sink.song(revisionId, part),
+          getHeaders: (s, again) => getHeaders(s, again, revisionId),
           onProgress: ({ done, total, text }) => onProgress({
             fraction: (round * queue.length + n + done / total) / (2 * queue.length), song: `Song ${n + 1} of ${queue.length}: ${title}`, text,
           }),
         });
-        ({ stopped } = result);
-        lostInARow = 0;
-        if (!stopped) here.add(song);
-        if (result.problems.length && !stopped) failed.push({ title, reason: result.problems.join(' ') });
+        if (result.stopped) throw result.stopped;
+        refused = null;
+        here.add(song);
+        if (result.problems.length) failed.push({ title, reason: result.problems.join(' ') });
+        lostInARow = result.isStuck ? lostInARow + 1 : 0;
       } catch (error) {
         signal.throwIfAborted();
         const { message } = /** @type {Error} */ (error);
-        if (error instanceof Stopped) { stopped = message; break; }
+        // One song may be closed to this person. Two in a row mean that nobody is signed in any more.
+        const wasRefused = refused;
+        refused = error instanceof Refused ? message : null;
+        if (error instanceof Stopped && (wasRefused || !refused)) { stopped = message; break; }
         song.isLost = true;
         failed.push({ title, reason: message });
-        if (++lostInARow === 3) stopped = 'Three songs in a row could not be read, so the others were not asked for.';
+        lostInARow++;
       }
+      if (lostInARow === 3) stopped = 'Three songs in a row could not be read, so the others were not asked for. Try again later, or untick those three to go on with the others.';
     }
+  }
+  if (refused && lostInARow < 3) {
+    // Then it wasn't about that song, or nothing after it shows otherwise.
+    failed.pop();
+    stopped ??= refused;
   }
   sink.finish(stopped, failed);
   return { came: here.size, stopped, failed };
@@ -736,7 +794,7 @@ export async function signIn(win, revisionId, signal, { refused, every = pageTim
       /** @type {any} */
       let seen = null;
       stopLooking = every(() => {
-        if (now() >= end) return reject(new Stopped('BandLab doesn\'t seem to be signed in on this page. Sign in here, then press the button again.'));
+        if (now() >= end) return reject(new Refused('BandLab doesn\'t seem to be signed in on this page. Sign in here, then press the button again.'));
         try {
           const inside = frame.contentWindow;
           if (inside.location.href === 'about:blank' || inside.document === seen) return;

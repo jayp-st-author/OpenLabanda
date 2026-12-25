@@ -1,5 +1,5 @@
 /** The small window on bandlab.com. It explains, asks, and shows progress; core.js does the work. */
-import { createTimers, exportLibrary, exportSong, revisionIdFrom, signIn, tabSink, zipSink } from './core.js';
+import { awake, createTimers, exportLibrary, exportSong, revisionIdFrom, signIn, tabSink, zipSink } from './core.js';
 
 /** Where the song is sent. Change this to use your own copy of OpenLabanda.Studio, then run bundle.mjs. */
 const OPENLAB = 'https://openlabanda.studio/';
@@ -289,15 +289,18 @@ export function openPanel(win = globalThis, settings = {}) {
     room.hidden = false;
     const kept = 'Everything that came over is kept.';
     room.textContent = `First every song comes over, then BandLab's sound of every track. Keep both tabs open. You can stop at any time. ${kept}`;
+    const clock = awake(settings.now);
     /** @type {Record<string, string> | undefined} */
     let headers;
     let isDone = false;
+    let hasAnswered = false;
     try {
       const { came, stopped, failed } = await exportLibrary({
         songs, skipped: [...rows.keys()].filter((id) => !songs.some((s) => s.revisionId === id)), signal, every: timers.every,
-        sink: tabSink(win, tab, openlab, job, closed.signal, undefined, timers.every),
-        getHeaders: async (s) => headers = await signIn(win, songs[0].revisionId, s, { refused: headers?.Authorization, every: timers.every, now: settings.now }),
+        sink: tabSink(win, tab, openlab, job, closed.signal, clock, timers.every),
+        getHeaders: async (s, again, id) => headers = await signIn(win, id, s, { refused: again ? headers?.Authorization : undefined, every: timers.every, now: clock }),
         onHave: ({ songs: there, free }) => {
+          hasAnswered = true;
           for (const [id, { done }] of Object.entries(there)) if (done === 'all' && rows.has(id)) rows.get(id).note.textContent = 'Already there';
           count();
           const mb = songs.filter(({ revisionId: id }) => there[id]?.done !== 'all').length * WHOLE;
@@ -308,15 +311,16 @@ export function openPanel(win = globalThis, settings = {}) {
         onProgress: ({ fraction, song, text }) => { bar.value = fraction; show(song); detail.textContent = text; },
         ...settings,
       });
-      isDone = !stopped;
-      show(`${came} of ${songs.length} songs are in OpenLabanda.Studio.${stopped ? ` ${stopped} ${kept} The button goes on from there.` : ' Go on in its tab.'}`, !!stopped);
+      isDone = !stopped && !failed.length;
+      show(`${came} of ${songs.length} songs are in OpenLabanda.Studio.${stopped ? ` ${stopped} ${kept} The button goes on from there.` : failed.length ? ' Something is missing. The button tries that again.' : ' Go on in its tab.'}`, !!stopped);
       problemList.hidden = !failed.length;
       problemList.append(...failed.map(({ title, reason }) => el('li', { textContent: `'${title}': ${reason}` })));
     } catch (error) {
       const { name, message } = /** @type {Error} */ (error);
       const isCancelled = signal.aborted && name === 'AbortError';
       job.abort(error);
-      show(`${isCancelled ? 'Stopped.' : message} ${kept} The button goes on from there.`, !isCancelled);
+      show(`${isCancelled ? 'Stopped.' : message} ${kept} The button goes on from there.${
+        signal.aborted && !isCancelled && !hasAnswered ? ' If that tab shows its start screen, it is an older version. Reload it first.' : ''}`, !isCancelled);
     } finally {
       running = null;
       timers.end();
