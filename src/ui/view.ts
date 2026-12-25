@@ -114,8 +114,6 @@ export function setNudge(ms: number): void {
 }
 
 export const showDock = (dockTab: DockTab): void => useView.setState({ dockTab, dockOpen: true });
-// SOUNDS PANEL: this one line becomes `toggleSounds()` from ./sounds/state.ts as soon as that exists.
-export const openSounds = (): void => showDock('sound');
 
 const FOLDED = 'openlab:folded';
 type Folded = Record<Id, Id[]>;

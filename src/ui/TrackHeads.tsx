@@ -39,7 +39,8 @@ import type { Row, TrackRow } from './timeline/layout.ts';
 import { rowsHeight } from './timeline/layout.ts';
 import { TakeHeads } from './timeline/TakeLanes.tsx';
 import { useRows } from './timeline/Timeline.tsx';
-import { openSounds, toggleFold } from './view.ts';
+import { showSounds } from './sounds/state.ts';
+import { toggleFold } from './view.ts';
 import './heads.css';
 
 export const KIND_ICON: Record<TrackKind, IconName> = { audio: 'mic', instrument: 'keys', drums: 'drums' };
@@ -71,8 +72,8 @@ export const addTrackMenu = (): { label: string; icon: IconName; about: string; 
   { label: 'Sampler', icon: 'wave', about: 'Play your own sounds on 16 pads', run: () => { createDrums('Sampler', { id: 'sampler', params: defaultInstrumentParams(sampler), pads: [] }); showDock('sound'); } },
   { label: 'Bass', icon: 'effects', about: 'Plug in: a bass amp and cabinet are ready', run: () => addAudio('Bass', bassRig) },
   { label: 'Import a file', icon: 'folder', about: 'Audio, video, MIDI or a whole song', run: () => void chooseFiles().then((files) => takeFiles(files, askStems, openReport)) },
-  // Until there is a panel of loops to choose from, the sounds are those of the instruments, which need a track.
-  { label: 'Sounds', icon: 'note', about: 'Begin with a ready-made sound', run: () => { createTrack('instrument'); openSounds(); } },
+  // What is chosen there makes its own track.
+  { label: 'Sounds', icon: 'note', about: 'Begin with a ready-made loop or a single sound', run: showSounds },
 ];
 
 /** A name that turns into a field on double-click. */

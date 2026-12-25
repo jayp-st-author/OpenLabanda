@@ -13,6 +13,7 @@ const { openNewTrack } = await import('../src/ui/NewTrack.tsx');
 const { TopBar } = await import('../src/ui/TopBar.tsx');
 const { db, useView } = await import('../src/ui/session.ts');
 const { beginning, newSong, useApp } = await import('../src/ui/song.ts');
+const { useSounds } = await import('../src/ui/sounds/state.ts');
 afterEach(closeAll);
 
 const studio = () => useStudio.getState();
@@ -45,9 +46,20 @@ it('makes the chosen track, selects it and opens its panel', () => {
     expect(useView.getState().dockOpen, card).toBe(true);
     return [t!.name, useView.getState().dockTab];
   };
-  expect(['Voice or audio', 'Drum machine', 'Guitar', 'Instrument', 'Sampler', 'Bass', 'Sounds'].map(made)).toEqual([
-    ['Audio', 'sound'], ['Drums', 'clip'], ['Guitar', 'effects'], ['Instrument', 'sound'], ['Sampler', 'sound'], ['Bass', 'effects'], ['Instrument', 'sound'],
+  expect(['Voice or audio', 'Drum machine', 'Guitar', 'Instrument', 'Sampler', 'Bass'].map(made)).toEqual([
+    ['Audio', 'sound'], ['Drums', 'clip'], ['Guitar', 'effects'], ['Instrument', 'sound'], ['Sampler', 'sound'], ['Bass', 'effects'],
   ]);
+});
+
+it('opens the Sounds panel, which makes tracks itself', () => {
+  const ui = show(DialogHost, {});
+  for (let i = 0; i < 2; i++) {
+    studio().open(newProject());
+    openNewTrack();
+    refresh();
+    fire(ui.all('button').find((b) => /^Sounds\b/.test(b.words))!, 'onClick');
+    expect([useSounds.getState().open, studio().project.tracks]).toEqual([true, []]);
+  }
 });
 
 it('takes a file from the field under the last track', async () => {

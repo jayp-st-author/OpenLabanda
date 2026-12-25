@@ -252,7 +252,6 @@ describe('a new track', () => {
     expect(studio().selection.regionIds).toEqual(new Set([clip().id]));
     expect(made('Sampler')).toEqual(['Sampler', 'drums', 'sampler', [], 1, 'sound']);
     expect(track().instrument!.pads).toEqual([]);
-    expect(made('Sounds')).toEqual(['Instrument', 'instrument', 'grand-piano', [], 0, 'sound']);
   });
   test('numbers a second track of a name, and a phone opens the sheet of an audio track', () => {
     session.useView.setState({ size: 'phone' });

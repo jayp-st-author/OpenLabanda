@@ -10,7 +10,7 @@ import { sampler } from '../instruments/sampler.ts';
 import { findTrack, mapRegions, newAudioRegion, newId, newMidiRegion } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import type { Asset, AudioRegion, Id, Note, Project, Region, Track } from '../model/types.ts';
-import { createDrums, createTrack, edit, endGesture, inOneStep, selectedRegions, song } from './actions.ts';
+import { createDrums, createTrack, edit, inOneStep, selectedRegions, song } from './actions.ts';
 import { chordNames, keyName, noteName } from './dock/music.ts';
 import { fillPad, freePad, newPad, PADS } from './dock/padEdits.ts';
 import { originalId, originalOf, usedContent } from './edits.ts';
@@ -326,11 +326,10 @@ export async function clipToPad(clip: AudioRegion, to?: { trackId: Id; pitch: nu
   let trackId = track?.id;
   if (trackId) edit('Put clip on pad', (p) => fillPad(p, trackId!, pitch, asset));
   else {
-    inOneStep(`pad ${asset.id}`, () => {
+    inOneStep(() => {
       edit('Put clip on pad', (p) => ({ ...p, assets: { ...p.assets, [asset.id]: asset } }));
       trackId = createDrums('Sampler', { id: 'sampler', params: defaultInstrumentParams(sampler), pads: [newPad(pitch, asset.id, name)] });
     });
-    endGesture();
   }
   useView.setState({ sampler: { trackId: trackId!, pitch } });
   useStudio.getState().selectTrack(trackId!);

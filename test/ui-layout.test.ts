@@ -111,6 +111,13 @@ describe('the bar at the bottom', () => {
     expect(ui.all('[role="tab"]').map((t) => !!attribute(t, 'disabled'))).toEqual([true, true, true, false]);
     expect(attribute(ui.get('Mixer'), 'tabIndex')).toBe(0);
   });
+  it('has a button for the sounds, which shows whether they are open', () => {
+    const bar = show(BottomBar, {});
+    const pressed = () => attribute(bar.get('Sounds'), 'aria-pressed');
+    const seen = [pressed()];
+    for (let i = 0; i < 2; i++) { fire(bar.get('Sounds'), 'onClick'); refresh(); seen.push(pressed()); }
+    expect(seen).toEqual([false, true, false]);
+  });
   it('opens a panel above itself, and closes it with a second press', () => {
     open('audio');
     studio().selectTrack('audio');

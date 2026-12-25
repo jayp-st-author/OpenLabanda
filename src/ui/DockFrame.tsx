@@ -17,7 +17,8 @@ import { hasNewText, toggleNotes, useNotes } from './notes.ts';
 import { TrackSheet } from './phone/TrackSheet.tsx';
 import { openers } from './shortcuts.ts';
 import { KIND_ICON } from './TrackHeads.tsx';
-import { type DockTab, openSounds, showDock, useView } from './view.ts';
+import { toggleSounds, useSounds } from './sounds/state.ts';
+import { type DockTab, showDock, useView } from './view.ts';
 import './dockframe.css';
 
 interface Tab { id: DockTab; label: string; icon: IconName; tip: string }
@@ -79,6 +80,7 @@ export function BottomBar() {
   const bus = useFxBus();
   const notes = useNotes((s) => s.open);
   const seen = useNotes((s) => s.seen);
+  const sounds = useSounds((s) => s.open);
   const news = useStudio((s) => hasNewText(s.project, seen));
   const nothing = (tab: DockTab) => tab !== 'mixer' && !track && !(tab === 'effects' && bus);
   return (
@@ -86,7 +88,7 @@ export function BottomBar() {
       <Tabs label="Panels" tabs={tabsOf(track?.kind ?? 'audio')} disabled={nothing} />
       <div className="bottom-end">
         <Tooltip text="Lyrics and notes" shortcut="Shift+N"><button type="button" className={news ? 'bar-dot' : ''} aria-label={`Lyrics and notes${news ? '. The import brought some' : ''}`} aria-pressed={notes} onClick={toggleNotes}><Icon name="file" size={16} />Lyrics and notes</button></Tooltip>
-        <Tooltip text="Choose a sound" shortcut="L"><button type="button" onClick={openSounds}><Icon name="note" size={16} />Sounds</button></Tooltip>
+        <Tooltip text="Loops and single sounds" shortcut="L"><button type="button" aria-pressed={sounds} onClick={toggleSounds}><Icon name="note" size={16} />Sounds</button></Tooltip>
         <Tooltip text="Keyboard shortcuts" shortcut={showKeys('Ctrl+/')}><button type="button" onClick={() => openers.shortcuts()}><Icon name="info" size={16} />Shortcuts</button></Tooltip>
       </div>
     </footer>
