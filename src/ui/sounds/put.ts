@@ -1,9 +1,9 @@
 /** Putting a sound into the song: on the timeline, on a pad of the sampler, or in place of a drum. Each is one undo step. */
 import type { Asset, Id, Project, Region, Track } from '../../model/types.ts';
-import { addRegion, barLength, editTrack, findTrack, newId, newMidiRegion, regionEnd } from '../../model/ops.ts';
+import { addRegion, barLength, editTrack, findTrack, newId, newMidiRegion, regionEnd, setTempo } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { defaultInstrumentParams, instrumentById } from '../../instruments/registry.ts';
-import { loopLength, loopNotes, recordingClip, singleNote } from '../../sounds/fit.ts';
+import { LOOP_VOLUME, loopLength, loopNotes, recordingClip, settingFor, singleNote } from '../../sounds/fit.ts';
 import type { Recording, Single, Sound } from '../../sounds/types.ts';
 import { createTrack, currentTrack, edit, inOneStep, song } from '../actions.ts';
 import { setSound } from '../dock/drumSounds.ts';
@@ -11,13 +11,13 @@ import { fillPad, newPad } from '../dock/padEdits.ts';
 import { instrumentOf, padsOf } from '../dock/shared.tsx';
 import { renderPad } from '../dock/starterKits.ts';
 import type { DropPlace } from '../files.ts';
-import { syncPlayer, transport } from '../session.ts';
+import { syncPlayer, transport, useTransportState, useView } from '../session.ts';
 import { keepFile, storeSound } from '../sounds.ts';
 import { stopListening } from './listen.ts';
 import { usedSound } from './state.ts';
 
 export function clipFrom(sound: Sound, start: number, p: Project): Region {
-  if (sound.type === 'audio') return recordingClip(sound, start, p.bpm);
+  if (sound.type === 'audio') return recordingClip(sound, start, p.bpm, p.key);
   if (sound.type === 'loop') return newMidiRegion(start, loopLength(sound, p.bpm), loopNotes(sound, p.key, p.bpm), sound.name);
   const note = singleNote(sound, p.key, p.bpm);
   return newMidiRegion(start, instrumentById(sound.on)!.pads ? note.duration : barLength(p), [note], sound.name);
@@ -43,7 +43,13 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region>
   // Before the file is read: the playhead may move on.
   const at = place?.time ?? Math.floor(transport.position() / barLength(song()) + 1e-6) * barLength(song());
   const asset = sound.type === 'audio' ? await bring(sound) : null;
-  const p = song(), clip = clipFrom(sound, at, p), label = `Add ${sound.name}`;
+  const p = song(), label = `Add ${sound.name}`;
+  // A tempo change would move the song under what is being recorded.
+  const { bpm, key } = useTransportState.getState().recording ? p : settingFor(sound, p);
+  // Everything stays in its bar.
+  const k = p.bpm / bpm, playhead = transport.position() * k;
+  const tuned = (x: Project): Project => (k === 1 && key === x.key ? x : { ...setTempo(x, bpm, useView.getState().stretchWithTempo), key });
+  const clip = clipFrom(sound, at * k, { ...p, bpm, key });
   const def = sound.type === 'audio' ? null : instrumentById(sound.on)!;
   const kind = !def ? 'audio' : def.pads ? 'drums' : 'instrument';
   const instrument = def && { id: def.id, params: defaultInstrumentParams(def) };
@@ -51,14 +57,15 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region>
   let to: Id;
   if (track && ((plays(track, sound) && (place || hasRoom(track, clip))) || (track.kind === kind && isEmpty(track)))) {
     to = track.id;
-    edit(label, (x) => addRegion(plays(track, sound) ? withAsset(x, asset) : editTrack(x, to, (t) => ({ ...t, instrument })), to, clip));
+    edit(label, (x) => addRegion(plays(track, sound) ? withAsset(tuned(x), asset) : editTrack(tuned(x), to, (t) => ({ ...t, instrument })), to, clip));
   } else {
     to = '';
     inOneStep(label, () => {
-      if (asset) edit(label, (x) => withAsset(x, asset));
-      to = createTrack(kind, def?.name ?? sound.name, { regions: [clip], instrument }, label);
+      edit(label, (x) => withAsset(tuned(x), asset));
+      to = createTrack(kind, def?.name ?? sound.name, { regions: [clip], instrument, ...(sound.type === 'loop' && { volume: LOOP_VOLUME }) }, label);
     });
   }
+  if (k !== 1) transport.seek(playhead);
   useStudio.getState().selectRegions([clip.id], to);
   usedSound(sound.id);
   return clip;

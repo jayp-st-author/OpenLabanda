@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attribute, closeAll, fire, focused, press, refresh, settle, show } from './dock-kit.ts';
 import { FakeDb, openFake } from './fake-db.ts';
-import { addTrack, newProject, newTrack } from '../src/model/ops.ts';
+import { addTrack, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
-import type { MidiRegion, Project } from '../src/model/types.ts';
+import type { AudioRegion, MidiRegion, Project } from '../src/model/types.ts';
 import { encodeWav } from '../src/export/wav.ts';
 import { instrumentById } from '../src/instruments/registry.ts';
 import { loopNotes } from '../src/sounds/fit.ts';
@@ -36,6 +36,8 @@ const wav = (seconds: number, name: string) => {
   buffer.copyToChannel(Float32Array.from({ length: buffer.length }, (_, i) => 0.3 * Math.sin(i / 20)), 0);
   return new File([encodeWav(buffer, 16)], name, { type: 'audio/wav' });
 };
+/** With a clip in it a song has its own tempo. */
+const begun = () => ({ ...track('grand-piano'), regions: [newMidiRegion(0, 1)] });
 let at = 0;
 const panel = () => show(SoundsPanel, { placeOf: () => undefined });
 const rows = (p: ReturnType<typeof show>) => p.all('[role="row"]');
@@ -50,30 +52,51 @@ afterEach(() => { closeAll(); vi.restoreAllMocks(); });
 
 describe('into the song', () => {
   it('goes to the bar of the playhead on a new track, in the key and tempo of the song, as one step', async () => {
+    open(begun());
     at = 5.3;
     await addSound(bass);
-    const [t] = song().tracks, clip = t!.regions[0] as MidiRegion;
+    const [, t] = song().tracks, clip = t!.regions[0] as MidiRegion;
     expect([t!.kind, t!.instrument!.id, clip.start, clip.duration, clip.name]).toEqual(['instrument', 'upright-bass', 4, 8, bass.name]);
     // From D minor to E minor.
     expect(clip.notes[0]!.pitch).toBe((bass as { notes: { pitch: number }[] }).notes[0]!.pitch + 2);
     expect([...studio().selection.regionIds]).toEqual([clip.id]);
     expect(studio().past).toHaveLength(1);
+    // Leaves room for the other loops; what is on a track already keeps its level.
+    expect(t!.volume).toBeLessThan(0.5);
     studio().undo();
-    expect(song().tracks).toEqual([]);
+    expect(song().tracks).toHaveLength(1);
+  });
+  it('the first loop of a song without clips gives it its tempo, and its key if there is none, in the same step', async () => {
+    const seek = vi.spyOn(transport, 'seek').mockImplementation(() => {});
+    studio().open({ ...newProject('Song'), bpm: 120, key: null });
+    at = 5.3;
+    const { start } = await addSound(bass);
+    const bar = 240 / bass.bpm!;
+    expect([song().bpm, song().key, studio().past.length]).toEqual([bass.bpm, 'Dm', 1]);
+    // Clip and playhead stay in the third bar.
+    expect([start / bar, seek.mock.calls[0]![0] / bar].map((x) => +x.toFixed(6))).toEqual([2, 2.65]);
+    await addSound(packs[4]!.sounds[0]!);
+    expect([song().bpm, song().key]).toEqual([bass.bpm, 'Dm']);
+    studio().undo();
+    studio().undo();
+    expect([song().bpm, song().key, song().tracks]).toEqual([120, null, []]);
+    open();
+    await addSound(bass);
+    expect([song().bpm, song().key]).toEqual([bass.bpm, 'Em']);
   });
   it('goes on the chosen track with its instrument while there is room, and else on a new one', async () => {
-    open(track('upright-bass'));
+    open(track('upright-bass'), begun());
     studio().selectTrack(song().tracks[0]!.id);
     await addSound(bass);
     at = 8;
     await addSound(bass);
-    expect(song().tracks.map((t) => t.regions.length)).toEqual([2]);
-    await addSound(bass);
     expect(song().tracks.map((t) => t.regions.length)).toEqual([2, 1]);
+    await addSound(bass);
+    expect(song().tracks.map((t) => t.regions.length)).toEqual([2, 1, 1]);
   });
   it('gives an empty track of its kind the instrument, and leaves one with clips or pads alone', async () => {
     const pads = { ...track('sampler', 'drums'), instrument: { id: 'sampler', params: {}, pads: [{ pitch: 36, name: 'x', assetId: 'x', gain: 1, pan: 0, tune: 0, offset: 0, length: 0, chokeGroup: 0, oneShot: true }] } };
-    open(track('grand-piano'), track('rock-kit', 'drums'), pads);
+    open(track('grand-piano'), track('rock-kit', 'drums'), pads, begun());
     const [piano, kit, sampler] = song().tracks.map((t) => t.id);
     await addSound(bass, { time: 1.5, trackId: piano! });
     expect(song().tracks[0]).toMatchObject({ instrument: { id: 'upright-bass' }, regions: [{ start: 1.5 }] });
@@ -82,7 +105,7 @@ describe('into the song', () => {
     expect(song().tracks[1]!.instrument!.id).toBe('dusty-kit');
     await addSound(beat, { time: 0, trackId: sampler! });
     await addSound(sound('note/grand-piano'), { time: 2, trackId: piano! });
-    expect(song().tracks.map((t) => [t.instrument!.id, t.regions.length])).toEqual([['upright-bass', 1], ['dusty-kit', 1], ['sampler', 0], ['dusty-kit', 1], ['grand-piano', 1]]);
+    expect(song().tracks.map((t) => [t.instrument!.id, t.regions.length])).toEqual([['upright-bass', 1], ['dusty-kit', 1], ['sampler', 0], ['grand-piano', 1], ['dusty-kit', 1], ['grand-piano', 1]]);
     expect(studio().past).toHaveLength(4);
   });
   it('a single sound takes the place of a drum, or fills a pad', async () => {
@@ -112,6 +135,13 @@ describe('the panel', () => {
     expect(p.text()).toContain('1 sound found');
     expect(attribute(rows(p)[0]!, 'aria-label')).toBe('Sinks a half step, Upright Bass, 4 bars, 78 bpm, Dm');
   });
+  it('says so when the song is not in 4/4', () => {
+    const p = panel();
+    expect(p.text()).not.toContain('4/4');
+    studio().edit('Meter', (x) => ({ ...x, timeSignature: [3, 4] }));
+    refresh();
+    expect(p.text()).toContain("This song is in 3/4. The loops are in 4/4, so their bars don't line up with it.");
+  });
   it('plays a clicked sound until the next click, and the one the arrows reach', async () => {
     const p = panel();
     fire(p.get(/^Nodding Off/), 'onClick');
@@ -135,6 +165,7 @@ describe('the panel', () => {
   });
   it('really plays: a loop goes on, and closing the panel ends it', async () => {
     const def = instrumentById('upright-bass')!, calls: string[] = [];
+    open(begun());
     vi.spyOn(player, 'unlock').mockResolvedValue();
     vi.spyOn(def, 'create').mockImplementation((ctx, _, { bpm }) => {
       calls.push(`made at ${bpm}`);
@@ -205,6 +236,12 @@ describe('own sounds', () => {
     expect([song().assets[mine!.id]!.name, unsavedSounds().has(mine!.id), studio().past.length]).toEqual(['Gate', true, 1]);
     studio().undo();
     expect([song().tracks, song().assets]).toEqual([[], {}]);
+
+    await changeSound(mine!.id, { key: 'Dm' });
+    await addSound(useMine.getState().sounds[0]!);
+    await changeSound(mine!.id, { follows: false });
+    await addSound(useMine.getState().sounds[0]!);
+    expect(song().tracks.flatMap((x) => x.regions.map((r) => (r as AudioRegion).pitchShift))).toEqual([2, 0]);
 
     await deleteSound(mine!.id);
     expect(await db.sounds()).toEqual([]);

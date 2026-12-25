@@ -1,10 +1,10 @@
 /** Bringing a sound into the key and tempo of a song. */
-import type { AudioRegion, Note } from '../model/types.ts';
+import type { AudioRegion, Note, Project } from '../model/types.ts';
 import { newAudioRegion } from '../model/ops.ts';
 import type { InstrumentCategory } from '../instruments/types.ts';
 import { instrumentById } from '../instruments/registry.ts';
 import { keyName, parseKey } from '../ui/dock/music.ts';
-import type { Loop, Recording, Single } from './types.ts';
+import type { Loop, Recording, Single, Sound } from './types.ts';
 
 /** Lowest and highest note that still sounds like the instrument. */
 export const RANGE: Partial<Record<InstrumentCategory, readonly [number, number]>> = {
@@ -15,10 +15,20 @@ export const rangeOf = (on: string): readonly [number, number] => RANGE[instrume
 const KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
 /**
+ * Key and tempo of the song once the sound is in it. The first loop of a song without clips brings its own tempo, and its key
+ * unless the song has one. Everything after that follows the song.
+ */
+export function settingFor(sound: Sound, { bpm, key, tracks }: Project): Pick<Project, 'bpm' | 'key'> {
+  if (sound.type !== 'loop' || !isBare(tracks)) return { bpm, key };
+  return { bpm: sound.bpm, key: key ?? sound.key };
+}
+export const isBare = (tracks: Project['tracks']): boolean => !tracks.some((t) => t.regions.length || t.exact);
+
+/**
  * The key a loop is played in. A major loop in a minor song goes to the major key with the same notes, and the other way round,
  * unless it fits both. Without a key in the song it keeps its own, and drums have none.
  */
-export function keyInSong(loop: Loop, songKey: string | null): string | null {
+export function keyInSong(loop: Pick<Loop, 'key'> & { both?: boolean }, songKey: string | null): string | null {
   const [own, song] = [parseKey(loop.key), parseKey(songKey)];
   if (!own || !song) return loop.key;
   if (loop.both || own.scale === song.scale) return keyName(songKey!);
@@ -44,6 +54,8 @@ export function loopNotes(loop: Loop, songKey: string | null, bpm: number): Note
   const beat = 60 / bpm, shift = shiftOf(loop, songKey);
   return loop.notes.map((n) => ({ ...n, start: n.start * beat, duration: n.duration * beat, pitch: n.pitch + shift }));
 }
+/** Of a new track for a loop, about -9 dB: some drum loops reach full level by themselves, and all eight of a pack have to fit together. */
+export const LOOP_VOLUME = 0.35;
 export const loopLength = (loop: Loop, bpm: number): number => loop.bars * 4 * 60 / bpm;
 
 /** A single sound as a note. An instrument plays the key note of the song. */
@@ -59,7 +71,12 @@ export function speedFor(own: number | null, bpm: number): number {
   const rate = [1, 0.5, 2].map((k) => k * bpm / own).reduce((a, b) => (Math.abs(Math.log(b)) < Math.abs(Math.log(a)) ? b : a));
   return Math.abs(rate - 1) < 1e-9 ? 1 : rate;
 }
-export function recordingClip(sound: Recording, start: number, bpm: number): AudioRegion {
+/** Semitones to the song's key the shortest way, which is six at most. */
+export function recordingShift(sound: Recording, songKey: string | null): number {
+  const [own, to] = [parseKey(sound.key), parseKey(keyInSong(sound, songKey))];
+  return sound.follows && own && to ? way(own.tonic, to.tonic) : 0;
+}
+export function recordingClip(sound: Recording, start: number, bpm: number, songKey: string | null): AudioRegion {
   const playbackRate = speedFor(sound.bpm, bpm);
-  return { ...newAudioRegion(sound.id, start, sound.seconds / playbackRate, sound.name), playbackRate };
+  return { ...newAudioRegion(sound.id, start, sound.seconds / playbackRate, sound.name), playbackRate, pitchShift: recordingShift(sound, songKey) };
 }

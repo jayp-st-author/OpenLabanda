@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'vitest';
 import { instrumentById } from '../src/instruments/registry.ts';
 import { ours, packs, singles } from '../src/sounds/catalogue.ts';
-import { keyInSong, loopNotes, rangeOf, recordingClip, shiftOf, singleNote, speedFor } from '../src/sounds/fit.ts';
+import { keyInSong, loopNotes, recordingShift, rangeOf, recordingClip, shiftOf, singleNote, speedFor } from '../src/sounds/fit.ts';
 import { ANY, search } from '../src/sounds/search.ts';
 import { readScore, strayNotes } from '../src/sounds/score.ts';
 import type { Loop, Recording } from '../src/sounds/types.ts';
@@ -102,8 +102,11 @@ describe('in a song', () => {
   });
   test('a recording is stretched to the tempo, or to half or double it when that is nearer', () => {
     expect([speedFor(100, 120), speedFor(140, 70), speedFor(80, 150), speedFor(null, 90)]).toEqual([1.2, 1, 0.9375, 1]);
-    const file: Recording = { type: 'audio', id: 'r', name: 'R', pack: 'Your sounds', kind: null, genres: [], moods: [], bpm: 100, key: null, seconds: 6, ext: 'wav', file: async () => new Blob() };
-    expect(recordingClip(file, 4, 120)).toMatchObject({ start: 4, duration: 5, playbackRate: 1.2, preservePitch: true, assetId: 'r' });
+    const file: Recording = { type: 'audio', id: 'r', name: 'R', pack: 'Your sounds', kind: null, genres: [], moods: [], bpm: 100, key: null, seconds: 6, ext: 'wav', follows: true, file: async () => new Blob() };
+    expect(recordingClip(file, 4, 120, 'F#m')).toMatchObject({ start: 4, duration: 5, playbackRate: 1.2, pitchShift: 0, preservePitch: true, assetId: 'r' });
+    // The nearest way, to the relative key when one is major and the other minor, and never when it is told to stay.
+    const to = (own: string, song: string | null, follows = true) => recordingShift({ ...file, key: own, follows }, song);
+    expect([to('Am', 'Bm'), to('Am', 'F#m'), to('C', 'F#'), to('C', 'Am'), to('C', null), to('Am', 'Bm', false)]).toEqual([2, -3, 6, 0, 0, 0]);
   });
 });
 

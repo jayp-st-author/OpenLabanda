@@ -1,6 +1,6 @@
 /** The user's own audio files for all songs, kept in this browser. */
 import { create } from 'zustand';
-import { findKey, findTempo } from '../../analysis/index.ts';
+import { findKey, findTempo, soundsLikeDrums } from '../../analysis/index.ts';
 import type { MySound } from '../../storage/db.ts';
 import type { Recording } from '../../sounds/types.ts';
 import { chooseFiles } from '../files.ts';
@@ -11,8 +11,8 @@ import { inBackground } from '../toast.ts';
 
 export const useMine = create<{ stored: MySound[]; sounds: Recording[] }>(() => ({ stored: [], sounds: [] }));
 
-const asSound = ({ id, name, tags, bpm, key, duration, ext, file }: MySound): Recording => (
-  { type: 'audio', id, name, pack: 'Your sounds', kind: null, genres: [], moods: tags, bpm, key, seconds: duration, ext, file: async () => file }
+const asSound = ({ id, name, tags, bpm, key, follows = true, duration, ext, file }: MySound): Recording => (
+  { type: 'audio', id, name, pack: 'Your sounds', kind: null, genres: [], moods: tags, bpm, key, follows, seconds: duration, ext, file: async () => file }
 );
 export async function readMine(): Promise<void> {
   const stored = await db.sounds();
@@ -26,14 +26,15 @@ const LISTEN = 90;
 /** Below this it is a guess that would do more harm than an empty field. */
 const SURE = 0.5;
 
-async function guess(sound: AudioBuffer, signal: AbortSignal): Promise<Pick<MySound, 'bpm' | 'key'>> {
+async function guess(sound: AudioBuffer, signal: AbortSignal): Promise<Pick<MySound, 'bpm' | 'key' | 'follows'>> {
   if (sound.duration < HAS_TEMPO) return { bpm: null, key: null };
   const channels = Array.from({ length: sound.numberOfChannels }, (_, c) => sound.getChannelData(c).slice(0, LISTEN * sound.sampleRate));
+  const drums = soundsLikeDrums(channels, sound.sampleRate);
   // Each gets a copy, because the worker takes it away.
   const [tempo, key] = await Promise.all([
     findTempo(channels.map((c) => c.slice()), sound.sampleRate, signal), findKey(channels, sound.sampleRate, signal),
   ]);
-  return { bpm: tempo.confidence >= SURE ? Math.round(tempo.bpm * 100) / 100 : null, key: key.confidence >= SURE ? key.key : null };
+  return { bpm: tempo.confidence >= SURE ? Math.round(tempo.bpm * 100) / 100 : null, key: key.confidence >= SURE ? key.key : null, ...(drums && { follows: false }) };
 }
 
 /** Add files. One that can't be read or stored says so and doesn't hold up the others. */
@@ -58,7 +59,7 @@ export async function addFiles(files: File[]): Promise<number> {
 }
 export const chooseSounds = async (): Promise<number> => addFiles(await chooseFiles('audio/*'));
 
-export async function changeSound(id: string, to: Partial<Pick<MySound, 'name' | 'tags' | 'bpm' | 'key'>>): Promise<void> {
+export async function changeSound(id: string, to: Partial<Pick<MySound, 'name' | 'tags' | 'bpm' | 'key' | 'follows'>>): Promise<void> {
   const old = useMine.getState().stored.find((s) => s.id === id);
   if (!old) return;
   await db.saveSound({ ...old, ...to });

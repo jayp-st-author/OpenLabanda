@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { prepareWorklets } from '../../engine/worklet.ts';
 import { defaultInstrumentParams, instrumentById } from '../../instruments/registry.ts';
-import { loopLength, loopNotes, recordingClip, singleNote } from '../../sounds/fit.ts';
+import { isBare, loopLength, loopNotes, recordingClip, settingFor, singleNote } from '../../sounds/fit.ts';
 import type { Recording, Sound } from '../../sounds/types.ts';
 import { song } from '../actions.ts';
 import { clipSamples } from '../clip-work.ts';
@@ -55,9 +55,11 @@ export function entry(now: number, songTime: number | null, beat: number, bar: n
 }
 
 /** What a running loop depends on. `phase` jumps when the song starts, is moved, or its own loop goes back. */
-function surroundings() {
-  const { bpm, key } = song();
-  const { playing, recording } = useTransportState.getState();
+function surroundings(sound: Sound) {
+  const { bpm, key } = settingFor(sound, song());
+  const { playing: runs, recording } = useTransportState.getState();
+  // A song without clips has no beat to join yet: the loop will bring it.
+  const playing = runs && !(sound.type === 'loop' && isBare(song().tracks));
   const now = player.ctx.currentTime;
   return { bpm, key, playing, recording, phase: playing ? mod(player.timeAt(now) - now, 240 / bpm) : 0 };
 }
@@ -86,10 +88,10 @@ function playNotes(sound: Exclude<Sound, Recording>, { bpm, key }: Surroundings,
   return { more, ends: single ? at + notes[0]!.duration + RING : Infinity, stop: () => { node.stopAll(); node.dispose(); } };
 }
 
-async function playRecording(sound: Recording, bpm: number, signal: AbortSignal, enter: () => { at: number; into: number }) {
+async function playRecording(sound: Recording, { bpm, key }: Surroundings, signal: AbortSignal, enter: () => { at: number; into: number }) {
   // One that is in the song is there already, and may be playing.
   if (!song().assets[sound.id]) audio.put(sound.id, await sound.file());
-  const clip = recordingClip(sound, 0, bpm);
+  const clip = recordingClip(sound, 0, bpm, key);
   const loops = !!sound.bpm && clip.duration <= LONGEST;
   const { channels, sampleRate } = await clipSamples({ ...clip, duration: Math.min(LONGEST, clip.duration) }, signal);
   audio.tidy();
@@ -116,16 +118,16 @@ export async function listen(sound: Sound): Promise<void> {
   try {
     await Promise.all([player.unlock(), prepareWorklets(player.ctx)]);
     if (mine !== request) return;
-    const now = surroundings();
+    const now = surroundings(sound);
     const enter = () => {
       const soon = player.ctx.currentTime + LEAD;
       return entry(soon, now.playing ? player.timeAt(soon) : null, 60 / now.bpm, 240 / now.bpm);
     };
     const first = enter();
-    const sounding = sound.type === 'audio' ? await playRecording(sound, now.bpm, cancel.signal, enter) : playNotes(sound, now, first.at, first.into);
+    const sounding = sound.type === 'audio' ? await playRecording(sound, now, cancel.signal, enter) : playNotes(sound, now, first.at, first.into);
     if (mine !== request) return sounding.stop();
     const timer = setInterval(() => {
-      const next = surroundings();
+      const next = surroundings(sound);
       if (next.recording || player.ctx.currentTime > sounding.ends) stopListening();
       else if (sounding.ends === Infinity && !same(now, next)) void listen(sound);
       else sounding.more();

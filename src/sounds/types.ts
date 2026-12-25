@@ -46,6 +46,8 @@ export interface Single extends Common {
 export interface Recording extends Common {
   type: 'audio';
   seconds: number;
+  /** Goes into the song's key when its own is known. Off for drums, which have none. */
+  follows: boolean;
   /** File extension without the dot. */
   ext: string;
   file(): Promise<Blob>;
