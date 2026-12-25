@@ -219,8 +219,7 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
     this.add = [new Float64Array(SIZE * 2), new Float64Array(SIZE * 2)];
     this.left = new Float64Array(${BANDS});
     this.right = new Float64Array(${BANDS});
-    this.kept = null;
-    this.whole = false;
+    this.keep(o.kept);
     // Which frame of the song comes next. Spectra are always taken at the same places of it, wherever playback began.
     this.song = 0;
     this.last = 0;
@@ -231,12 +230,14 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
     this.ringing = 0;
     this.port.onmessage = ({ data }) => {
       if (!data) this.dead = true;
-      else if ('kept' in data) {
-        this.kept = data.kept;
-        // With every track as it was, the rest goes in unchanged.
-        this.whole = !!data.kept && data.kept.every((k) => k.length === 2 && k[0] === 1 && k[1] === 1);
-      } else this.plan = data;
+      else if ('kept' in data) this.keep(data.kept);
+      else this.plan = data;
     };
+  }
+  keep(kept) {
+    this.kept = kept;
+    // With every track as it was, the rest goes in unchanged.
+    this.whole = !!kept && kept.every((k) => k.length === 2 && k[0] === 1 && k[1] === 1);
   }
   /** How much of the rest is left at a moment of the song, for both sides of each band. */
   shares(frame) {
@@ -395,10 +396,11 @@ export interface MasteringNode {
   dispose(): void;
 }
 
-export function createMastering(ctx: BaseAudioContext, m: Mastering, shares: Shares | null = null): MasteringNode {
+/** `kept` is what `keep` would say first. A message may reach the processor only after a render has begun. */
+export function createMastering(ctx: BaseAudioContext, m: Mastering, shares: Shares | null = null, kept: Kept | null = null): MasteringNode {
   const node = new AudioWorkletNode(ctx, 'ol-mastering', {
     numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [2],
-    processorOptions: { plan: plan(m, ctx.sampleRate), window, bins: binBands(ctx.sampleRate), scale: POWER, shares },
+    processorOptions: { plan: plan(m, ctx.sampleRate), window, bins: binBands(ctx.sampleRate), scale: POWER, shares, kept: shares && kept },
   });
   return {
     input: node, output: node, latency: LATE / ctx.sampleRate,

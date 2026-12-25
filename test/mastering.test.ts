@@ -93,6 +93,21 @@ describe('mastering', () => {
     expect(rms(first!, 0, 2048) / rms(second!, SR / 2, SR / 2 + 2048)).toBeCloseTo(1, 1);
   });
 
+  test('plays the rest from the first sample on without waiting for a message', async () => {
+    const ctx = new OfflineAudioContext(2, 8192, SR);
+    await prepareWorklets(ctx);
+    const node = createMastering(ctx, { ...newMastering('balanced'), bypass: true }, { tracks: 1, block: 2048, data: new Uint8Array(4 * 32).fill(255) }, [[1, 1]]);
+    const rest = new AudioBuffer({ length: 4096, numberOfChannels: 3, sampleRate: SR });
+    for (const c of [0, 1]) rest.copyToChannel(new Float32Array(4096).fill(0.5), c);
+    rest.copyToChannel(new Float32Array(4096).map((_, i) => i), 2);
+    const source = new AudioBufferSourceNode(ctx, { buffer: rest });
+    source.connect(node.input, 0, 1);
+    node.output.connect(ctx.destination);
+    source.start();
+    const out = (await ctx.startRendering()).getChannelData(0), late = Math.round(node.latency * SR);
+    for (const i of [0, 100, 2000]) expect(out[late + i]).toBeCloseTo(0.5, 5);
+  });
+
   test('recovers from a broken sample', async () => {
     const sound = pulses(1);
     sound.getChannelData(0)[5000] = NaN;

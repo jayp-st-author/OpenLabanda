@@ -19,7 +19,7 @@ import { isMeasured, measureLeft } from './added.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
 import { endOf, FADE, isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf } from './kept.ts';
 import { createMatch, matchOf, type MatchNode } from './match.ts';
-import { createMastering, type MasteringNode, type Shares } from './mastering.ts';
+import { createMastering, type Kept, type MasteringNode, type Shares } from './mastering.ts';
 import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
 import { covers, forgetStretched, joinSpans, spanOf, stretched, type Span } from './stretch.ts';
@@ -734,9 +734,14 @@ export class Graph {
     if (rest) void this.listen();
   }
 
-  private keepRest(): void {
+  private keptOfRest(): Kept | null {
     const { rest, project } = this;
-    const kept = rest && keptParts(project, rest.rest, rest.shares, rest.clip.sampleRate);
+    return rest && keptParts(project, rest.rest, rest.shares, rest.clip.sampleRate);
+  }
+
+  private keepRest(): void {
+    const { rest } = this;
+    const kept = this.keptOfRest();
     this.restUntil = rest ? restEnd(kept, rest.shares, rest.clip) : 0;
     if (rest) this.route.mastering?.keep(kept);
   }
@@ -760,7 +765,7 @@ export class Graph {
     const settings = this.mastering(this.project);
     const gate = new GainNode(this.ctx, { gain: level });
     const shares = this.rest?.shares ?? null;
-    const mastering = settings && createMastering(this.ctx, settings, shares);
+    const mastering = settings && createMastering(this.ctx, settings, shares, this.keptOfRest());
     if (mastering) {
       this.sum.connect(mastering.input);
       this.restInput.connect(mastering.input, 0, 1);
