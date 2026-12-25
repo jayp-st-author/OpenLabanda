@@ -1,12 +1,12 @@
 /** Rendering a project to audio, through the same mixer that plays it. */
 import type { Id, Project, Track } from '../model/types.ts';
-import { addedTo, isAudible, isOn, soundSignature } from '../model/ops.ts';
+import { addedTo, isAudible, isGuided, isOn, soundSignature } from '../model/ops.ts';
 import { measureLeft } from './added.ts';
 import type { EffectCategory } from '../effects/types.ts';
 import { effectById } from '../effects/registry.ts';
 import { createGraph, heardBuses, heardMix, isPlain, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
-import { isWhole } from './kept.ts';
+import { isUncut, isWhole } from './kept.ts';
 import { type AudioSource, clipOf } from './regions.ts';
 import { keptParts, restEnd } from './rest.ts';
 
@@ -51,8 +51,9 @@ const LAST = 0.2;
 
 function workOf(t: Track): number {
   if (isPlain(t)) return 0;
-  const effects = (isWhole(t) ? addedTo(t) : t.effects).filter(isOn).map((e) => WORK[effectById(e.type)?.category ?? 'utility']);
-  return effects.reduce((a, b) => a + b, isWhole(t) ? 0 : (t.autoPitch && !t.autoPitch.bypass ? 10 : 0) + (t.kind === 'audio' ? 0 : 8));
+  // A changed effect is compared with how it was.
+  const effects = (isWhole(t) ? addedTo(t) : isGuided(t) ? [...t.effects, ...t.exact!.was!.effects] : t.effects).filter(isOn).map((e) => WORK[effectById(e.type)?.category ?? 'utility']);
+  return effects.reduce((a, b) => a + b, isWhole(t) ? 0 : (isGuided(t) ? 4 : 0) + (t.autoPitch && !t.autoPitch.bypass ? 10 : 0) + (t.kind === 'audio' ? 0 : 8));
 }
 
 /**
@@ -162,7 +163,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const rest = !finished && !onlyTracks && includeMaster ? project.exactMix?.rest : null;
   const delayed = processed || (!finished && includeMaster && project.mastering !== null) || !!rest;
   const rings = processed || editable.some((t) => t.kind !== 'audio' && t.regions.length);
-  const whole = tracks.filter(isWhole).map((t) => t.exact!.assetId);
+  const whole = tracks.filter(isUncut).map((t) => t.exact!.assetId);
   const renders = whole.map((id) => audio.clip?.(id) ?? audio.get(id));
   const shares = rest && options.end === undefined && audio.shares?.(rest.assetId);
   const whatElse = shares && (audio.clip?.(rest.assetId) ?? audio.get(rest.assetId));

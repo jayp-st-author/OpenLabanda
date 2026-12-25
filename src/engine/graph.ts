@@ -10,14 +10,15 @@
  */
 import type { EffectEnv, EffectNode } from '../effects/types.ts';
 import type { InstrumentDef, InstrumentNode } from '../instruments/types.ts';
-import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
+import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Chain, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { addedTo, automationAt, isAudible, isOn, mixesAdded, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
+import { addedTo, automationAt, isAudible, isGuided, isOn, mixesAdded, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch } from '../effects/autopitch.ts';
 import { isMeasured, measureLeft } from './added.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
-import { endOf, FADE, isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf } from './kept.ts';
+import { endOf, FADE, isPieced, isUncut, isWhole, levelAt, oursOfNote, ownLevel, piecesOf } from './kept.ts';
+import { createGuide, type GuideNode } from './guide.ts';
 import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type Kept, type MasteringNode, type Shares } from './mastering.ts';
 import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, type AudioSource, type Clip } from './regions.ts';
@@ -91,10 +92,10 @@ export const SILENT_END = 2 * QUANTUM;
 const MAX_CHUNK = 10;
 
 const pitchOn = (t: Track): AutoPitch | null => (t.autoPitch && !t.autoPitch.bypass ? t.autoPitch : null);
-const lanePoints = (t: Track, key: string): AutomationPoint[] | undefined => (t.automation[key]?.length ? straightPoints(key, t.automation[key]) : undefined);
+const lanePoints = (t: Pick<Track, 'automation'>, key: string): AutomationPoint[] | undefined => (t.automation[key]?.length ? straightPoints(key, t.automation[key]) : undefined);
 
 /** Nothing but recorded sound going through the mixer. */
-export const isPlain = (t: Track): boolean => (isWhole(t) ? !addedTo(t).some(isOn) : t.kind === 'audio' && !t.effects.length && !pitchOn(t));
+export const isPlain = (t: Track): boolean => !isGuided(t) && (isWhole(t) ? !addedTo(t).some(isOn) : t.kind === 'audio' && !t.effects.length && !pitchOn(t));
 /** Sends that do something. Imported songs have many that are turned all the way down. */
 export const openSends = (t: Track) => t.sends.filter((s) => s.level > 0 || lanePoints(t, lane.send(s.busId)));
 
@@ -111,7 +112,7 @@ export function projectEnd(project: Project): number {
     const length = t.playback === 'exact' && t.exact && project.assets[t.exact.assetId]?.duration;
     if (!length) return clips;
     const render = piecesOf(t).flatMap((x) => (x.shift === null ? [] : Math.min(x.to, length + x.shift)));
-    return isWhole(t) ? render : [...render, ...clips];
+    return isUncut(t) ? render : [...render, ...clips];
   });
   return ends.reduce((a, b) => Math.max(a, b), 0);
 }
@@ -225,8 +226,11 @@ class Strip {
   readonly sends = new Map<Id, { node: GainNode; bus: BusStrip }>();
   private meter: Meter | null = null;
   readonly shape: string;
-  /** Effects that are in the original app's render, and those that it goes through as well. `after` is how many seconds later sound gets there than to `input`. */
-  readonly chains: { chain: EffectChain; after: number }[] = [];
+  /**
+   * Effects that are in the original app's render, and those that it goes through as well. `after` is how many seconds later
+   * sound gets there than to `input`. The ones with `was` are set as in the render, for a changed one to be compared with.
+   */
+  readonly chains: { chain: EffectChain; after: number; was?: Chain }[] = [];
   /** The one that has the wet/dry mix. */
   private mixing: EffectChain | null = null;
   private readonly matches: MatchNode[] = [];
@@ -234,10 +238,16 @@ class Strip {
   instrument: InstrumentNode | null = null;
   /** Only where the original render is heard in some places: closes our own sound there. */
   own: GainNode | null = null;
+  /** How many seconds later than to `input` sound gets there. */
+  ownAfter = 0;
   /** Where the original render comes in. */
   render: AudioNode;
-  /** How many seconds later than to `input` sound gets there. */
+  /** The same for that. */
   renderAfter = 0;
+  /** Plays what a change to the effects in the render does to it. */
+  private guide: GuideNode | null = null;
+  /** Behind that, and before the effects added since. */
+  private late: AudioNode | null = null;
   /** Then keys played by hand need an instrument that doesn't go through that. */
   private keys: InstrumentNode | null = null;
   /** Only tracks that pan get these: even centred, they can alter the last bits of the sound. */
@@ -245,8 +255,8 @@ class Strip {
   /** Only when pan is automated: its `pan` sets the balance; the sound itself doesn't go through it. */
   panner: StereoPannerNode | null = null;
   private panSource: ConstantSourceNode | null = null;
-  /** Only when the wet/dry mix is automated. */
-  wetDry: { wet: GainNode; dry: GainNode; sum: GainNode; /** Seconds, as in `chains`. */ after: number } | null = null;
+  /** Only where the wet/dry mix is automated. */
+  readonly wetDry: { wet: GainNode; dry: GainNode; /** Seconds, as in `chains`. */ after: number; was?: Chain }[] = [];
   /** Whether the gate is open, or opening. */
   open: boolean;
   /** Samples the instrument needs that weren't loaded when it was built. */
@@ -271,17 +281,27 @@ class Strip {
 
     let last: AudioNode = this.input;
     const added = addedTo(track);
-    const through = (effects: Effect[], mixes: boolean) => {
+    const through = (effects: Effect[], mixes: boolean, was?: Chain) => {
       if (!effects.length) return;
-      const mix = mixes && lanePoints(track, lane.fxMix);
-      const chain = deps.buildChain(ctx, effects, mix || !mixes ? 1 : track.fxMix, { bpm: graph.project.bpm });
-      this.chains.push({ chain, after: this.latency });
-      if (mixes) this.mixing = chain;
+      const from = was ?? track;
+      const mix = mixes && lanePoints(from, lane.fxMix);
+      const chain = deps.buildChain(ctx, effects, mix || !mixes ? 1 : from.fxMix, { bpm: graph.project.bpm });
+      this.chains.push({ chain, after: this.latency, was });
+      if (mixes && !was) this.mixing = chain;
       const before = last;
       last.connect(chain.input);
       last = chain.output;
       this.latency += chain.latency;
-      if (mix) last = this.blend(before, last, chain.latency);
+      if (mix) last = this.blend(before, last, chain.latency, was);
+    };
+    const matched = () => {
+      const match = last !== this.gate && this.match();
+      if (match) last = (last.connect(match.input), match.output);
+    };
+    /** Closes our own sound where the original render is heard. */
+    const heard = () => {
+      this.ownAfter = this.latency;
+      return this.own = new GainNode(ctx, { ...stereo, gain: ownLevel(track)[0]!.value });
     };
     if (!isWhole(track)) {
       const settings = pitchOn(track);
@@ -291,19 +311,39 @@ class Strip {
         last = this.autoPitch.output;
         this.latency += this.autoPitch.latency;
       }
-      through(added.length ? track.effects.filter((e) => !added.includes(e)) : track.effects, !mixesAdded(track));
       if (track.kind !== 'audio') this.instrument = this.newInstrument(this.input);
-      const match = last !== this.gate && this.match();
-      if (match) {
-        last.connect(match.input);
-        last = match.output;
+      const inside = added.length ? track.effects.filter((e) => !added.includes(e)) : track.effects;
+      const mixes = !mixesAdded(track);
+      if (isGuided(track)) {
+        const [dry, before] = [last, this.latency];
+        const { was } = track.exact!;
+        through(was!.effects, true, was!);
+        matched();
+        const [then, thenAfter] = [last, this.latency];
+        [last, this.latency] = [dry, before];
+        through(inside, mixes);
+        matched();
+        const now = last;
+        heard();
+        // All meet at the latest of them. The render only comes in then.
+        this.renderAfter = Math.max(thenAfter, this.ownAfter);
+        this.guide = createGuide(ctx, [0, this.renderAfter - thenAfter, this.renderAfter - this.ownAfter, this.renderAfter - this.ownAfter]);
+        this.render = this.guide.node;
+        then.connect(this.guide.node, 0, 1);
+        now.connect(this.guide.node, 0, 2);
+        now.connect(this.own!).connect(this.guide.node, 0, 3);
+        this.latency = this.renderAfter + this.guide.latency;
+        last = this.late = this.guide.node.connect(new GainNode(ctx, stereo));
+      } else {
+        through(inside, mixes);
+        matched();
+        // Without anything on the way to the gate, `mix` does it.
+        if (isPieced(track) && last !== this.gate) last = last.connect(heard());
       }
-      // Without anything on the way to the gate, `mix` does it.
-      if (isPieced(track) && last !== this.gate) last = last.connect(this.own = new GainNode(ctx, { ...stereo, gain: ownLevel(track)[0]!.value }));
     }
-    this.renderAfter = this.latency;
+    if (!this.guide) this.renderAfter = this.latency;
     if (added.some(isOn)) {
-      if (this.own) this.render = last = last.connect(new GainNode(ctx, stereo));
+      if (this.own && !this.guide) this.render = last = last.connect(new GainNode(ctx, stereo));
       through(added, mixesAdded(track));
     }
     if (last !== this.gate) last.connect(this.gate);
@@ -323,14 +363,15 @@ class Strip {
   }
 
   /** The chain glides to a new wet/dry mix; automation has to follow its line exactly, so it gets its own faders. */
-  private blend(dry: AudioNode, wet: AudioNode, latency: number): AudioNode {
+  private blend(dry: AudioNode, wet: AudioNode, latency: number, was?: Chain): AudioNode {
     const { ctx } = this.graph;
-    const value = this.start(lane.fxMix, 1);
-    this.wetDry = { wet: new GainNode(ctx, { gain: value }), dry: new GainNode(ctx, { gain: 1 - value }), sum: new GainNode(ctx), after: this.latency };
-    wet.connect(this.wetDry.wet).connect(this.wetDry.sum);
+    const value = automationAt(lanePoints(was ?? this.track, lane.fxMix)!, 0)!;
+    const mix = { wet: new GainNode(ctx, { gain: value }), dry: new GainNode(ctx, { gain: 1 - value }), after: this.latency, was };
+    this.wetDry.push(mix);
+    const sum = wet.connect(mix.wet).connect(new GainNode(ctx));
     const wait = latency > 0 ? dry.connect(new DelayNode(ctx, { delayTime: latency, maxDelayTime: latency + 0.01 })) : dry;
-    wait.connect(this.wetDry.dry).connect(this.wetDry.sum);
-    return this.wetDry.sum;
+    wait.connect(mix.dry).connect(sum);
+    return sum;
   }
 
   /** What needs new nodes when it changes. Everything else can be adjusted while playing. */
@@ -340,15 +381,15 @@ class Strip {
     const added = addedTo(t);
     const effects = [kinds(added.some(isOn) ? added : []), !!lanePoints(t, lane.fxMix)];
     if (isWhole(t)) return JSON.stringify(['exact', t.exact!.assetId, instrument, ...(isPlain(t) ? [] : [p.bpm, effects])]);
-    return JSON.stringify([isPieced(t) && t.exact!.assetId, matchOf(t), p.bpm, t.kind, instrument, !!pitchOn(t), kinds(t.effects), effects]);
+    return JSON.stringify([isPieced(t) && t.exact!.assetId, isGuided(t), matchOf(t), p.bpm, t.kind, instrument, !!pitchOn(t), kinds(t.effects), effects]);
   }
 
   /** Seconds it is held back so that all tracks come out together. */
   get wait(): number { return this.graph.trackLatency - this.latency; }
-  /** The running effect, or undefined when it is off, unknown or in the original render. */
+  /** The running effect as it is set now, or undefined when it is off, unknown or in the original render. */
   effect(id: Id): EffectNode | undefined {
-    for (const { chain } of this.chains) {
-      const node = chain.node(id);
+    for (const { chain, was } of this.chains) {
+      const node = was ? undefined : chain.node(id);
       if (node) return node;
     }
     return undefined;
@@ -377,7 +418,7 @@ class Strip {
       match?.output.connect(into);
       return this.newInstrument(match?.input ?? into);
     };
-    const instrument = this.own ? this.keys ??= create(this.render) : this.instrument ??= create(this.input);
+    const instrument = this.own ? this.keys ??= create(this.late ?? this.render) : this.instrument ??= create(this.input);
     return instrument.play(pitch, velocity, this.graph.ctx.currentTime, null);
   }
 
@@ -506,7 +547,7 @@ class Strip {
         if (gone) for (const { chain } of this.chains) chain.cancel?.(now);
         else this.cancel(now + LEAD);
       }
-      if (!this.wetDry && next.fxMix !== old.fxMix) this.mixing?.setMix(next.fxMix);
+      if (next.fxMix !== old.fxMix) if (free(lane.fxMix)) this.mixing?.setMix(next.fxMix);
       for (const e of next.effects) {
         const node = this.effect(e.id);
         // Those that are only in the render may come and go.
@@ -533,10 +574,11 @@ class Strip {
     this.instrument?.dispose();
     this.keys?.dispose();
     this.autoPitch?.dispose();
+    this.guide?.dispose();
     for (const part of [...this.chains.map((c) => c.chain), ...this.matches]) part.dispose();
     this.panSource?.stop();
     this.meter?.drop();
-    for (const node of [this.input, this.own, this.render, this.gate, this.fader, this.sides?.split, ...(this.sides?.levels ?? []), this.sides?.join, this.panSource, this.panner, ...[...this.sends.values()].map((s) => s.node)]) node?.disconnect();
+    for (const node of [this.input, this.own, this.render, this.late, this.gate, this.fader, this.sides?.split, ...(this.sides?.levels ?? []), this.sides?.join, this.panSource, this.panner, ...[...this.sends.values()].map((s) => s.node)]) node?.disconnect();
   }
 
   retire(now: number): void {
@@ -999,15 +1041,15 @@ export class Graph {
   /** The faders a track's automation moves, with the points they follow. */
   lanes(strip: Strip): Lane[] {
     const { track, fader, panner, sends, wetDry, own } = strip;
-    const mix = lanePoints(track, lane.fxMix) ?? [];
-    const mixLate = strip.wait + (wetDry?.after ?? 0);
     // Faders sit behind the effects, so they are late by all of the track latency.
     const all: [AudioParam | undefined, AutomationPoint[] | undefined, late?: number][] = [
-      [own?.gain, own ? ownLevel(track) : undefined, strip.wait + strip.renderAfter],
+      [own?.gain, own ? ownLevel(track) : undefined, strip.wait + strip.ownAfter],
       [fader.gain, lanePoints(track, lane.volume)],
       [panner?.pan, lanePoints(track, lane.pan)],
-      [wetDry?.wet.gain, mix, mixLate],
-      [wetDry?.dry.gain, mix.map((p) => ({ ...p, value: 1 - p.value })), mixLate],
+      ...wetDry.flatMap(({ wet, dry, after, was }): [AudioParam, AutomationPoint[], number][] => {
+        const points = lanePoints(was ?? track, lane.fxMix) ?? [];
+        return [[wet.gain, points, strip.wait + after], [dry.gain, points.map((p) => ({ ...p, value: 1 - p.value })), strip.wait + after]];
+      }),
       ...[...sends].map(([id, { node }]): [AudioParam, AutomationPoint[] | undefined] => [node.gain, lanePoints(track, lane.send(id))]),
     ];
     return all.flatMap(([param, points, late = this.trackLatency]) => (param && points ? [{ param, points, late }] : []));
@@ -1383,16 +1425,14 @@ export class Run {
       ramps.push({ param, points, late, next: next < 0 ? points.length : next });
     }
     const steps: Voice['steps'] = [];
-    const step = (key: string, set: (value: number, at: number) => void) => {
-      const points = lanePoints(track, key);
-      if (points) steps.push({ points, last: undefined, set });
-    };
-    for (const { chain, after } of strip.chains) {
-      for (const e of track.effects) {
+    for (const { chain, after, was } of strip.chains) {
+      const from = was ?? track;
+      for (const e of from.effects) {
         const node = chain.node(e.id);
-        for (const key of Object.keys(track.automation)) {
+        for (const key of Object.keys(from.automation)) {
           const head = lane.effect(e.id, '');
-          if (node && key.startsWith(head)) step(key, (v, at) => node.set(key.slice(head.length), v, at + after));
+          const points = node && key.startsWith(head) && lanePoints(from, key);
+          if (points) steps.push({ points, last: undefined, set: (v, at) => node.set(key.slice(head.length), v, at + after) });
         }
       }
     }
@@ -1458,7 +1498,7 @@ export class Run {
     if (!instrument || isWhole(track)) return;
     const wait = strip.wait;
     const chase = voice.notes === voice.since;
-    const pieced = isPieced(track);
+    const pieced = isPieced(track) && !isGuided(track);
     for (const r of track.regions) {
       if (r.type !== 'midi' || r.muted || r.start >= to || regionEnd(r) <= voice.notes) continue;
       const level = envelope(r);
@@ -1467,7 +1507,8 @@ export class Run {
         const velocity = Math.min(1, n.velocity * (level?.(n.start) ?? 1));
         if (!(velocity > 0)) continue;
         const whole = { from: n.start, to: n.start + n.duration };
-        // What the render plays must not ring in ours as well.
+        // What the render plays must not ring in ours as well. ponytail: with changed effects it does, because all of it is
+        // needed to compare; a second instrument for what is heard would end that.
         for (const { from, to: end } of pieced ? oursOfNote(track, whole.from, whole.to) : [whole]) {
           if (from < this.until) instrument.play(n.pitch, velocity, this.contextTime(from) + wait, Math.min(end, this.until) - from);
         }

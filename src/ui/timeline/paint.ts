@@ -1,7 +1,7 @@
 /** Draws the clip area. Only what is on screen, straight from the song. */
 import type { AudioRegion, Id, MidiRegion, Project, Region } from '../../model/types.ts';
 import { automationAt, regionEnd, straightPoints } from '../../model/ops.ts';
-import { isOurs, isWhole, pieceOf } from '../../engine/kept.ts';
+import { isOurs, isUncut, pieceOf } from '../../engine/kept.ts';
 import { originalId } from '../edits.ts';
 import { gridLines } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
@@ -77,7 +77,7 @@ export function paintTimeline(s: Scene): void {
     ctx.fillStyle = INK.line;
     ctx.fillRect(0, row.y + row.height - 1 - scrollY, width, 1);
     if (row.type === 'group') { if (row.group.collapsed) paintGroup(s, row); continue; }
-    if (!row.track.regions.length && isWhole(row.track)) paintRender(s, row);
+    if (!row.track.regions.length && isUncut(row.track)) paintRender(s, row);
     for (const r of row.track.regions) if (r.start < to && regionEnd(r) > from) paintClip(s, row, r);
     for (const take of s.live) if (take.trackId === row.track.id) paintLive(s, row, take);
     const info = s.lane(row);

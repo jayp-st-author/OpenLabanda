@@ -1,8 +1,12 @@
-/** Changed effects that are in the original app's render: the difference they make, played on the render. */
+/** The processor that plays a changed effect on the original app's render, and the mixer around it. */
 import { describe, expect, test } from 'vitest';
+import { createGraph, type Graph } from '../src/engine/graph.ts';
 import { createGuide } from '../src/engine/guide.ts';
+import { renderProject } from '../src/engine/offline.ts';
 import { prepareWorklets } from '../src/engine/worklet.ts';
-import { audio, noise, SR } from './engine-kit.ts';
+import * as ops from '../src/model/ops.ts';
+import type { Effect, Project, Region, Track } from '../src/model/types.ts';
+import { audio, audioTrack, midiTrack, noise, song, SR, standIns } from './engine-kit.ts';
 import { both } from './soft-kit.ts';
 
 type Sides = Float32Array[];
@@ -10,7 +14,7 @@ const LATE = 2048;
 /** How loud the difference between two sounds is against the second, in dB. */
 function apart(a: Sides, b: Sides, from = 0, to = b[0]!.length): number {
   let [off, all] = [0, 1e-30];
-  b.forEach((data, c) => { for (let i = from; i < to; i++) { off += (a[c]![i]! - data[i]!) ** 2; all += data[i]! ** 2; } });
+  b.forEach((data, c) => { for (let i = Math.round(from); i < to; i++) { off += (a[c]![i]! - data[i]!) ** 2; all += data[i]! ** 2; } });
   return 10 * Math.log10(off / all + 1e-30);
 }
 /** Noise that comes and goes, different on both sides. */
@@ -89,5 +93,64 @@ describe('the difference that a change makes', () => {
     const out = await guided([gap(render), gap(one()), gap(one(0.5)), null]);
     expect(apart(out, gap(louder(render, 0.5)))).toBeLessThan(-60);
     expect(out.every((x) => x.subarray(SR * 2, SR * 4.9).every((v) => v === 0))).toBe(true);
+  });
+});
+
+describe('a track with a changed effect', () => {
+  const fx = (id: string, type: string, params: Effect['params']): Effect => ({ id, type, bypass: false, params });
+  const open = (t: Track): Project => ops.withOriginals({
+    ...song({ ...t, playback: 'exact', exact: { assetId: 'render' } }), assets: Object.fromEntries(['a', 'render'].map((id) => [id, { id, name: id, kind: 'audio' as const, ext: 'wav' }])),
+  });
+  const gain = (id: string, value: number, type = 'gain'): Effect => fx(id, type, type === 'late' ? { frames: value } : { gain: value });
+  const steady = open(audioTrack('t', [{ id: 'one', start: 0, duration: 4 }], { effects: [gain('g', 1), gain('l', 300, 'late')] }));
+  const sounds = new Map([['a', audio(noise(4 * SR, 1), noise(4 * SR, 2))], ['render', audio(noise(4 * SR, 3), noise(4 * SR, 4))]]);
+  const set = (value: number, from = steady) => ops.updateEffect(from, 't', 'g', { params: { gain: value } });
+  const strip = (g: Graph) => g.strips.get('t')!;
+
+  test('turning a knob on only moves the effect as it is now', async () => {
+    const deps = standIns(), graph = await createGraph(new OfflineAudioContext(2, SR, SR), steady, sounds, { deps });
+    const before = strip(graph);
+    graph.update(set(0.5));
+    const first = strip(graph);
+    expect([first === before, first.chains.map((c) => !!c.was)]).toEqual([false, [true, false]]);
+    expect(first.latency).toBeCloseTo((300 + LATE) / SR, 9);
+    const now = first.effect('g');
+    deps.sets.length = 0;
+    for (const v of [0.6, 0.7]) graph.update(set(v));
+    expect([strip(graph) === first, first.effect('g') === now, deps.sets.map((s) => s[1])]).toEqual([true, true, [0.6, 0.7]]);
+    expect(first.chains[0]!.chain.node('g')).not.toBe(now);
+    // Back where it was, the render plays by itself again.
+    graph.update(set(1));
+    expect([strip(graph) === first, strip(graph).chains.length, strip(graph).latency]).toEqual([false, 0, 0]);
+    graph.update(ops.updateEffect(set(0.5), 't', 'l', { bypass: true }));
+    expect(strip(graph).latency).toBeCloseTo((300 + LATE) / SR, 9);
+    graph.dispose();
+  });
+
+  test('it stays in time with the other tracks, whichever way is longer', async () => {
+    const deps = standIns, late = (id: string, frames: number) => gain(id, frames, 'late');
+    const render = sounds.get('render')!;
+    for (const q of [set(0.5), ops.addEffect(set(0.5), 't', late('more', 700), 0), ops.updateEffect(set(0.5), 't', 'l', { bypass: true })]) {
+      const out = await renderProject(q, sounds, { deps: deps(), start: 0, end: 4, tail: 0 });
+      const half = [0, 1].map((c) => render.getChannelData(c).map((v) => v / 2));
+      expect(apart([0, 1].map((c) => out.getChannelData(c)), half, 0, 3.9 * SR)).toBeLessThan(-60);
+    }
+  });
+
+  test('our own sound joins in where the render has nothing', async () => {
+    const q = ops.addRegion(set(0.5), 't', { ...steady.tracks[0]!.regions[0]!, id: 'new', start: 5, duration: 2, gain: 0.5 } as Region);
+    const out = await renderProject(q, sounds, { deps: standIns(), start: 0, end: 7, tail: 0 });
+    const own = [0, 1].map((c) => sounds.get('a')!.getChannelData(c).map((v) => v / 4).subarray(0, 2 * SR));
+    expect(apart([0, 1].map((c) => out.getChannelData(c).subarray(5 * SR)), own, 0.05 * SR, 1.9 * SR)).toBeLessThan(-50);
+  });
+
+  test('a key played by hand is heard once, and right away', async () => {
+    const deps = standIns(), keys = open(midiTrack('t', [], {}, { effects: [gain('g', 1)] }));
+    const ctx = new OfflineAudioContext(2, SR, SR);
+    const graph = await createGraph(ctx, set(0.5, keys), new Map([['render', audio(new Float32Array(SR))]]), { deps });
+    graph.schedule(0, 0);
+    expect(graph.noteOn('t', 64, 0.25)).toBe(true);
+    const out = (await ctx.startRendering()).getChannelData(0);
+    expect([out[1000], out[SR / 2]]).toEqual([expect.closeTo(0.25, 5), expect.closeTo(0.25, 5)]);
   });
 });

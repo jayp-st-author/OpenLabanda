@@ -1,5 +1,6 @@
 /** One part of a render, worked out by our own mixer in a Web Worker: a track, or all that needs the whole mix. See pool.ts. */
 import type { Id, Project, Track } from '../../model/types.ts';
+import { isGuided } from '../../model/ops.ts';
 import { type Left, measured } from '../added.ts';
 import { createGraph, realDeps } from '../graph.ts';
 import { isPieced, isWhole } from '../kept.ts';
@@ -109,8 +110,8 @@ const asContext = (ctx: OfflineAudioContext) => ctx as unknown as BaseAudioConte
 async function latencyOf(project: Project, ids: Id[], sampleRate: number): Promise<number> {
   const tracks = project.tracks.filter((t) => ids.includes(t.id)).map((t): Track => ({
     ...t, kind: 'audio', instrument: null, regions: [], sends: [],
-    // Where only the render plays, its own effects delay nothing.
-    ...(isWhole(t) ? { exact: { ...t.exact!, made: undefined } } : { playback: 'editable' }),
+    // Where only the render plays, its own effects delay nothing. Changed ones do.
+    ...(isWhole(t) || isGuided(t) ? { exact: { ...t.exact!, made: undefined } } : { playback: 'editable' }),
   }));
   const graph = await createGraph(asContext(new OfflineAudioContext(2, 1, sampleRate)), { ...project, tracks, buses: [], exactMix: null, mastering: null }, new Map(), { render: true });
   graph.dispose();
