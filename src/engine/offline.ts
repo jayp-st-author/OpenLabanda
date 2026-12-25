@@ -186,8 +186,8 @@ export async function renderProject(project: Project, audio: AudioSource, option
   if (!(frames > 0)) throw new Error('There is nothing to export yet. Add a clip, or choose a longer range.');
 
   // The song keeps its place on that grid, so that a part of it sounds like in the whole.
-  const lead = delayed ? Math.ceil((SILENCE * sampleRate) / GRID) * GRID + (Math.round(start * sampleRate) % GRID) : 0;
-  const total = frames + (delayed ? lead + HEADROOM * sampleRate : 0);
+  const lead = (delayed ? Math.ceil((SILENCE * sampleRate) / GRID) * GRID : 0) + (Math.round(start * sampleRate) % GRID);
+  const total = frames + lead + (delayed ? HEADROOM * sampleRate : 0);
   // Build only what is heard: the finished mix or the tracks.
   const bare = { ...project, tracks: [], buses: [], mastering: null };
   const heardProject = finished

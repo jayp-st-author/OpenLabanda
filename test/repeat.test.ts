@@ -42,6 +42,16 @@ test.each(['saw-pluck', 'warm-pad', 'synth-bass', 'choir', 'pizzicato'])('%s pla
   expect(apart(await play(22050, false), plain).off).toBeLessThan(-45);
 });
 
+test('notes, hits and clips halfway between two samples begin on the same one each time', () => soft(async () => {
+  const at = Array.from({ length: 12 }, (_, i) => ({ pitch: 38, velocity: 0.8, start: 0.125 + i * 0.13, duration: 0.05 }));
+  const kinds = [midiTrack('t', at, {}, { instrument: { id: 'saw-pluck', params: {} } }), midiTrack('t', at, {}, { kind: 'drums', instrument: { id: 'studio-kit', params: {} } }), audioTrack('t', at.map(({ start }) => ({ start, duration: 0.05 })))];
+  for (const t of kinds) {
+    const p = { ...song(t), mastering: null };
+    const whole = await renderProject(p, sounds, { end: 2, tail: 0 });
+    for (let from = 1000; from < 5500; from += 503) expect(apart(sides(await renderProject(p, sounds, { start: from / SR, end: 2, tail: 0 })), sides(whole, from)).off).toBeLessThan(-90);
+  }
+}));
+
 test.each(['chorus', 'ensemble-chorus', 'spatial-chorus', 'vibrato', 'phaser', 'phase-pedal', 'vocal-doubler', 'tape'])('%s swings in step with the song', async (type) => {
   const p = { ...song(audioTrack('t', [{ duration: 2 }], { effects: [fx(type)] })), mastering: null };
   const [a, b] = [await after(p, 0), await after(p, 172 * 128)].map((x) => x.map((data) => data.subarray(0.1 * SR)));

@@ -57,7 +57,8 @@ export function createSynth(ctx: BaseAudioContext, options: SynthOptions): Instr
       const key = Math.round(pitch), target = map ? map(key, node) : key;
       if (target === null || !(target >= 0 && target <= 127 && velocity > 0) || !Number.isFinite(at) || Number.isNaN(duration)) return () => {};
       // On the nearest frame, a hair early: rounding would make a note a frame late or not depending on where playing started.
-      const onFrame = (time: number) => Math.max(0, Math.round(time * ctx.sampleRate) - 0.25) / ctx.sampleRate;
+      // The same goes for those halfway between two, like every other sixteenth at 120.
+      const onFrame = (time: number) => Math.max(0, Math.round(time * ctx.sampleRate - 0.01) - 0.25) / ctx.sampleRate;
       const from = Math.max(onFrame(at), ctx.currentTime);
       const single = oneShot?.(target) ?? false;
       const note = { from, to: single ? from + 0.005 : duration === null ? Infinity : Math.max(onFrame(at + duration), from + 0.003) };
