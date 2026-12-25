@@ -117,7 +117,10 @@ const project = object({
   origin: optional(object({
     app: oneOf('bandlab'), revisionId: str, importedAt: str, mixdownAssetId: orNull(str),
     notes: list(object({ level: oneOf('info', 'approximate', 'missing'), trackId: orNull(str), text: str })),
+    modifiedAt: optional(when((v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)))), people: optional(list(str)),
   })),
+  // It goes into the page as it is, so it may only be a picture, and a small one.
+  cover: optional(when((v) => typeof v === 'string' && v.length < 300_000 && /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(v))),
 });
 
 /** Sounds that clips, pads and renders of the project play. Others are only listed, such as those of deleted clips. */

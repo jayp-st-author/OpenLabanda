@@ -39,6 +39,8 @@ export interface Project {
   exactMix?: ExactMix | null;
   /** Where an imported project came from. Absent for songs started here. */
   origin?: Origin;
+  /** A small square picture as a data address, made by `coverFrom` in src/ui/cover.ts. Never heard, so no signature knows it. */
+  cover?: string;
 }
 
 export interface ExactMix {
@@ -91,6 +93,10 @@ export interface Origin {
   mixdownAssetId: Id | null;
   /** Anything that could not be carried over exactly, in plain words. */
   notes: ImportNote[];
+  /** When the song was last changed there, as an ISO date. */
+  modifiedAt?: string;
+  /** Names of the people who worked on it there, its owner first. */
+  people?: string[];
 }
 
 export interface ImportNote {
