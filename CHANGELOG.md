@@ -56,7 +56,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Changed
 
-- Exports with your own effects are about nine times as fast: a song of 4:18 with effects on many tracks took 108 seconds and now takes 9 to 13. The comparison in the import report gets faster too.
+- Exports with your own effects are about fifteen times as fast: a song of 4:18 with effects on many tracks took 82 seconds and now takes 5 to 6. The comparison in the import report gets faster too.
 - Mastering takes less of the processor while you play.
 - After an import, OpenLabanda learns in seconds how to keep BandLab's sound for your changes. A 4:16 song took 43 seconds and now takes 9, and the studio stays smooth meanwhile. Lining up the song and learning its mastering takes about half as long.
 - MP3 files are made about three times as fast and sound closer to the song, with the real LAME encoder.
