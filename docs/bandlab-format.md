@@ -66,7 +66,7 @@ BandLab's own WAV of a track includes its instrument, tuning and effects, and is
 | | Counted on the timeline: at speed 1.5, an offset of 2 begins 3 seconds into the sample | Measured |
 | `loopLength` | Seconds on the timeline; 0 means no loop | Seen |
 | `playbackRate`, `pitchShift` | Speed, semitones. The pitch stays when the speed changes. A negative speed plays the clip backwards, and `sampleOffset` then counts from the end of the sound. Checked against BandLab's track renders | Seen |
-| | BandLab's time stretching puts the sound 55 ms × (pitch ratio ÷ speed − 1) early: 24 ms early at speed 0.7, 18 ms late at 1.5, 7 ms early two semitones up. The import moves the offset by that much | Measured on 14 clips, to 1.5 ms where they compare well |
+| | BandLab's time stretching puts the sound (46.4 ms × (1 − speed) + 55 ms × (pitch ratio − 1)) ÷ speed early: 20 ms early at speed 0.7, 15 ms late at 1.5, 7 ms early two semitones up. The import moves the offset by that much | Measured on 20 clips in five songs, to 2 ms where they compare well |
 | `gain` | Linear, and can be well above 1 | Measured |
 | `pitchTimeCorrection` | `true` or `null` keeps the pitch when the speed changes; only `false` lets it follow | Measured |
 

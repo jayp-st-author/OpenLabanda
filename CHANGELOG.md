@@ -76,6 +76,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Imported clips with a changed speed sit closer to where BandLab plays them once their track is set to Editable. Measured on 14 such clips in four real songs: 5.7 ms off on average before, 2.4 now.
 - Unusual BandLab projects come over whole. Checked with more than 20,000 made-up ones: every clip, note, effect and automation point is in the song or named in the import report.
 - One damaged sound no longer keeps an imported song from being lined up with BandLab's mix. The song plays BandLab's recording of that track if there is one, and the report names what is missing.
 - Imported tracks of which BandLab only saved the name of an effect preset, or something we don't know, play BandLab's recording instead of the bare clips.
