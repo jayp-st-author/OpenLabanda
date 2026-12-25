@@ -121,6 +121,16 @@ test('sampler sounds play on all of their keys and cut each other off', () => {
   expect(kit({ transposable: false }).t.instrument!.pads!.find((x) => x.pitch === 58)!.tune).toBe(-1);
 });
 
+test('a sampler pad keeps its own attack, release and loop, and a tone nobody can read is left out', () => {
+  const pads = (layer: object) => one({ type: 'sampler', regions: [clip({ sampleId: 'm' })], samplerKit: { kit: { layers: [{ pitch: 60, sampleId: 's', ...layer }] } } }).t.instrument!.pads!;
+  expect(pads({ launchMode: 1, attackTime: 0.2, releaseTime: 0.5, isLoop: false, tone: 720, isToneEnabled: true, color: 0 })).toEqual([
+    { ...pads({})[0], oneShot: false, attack: 0.2, release: 0.5, assetId: expect.any(String) }]);
+  expect(pads({ launchMode: 0, isLoop: true, attackTime: 0, releaseTime: 0 })[0]).toMatchObject({ loop: true, oneShot: false, attack: 0.001, release: 0.005 });
+  // Nothing is made up for a pad that says nothing, or nonsense.
+  for (const layer of [{}, { attackTime: 'x', releaseTime: null, isLoop: 'yes' }]) expect(pads(layer)[0]).not.toMatchObject({ attack: expect.anything() });
+  expect(Object.keys(pads({ attackTime: 'x', releaseTime: null, isLoop: 'yes' })[0]!)).toEqual(Object.keys(pads({})[0]!));
+});
+
 test('a sampler without its sounds gets a drum kit', () => {
   expect(one({ type: 'sampler', regions: [clip({ sampleId: 'm' })], samplerKit: 'kit-1' }).t).toMatchObject({ kind: 'drums', instrument: { id: 'studio-kit' } });
 });

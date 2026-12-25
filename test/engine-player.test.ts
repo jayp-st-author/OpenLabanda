@@ -70,6 +70,19 @@ describe('transport', () => {
     expect(deps.stops).toBe(1);
   });
 
+  test('painting a sampler pad does not touch what plays; another setting of it does', async () => {
+    const pad = { pitch: 1, name: 'Kick', assetId: 'a', gain: 1, pan: 0, tune: 0, offset: 0, length: 0, chokeGroup: 0, oneShot: true };
+    const p = song(midiTrack('x', [{ start: 0, duration: 4, pitch: 1, velocity: 0.5 }], {}, { instrument: { id: 'sampler', params: {}, pads: [pad] } }));
+    const withPad = (more: object) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, instrument: { ...t.instrument!, pads: [{ ...pad, ...more }] } })) });
+    const deps = await open(p);
+    await player.play(0);
+    await wait(200);
+    await player.setProject(withPad({ color: '#ff0000' }));
+    expect([deps.played.length, deps.stops]).toEqual([1, 0]);
+    await player.setProject(withPad({ color: '#ff0000', reversed: true }));
+    expect(deps.played.length).toBe(2);
+  });
+
   test('ends by itself, but not while recording', async () => {
     await open(long);
     const ended = vi.fn();

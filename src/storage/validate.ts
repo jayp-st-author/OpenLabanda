@@ -63,6 +63,8 @@ const region: Check = (v, path) => {
 
 const pad = object({
   pitch: num, name: str, assetId: str, gain, pan: num, tune: num, offset: min(0), length: min(0), chokeGroup: num, oneShot: bool,
+  loop: optional(bool), reversed: optional(bool), normalised: optional(bool), attack: optional(between(0, 60)), release: optional(between(0, 60)), tone: optional(between(1, 1e5)),
+  color: optional(str),
 });
 
 /** Lanes that move a fader; effects know the limits of their own settings. */
@@ -131,7 +133,12 @@ export function safeColors(p: Project): Project {
   const clean = <T extends { color: string }>(all: T[]): T[] => (
     all.every((x) => isHex(x.color)) ? all : all.map((x) => (isHex(x.color) ? x : { ...x, color: TRACK_COLORS[0] }))
   );
-  const [tracks, groups] = [clean(p.tracks), clean(p.groups)];
+  const pads = p.tracks.map((t) => {
+    const old = t.instrument?.pads;
+    if (!old?.some((x) => x.color !== undefined && !isHex(x.color))) return t;
+    return { ...t, instrument: { ...t.instrument!, pads: old.map((x) => (x.color === undefined || isHex(x.color) ? x : { ...x, color: TRACK_COLORS[0] })) } };
+  });
+  const [tracks, groups] = [clean(pads.every((t, i) => t === p.tracks[i]) ? p.tracks : pads), clean(p.groups)];
   return tracks === p.tracks && groups === p.groups ? p : { ...p, tracks, groups };
 }
 

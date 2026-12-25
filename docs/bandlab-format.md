@@ -43,6 +43,11 @@ The importer treats every field as optional and ignores what it doesn't know. If
 | `auxSends[] {id, sendLevel, automation}` | Send to a shared effect | Seen; where it is taken is unknown |
 | `patterns[] {notes, sampleId}` | Drum rows and a MIDI file. Regions place the patterns on the timeline. A hit can be one tick at 15,360 ticks per beat | Seen |
 | `samplerKit.kit.layers[]` | Each pad has a pitch and a sample ID from `samplerKits.samples[]`, plus start and end times, volume, pan and pitch shift | Seen |
+| `layers[].launchMode` | 1 stops with the key, 0 plays to the end | Assumed |
+| `layers[].attackTime`, `releaseTime` | Seconds, up to 0.0004 and 0.01 so far | Seen; the unit is assumed |
+| `layers[].isLoop` | Repeats the part while the key is held. So far always `false` | Assumed |
+| `layers[].tone`, `isToneEnabled` | Not a low-pass: a pad with `tone` 720 is as bright in BandLab's own recording as its sound is without a filter, and has 25 to 40 dB less below 240 Hz. Not imported | Measured, on one pad; what it does is unknown |
+| `layers[].color`, `crossfadeDur`, `loopStartTime`, `loopEndTime`, `attackCurve`, `releaseCurve` | So far always 0, or the start and end of the part. Not imported | Seen; meaning unknown |
 
 The exporter includes referenced pad sounds and patterns even when no clip uses them. OpenLabanda.Studio keeps unused patterns off the timeline until you place them in the drum editor. For a pattern without a region, it estimates the length by rounding the last note up to a whole bar. An older export may lack the sounds behind a sampler. Export the original project again to recover them. A track recording alone cannot supply the individual pads.
 

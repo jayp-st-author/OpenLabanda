@@ -20,9 +20,10 @@ describe('instruments sound the same', () => {
     expect(off).toBeLessThan(-90);
   });
 
-  test('sampler', async () => {
+  const later = { reversed: true, normalised: true, loop: true, oneShot: false, offset: 0.1, length: 0.07, attack: 0.01, release: 0.1, tone: 3000 };
+  test.each([['sampler', {}], ['sampler, pads with settings of their own', later]])('%s', async (_, own) => {
     const def = instruments.find((i) => i.id === 'sampler')!;
-    const pad = { name: '', gain: 0.6, pan: 0.3, tune: 0, offset: 0, length: 0, chokeGroup: 0, oneShot: true };
+    const pad = { name: '', gain: 0.6, pan: 0.3, tune: 0, offset: 0, length: 0, chokeGroup: 0, oneShot: true, ...own };
     const pads = [{ ...pad, pitch: 36, assetId: 'a' }, { ...pad, pitch: 38, assetId: 'b', tune: 3 }];
     const [ours, theirs] = await both(() => render(def, 1.2, (n) => {
       n.play(36, 0.9, 0.25, 0.25);
