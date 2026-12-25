@@ -109,10 +109,9 @@ const overdrive = effect({
       input: clip.node, output: out, latency: DRIVE_FRAMES / g.ctx.sampleRate,
       on: {
         tone: (at) => glide(tone.frequency, g.n('tone'), at),
-        'outputGain amount': (at) => {
-          glide(clip.gain, db(g.n('amount') * 5), at);
-          glide(out.gain, db(g.n('outputGain') - g.n('amount') * 2.5), at);
-        },
+        // Measured on two voices: the loudest it gets stays put, more drive only pushes harder against that.
+        amount: (at) => glide(clip.gain, db(8 + g.n('amount') * 1.7), at),
+        outputGain: (at) => glide(out.gain, db(g.n('outputGain') - 14), at),
       },
     };
   },

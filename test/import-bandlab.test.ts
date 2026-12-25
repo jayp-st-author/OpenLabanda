@@ -414,7 +414,6 @@ test('settings that were measured to mean something else are translated', () => 
   expect(read('ddelay', { dry: 50, wet: 10, level: 5 })).toMatchObject({ dry: 100, wet: 1, level: 2 });
   expect(read('ddelay', { dry: 80 })).toMatchObject({ dry: 100 });
   expect(read('tapeSimulator', { level: -3 })).toMatchObject({ level: -6 });
-  expect(read('overdrive', { amount: 2, outputGain: 6 }).outputGain).toBeCloseTo(-4.5);
 });
 
 test('kinds of tuning bring what they add as effects at the start of the chain', () => {

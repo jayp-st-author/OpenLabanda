@@ -87,7 +87,7 @@ What some settings turned out to do, from comparing BandLab's own track files wi
 | `bossGE7.level` | 9 makes it 15 dB louder |
 | `ddelay.dry`, `.wet`, `.level`, `.time` | Dry is at full level from 50 up, echoes follow the square of `wet`, `level` counts 0.4 dB per step (one track), and 0.018 s sounds after 0.106 s |
 | `tapeSimulator.level`, `.drive`, `.speed` | Twice the number in dB. More drive isn't louder. Highs stay up to 12 kHz even at speed 4.5 (one track) |
-| `overdrive.outputGain` | About 4.5 dB less than the number, and drive isn't louder |
+| `overdrive` | Its ceiling is about 14 dB below `outputGain`; `amount` only pushes harder against it, 1.7 dB a step |
 | `cleanLimiter.threshold` | What it takes away comes back as gain (one track) |
 | `reverbHybrid.roomSize` | Tails last 0.5 s at 2, 0.92 s at 6.2 and 2 s at 8.8. `roomShort` returns 7 dB less than other spaces (one track) |
 | `simpleStudioReverb` | `color` mainly moves a low cut, from 260 Hz to 1.1 kHz. All sizes start equally loud |

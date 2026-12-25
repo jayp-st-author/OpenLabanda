@@ -33,6 +33,14 @@ describe('measured effects', () => {
     near(await gains('peak-compressor', { gain: 12, ratio: '12' }, levels), [13.4, 13.4, 6.1, 0.6], 0.5);
   });
 
+  test('overdrive has a ceiling that more drive only pushes against', async () => {
+    // Quiet sound follows the drive, 1.7 dB a step. Loud sound ends up at the same loudness whatever the drive.
+    const p = { tone: 20000, outputGain: 6 };
+    const [a, b] = [await gains('overdrive', { ...p, amount: 1 }, [-50, 0]), await gains('overdrive', { ...p, amount: 5 }, [-50, 0])];
+    near([a[0]!, b[0]! - a[0]!], [1.7, 6.8], 0.4);
+    expect(Math.abs(b[1]! - a[1]!)).toBeLessThan(2);
+  });
+
   test('noise gate', async () => {
     // Threshold -40: shut below -43, but not to silence, 0.6 dB less reduction per dB, open from -28.
     near(await gains('gate', { threshold: -40, release: 0.05 }, [-50, -41, -36, -25]), [-36, -7.8, -4.8, 0], 1);
@@ -168,9 +176,9 @@ describe('measured effects', () => {
     expect(await fall('4x12MesaBoogie')).toBeLessThan(-20);
   });
 
-  test('the short room returns less sound than the plate', async () => {
-    const wet = await render([impulse(1)], ...['roomShort', 'longPlateShort'].map((irType) => fx('hybrid-reverb', { irType, roomSize: 1, spread: 0, dryWetMix: 1 })));
-    const [room, plate] = wet.map(([o]) => 10 * Math.log10(o!.reduce((sum, v) => sum + v * v, 0)));
-    near([room! - plate!], [-7], 1.5);
+  test('the short room and the large hall return less sound than the plate', async () => {
+    const wet = await render([impulse(1)], ...['roomShort', 'largeHallShort', 'longPlateShort'].map((irType) => fx('hybrid-reverb', { irType, roomSize: 1, spread: 0, dryWetMix: 1 })));
+    const [room, hall, plate] = wet.map(([o]) => 10 * Math.log10(o!.reduce((sum, v) => sum + v * v, 0)));
+    near([room! - plate!, hall! - plate!], [-7, -11], 1.5);
   });
 });

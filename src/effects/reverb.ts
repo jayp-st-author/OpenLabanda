@@ -170,7 +170,8 @@ const SPACES: Record<string, { label: string; room: Room }> = {
   longPlateShort: { label: 'Plate', room: { decay: 0.2, bright: 18000, swell: 0.008, mono: true, seed: 13 } },
   // Measured: hardly anything for 25 ms, loudest after 65.
   basic: { label: 'Neutral', room: { decay: 0.26, bright: 16000, gap: 0.03, swell: 0.045, mono: true, seed: 14 } },
-  largeHallShort: { label: 'Large Hall', room: { decay: 1.8, bright: 8000, gap: 0.02, early: 0.15, seed: 16 } },
+  // Measured on one bass: how much of it is in the sides while playing, and what is left a second after the last note.
+  largeHallShort: { label: 'Large Hall', room: { decay: 0.25, bright: 10000, gap: 0.02, swell: 0.04, early: 0.1, mono: true, level: -11, seed: 16 } },
   mediumAmbienceShort: { label: 'Medium Ambience', room: { decay: 0.55, bright: 8500, gap: 0.004, early: 0.4, seed: 15 } },
 };
 

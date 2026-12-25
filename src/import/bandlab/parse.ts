@@ -201,8 +201,6 @@ export function parseRevision(
           case 'ddelay.level': return 0.4 * v;
           // Three songs agree: twice the number in dB.
           case 'tapeSimulator.level': return 2 * v;
-          // Two songs: 5 dB less than the number, and more drive never makes it louder.
-          case 'overdrive.outputGain': return v - 4.5 - 3 * num(given.amount, 0, 0, 10);
           // 1 lets the dry sound through about 3 dB quieter.
           case 'ddelayPlus.dry': case 'ddelayPlus2.dry': return v * Math.SQRT1_2;
           // What the threshold takes away comes back at the end, so the loudest peaks reach full scale.
