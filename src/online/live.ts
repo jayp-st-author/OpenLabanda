@@ -2,7 +2,7 @@ import type { DataSnapshot, Query } from 'firebase/database';
 import { type Heard, People, type Presence } from '../share/presence.ts';
 import { type Batch, SharedSong, type Numbered, type Options, type Transport } from '../share/session.ts';
 import { type Message, messagesOf, type Row } from './chat.ts';
-import { type Client, client, DENIED, person, read, Refused } from './client.ts';
+import { type Client, client, DENIED, holdLine, person, read, Refused } from './client.ts';
 import { batchOf, type BatchRow, dropOldVersions, peopleOf, saveVersion, savedNumber, setTitle, type SongPerson } from './songs.ts';
 
 /** After this many edits the owner's app saves the song as it is, so that new people needn't go through all of them. */
@@ -63,6 +63,7 @@ export function goLive(s: string, hooks: Hooks) {
   /** What ends with this connection, and what ends with the song. */
   let listeners: (() => void)[] = [];
   let watching = () => {};
+  let letGo = () => {};
 
   // --- Edits -----------------------------------------------------------------------------------
 
@@ -262,7 +263,7 @@ export function goLive(s: string, hooks: Hooks) {
       if (closed) return;
       on = { ...lib, me: uid };
       const { fb, db } = lib;
-      fb.goOnline(db);
+      letGo = holdLine(lib);
       watching = fb.onValue(fb.ref(db, '.info/connected'), (x) => { if (x.val()) up(); else down(); });
     } catch (e) {
       hooks.onError(e);
@@ -292,8 +293,7 @@ export function goLive(s: string, hooks: Hooks) {
       watching();
       connected = false;
       song.disconnect();
-      // Only a hundred lines may be open at a time, so none stays open without a song.
-      on?.fb.goOffline(on.db);
+      letGo();
     },
   };
 }

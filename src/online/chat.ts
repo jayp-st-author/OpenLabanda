@@ -9,10 +9,10 @@ export const messagesOf = (rows: Record<string, Row> | null): Message[] => Objec
   .map(([key, m]): Message => ({ key, author: m.by, name: m.name, text: m.text, at: m.at, kind: m.kind === 'joined' ? 'joined' : 'text' }))
   .sort((a, b) => a.at - b.at || (a.key < b.key ? -1 : 1));
 
-/** Sending the same `key` again changes nothing, so a message whose answer got lost can just be repeated. */
-export async function post(song: string, me: { id: string; name: string }, text: string, key: string): Promise<void> {
+/** To a song, or with `talk` to a band. Sending the same `key` again changes nothing, so a message whose answer got lost can just be repeated. */
+export async function post(song: string, me: { id: string; name: string }, text: string, key: string, place: 'messages' | 'talk' = 'messages'): Promise<void> {
   const { fb } = await client();
-  try { await write({ [`messages/${song}/${key}`]: { by: me.id, name: me.name, text, at: fb.serverTimestamp() } }); } catch (e) {
-    if (!await read(`messages/${song}/${key}`)) throw e;
+  try { await write({ [`${place}/${song}/${key}`]: { by: me.id, name: me.name, text, at: fb.serverTimestamp() } }); } catch (e) {
+    if (!await read(`${place}/${song}/${key}`)) throw e;
   }
 }
