@@ -1,15 +1,17 @@
+import { measureSound } from './automix.ts';
 import { soundToDrums } from './drums.ts';
 import { detectKey } from './key.ts';
 import { soundToNotes, soundToSung, type NoteOptions } from './notes.ts';
 import { detectTempo } from './tempo.ts';
 
 export type Job = { channels: Float32Array[]; sampleRate: number } & (
-  { kind: 'key' } | { kind: 'tempo' } | { kind: 'sung' } | { kind: 'drums' } | { kind: 'notes'; options: NoteOptions });
+  { kind: 'key' } | { kind: 'tempo' } | { kind: 'sung' } | { kind: 'drums' } | { kind: 'mix' } | { kind: 'notes'; options: NoteOptions });
 
 export function run(job: Job) {
   if (job.kind === 'key') return detectKey(job.channels, job.sampleRate);
   if (job.kind === 'tempo') return detectTempo(job.channels, job.sampleRate);
   if (job.kind === 'sung') return soundToSung(job.channels, job.sampleRate);
   if (job.kind === 'drums') return soundToDrums(job.channels, job.sampleRate);
+  if (job.kind === 'mix') return measureSound(job.channels, job.sampleRate);
   return soundToNotes(job.channels, job.sampleRate, job.options);
 }

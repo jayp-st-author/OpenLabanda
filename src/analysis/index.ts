@@ -1,4 +1,5 @@
 /** Finding the key, tempo and notes of a recording in the background, and pitches live. */
+import type { measureSound } from './automix.ts';
 import type { soundToDrums } from './drums.ts';
 import type { Job } from './jobs.ts';
 import type { detectKey } from './key.ts';
@@ -23,6 +24,10 @@ export const findNotes = (channels: Float32Array[], sampleRate: number, options:
 
 export const findDrums = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToDrums> => (
   analyse({ kind: 'drums', channels, sampleRate }, signal) as Result<typeof soundToDrums>);
+
+/** What AutoMix needs to know of a track. */
+export const listenToTrack = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof measureSound> => (
+  analyse({ kind: 'mix', channels, sampleRate }, signal) as Result<typeof measureSound>);
 
 const findSung = (channels: Float32Array[], sampleRate: number, signal?: AbortSignal): Result<typeof soundToSung> => (
   analyse({ kind: 'sung', channels, sampleRate }, signal) as Result<typeof soundToSung>);
