@@ -134,10 +134,13 @@ describe('a song from BandLab', () => {
     const { zip } = await makeSong({ seconds: 2 });
     const { soundFile } = await import('../src/ui/sounds.ts');
     const { measureRest } = await import('../src/import/rest.ts');
+    const { dryMixes } = await import('../src/import/finish.ts');
     for (const when of ['before', 'meanwhile']) {
       await ui.files.takeFiles([new File([zip], 'song.zip')], () => {}, () => {});
       const { project } = studio();
       const { audio } = ui.session;
+      // Only the first go has the import's own render, which ends a moment later. Both are to make theirs.
+      dryMixes.delete(project.exactMix!.untouched!);
       const right = (await measureRest(project, audio.hold(), await audio.load(project.exactMix!.assetId)))!;
       const change = () => {
         const [a, b] = studio().project.tracks.filter((t) => !t.muted);
