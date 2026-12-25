@@ -80,7 +80,7 @@ export function StartScreen({ openFiles }: { openFiles(files: File[]): void }) {
       <div className="start-side">
         <h1><Mark size={72} />OpenLa<b>banda</b></h1>
         {notice && <p className="notice" role="alert">{notice}</p>}
-        {LIBRARY_READY && <LibraryLine />}
+        {LIBRARY_READY && <LibraryLine changed={refresh} />}
         <div className="start-actions">
           <Button primary large icon="plus" onClick={() => run(newSong())}>New song</Button>
           <Button large icon="bring" onClick={openBandlabDialog}>Bring a song from BandLab</Button>

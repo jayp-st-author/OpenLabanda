@@ -9,6 +9,7 @@
  *   originals BandLab's own version of songs that came with a whole library, under its revision id
  */
 import type { Asset, Id, Project } from '../model/types.ts';
+import { isAsImported } from '../model/ops.ts';
 import { usedAssets } from './validate.ts';
 
 export interface ProjectInfo {
@@ -64,7 +65,8 @@ export interface LostTake extends TakeInfo {
 export interface Original {
   revisionId: string;
   title: string;
-  revision: Record<string, unknown>;
+  /** Its JSON. As a file it stays on the disk while all originals are looked through. */
+  revision: Blob;
   manifest: Record<string, unknown>;
   /** Asset ids by path, as in the exporter's ZIP. */
   files: Record<string, Id>;
@@ -72,10 +74,11 @@ export interface Original {
   received: string;
   /** What is here without a gap: nothing yet, all but BandLab's renders of the tracks, or everything. */
   done: 'no' | 'project' | 'all';
-  /** The song made from it, that song's `savedAt` then, and the `received` it was made from. */
+  /** Whether there is more here than in the song made from it, or no song yet. */
+  due: boolean;
+  /** The song made from it, and that song's `savedAt` then. */
   project: Id | null;
   madeAt: number | null;
-  madeFrom: string | null;
 }
 
 /** A piece of a recording, in whatever form the recorder hands it out. */
@@ -427,27 +430,41 @@ export class ProjectDb {
     }, ['assets', 'originals']);
   }
 
-  /** Whether the song made from an original is still as it was made, or there is none yet. */
-  async isUntouched({ project, madeAt }: Original): Promise<boolean> {
-    if (!project) return true;
-    const open = await locked(songLock(''), true);
-    const info = await this.transact('readonly', (s) => result(s('info').get(project))) as Info | undefined;
-    return !!info && !info.deletedAt && info.savedAt === madeAt && !open.has(project);
+  /** Originals whose song can be made now, or made anew. */
+  async unmade(): Promise<Original[]> {
+    const due = (await this.originals()).filter((o) => o.due);
+    const all = await Promise.all(due.map((o) => this.standing(o)));
+    return due.filter((_, i) => all[i] !== 'later');
+  }
+
+  /** Whether the song of an original can be made anew. `later` while it is open or deleted, never when somebody `edited` it. */
+  async standing({ project, madeAt }: Original): Promise<'free' | 'later' | 'edited'> {
+    if (!project) return 'free';
+    if ((await locked(songLock(''), true)).has(project)) return 'later';
+    return this.transact('readonly', (s) => this.standingIn(s, project, madeAt));
+  }
+
+  private async standingIn(s: Stores, id: Id, madeAt: number | null): Promise<'free' | 'later' | 'edited'> {
+    const [info, song] = await Promise.all([result(s('info').get(id)), result(s('projects').get(id))]) as [Info?, Project?];
+    if (info?.deletedAt) return 'later';
+    // Opening a song saves it as well, because BandLab's sound is measured then.
+    return info && song && (info.savedAt === madeAt || isAsImported(song)) ? 'free' : 'edited';
   }
 
   /**
    * Save the song made from an original, whose sounds are all stored. It takes the place of the one made
-   * before, unless that has been touched in the meantime.
+   * before, unless somebody edited or opened that in the meantime.
    */
   async saveMade(project: Project, original: Original): Promise<void> {
-    if (!await this.isUntouched(original)) return;
+    // ponytail: a tab that has read the song but not locked it yet can still save its older one over this. The sounds stay in the original.
+    if (await this.standing(original) !== 'free') return;
     await this.transact('readwrite', async (s) => {
       const [now, info] = await Promise.all([result(s('originals').get(original.revisionId)), result(s('info').get(project.id))]) as [Original?, Info?];
       // Looked at again, because another tab may have been quicker.
-      if (!now || now.project !== original.project || (now.project && (!info || info.deletedAt || info.savedAt !== now.madeAt))) return;
+      if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return;
       // Giving it another name on the start screen doesn't count as a change.
       const madeAt = this.write(s, { ...project, name: info?.name ?? project.name }, null, '');
-      s('originals').put({ ...now, project: project.id, madeAt, madeFrom: original.received }, now.revisionId);
+      s('originals').put({ ...now, project: project.id, madeAt, due: now.received !== original.received }, now.revisionId);
     });
   }
 

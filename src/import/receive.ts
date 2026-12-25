@@ -5,7 +5,7 @@
 import type { BandlabExport } from './bandlab/import.ts';
 import type { OnProgress } from './types.ts';
 
-const BANDLAB = 'https://www.bandlab.com';
+export const BANDLAB = 'https://www.bandlab.com';
 /** How long BandLab's tab may take to start sending, in ms. */
 const START_LIMIT = 90_000;
 export const filePath = /^(?:(?:samples|renders)\/[\w-]+|mixdown)\.[a-z0-9]{1,5}$/;

@@ -2,12 +2,13 @@
  * Takes many songs from the exporter's window on bandlab.com, one after the other. Each file is stored before
  * the next one is sent, so after any stop only what is missing comes again. A song is made as soon as all but
  * its renders are here, and once more when those are. The messages are listed in docs/bandlab-format.md.
+ * At most one file is in memory at a time while they come, and one song's files while it is made.
  */
 import type { Id } from '../model/types.ts';
 import { isFull, type Original, type ProjectDb } from '../storage/db.ts';
 import { importBandlab } from './bandlab/import.ts';
 import { finishImport } from './finish.ts';
-import { connect, type End, filePath, isObject, type Json, type Line, ownCopy } from './receive.ts';
+import { BANDLAB, connect, type End, filePath, isObject, type Json, type Line, ownCopy } from './receive.ts';
 import type { ImportDeps } from './types.ts';
 
 export interface LibrarySong {
@@ -32,14 +33,15 @@ type Part = 'project' | 'renders';
 const PATHS: Record<Part, RegExp> = { project: /^(samples|mixdown)/, renders: /^renders/ };
 /** How often BandLab's tab hears that this one is only busy, in ms. */
 const BUSY = 10_000;
-const FULL = 'There is no room left for songs in this browser. Free up disk space, or delete songs you don\'t need for good.';
+export const FULL = 'There is no room left for songs in this browser. What came over is kept. Free up disk space, or delete songs you don\'t need for good.';
 const TEXT: Record<End, string> = {
   unreachable: 'BandLab\'s tab can\'t be reached. Press the bookmark there again.',
   cancelled: 'It was stopped in BandLab\'s tab.',
-  odd: 'BandLab\'s tab sent something OpenLabanda doesn\'t understand. Get the newest exporter, then try again.',
+  odd: 'BandLab\'s tab sent something OpenLabanda.Studio doesn\'t understand. The bookmark may be older or newer than this page. Reload this page, get the bookmark from it again, then press that on bandlab.com.',
   closed: 'BandLab\'s tab was closed before everything was here.',
   silent: 'BandLab\'s tab didn\'t send anything. Press the bookmark there again.',
 };
+const TAKEN = 'Your songs are already coming over in another tab. Go on there, or stop there first.';
 
 const isRevision = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{6,64}$/.test(v);
 const isSong = (v: unknown): v is { revisionId: string; title: string } => isObject(v) && isRevision(v.revisionId) && typeof v.title === 'string';
@@ -48,10 +50,23 @@ const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => type
 /** All paths in a manifest's `files`. */
 const listed = (files: Json): unknown[] => Object.values(files).flatMap((v) => (isObject(v) ? Object.values(v) : v ?? []));
 
-/** Make the song of an original, or make it anew with what came since. One that somebody touched stays as it is. */
-async function makeSong(original: Original, db: ProjectDb, deps: ImportDeps): Promise<void> {
-  const { manifest, revision, project: id } = original;
-  if (original.madeFrom === original.received || !await db.isUntouched(original)) return;
+/** Runs `work` when no tab makes a song any more, so they don't need the memory for two. */
+const inTurn = (work: () => Promise<void>): Promise<void> => globalThis.navigator?.locks?.request('openlab-make', work) ?? work();
+
+/**
+ * Make the song of an original, or make it anew with what came since. One that somebody edited stays as it is, and one
+ * that is open waits for another time.
+ */
+export const makeSong = (revisionId: string, db: ProjectDb, deps: ImportDeps): Promise<void> => inTurn(async () => {
+  const original = await db.original(revisionId);
+  const standing = original?.due && await db.standing(original);
+  if (!standing || standing === 'later') return;
+  if (standing === 'edited') {
+    await db.changeOriginal(revisionId, (now) => now && { ...now, due: now.received !== original.received });
+    return;
+  }
+  const { manifest, project: id } = original;
+  const revision = JSON.parse(await original.revision.text()) as Json;
   const files = new Map<string, Blob>();
   for (const [path, asset] of Object.entries(original.files)) {
     const blob = await db.asset(asset);
@@ -59,7 +74,7 @@ async function makeSong(original: Original, db: ProjectDb, deps: ImportDeps): Pr
   }
   const result = await importBandlab({ manifest, revision, files }, deps, undefined, (path) => original.files[path]);
   await db.saveMade(await finishImport(id ? { ...result, project: { ...result.project, id } } : result), original);
-}
+});
 
 /** What an original becomes when a round of it is complete. */
 function ended(now: Original, part: Part, files: Json, problems: string[]): Original {
@@ -68,7 +83,7 @@ function ended(now: Original, part: Part, files: Json, problems: string[]): Orig
   const all = part === 'renders' && now.done === 'no' ? [...texts(now.manifest.problems), ...problems] : problems;
   const isNew = JSON.stringify([files, all]) !== JSON.stringify([now.manifest.files, now.manifest.problems]);
   return {
-    ...now, manifest: { ...now.manifest, files, problems: all }, received: isNew ? new Date().toISOString() : now.received,
+    ...now, due: now.due || isNew || !now.project, manifest: { ...now.manifest, files, problems: all }, received: isNew ? new Date().toISOString() : now.received,
     // With a gap it isn't done, so the next time tries to fill it.
     done: part === 'project' ? (isWhole ? 'project' : 'no') : isWhole && now.done !== 'no' ? 'all' : now.done,
   };
@@ -80,6 +95,16 @@ function ended(now: Original, part: Part, files: Json, problems: string[]): Orig
  * `signal` did.
  */
 export function receiveLibrary(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal): Promise<string | null> {
+  const start = () => receive(win, db, deps, tell, signal);
+  // Two at once would ask BandLab for everything twice.
+  return globalThis.navigator?.locks?.request('openlab-library', { ifAvailable: true }, (lock) => {
+    if (lock) return start();
+    (win.opener as Window | null)?.postMessage({ openlab: 1, type: 'taken' }, BANDLAB);
+    return TAKEN;
+  }) ?? start();
+}
+
+function receive(win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal): Promise<string | null> {
   return new Promise((resolve) => {
     let state: LibraryState = { songs: [], at: -1, fraction: 0, isEnding: false };
     const change = (more: Partial<LibraryState>) => { state = { ...state, ...more }; tell(state); };
@@ -99,7 +124,7 @@ export function receiveLibrary(win: Window, db: ProjectDb, deps: ImportDeps, tel
       if (isOver) return;
       console.error(e);
       line?.post({ type: isFull(e) ? 'full' : 'cancel' });
-      over(isFull(e) ? FULL : 'A part of a song could not be stored. This device may be out of memory. Close other tabs and try again.');
+      over(isFull(e) ? FULL : 'A part of a song could not be stored. This device may be out of memory. What came over is kept. Close other tabs, then press the bookmark on bandlab.com again.');
     };
 
     // Messages are dealt with one after the other, because storing takes longer than the next one takes to come.
@@ -117,11 +142,10 @@ export function receiveLibrary(win: Window, db: ProjectDb, deps: ImportDeps, tel
       making = making.then(async () => {
         begin();
         try {
-          const original = await db.original(id);
-          if (original) await makeSong(original, db, deps);
+          await makeSong(id, db, deps);
           changeSong(id, { state: 'ready' });
         } catch (e) {
-          changeSong(id, { state: 'failed', reason: isFull(e) ? FULL : `OpenLabanda could not make a song of it: ${(e as Error).message}` });
+          changeSong(id, { state: 'failed', reason: isFull(e) ? FULL : `OpenLabanda.Studio could not make a song of it: ${(e as Error).message}` });
           if (isFull(e)) stopFor(e); else console.error(e);
         }
       });
@@ -142,8 +166,12 @@ export function receiveLibrary(win: Window, db: ProjectDb, deps: ImportDeps, tel
         songs: Object.fromEntries(originals.filter((o) => chosen.has(o.revisionId)).map((o) => [o.revisionId, { files: Object.keys(o.files), done: o.done }])),
       });
       // A tab that closed at the wrong moment, or an error, may have left some that aren't made yet.
-      const left = originals.filter((o) => o.done !== 'no' && o.madeFrom !== o.received);
+      const left = await db.unmade();
       const made = new Set(originals.filter((o) => o.project).map((o) => o.revisionId));
+      const own = new Set(originals.map((o) => o.project));
+      const before = new Set<unknown>();
+      for (const { id } of await db.list()) if (!own.has(id)) before.add((await db.load(id)).origin?.revisionId);
+      changeSongs((s) => before.has(s.revisionId) && { reason: 'You had this song before. That one stays as it is, and this one comes next to it.' });
       changeSongs((s) => (made.has(s.revisionId) ? { state: 'ready' } : left.some((o) => o.revisionId === s.revisionId) && { state: 'coming' }));
       for (const o of left) void make(o.revisionId);
     }
@@ -181,7 +209,7 @@ export function receiveLibrary(win: Window, db: ProjectDb, deps: ImportDeps, tel
         if (part === 'project') changeSongs((s, i) => (i === at && s.state !== 'ready' ? { state: 'coming' } : i < at && s.state === 'waiting' && { state: 'failed' }));
         if (part === 'project') {
           next(() => db.changeOriginal(revisionId, (now) => (now ? undefined : {
-            revisionId, title, revision, manifest, files: {}, received: new Date().toISOString(), done: 'no', project: null, madeAt: null, madeFrom: null,
+            revisionId, title, revision: new Blob([JSON.stringify(revision)]), manifest, files: {}, received: new Date().toISOString(), done: 'no', due: false, project: null, madeAt: null,
           })));
         }
       } else if (data.type === 'file') {
