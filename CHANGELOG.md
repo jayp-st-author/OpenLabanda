@@ -56,6 +56,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Changed
 
+- Working on a song together moved from Supabase to Firebase, with sounds on Backblaze B2 and a small Vercel function deciding access. It is tested against local emulators and ready to switch on once the accounts are set up.
 - Our effects sound closer to BandLab's when you switch an imported track to Editable. Compressors, levelers, the de-esser, gate, distortions, tape, delays, choruses and reverbs were measured against BandLab's own track files: on average the tone is off by 2.7 dB instead of 4.5, and the loudness by 0.7 dB instead of 2.1. Songs you made with these effects sound a little different as well.
 - The Natural and Modern Rap kinds of vocal tuning come over with what they add besides tuning, such as the low voice.
 - Exports with your own effects are about fifteen times as fast: a song of 4:18 with effects on many tracks took 82 seconds and now takes 5 to 6. The comparison in the import report gets faster too.
@@ -69,6 +70,7 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Fixed
 
+- Newly added De-Essers start at a gentler threshold (-14 dB), and Clean Limiter threshold automation carries over from BandLab imports.
 - Imported clips with changed speed or pitch start where BandLab puts them. They were up to 29 ms off when their track played as Editable.
 - Auto Wah and Auto Filter follow how loud you play correctly in the browser, and no longer drift at extreme settings.
 - OpenLabanda also learns BandLab's sound for your changes when you bring in a second song with another one open, or change something while the import report is open. It could wait forever.

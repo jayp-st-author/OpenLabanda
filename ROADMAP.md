@@ -16,16 +16,16 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 |---|--:|--:|--:|--:|--:|
 | [Bringing your songs over](#bringing-your-songs-over) | 8 | 2 | 0 | 0 | 10 |
 | [Recording](#recording) | 10 | 2 | 0 | 0 | 12 |
-| [Arranging](#arranging) | 20 | 8 | 0 | 0 | 28 |
+| [Arranging](#arranging) | 21 | 7 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 17 | 6 | 1 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 4 | 6 | 9 | 4 | 23 |
 | [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
-| [Mixing and mastering](#mixing-and-mastering) | 6 | 3 | 5 | 0 | 14 |
-| [Exporting](#exporting) | 2 | 3 | 2 | 0 | 7 |
-| [Sharing and working together](#sharing-and-working-together) | 5 | 7 | 0 | 0 | 12 |
+| [Mixing and mastering](#mixing-and-mastering) | 7 | 3 | 4 | 0 | 14 |
+| [Exporting](#exporting) | 3 | 3 | 1 | 0 | 7 |
+| [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 99 | 51 | 28 | 9 | 187 |
+| **All** | 102 | 46 | 30 | 9 | 187 |
 
 ## Bringing your songs over
 
@@ -68,7 +68,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | Slice a clip | ✅ | Tests. |
 | Merge clips | 🟡 | Works on a computer. On a phone you can't choose more than one clip, so there is nothing to merge. |
 | Copy, cut and paste clips | ✅ | Tests. |
-| Shorten or lengthen clips by their edges | 🟡 | One clip at a time. BandLab can do several together. |
+| Shorten or lengthen clips by their edges | ✅ | Several together on a computer; one at a time on a phone. Tests. |
 | Delete clips | ✅ | Tests. |
 | Rename clips | 🟡 | Works in the app, but no automatic test checks it yet. |
 | Choose several clips at once | 🟡 | Move, trim and export them together. On a phone you choose one clip at a time. |
@@ -229,12 +229,12 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Mix as M4A | 🟡 | Only in browsers that can make M4A. The others don't show it. |
 | Every track as its own file | 🟡 | WAV, together in a ZIP. No M4A. |
 | One track by itself | 🟡 | Solo it and export the mix, or take it out of the ZIP. No button for it. |
-| One clip as sound or MIDI | ⬜ |  |
+| One clip as sound or MIDI | ✅ | WAV or MIDI for one clip, ZIP for several. Tests. |
 | Video or picture of the song | ⬜ |  |
 
 ## Sharing and working together
 
-A first version of accounts, invitations, working together and publishing is written, but not switched on anywhere. It is moving from Supabase to Firebase, with the sounds on Backblaze, so nobody can use it in the public studio yet.
+Working on a song together is written on Firebase, Backblaze B2 and a small Vercel function, and tested against local emulators. It isn't switched on in the public studio yet.
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
@@ -243,13 +243,13 @@ A first version of accounts, invitations, working together and publishing is wri
 | Get a deleted song back for 30 days | ✅ | Tests. |
 | Lyrics and notes next to the song | ✅ | Others see them too once working together is switched on. Tests. |
 | Work without internet | ✅ | After the first visit, with everything in the studio. Tests. |
-| Invite people by name, email or link | 🟡 | Built, but not switched on in the public studio. |
-| Work on a song at the same time | 🟡 | Built, but not switched on in the public studio. |
-| Share songs with a band | 🟡 | Built, but not switched on in the public studio. |
-| Publish a song | 🟡 | Built, but not switched on in the public studio. |
-| Let others make their own copy of your song | 🟡 | Built, but not switched on in the public studio. |
-| Chat inside a song | 🟡 | Built, but not switched on in the public studio. |
-| Profiles | 🟡 | Built, but not switched on in the public studio. |
+| Invite people by name, email or link | 🟡 | Email and link are built on Firebase, not switched on in the public studio yet. No invites by username. |
+| Work on a song at the same time | 🟡 | Built on Firebase and tested on emulators, not switched on in the public studio yet. |
+| Share songs with a band | ⬜ | Not rebuilt on Firebase yet. |
+| Publish a song | ⬜ | Not rebuilt on Firebase yet. |
+| Let others make their own copy of your song | ⬜ | Not rebuilt on Firebase yet. |
+| Chat inside a song | 🟡 | Built on Firebase and tested on emulators, not switched on in the public studio yet. |
+| Profiles | ⬜ | Not rebuilt on Firebase yet. |
 
 ## Phones
 
