@@ -696,9 +696,10 @@ class BusStrip {
 const silence = (channels: number, frames: number) => Array.from({ length: channels }, () => new Float32Array(frames));
 
 /** Add `frames` of `data` to `out`, turned up twice and rounded after each time. */
-function addTurned(out: Float32Array, at: number, data: Float32Array, from: number, frames: number, first: number, second: number): void {
+function addTurned(out: Float32Array, at: number, data: Float32Array | Int16Array, from: number, frames: number, first: number, second: number, values?: Float32Array): void {
   const { fround } = Math;
-  for (let i = 0; i < frames; i++) out[at + i]! += fround(fround(data[from + i]! * first) * second);
+  if (values) for (let i = 0; i < frames; i++) out[at + i]! += fround(fround(values[data[from + i]! + 32768]! * first) * second);
+  else for (let i = 0; i < frames; i++) out[at + i]! += fround(fround(data[from + i]! * first) * second);
 }
 
 /** The same with a level or a pan that moves; `sideOf` turns a value of the pan into a level. */
@@ -1315,7 +1316,7 @@ export class Graph {
         if (heard.length) sum ??= silence(2, frames);
         for (const s of heard) {
           const [first, end] = [Math.max(from, s.at), Math.min(to, s.at + s.frames)];
-          sum!.forEach((out, c) => addTurned(out, first - from, render.channels[c] ?? render.channels[0]!, first - s.at + s.from, end - first, still, steadyOf(c)));
+          sum!.forEach((out, c) => addTurned(out, first - from, render.channels[c] ?? render.channels[0]!, first - s.at + s.from, end - first, still, steadyOf(c), render.values));
         }
         continue;
       }
