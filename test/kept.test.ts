@@ -205,9 +205,12 @@ describe('which sound plays when', () => {
     expect([oursOfNote(without, 0, 16), oursOfNote(without, 7, 7.5), oursOfNote(without, 10, 10.5)]).toEqual([[{ from: 0, to: 9 }], [], []]);
     expect(levelAt(piecesOf(without)[0]!, 8)).toBe(0);
 
-    // Twice within three seconds, ours is still open the second time, so the long note begins there again.
+    // Twice within three seconds, the long note begins again in between, where nobody hears it.
     const twice = change('instrument', [drone, ...melody], [drone, ...melody.filter((n) => n.start !== 8 && n.start !== 11)]);
-    expect(oursOfNote(twice, 0, 16)).toEqual([{ from: 0, to: 9 }, { from: 10, to: 12 }]);
+    expect(oursOfNote(twice, 0, 16)).toEqual([{ from: 0, to: 9 }, { from: 9.05, to: 12 }]);
+    // The same where a short new note would still ring: struck again at 9.5, the one from 9 would be a hit that isn't in the song.
+    const short = change('instrument', [hit(9, 40, 2)], [hit(8, 70, 0.5), hit(9, 40, 2), hit(9.5, 71, 0.2)]);
+    expect([told(short)[1], oursOfNote(short, 9, 11)[0]!.from]).toEqual([[8, 9, 'ours', 0.05], 9.05]);
 
     // A new drum rings on over the ones that follow, and only that one is ours.
     const beat = Array.from({ length: 16 }, (_, i) => hit(i / 2, i % 2 ? 38 : 36));

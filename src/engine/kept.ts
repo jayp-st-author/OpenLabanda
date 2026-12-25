@@ -337,9 +337,9 @@ export function oursOfNote(t: Track, from: number, to: number): Span[] {
   if (t.kind === 'drums') return ours.some((p) => from > p.from - HIT && from < p.to - NEAR) ? [{ from, to }] : [];
   return ours.flatMap((p, i) => {
     if (p.from > to - NEAR || p.to < from + NEAR) return [];
-    // One that is taken over begins where it always did, so that it is in full swing. Nobody hears that, unless ours still rings from before.
-    const before = ours[i - 1];
-    return [{ from: !before || endOf(before) <= from ? from : Math.max(from, p.from), to: Math.min(to, p.to) }];
+    // One that is taken over begins where it always did, so that it is in full swing, or as soon as nobody hears that, because ours still rang from before.
+    const free = ours.slice(0, i).reduce((time, x) => Math.max(time, endOf(x)), from);
+    return [{ from: Math.max(from, Math.min(free, p.from)), to: Math.min(to, p.to) }];
   });
 }
 /** Whether the render is heard in some places and the clips in others. */

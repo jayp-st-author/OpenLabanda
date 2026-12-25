@@ -76,6 +76,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Held notes on an imported track are no longer struck twice when two places close together were changed. OpenLabanda.Studio's instrument began a held note again in its middle, in a made-up song 5.1 dB too loud. Now it begins where nobody hears it.
 - Notes and drum hits exactly halfway between two samples, like every other sixteenth at 120 bpm, no longer begin one sample earlier or later depending on where you start playing. That changed a hit by up to -16 dB. A part of a song without mastering now also exports with the same synth sound as the whole, where it differed by up to -39 dB.
 - A new note on an imported track no longer brings the end of a loud chord with it. It was taken from a place in BandLab's recording where such a chord had just been let go, in a made-up song 8.4 dB too loud for a second. Now another place is used, or OpenLabanda.Studio's instrument.
 - A note that is held while BandLab's sound takes over from OpenLabanda.Studio's instrument no longer sounds twice. After one note was deleted from a melody over a long pad note, the quarter second where they met was 3.8 dB too loud, and is now at most 2.0.

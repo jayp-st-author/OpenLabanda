@@ -238,6 +238,12 @@ export function borrow(pieces: Piece[], now: readonly Played[], old: readonly Pl
       const held = now.filter((n) => n.from < p.to - 1e-3 && n.to > Math.max(p.from, p.to - LET));
       if (held.length && held.every((n) => n.to > p.to + SLACK)) p.tail = RELEASE;
     }
+    // A note that ours plays again from its middle has to begin unheard, so what rang before is over by then. Otherwise it would be struck a second time.
+    const again = drums || !p.tail || p.shift !== null ? undefined : out.slice(i + 1).find((x) => x.shift === null && x.gain !== 0);
+    if (again && again.from < p.to + p.tail!) {
+      const first = now.reduce((t, n) => (n.from < again.from - 1e-3 && n.to > again.from + SLACK ? Math.min(t, n.from) : t), Infinity);
+      p.tail = Math.max(RELEASE, Math.min(p.tail!, first - p.to));
+    }
     if (p.shift === null || !after || whole.has(after)) return;
     const end = p.to - p.shift;
     const left = (old.find((n) => n.from > end - 1e-3)?.from ?? Infinity) - end;
