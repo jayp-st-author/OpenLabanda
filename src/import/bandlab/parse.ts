@@ -304,7 +304,7 @@ export function parseRevision(
     }
     if (similar.size) {
       note('approximate', trackId,
-        `${and([...similar])} on ${where} ${similar.size > 1 ? 'are our own versions' : 'is our own version'} and may sound a little different${when}.`);
+        `${and([...similar])} on ${where} ${similar.size > 1 ? 'are our own versions' : 'is our own version'} and may sound different${when}.`);
     }
     return { effects, automation };
   }
@@ -629,7 +629,7 @@ export function parseRevision(
     }
     if (!bypass) {
       note('approximate', trackId, scale
-        ? `The vocal tuning on ${quoted} is our own and may sound a little different${when}.`
+        ? `The vocal tuning on ${quoted} is our own and may sound different${when}.`
         : `The scale of the vocal tuning on ${quoted} could not be read, so it tunes to the nearest note of any kind${when}.`);
     }
     // The unit of responseTime is not known. 0..1 is read as is, larger values as milliseconds up to 400.
