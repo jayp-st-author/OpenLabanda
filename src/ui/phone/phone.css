@@ -162,6 +162,8 @@ html[data-size='phone'] {
   .dock-browser-list button:not(.ctl-icon) { grid-template-columns: 1fr; gap: 0; min-height: 44px; }
   .dock-browser .dock-choice { max-width: 100%; overflow-x: auto; }
   .dock-choice button { flex: none; }
+  .dock-tuning > section { width: 100%; max-width: 420px; }
+  .dock-tiles .none { min-height: 44px; }
   .dock-wave { flex: none; height: 130px; }
   .dock-handle::before { content: ''; position: absolute; inset: 0 -16px; }
   .dock-handle-fade-in::before, .dock-handle-fade-out::before { inset: -8px -18px -26px; }
