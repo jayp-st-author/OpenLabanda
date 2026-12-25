@@ -39,6 +39,13 @@ export interface RenderOptions {
 const CHUNK = 5;
 /** Room for effects and mastering that delay the sound; what isn't used is cut off. */
 const HEADROOM = 1;
+/**
+ * Seconds of silence before the song where there are effects, cut off again. When you press play they have heard
+ * silence too, while a new compressor of the browser first behaves as if after something very loud.
+ */
+const SILENCE = 0.55;
+/** Frames that effects and mastering work in at a time, or a multiple. */
+const GRID = 1024;
 
 /** Rough milliseconds of work for a second of sound. Only good for telling heavy tracks from light ones. */
 const WORK: Record<EffectCategory, number> = {
@@ -83,12 +90,12 @@ const LATE = new Error('The render was ahead of its schedule.');
 
 /** Render what `graph` plays between two song seconds, scheduling it piece by piece unless `ahead`. */
 async function play(
-  ctx: OfflineAudioContext, graph: Graph, [start, end]: [number, number], ahead: boolean, stopped: () => boolean, onProgress: (fraction: number) => void,
+  ctx: OfflineAudioContext, graph: Graph, [start, end, lead]: [number, number, number], ahead: boolean, stopped: () => boolean, onProgress: (fraction: number) => void,
 ): Promise<AudioBuffer> {
   // Firefox can't pause a render, so there everything is scheduled up front.
   const pausable = !ahead && typeof ctx.suspend === 'function';
   const seconds = ctx.length / ctx.sampleRate;
-  const run = graph.schedule(start, 0, end, pausable ? Math.min(end, start + 2 * CHUNK) : end);
+  const run = graph.schedule(start, lead, end, pausable ? Math.min(end, start + 2 * CHUNK) : end);
   let problem: { error: unknown } | undefined;
   // Each pause arranges the next.
   const pauseAt = (t: number): void => {
@@ -178,7 +185,9 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const frames = Math.round((end - start + (options.tail ?? (rings ? 2 : 0))) * sampleRate);
   if (!(frames > 0)) throw new Error('There is nothing to export yet. Add a clip, or choose a longer range.');
 
-  const total = frames + (delayed ? HEADROOM * sampleRate : 0);
+  // The song keeps its place on that grid, so that a part of it sounds like in the whole.
+  const lead = delayed ? Math.ceil((SILENCE * sampleRate) / GRID) * GRID + (Math.round(start * sampleRate) % GRID) : 0;
+  const total = frames + (delayed ? lead + HEADROOM * sampleRate : 0);
   // Build only what is heard: the finished mix or the tracks.
   const bare = { ...project, tracks: [], buses: [], mastering: null };
   const heardProject = finished
@@ -218,7 +227,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
     return { ctx, graph };
   };
   const playAll = ({ ctx, graph }: { ctx: OfflineAudioContext; graph: Graph }, tell: (fraction: number) => void) => (
-    play(ctx, graph, [start, end], !!options.allAtOnce, () => stopped, tell)
+    play(ctx, graph, [start, end, lead / sampleRate], !!options.allAtOnce, () => stopped, tell)
   );
 
   const work = async (): Promise<AudioBuffer> => {
@@ -234,7 +243,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
         const heard = tracks.filter((t) => isAudible(project, t));
         const out = await renderInWorkers({
           project: heardProject, audio, heavy: heard.filter((t) => !isPlain(t)).toSorted((a, b) => workOf(b) - workOf(a)), plain: heard.filter(isPlain), buses: busesOf(heard),
-          sampleRate, start, end, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: room(), signal: stopping.signal,
+          sampleRate, start, end, lead: lead / sampleRate, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: room(), signal: stopping.signal,
           onProgress: (parts, last) => onProgress(Math.min(0.999, (1 - LAST) * parts + LAST * last)),
         });
         if (out) return out;
@@ -268,7 +277,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
     const from = parts.length ? 1 - LAST : 0;
     const out = await playAll(last, (f) => { if (f < 1) onProgress(from + f * (1 - from)); });
     if (total === frames) return out;
-    const late = Math.min(Math.round(last.graph.latency * sampleRate), total - frames);
+    const late = Math.min(lead + Math.round(last.graph.latency * sampleRate), total - frames);
     const cut = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
     for (let c = 0; c < 2; c++) cut.copyToChannel(out.getChannelData(c).subarray(late, late + frames), c);
     return cut;

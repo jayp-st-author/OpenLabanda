@@ -76,6 +76,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Songs sound the same each time you play them, and like their export. Chorus, vibrato, phaser, doubler and tape began anywhere in their swing at each play, synth notes had other phases depending on where you started, and exports began with the compressor still ducked. In 60 made-up songs with random edits, 31 played more than -60 dB off their export, by up to 2.8 dB louder in a quarter of a second. Now none does.
 - The end of an imported song no longer gets louder after a change. Echoes and reverb that ring on after the last clip played twice, 6 dB too loud.
 - After a change to an imported song, playing no longer begins too quietly. Wherever playback began in the middle of sound, the first half second was turned down by up to 6 dB. Measured with a made-up song of 24 tracks that is at full volume from its first sample: the first second now differs from BandLab's mix by -51 dB, before by -23.
 - An imported track that is soloed and muted at once is silent, and no longer costs the whole song a part of BandLab's sound after a change.

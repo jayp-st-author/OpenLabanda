@@ -24,6 +24,8 @@ export interface PoolOptions {
   sampleRate: number;
   start: number;
   end: number;
+  /** Seconds of silence before it. */
+  lead: number;
   /** Frames to work out, and how many are wanted once what makes them late is cut off. */
   total: number;
   frames: number;
@@ -88,10 +90,10 @@ export function renderInWorkers(options: PoolOptions): Promise<AudioBuffer | nul
 }
 
 async function render(options: PoolOptions): Promise<AudioBuffer | null> {
-  const { project, audio, heavy, plain, buses, sampleRate, start, end, total, frames, onlyTracks, includeMaster, onProgress, signal } = options;
+  const { project, audio, heavy, plain, buses, sampleRate, start, end, lead, total, frames, onlyTracks, includeMaster, onProgress, signal } = options;
   const step = Math.ceil((PIECE * sampleRate) / BLOCK) * BLOCK;
   const pieces = Math.ceil(total / step);
-  const base = { sampleRate, start, end, total, step, onlyTracks, includeMaster, measured, matches, heavy: heavy.map((t) => t.id) };
+  const base = { sampleRate, start, end, lead, total, step, onlyTracks, includeMaster, measured, matches, heavy: heavy.map((t) => t.id) };
 
   const jobs = heavy.map((t) => {
     const sounds = soundsOf(audio, t);
@@ -169,7 +171,7 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
     const latency = new Promise<number>((resolve) => { latencyKnown = resolve; });
     const finished = new Promise<void>((resolve) => {
       listen(last, (reply) => {
-        if ('latency' in reply) { late = Math.round(reply.latency * sampleRate); latencyKnown(reply.latency); }
+        if ('latency' in reply) { late = Math.round((lead + reply.latency) * sampleRate); latencyKnown(reply.latency); }
         if (!('at' in reply)) return;
         const { at, sound } = reply;
         const from = at * step - Math.min(reply.late, total - frames);

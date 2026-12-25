@@ -1,0 +1,62 @@
+/**
+ * The same song has to sound the same each time: whenever playing starts, and whatever other tracks do. What a finished
+ * mix has besides our tracks was measured against one render of ours, and only fits a sound that is the same again.
+ */
+import { expect, test } from 'vitest';
+import { createGraph } from '../src/engine/graph.ts';
+import { renderProject } from '../src/engine/offline.ts';
+import { prepareWorklets } from '../src/engine/worklet.ts';
+import { instrumentById } from '../src/instruments/registry.ts';
+import type { Project } from '../src/model/types.ts';
+import { audio, audioTrack, midiTrack, noise, song, SR } from './engine-kit.ts';
+import { apart, soft } from './soft-kit.ts';
+
+const sounds = new Map([['a', audio(noise(2 * SR, 1).map((v) => v * 0.3))]]);
+const sides = (b: AudioBuffer, from = 0, frames = b.length - from) => [0, 1].map((c) => b.getChannelData(c).slice(from, from + frames));
+/** The mixer after `at` frames of silence. */
+async function after(p: Project, at: number, frames = 2 * SR) {
+  const ctx = new OfflineAudioContext(2, at + frames + SR, SR);
+  const graph = await createGraph(ctx, p, sounds);
+  graph.schedule(0, at / SR);
+  const out = await ctx.startRendering();
+  const late = at + Math.round(graph.latency * SR);
+  graph.dispose();
+  return sides(out, late, frames);
+}
+const fx = (type: string) => ({ id: type, type, bypass: false, params: {} });
+
+test.each(['saw-pluck', 'warm-pad', 'synth-bass', 'choir', 'pizzicato'])('%s plays a note the same whenever the song starts, and whatever it played before', async (id) => {
+  const play = async (at: number, before: boolean) => {
+    const ctx = new OfflineAudioContext(2, at + 5 * SR, SR);
+    await prepareWorklets(ctx);
+    const node = instrumentById(id)!.create(ctx, { chorus: 0.5 }, { bpm: 120, pads: [], getAudio: () => undefined });
+    node.output.connect(ctx.destination);
+    node.sync(at / SR, 0);
+    if (before) node.play(50, 0.5, at / SR, 0.1);
+    for (const pitch of [60, 64]) node.play(pitch, 0.8, at / SR + 4, 0.4);
+    return sides(await ctx.startRendering(), at + 4 * SR);
+  };
+  const plain = await play(0, false);
+  expect(apart(await play(172 * 128, true), plain).off).toBeLessThan(-90);
+  // Not on a whole block, as in a loop of any length, the filter gets there in other steps.
+  expect(apart(await play(22050, false), plain).off).toBeLessThan(-45);
+});
+
+test.each(['chorus', 'ensemble-chorus', 'spatial-chorus', 'vibrato', 'phaser', 'phase-pedal', 'vocal-doubler', 'tape'])('%s swings in step with the song', async (type) => {
+  const p = { ...song(audioTrack('t', [{ duration: 2 }], { effects: [fx(type)] })), mastering: null };
+  const [a, b] = [await after(p, 0), await after(p, 172 * 128)].map((x) => x.map((data) => data.subarray(0.1 * SR)));
+  expect(apart(a!, b!).off).toBeLessThan(-90);
+});
+
+test('an effect that takes a moment changes nothing in the other tracks', async () => {
+  const keys = midiTrack('keys', [{ pitch: 40, velocity: 0.8, start: 0.1, duration: 0.5 }], {}, { instrument: { id: 'synth-bass', params: {} } });
+  const alone = { ...song(keys), mastering: null };
+  const late = { ...alone, tracks: [keys, audioTrack('silent', [], { effects: [fx('clean-limiter')] })] };
+  expect(apart(await after(late, 0), await after(alone, 0)).off).toBeLessThan(-90);
+});
+
+test('a render begins like playing does, where the compressor has heard silence before', async () => {
+  const p = { ...song(audioTrack('t', [{ duration: 2 }], { effects: [fx('compressor')] })), mastering: null };
+  // Ours, because it does what the one of the browsers does.
+  await soft(async () => expect(apart(sides(await renderProject(p, sounds, { tail: 0 })), await after(p, 690 * 128)).off).toBeLessThan(-90));
+});

@@ -29,6 +29,8 @@ export interface Job {
   /** Seconds of the song. */
   start: number;
   end: number;
+  /** Seconds of silence before it. */
+  lead: number;
   /** Frames to work out, and how many at a time. */
   total: number;
   step: number;
@@ -117,7 +119,7 @@ async function latencyOf(project: Project, ids: Id[], sampleRate: number): Promi
   return graph.trackLatency;
 }
 
-async function work({ project, buses, sounds, sampleRate, start, end, total, step, onlyTracks, includeMaster, track, heavy, ...job }: Job): Promise<void> {
+async function work({ project, buses, sounds, sampleRate, start, end, lead, total, step, onlyTracks, includeMaster, track, heavy, ...job }: Job): Promise<void> {
   for (const [key, left] of job.measured) measured.set(key, left);
   for (const [id, match] of job.matches) matches.set(id, match);
   const { audio, idOf } = sourceOf(sounds);
@@ -142,9 +144,9 @@ async function work({ project, buses, sounds, sampleRate, start, end, total, ste
   if (track !== null) graph.trackLatency = (await next('latency')).latency;
   // Only automation could still turn something up that begins at zero.
   ctx.settled = track === null || (!isPieced(project.tracks[0]!) && Object.values(project.tracks[0]!.automation).every((points) => !points.length));
-  const late = Math.round(graph.latency * sampleRate);
+  const late = Math.round((lead + graph.latency) * sampleRate);
   const ahead = (2 * step) / sampleRate;
-  const run = graph.schedule(start, 0, end, Math.min(end, start + ahead));
+  const run = graph.schedule(start, lead, end, Math.min(end, start + ahead));
   for (let at = 0; at * step < total; at++) {
     const from = at * step;
     if (from) run.advance(from / sampleRate + ahead);
