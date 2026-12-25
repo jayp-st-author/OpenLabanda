@@ -69,6 +69,7 @@
 .dock-level { width: 132px; }
 .dock-eq .grid, .dock-level .grid { stroke: var(--line); stroke-width: 1; fill: none; }
 .dock-eq .zero, .dock-level .zero { stroke: #574e46; stroke-width: 1; fill: none; }
+.dock-eq .spectrum { fill: color-mix(in srgb, var(--lamp) 16%, transparent); stroke: color-mix(in srgb, var(--lamp) 45%, transparent); stroke-width: 1; pointer-events: none; }
 .dock-eq .curve, .dock-level .curve { stroke: var(--text); stroke-width: 2; fill: none; stroke-linejoin: round; }
 .dock-eq text, .dock-level text { fill: var(--dim); font-size: 10px; pointer-events: none; }
 .dock-eq .handle { cursor: grab; outline: none; }

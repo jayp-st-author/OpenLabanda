@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- New effects: Flanger, Shimmer Reverb, seven One-Knob effects (Warmth, Air, Punch, Echo, Width, Crush, Glue), a Pedal mode for Auto Wah, Guitar & Bass Amps with eight amp characters and matched speaker cabinets, and a live frequency spectrum behind EQ curves while playing.
 - Metronome subdivisions (1 to 4 clicks per beat) and per-beat accent, normal or silent settings in Metronome and tempo options.
 - Tuner string modes for guitar, drop D, bass, ukulele and violin, plus an optional tone once a note stays in tune for half a second.
 - Copy, cut and paste chosen automation points at the playhead (scaling across lanes with different ranges), Shift+click on empty automation line to add a point to the selection, and Escape/arrow keys for chosen points and clips.

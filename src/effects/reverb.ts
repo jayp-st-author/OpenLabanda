@@ -92,7 +92,7 @@ const LOOPS = [1499, 1693, 1877, 2083, 2269, 2477, 2683, 2917, 3119, 3343, 3557,
  * huge responses, and that can change length while playing.
  * `damping` is the resonance in dB of the low passes that take treble away on every trip; the lower, the gentler.
  */
-function tank(g: Graph, damping?: number, burst: { input: AudioNode; output: AudioNode } | null = null, early = 0.5) {
+export function tank(g: Graph, damping?: number, burst: { input: AudioNode; output: AudioNode } | null = null, early = 0.5) {
   const sr = g.ctx.sampleRate;
   const input = g.stereo();
   const short = burst ? null : g.convolver(roomResponse(g.ctx, { decay: 0.16, bright: 18000, seed: 7 }));

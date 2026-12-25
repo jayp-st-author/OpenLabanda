@@ -12,12 +12,15 @@ import { pitch } from './pitch.ts';
 import { reverb } from './reverb.ts';
 import { utility } from './utility.ts';
 import { noiseRemoval, vocalHarmonizer, vocalTune, vocoder } from './vocal.ts';
+import { flanger } from './flanger.ts';
+import { shimmerReverb } from './shimmer.ts';
+import { oneKnobs } from './one-knob.ts';
 
 export { defaultParams, resolveParams } from './kit.ts';
 
 /** Every effect, in the order a picker shows them. */
 export const effects: EffectDef[] = [
-  ...dynamics, noiseRemoval, ...eq, ...reverb, ...delay, ...modulation, ...drives, ...amps, ...pitch, vocalTune, vocalHarmonizer, vocoder, ...creative, ...utility,
+  ...dynamics, noiseRemoval, ...eq, ...reverb, shimmerReverb, ...delay, ...modulation, flanger, ...drives, ...amps, ...pitch, vocalTune, vocalHarmonizer, vocoder, ...creative, ...oneKnobs, ...utility,
 ];
 
 const byId = new Map(effects.map((def) => [def.id, def]));

@@ -1,4 +1,4 @@
-import { db, drive, effect, glide, knob, lerp, num, pick, random, series, type Graph } from './kit.ts';
+import { audioParam, db, drive, effect, glide, knob, lerp, num, pick, random, series, type Graph } from './kit.ts';
 import { DRIVE_FRAMES } from './processors.ts';
 
 interface Cab {
@@ -221,4 +221,90 @@ const guitarAmp = effect({
   },
 });
 
-export const amps = [ampHead, guitarAmp, cabinet, mikedCabinet];
+interface AmpVoice {
+  label: string;
+  cab: string;
+  tight: number;
+  gain: [number, number];
+  shape: number;
+  bias: number;
+  /** [bass Hz, mid Hz, treble Hz, mid Q]. */
+  stack: [number, number, number, number];
+  /** Neutral tone offsets [bass, mid, treble, presence] in dB. */
+  voice: [number, number, number, number];
+  power: number;
+  trim: number;
+}
+
+const AMP_VOICES: Record<string, AmpVoice> = {
+  clean: { label: 'Guitar — Clean', cab: 'twinCab', tight: 65, gain: [-6, 16], shape: 0, bias: 0, stack: [120, 500, 2600, 0.7], voice: [1, -4, 3.5, 1.5], power: 0.9, trim: 0.65 },
+  tweed: { label: 'Guitar — Tweed', cab: 'tweedCabShort', tight: 55, gain: [4, 30], shape: 0, bias: 0.14, stack: [150, 750, 2000, 0.85], voice: [2, 3.5, -2.5, -1], power: 1.5, trim: 0.5 },
+  edge: { label: 'Guitar — Edge of Breakup', cab: '1x12TweedDeluxe', tight: 80, gain: [6, 32], shape: 2, bias: 0.08, stack: [130, 900, 2800, 0.9], voice: [-1, 1.5, 3, 2], power: 1.35, trim: 0.5 },
+  british: { label: 'Guitar — British Crunch', cab: '4x12CelestionVintage30', tight: 95, gain: [14, 46], shape: 2, bias: 0.1, stack: [140, 1100, 2400, 0.95], voice: [-1.5, 4, 2, 2.5], power: 1.6, trim: 0.42 },
+  highGain: { label: 'Guitar — High Gain', cab: '4x12MesaBoogie', tight: 130, gain: [22, 60], shape: 2, bias: 0.12, stack: [130, 550, 2400, 0.8], voice: [1.5, -5.5, 2.5, 3.5], power: 1.8, trim: 0.36 },
+  bassClean: { label: 'Bass — Clean', cab: '8x10Ampeg', tight: 28, gain: [-6, 14], shape: 0, bias: 0, stack: [85, 400, 1800, 0.7], voice: [3, -1, 1, 0], power: 0.85, trim: 0.72 },
+  bassTube: { label: 'Bass — Warm Tube', cab: '8x10Ampeg', tight: 32, gain: [4, 26], shape: 0, bias: 0.15, stack: [95, 500, 1500, 0.8], voice: [4, 2.5, -2, -1], power: 1.5, trim: 0.52 },
+  bassDriven: { label: 'Bass — Driven', cab: '8x10Ampeg', tight: 45, gain: [14, 44], shape: 2, bias: 0.12, stack: [90, 850, 2000, 0.9], voice: [3, 3, 2.5, 2], power: 1.7, trim: 0.42 },
+};
+
+const multiAmp = effect({
+  id: 'amp-collection', name: 'Guitar & Bass Amps', category: 'amp', bandlab: [],
+  about: 'Eight guitar and bass amp characters with a matched or chosen speaker cabinet.',
+  params: [
+    pick('model', 'Amp', Object.fromEntries(Object.entries(AMP_VOICES).map(([k, v]) => [k, v.label])), 'clean'),
+    ...ampKnobs,
+    num('master', 'Master', 0, 10, 5),
+    pick('cabinet', 'Cabinet', { auto: 'Matched', off: 'None', ...cabOptions('twinCab') }, 'auto'),
+  ],
+  build(g) {
+    const tight = g.biquad('highpass', 65, -3);
+    const pre = drive(g, 1, 0, 0);
+    const bass = g.biquad('lowshelf', 120, undefined, 0);
+    const mid = g.biquad('peaking', 500, 0.7, 0);
+    const treble = g.biquad('highshelf', 2600, undefined, 0);
+    const presence = g.biquad('peaking', 4000, 0.8, 0);
+    const power = drive(g, 1);
+    const cab = g.slot();
+    const out = g.gain();
+    series(tight, pre.node, g.biquad('highpass', 24, -3), bass, mid, treble, presence, power.node, cab.input);
+    series(cab.output, out);
+    const voice = () => AMP_VOICES[g.s('model')]!;
+    const setDrive = (at: number) => glide(pre.gain, db(lerp(...voice().gain, g.n('drive') / 10)), at);
+    const setTone = (at: number) => {
+      const [b, m, t, p] = voice().voice;
+      glide(bass.gain, (g.n('bass') - 5) * 2.4 + b, at);
+      glide(mid.gain, (g.n('mid') - 5) * 2.4 + m, at);
+      glide(treble.gain, (g.n('treble') - 5) * 2.4 + t, at);
+      glide(presence.gain, (g.n('presence') - 5) * 2.4 + p, at);
+    };
+    const setMaster = (at: number) => glide(out.gain, knob(g.n('master')) * voice().trim, at);
+    const setCab = (at: number) => {
+      const chosen = g.s('cabinet');
+      if (chosen === 'off') cab.load(g.gain(), at);
+      else cab.load(g.convolver(cabResponse(g.ctx, CABS[chosen === 'auto' ? voice().cab : chosen]!)), at);
+    };
+    return {
+      input: tight, output: out, latency: (2 * DRIVE_FRAMES) / g.ctx.sampleRate,
+      on: {
+        model: (at) => {
+          const v = voice();
+          glide(tight.frequency, v.tight, at);
+          glide(pre.shape, v.shape, at);
+          glide(audioParam(pre.node, 'bias'), v.bias, at);
+          glide(bass.frequency, v.stack[0], at);
+          glide(mid.frequency, v.stack[1], at);
+          glide(treble.frequency, v.stack[2], at);
+          glide(mid.Q, v.stack[3], at);
+          glide(power.gain, v.power, at);
+          setDrive(at); setTone(at); setMaster(at); setCab(at);
+        },
+        drive: setDrive,
+        'bass mid treble presence': setTone,
+        master: setMaster,
+        cabinet: setCab,
+      },
+    };
+  },
+});
+
+export const amps = [multiAmp, ampHead, guitarAmp, cabinet, mikedCabinet];
