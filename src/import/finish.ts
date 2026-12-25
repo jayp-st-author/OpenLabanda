@@ -32,7 +32,8 @@ export async function finishImport({ project, assets, audio = new AudioStore(asy
   const wanted = project.mastering ? !project.mastering.bypass : !project.origin!.revisionId;
   try {
     const ours = dry = await renderProject(project, audio, {
-      includeMaster: false, tail: 0, deps, onProgress: (f) => onProgress(f * 0.9, 'Lining the tracks up with BandLab\'s mix'),
+      // To the end of the mix, because effects ring on after the last clip.
+      includeMaster: false, start: 0, end: mix.duration, tail: 0, deps, onProgress: (f) => onProgress(f * 0.9, 'Lining the tracks up with BandLab\'s mix'),
     });
     const old = project.mastering;
     const { name, intensity } = old?.learned ?? { name: 'BandLab', intensity: 0.5 };

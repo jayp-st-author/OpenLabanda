@@ -168,6 +168,21 @@ describe.each([['with mastering', newMastering('punchy', 0.6)], ['without master
   });
 });
 
+test('echoes after the last clip play once, not from our effects and from the rest as well', async () => {
+  const store = new AudioStore();
+  store.put('a', bursts(1, 5, 0, 2));
+  const echo = { id: 'b', name: '', returnLevel: 1, effects: [{ id: 'e', type: 'studio-delay', bypass: false, params: {} }] };
+  const base: Project = { ...song(audioTrack('a', [{ duration: 2 }], { sends: [{ busId: 'b', level: 1 }] })), buses: [echo], mastering: null };
+  const mix = await renderProject(base, store, { end: 5, tail: 0 });
+  const p: Project = { ...base, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1 } };
+  const { rest, file } = (await measureRest(p, store, mix))!;
+  const again = new AudioStore(async () => file);
+  again.put('a', bursts(1, 5, 0, 2));
+  const all: Project = { ...p, exactMix: { ...p.exactMix!, rest }, assets: { [rest.assetId]: { id: rest.assetId, name: '', kind: 'audio', ext: 'wav' } } };
+  await again.loadProject(all);
+  expect(left(await renderProject(all, again, { end: 5, tail: 0 }), mix, 2.1, 4)).toBeLessThan(-50);
+});
+
 test('what rings on in the finished mix after our tracks are silent goes with the last track that played', async () => {
   const [a, c] = [bursts(1, 5, 0, 2), bursts(3, 7, 0, 1)];
   const mix = audio(...[0, 1].map((n) => {
