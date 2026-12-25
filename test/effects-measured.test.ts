@@ -176,9 +176,22 @@ describe('measured effects', () => {
     expect(await fall('4x12MesaBoogie')).toBeLessThan(-20);
   });
 
-  test('the short room and the large hall return less sound than the plate', async () => {
-    const wet = await render([impulse(1)], ...['roomShort', 'largeHallShort', 'longPlateShort'].map((irType) => fx('hybrid-reverb', { irType, roomSize: 1, spread: 0, dryWetMix: 1 })));
-    const [room, hall, plate] = wet.map(([o]) => 10 * Math.log10(o!.reduce((sum, v) => sum + v * v, 0)));
-    near([room! - plate!, hall! - plate!], [-7, -11], 1.5);
+  test('the short room, the plate and the large hall return less sound than the chamber', async () => {
+    const wet = await render([impulse(1)], ...['roomShort', 'longPlateShort', 'largeHallShort', 'chamberShort'].map((irType) => fx('hybrid-reverb', { irType, roomSize: 1, spread: 0, dryWetMix: 1 })));
+    const [room, plate, hall, chamber] = wet.map(([o]) => 10 * Math.log10(o!.reduce((sum, v) => sum + v * v, 0)));
+    near([room! - chamber!, plate! - chamber!, hall! - chamber!], [-7, -7, -11], 1.5);
+  });
+
+  test('the tail of the hybrid reverb begins equally loud, short or long', async () => {
+    const wet = await render([impulse(1)], ...[0.5, 4].map((roomSize) => fx('hybrid-reverb', { irType: 'roomShort', roomSize, dampening: 20000, spread: 0, dryWetMix: 1 })));
+    // Before the shortest delay has gone round twice, neither has lost anything yet.
+    const [short, long] = wet.map(([o]) => 10 * Math.log10(o!.slice(0.045 * SR, 0.065 * SR).reduce((sum, v) => sum + v * v, 0)));
+    expect(Math.abs(short! - long!)).toBeLessThan(1);
+  });
+
+  test('a little spring reverb is less than its number says', async () => {
+    const wet = await render([impulse(1)], ...[15, 100].map((intensity) => fx('spring-reverb', { intensity })));
+    const [some, all] = wet.map(([o]) => 10 * Math.log10(o!.slice(0.05 * SR).reduce((sum, v) => sum + v * v, 0)));
+    near([some! - all!], [-21.4], 0.5);
   });
 });
