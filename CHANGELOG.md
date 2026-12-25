@@ -107,6 +107,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- The list of your BandLab songs also has the songs of other people that you work on. Before, they were left out without a word: in one real Library 56 of 121 songs. If you already have the bookmark, take the new one from Import, Bring songs from BandLab.
 - On a phone, the Library starts at the top however many songs there are. Before, the search and the links were out of reach once the list was longer than the screen.
 - All seven tabs of the Sounds panel are visible in every window. Before, the last two were cut off without a hint.
 - Changing or switching off a chorus, an ensemble or a phaser that is in BandLab's sound no longer makes the track too loud. On four instruments with a chorus and an overdrive, against a version whose right answer is known, the clip was 3.5 to 5.2 dB too loud, 4.3 on average, and is now 0.6 off on average and 1.3 at most. In the worst second it was up to 7.4 dB, and is 2.5. 66 other changes, on 23 tracks of three real songs, stay within 0.2 dB of what they were or come nearer.

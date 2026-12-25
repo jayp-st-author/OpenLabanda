@@ -491,7 +491,8 @@ function requester({
 
 /**
  * The songs in somebody's Library on BandLab, the last changed first, in the portions BandLab gives. Other people's songs
- * that this person may not edit are left out. `others` are the names of everybody else on the song.
+ * are left out unless this person works on them: BandLab says `canEdit: false` there too, but means only the song's name
+ * and page, and opens it in its studio. `others` are the names of everybody else on the song.
  * @param {Net & { userId: string, base?: string }} options
  * @returns {AsyncGenerator<{ id: string, title: string, modifiedOn: string, isMine: boolean, others: string[] }[]>}
  */
@@ -502,14 +503,14 @@ async function* listSongs({ userId, base = API, ...net }) {
     const { ok, status, data } = await request(`${base}/users/${encodeURIComponent(userId)}/songs?${after ? `after=${encodeURIComponent(after)}&` : ''}limit=30`, { api: true, steady: true });
     if (!ok) throw new Error(`${reason(status)[0].toUpperCase()}${reason(status).slice(1)}. Try again later.`);
     if (!Array.isArray(data?.data)) throw new Error('BandLab\'s answer could not be read. Try again later.');
-    yield list(data.data).filter((s) => isId(s.id) && (s.canEdit !== false || s.author?.id === userId)).map((s) => ({
+    yield list(data.data).filter((s) => isId(s.id) && (s.canEdit !== false || s.isCollaborator === true || s.author?.id === userId)).map((s) => ({
       id: s.id, title: text(s.name) || 'Untitled song', modifiedOn: text(s.modifiedOn), isMine: s.author?.id === userId,
       others: [...new Set([s.author, ...list(s.collaborators)].filter((p) => p?.id !== userId).map(nameOf).filter(Boolean))],
     }));
-    const { cursors, limit } = data.paging ?? {};
     seen.add(after);
-    after = cursors?.after ? String(cursors.after) : '';
-    if (!data.data.length || data.data.length < (Number(limit) || 30) || seen.has(after)) return;
+    // The last page has no cursor.
+    after = data.paging?.cursors?.after ? String(data.paging.cursors.after) : '';
+    if (!data.data.length || seen.has(after)) return;
   }
 }
 
