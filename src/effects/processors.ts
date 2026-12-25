@@ -551,26 +551,73 @@ class Splicer {
 /** Longest hop and delay of the shifter; the latency it reports is the middle of its range. */
 export const shiftFrames = (sampleRate: number) => Math.round(sampleRate * 0.0145);
 
-/** `percussive` (0 or 1) uses shorter hops, which keeps hits tight. */
+/**
+ * `percussive` (0 or 1) uses shorter hops, which keeps hits tight.
+ *
+ * Where the reading point is depends on all hops before, so in sound without a pause it would stay different for ever after
+ * another start. That is why a second one sets out from the middle at fixed places of the song, and takes over as soon as
+ * both read much the same: the longer it waits, the less alike they have to be.
+ */
 defineWorklet('ol-shift', `${base}${splicer}
+const EVERY = Math.round(sampleRate * 1.2), LATEST = sampleRate * 0.7;
 registerProcessor('ol-shift', class extends Base {
-  static get parameterDescriptors() { return k({ ratio: 1, percussive: 0 }); }
-  constructor() { super(); this.center = Math.round(sampleRate * 0.0145); this.s = new Splicer(this.center); }
+  static get parameterDescriptors() { return clocked({ ratio: 1, percussive: 0 }); }
+  constructor() {
+    super();
+    this.center = Math.round(sampleRate * 0.0145);
+    this.s = new Splicer(this.center); this.next = new Splicer(this.center);
+    this.waiting = false; this.seam = 0; this.all = 1; this.alike = 1; this.idle = 1e9;
+  }
+  /** How much the last 10 ms that both have read are alike, from -1 to 1. */
+  match(a, b) {
+    const x = a.sum, i = a.w - Math.floor(a.d) + SIZE * 2, j = b.w - Math.floor(b.d) + SIZE * 2;
+    let xy = 0, xx = 1e-9, yy = 1e-9;
+    for (let n = Math.round(sampleRate * 0.01); n >= 0; n -= 2) { const u = x[(i - n) & MASK], v = x[(j - n) & MASK]; xy += u * v; xx += u * u; yy += v * v; }
+    return xx + yy < 1e-7 ? 1 : xy / Math.sqrt(xx * yy);
+  }
   process([main], [out], p) {
     if (this.dead) return false;
-    const s = this.s, ratio = p.ratio[0], half = Math.round(sampleRate * (p.percussive[0] ? 0.005 : 0.009));
+    const ratio = p.ratio[0], half = Math.round(sampleRate * (p.percussive[0] ? 0.005 : 0.009)), frames = out[0].length;
     const low = this.center - half, high = this.center + half, min = Math.round(sampleRate * 0.0025);
-    for (let i = 0; i < out[0].length; i++) {
+    let at = mod(this.clock(p), EVERY);
+    if (this.moved) { this.s.hopTo(this.center); this.waiting = false; this.seam = 0; }
+    // Out of silence it begins in the middle too.
+    let loud = false;
+    for (let c = 0; c < main.length && !loud; c++) for (let i = 0; i < frames; i++) if (main[c][i] !== 0) { loud = true; break; }
+    this.idle = loud ? 0 : this.idle + frames;
+    if (this.idle > 4096) { this.s.d = this.center; this.s.fade = this.seam = 0; this.waiting = false; return true; }
+    const hop = (s) => {
+      if (s.fade > 0) return;
+      if (s.d < low && ratio > 1) s.hop(s.fit(1, min, high - low));
+      else if (s.d > high && ratio < 1) s.hop(-s.fit(-1, min, high - low));
+      else if (ratio === 1 && s.d !== this.center) s.hopTo(this.center);
+    };
+    for (let i = 0; i < frames; i++, at++) {
       const a = main[0] ? ok(main[0][i]) : 0, b = main[1] ? ok(main[1][i]) : a;
-      s.push(a, b);
-      if (s.fade <= 0) {
-        if (s.d < low && ratio > 1) s.hop(s.fit(1, min, high - low));
-        else if (s.d > high && ratio < 1) s.hop(-s.fit(-1, min, high - low));
-        else if (ratio === 1 && s.d !== this.center) s.hopTo(this.center);
+      this.s.push(a, b); this.next.push(a, b);
+      if (at === EVERY) at = 0;
+      if (at === 0 && ratio !== 1) { this.next.d = this.center; this.next.fade = this.seam = 0; this.waiting = true; }
+      const both = this.waiting || this.seam > 0;
+      hop(this.s);
+      if (both) hop(this.next);
+      if (this.waiting && (at & 63) === 0) {
+        this.alike = this.match(this.s, this.next);
+        if (this.alike >= 1 - 2 * (at / LATEST) ** 2) {
+          const s = this.s; this.s = this.next; this.next = s;
+          // The less they are alike, the slower.
+          this.waiting = false; this.seam = this.all = Math.round(sampleRate * (0.004 + 0.02 * (1 - this.alike)));
+        }
       }
-      out[0][i] = s.read(0);
-      if (out[1]) out[1][i] = s.read(1);
-      s.move(ratio);
+      let g = 0, h = 1;
+      if (this.seam > 0) {
+        g = 0.5 - 0.5 * Math.cos(Math.PI * this.seam-- / this.all); h = 1 - g;
+        // As loud on the way as before and after.
+        const k = 1 / Math.sqrt(Math.max(0.25, g * g + h * h + 2 * g * h * this.alike));
+        g *= k; h *= k;
+      }
+      for (let c = 0; c < out.length; c++) out[c][i] = g ? h * this.s.read(c) + g * this.next.read(c) : this.s.read(c);
+      this.s.move(ratio);
+      if (both) this.next.move(ratio);
     }
     return true;
   }
