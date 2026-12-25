@@ -466,9 +466,11 @@ export function morphFilter(g: Graph, movers: AudioNode[] = []) {
 
 /** The level of a signal as a control signal, about 0..0.6 for full-scale sound. */
 export function follower(g: Graph, source: AudioNode, releaseSeconds: number) {
-  const smooth = g.biquad('lowpass', 0.35 / releaseSeconds, -6);
-  series(source, g.mono(), g.shaper([1, 0, 1]), smooth);
-  return smooth;
+  const node = g.worklet('ol-level', { damping: -6 });
+  const frequency = audioParam(node, 'frequency');
+  frequency.value = 0.35 / releaseSeconds;
+  source.connect(node);
+  return { node, frequency };
 }
 
 /** Drive stage from processors.ts. */

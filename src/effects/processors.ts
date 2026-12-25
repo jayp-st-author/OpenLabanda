@@ -150,6 +150,33 @@ registerProcessor('ol-squeeze', class extends Base {
   }
 });`);
 
+/**
+ * How loud the sound is, both sides together, smoothed by a low-pass at `frequency`. Not a native filter, because
+ * Chromium rounds what a filter feeds back to 32 bits: at 5 Hz a steady 1 comes out as 0.94, at 0.6 Hz as 4.3.
+ * Option `damping`: the resonance of the low-pass in dB.
+ */
+defineWorklet('ol-level', `${base}
+registerProcessor('ol-level', class extends Base {
+  static get parameterDescriptors() { return k({ frequency: 5 }); }
+  constructor({ processorOptions: o }) { super(); this.wide = 10 ** (-o.damping / 20) / 2; this.x1 = 0; this.x2 = 0; this.y1 = 0; this.y2 = 0; }
+  process([main], [out], p) {
+    if (this.dead) return false;
+    let { x1, x2, y1, y2 } = this;
+    if (!main.length && !x1 && !x2 && !y1 && !y2) return true;
+    const w = 2 * Math.PI * Math.min(0.4999, p.frequency[0] / sampleRate), cos = Math.cos(w), alpha = Math.sin(w) * this.wide;
+    const b = (1 - cos) / 2 / (1 + alpha), a1 = -2 * cos / (1 + alpha), a2 = (1 - alpha) / (1 + alpha);
+    const left = main[0], right = main[1] || left;
+    for (let i = 0; i < out[0].length; i++) {
+      const x = left ? Math.min(1, Math.abs(ok(left[i]) + ok(right[i])) / 2) : 0;
+      const y = quiet(b * (x + 2 * x1 + x2) - a1 * y1 - a2 * y2);
+      x2 = x1; x1 = x; y2 = y1; y1 = y;
+      for (let c = 0; c < out.length; c++) out[c][i] = y;
+    }
+    this.x1 = x1; this.x2 = x2; this.y1 = y1; this.y2 = y2;
+    return true;
+  }
+});`);
+
 /** Raises or lowers the start and the tail of each sound by comparing fast and slow level followers. */
 defineWorklet('ol-transient', `${base}
 registerProcessor('ol-transient', class extends Base {

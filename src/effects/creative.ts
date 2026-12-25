@@ -12,7 +12,7 @@ function movingFilter(g: Graph, source: AudioNode, release: number) {
   const swing = g.gain(0);
   const lfo = g.cycle(sine);
   const level = follower(g, source, release);
-  level.connect(env);
+  level.node.connect(env);
   lfo.node.connect(swing);
   return { filter: morphFilter(g, [env, swing]), env, swing, tempo: lfo.tempo, level };
 }

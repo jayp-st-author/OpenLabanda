@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { createAutoPitch } from '../src/effects/autopitch.ts';
 import { buildChain } from '../src/effects/chain.ts';
 import { measureCompressorFrames } from '../src/effects/dynamics.ts';
-import { Graph } from '../src/effects/kit.ts';
+import { Graph, follower, series } from '../src/effects/kit.ts';
 import { effects } from '../src/effects/registry.ts';
 import { prepareWorklets } from '../src/engine/worklet.ts';
 import type { AutoPitch } from '../src/model/types.ts';
@@ -121,6 +121,52 @@ describe('processors on their own', () => {
     expect(run([])).toBeLessThan(0.05);
   });
 
+  test('the level follower smooths like a native low-pass, also far below hearing', async () => {
+    const seconds = 3;
+    const left = samples(seconds, (t) => (t < 2 ? 1 : 0.3 * Math.sin(2 * Math.PI * 220 * t)));
+    const right = left.map((v) => v * 0.6);
+    // Auto Wah at its slowest and fastest release, and Auto Filter.
+    const releases = [0.6, 0.03, 0.12];
+    const outs = await render([left, right], ...releases.flatMap((release) => [
+      (ctx: BaseAudioContext) => {
+        const g = new Graph(ctx, 120, {});
+        const input = g.gain();
+        return { input, output: follower(g, input, release).node };
+      },
+      // Node's own filter is exact, only Chromium's isn't.
+      (ctx: BaseAudioContext) => {
+        const g = new Graph(ctx, 120, {});
+        const input = g.mono();
+        return { input, output: series(input, g.shaper([1, 0, 1]), g.biquad('lowpass', 0.35 / release, -6)) };
+      },
+    ]));
+    releases.forEach((release, i) => {
+      const [ours, native] = [outs[i * 2]![0]!, outs[i * 2 + 1]![0]!];
+      let off = 0;
+      for (let n = 0; n < ours.length; n++) off = Math.max(off, Math.abs(ours[n]! - native[n]!));
+      expect(off, `release ${release}`).toBeLessThan(1e-3);
+      // A steady sound is followed to its level.
+      expect(ours[2 * SR - 1], `release ${release}`).toBeCloseTo(0.8, 2);
+    });
+  });
+
+  test('no native filter starts below 10 Hz, where Chromium gets them wrong', async () => {
+    const ctx = new OfflineAudioContext(2, 128, SR);
+    await prepareWorklets(ctx);
+    const make = vi.spyOn(Graph.prototype, 'biquad');
+    const low: string[] = [];
+    for (const def of effects) for (const end of ['min', 'max'] as const) {
+      make.mockClear();
+      def.create(ctx, Object.fromEntries(def.params.flatMap((p) => (p.type === 'number' ? [[p.key, p[end]]] : []))), { bpm: 120 });
+      for (const r of make.mock.results) {
+        const hz = (r.value as BiquadFilterNode).frequency.value;
+        if (hz < 9.99) low.push(`${def.id}: ${hz} Hz`);
+      }
+    }
+    make.mockRestore();
+    expect(low).toEqual([]);
+  });
+
   test('recover from samples that are not numbers', async () => {
     const seconds = 0.8;
     const x = samples(seconds, (t) => 0.3 * Math.sin(2 * Math.PI * 220 * t) + 0.02 * rand());
@@ -135,7 +181,7 @@ describe('processors on their own', () => {
     };
     const nodes = {
       dynamics: make('ol-dynamics', { ahead: 100 }, { thr: -20, slope: 0.5 }), idle: make('ol-dynamics', {}, {}), keyed: make('ol-dynamics', {}, { thr: -20, slope: 0.5 }, 2),
-      transient: make('ol-transient', {}, { transient: 6, sustain: 6 }), drive: make('ol-drive', {}, { gain: 3 }), crush: make('ol-crush', {}, { bits: 8, hold: 3 }),
+      transient: make('ol-transient', {}, { transient: 6, sustain: 6 }), level: make('ol-level', { damping: -6 }, { frequency: 5 }), drive: make('ol-drive', {}, { gain: 3 }), crush: make('ol-crush', {}, { bits: 8, hold: 3 }),
       reverse: make('ol-reverse', { max: 1 }, { rate: 10 }), shift: make('ol-shift', {}, { ratio: 1.5 }), autopitch: make('ol-autopitch', {}, { scale: 1 }),
     };
     const damaged = await render([bad, x], ...Object.values(nodes).map((n) => n(0)));
