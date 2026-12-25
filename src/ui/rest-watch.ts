@@ -43,7 +43,7 @@ function attach(signature: string, untouched: Project, rest: MixRest | null): vo
 
 async function measure(project: Project, signal: AbortSignal): Promise<void> {
   const { assetId, signature } = project.exactMix!;
-  const { exactMix: _, ...plain } = project;
+  const { exactMix: _, cover: __, ...plain } = project;
   const untouched = project.exactMix!.untouched ?? thaw(plain);
   useRestProgress.setState({ percent: 0 });
   const onProgress = (fraction: number) => {

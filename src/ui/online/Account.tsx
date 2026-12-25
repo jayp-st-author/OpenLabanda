@@ -1,4 +1,4 @@
-/** What the top bar and the start screen show of the online studio. Nothing at all where it isn't set up. */
+/** What the top bar and the Library show of the online studio. Nothing at all where it isn't set up. */
 import { onlineAvailable } from '../../online/config.ts';
 import { Button, Menu, type MenuItem, Tooltip } from '../controls.tsx';
 import { showDialog } from '../dialogs/ask.tsx';

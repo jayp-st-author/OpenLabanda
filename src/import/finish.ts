@@ -93,9 +93,11 @@ export async function finishImport({ project, assets, audio = new AudioStore(asy
     next = note(next, { level: 'info', trackId: null, text: 'The song could not be compared with BandLab\'s mix. You hear that mix until you change something.' });
   }
   onProgress(1, 'Done');
-  if (dry) dryMixes.set(next, dry);
+  // The picture is large, never heard, and in the song already.
+  const { cover: _, ...untouched } = next;
+  if (dry) dryMixes.set(untouched, dry);
   // Last, because everything that can be heard counts.
-  return { ...next, exactMix: { assetId: id, delay, signature: soundSignature(next), masterVolume: next.masterVolume, untouched: next } };
+  return { ...next, exactMix: { assetId: id, delay, signature: soundSignature(next), masterVolume: next.masterVolume, untouched } };
 }
 
 const note = (p: Project, n: ImportNote): Project => ({ ...p, origin: { ...p.origin!, notes: [...p.origin!.notes, n] } });

@@ -153,6 +153,11 @@ Relative to `https://www.bandlab.com/api/v1.3`. *Measured* unless noted.
 - `POST`, then `GET revisions/{id}/tracks/{track}/download-options/wav-44100-16bit`: starts a track download, then has `url` once it is ready, usually within seconds.
 - The same without `/tracks/{track}`: tried first for a lossless finished mix. BandLab refused it within about a second for the one project we tried (2026-12-24), so it may not exist. The exporter then takes `mixdown.file`.
 - `file` of a sample or of the mixdown: an M4A that needs no sign-in.
+- `GET users/{user}/songs?limit=30`, then `?after={cursor}&limit=30`: somebody's Library, the last changed first, as `{ data, paging: { cursors: { after, before }, itemsCount, limit } }`. Each song has `id`, `name`, `author`, `collaborators` (or null), `modifiedOn`, `picture: { url, isDefault }`, `canEdit` and more, but no revision id. The end of a list was not seen, so a missing or repeated cursor, an empty page and a short one all count as the end. *Assumed.*
+- `GET songs/{song}`: the same fields, and `revision.id`, the newest version.
+- `picture.url` takes a size after it, such as `/80x80`. The exporter asks for `/640x640`. *Assumed.* Whether the image servers let the page read it is unknown. If not, the song has no picture.
+
+The Library page asks for addresses with the user's own id in them: `users/{user}/songs?`, `users/{user}/conversations/count` and `users/{user}/membership-plan`. The exporter reads the id from the page's list of resources.
 
 Cookies alone get a 401. The API wants the headers `Authorization`, `Accept-Language`, `X-Client-Id` and `X-Client-Version`; without the last, it answers 400. The studio makes all its calls in the first two seconds or so after loading. The exporter therefore opens `/studio?id={id}` in a hidden frame and copies the headers from the first call there, which came after 613 ms. BandLab allows such frames on its own pages (`X-Frame-Options: SAMEORIGIN`). *Measured.*
 
@@ -164,22 +169,21 @@ The exporter opens OpenLabanda.Studio at `#receive` and hands it the song with `
 |---|---|---|---|
 | OpenLabanda.Studio | `ready` | `again` | When it can listen, then every second until `begin`. A browser that kept an older studio gets the newest one first, so this can take a moment. `again` is true on the repeats; without it, a `ready` after `begin` means the tab was reloaded |
 | Exporter | `begin` | `manifest`, `revision`, `total` | The manifest has no `files` or `problems` yet. `total` is the most files to expect, for the progress bar |
+| Exporter | `busy` | | The answer to a repeated `ready` while it isn't ready to begin, so that OpenLabanda.Studio goes on waiting |
 | Exporter | `file` | `path`, `blob` | Paths are those of the ZIP |
 | OpenLabanda.Studio | `got` | `path` | The next file is sent only after this |
 | Exporter | `end` | `problems`, `files` | Both as in the ZIP's manifest |
 | Either | `cancel` | | Stop, and drop what was received. After a cancel the exporter also answers a late `ready` with it, until its panel is closed |
 
-Both sides check `event.source` and `event.origin`. OpenLabanda.Studio accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLabanda.Studio's exact origin. OpenLabanda.Studio cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLabanda.Studio doesn't answer for two minutes. OpenLabanda.Studio gives up, with a `cancel`, when `begin` hasn't come within 90 seconds. Sign-in headers are never part of a message.
+Both sides check `event.source` and `event.origin`. OpenLabanda.Studio accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLabanda.Studio's exact origin. OpenLabanda.Studio cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLabanda.Studio doesn't answer for two minutes. OpenLabanda.Studio gives up, with a `cancel`, when it has heard nothing for 90 seconds before `begin`. Sign-in headers are never part of a message.
 
 ### A whole library
 
-Not switched on yet: how BandLab's library page loads its list still has to be measured. Until then `LIST_SONGS` in `exporter/panel.js` is null and `LIBRARY_READY` in `src/ui/library.tsx` is false, and nobody sees any of this.
-
-The exporter then opens OpenLabanda.Studio at `#receive-library` and sends many songs over the same line, in two rounds: first everything but the tracks' WAVs (`part: 'project'`), which is enough to make a song, then those (`part: 'renders'`). The sender is `exportLibrary`, the receiver `src/import/library.ts`. `ready`, `file`, `got` and `cancel` are as above, but a `got` means that the file is stored, and a `cancel` drops nothing.
+On BandLab's Library page the exporter opens OpenLabanda.Studio at `#receive-library`, looks up the newest version of each chosen song, and sends many songs over the same line, in two rounds: first everything but the tracks' WAVs (`part: 'project'`), which is enough to make a song, then those (`part: 'renders'`). The sender is `exportLibrary`, the receiver `src/import/library.ts`. `ready`, `file`, `got` and `cancel` are as above, but a `got` means that the file is stored, and a `cancel` drops nothing.
 
 | From | `type` | Also holds | |
 |---|---|---|---|
-| Exporter | `library` | `songs` | Once, after `ready`. The chosen songs as `{ revisionId, title }` |
+| Exporter | `library` | `songs` | Once, after `ready`. The chosen songs as `{ revisionId, title }`. One whose newest version could not be looked up has its song id there, and comes back in `failed` |
 | OpenLabanda.Studio | `have` | `songs`, `free` | By revision id, `files` (whole paths) and `done`: `no`, `project` or `all`. None of these files is sent again. `free` is the bytes songs may still take, or null when the browser doesn't say |
 | Exporter | `begin` | `revisionId`, `part`, `manifest`, `revision`, `total` | A song that can't be read has none. If BandLab wants no more requests in the middle of a song, its `end` is left out, so it doesn't count as complete |
 | Exporter | `end` | `problems`, `files` | `files` also lists what was there before |

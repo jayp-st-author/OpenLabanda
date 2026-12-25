@@ -15,6 +15,8 @@ export interface ImportDeps {
   effectForBandlab(slug: string): { def: EffectDef; defaults: Record<string, ParamValue> } | undefined;
   resolveParams(def: EffectDef, params: Record<string, ParamValue>): Record<string, ParamValue>;
   matchImported(name: string, trackType: string): { id: string; confident: boolean };
+  /** A song's picture, made small and square. Without this, songs come without one. */
+  coverFrom?(picture: Blob): Promise<string>;
 }
 
 export interface ImportResult {

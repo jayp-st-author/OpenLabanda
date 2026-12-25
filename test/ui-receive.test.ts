@@ -77,12 +77,12 @@ describe('a song sent from BandLab\'s tab', () => {
     expect(studio().project).toBe(before);
     expect(late.reports()).toBe(0);
   });
-  it('goes to the start screen with a reason when nothing arrives', async () => {
+  it('goes to the Library with a reason when nothing arrives', async () => {
     const alone = page(false);
     await alone.done;
     expect(alone.addresses).toHaveLength(1);
     expect(app()).toMatchObject({ screen: 'start', busy: null });
-    const start = () => renderToString(createElement(ui.start.StartScreen, { openFiles: () => {} })).replaceAll('&#x27;', '\'');
+    const start = () => renderToString(createElement(ui.home.Home, { openFiles: () => {} })).replaceAll('&#x27;', '\'');
     expect(start()).toContain('BandLab\'s tab can\'t be reached.');
     const left = page();
     left.opener.closed = true;
@@ -93,11 +93,10 @@ describe('a song sent from BandLab\'s tab', () => {
   });
 });
 
-it('says nothing about whole libraries yet', () => {
-  localStorage.setItem('openlab:library', '["made-up-1"]');
-  expect(LIBRARY_READY).toBe(false);
-  expect(renderToString(createElement(ui.start.StartScreen, { openFiles: () => {} }))).not.toMatch(/songs? (is|are) here/);
-  localStorage.removeItem('openlab:library');
+it('has room for a whole library', () => {
+  expect(LIBRARY_READY).toBe(true);
+  const dialog = renderToString(createElement(ui.bring.BandlabDialog));
+  expect(dialog).toContain('open a song in the studio to bring just that one, or open your Library to choose from all your songs');
 });
 
 describe('the "Send to OpenLabanda.Studio" bookmark', () => {
@@ -105,8 +104,8 @@ describe('the "Send to OpenLabanda.Studio" bookmark', () => {
     const home = 'https://studio.test/it\'s $& "mine"/';
     const link = ui.bookmark.bookmarklet(home);
     expect(link).toMatch(/^javascript:(?:[\w.!~*'()-]|%[0-9A-F]{2})+$/);
-    // Firefox keeps no bookmark longer than 65,536. Listing a library still has to fit in.
-    expect(link.length).toBeLessThan(45_000);
+    // Firefox keeps no bookmark longer than 65,536. It can list a whole library.
+    expect(link.length).toBeLessThan(50_000);
     const code = decodeURIComponent(link.slice('javascript:'.length));
     expect(code).toContain(JSON.stringify(home));
     expect(code).not.toContain('OPENLAB_HOME');
@@ -117,12 +116,12 @@ describe('the "Send to OpenLabanda.Studio" bookmark', () => {
     expect(result).toBeUndefined();
     expect(said).toEqual([expect.stringContaining('www.bandlab.com')]);
   });
-  it('is offered first in the dialog, and on a start screen without songs', () => {
+  it('is offered first in the dialog, and in a Library without songs', () => {
     const html = (element: Parameters<typeof renderToString>[0]) => renderToString(element).replaceAll('&#x27;', '\'');
     const dialog = html(createElement(ui.bring.BandlabDialog));
     const at = ['January 22, 2027', 'Send to OpenLabanda.Studio', 'Drop the ZIP file here', 'are lost'].map((text) => dialog.indexOf(text));
     expect(at.every((n, i) => n > (at[i - 1] ?? 0))).toBe(true);
-    for (const text of [dialog, html(createElement(ui.start.Invitation))]) {
+    for (const text of [dialog, html(createElement(ui.invitation.Invitation))]) {
       expect(text).toContain('Ctrl+Shift+B');
       expect(text).toContain('BandLab\'s terms restrict automated tools');
     }

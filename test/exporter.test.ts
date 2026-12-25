@@ -9,7 +9,7 @@ import { crc32 as nodeCrc32 } from 'node:zlib';
 import { unzipSync } from 'fflate';
 import { afterEach, expect, test, vi } from 'vitest';
 import { bundle } from '../exporter/bundle.mjs';
-import { crc32, createTimers, createZip, exportSong, revisionIdFrom, signIn, tabSink, watchHeaders, withoutSecrets, zipSink } from '../exporter/core.js';
+import { crc32, createTimers, createZip, exportSong, libraryPace, listSongs, revisionIdFrom, signIn, tabSink, userIdFrom, watchHeaders, withoutSecrets, zipSink } from '../exporter/core.js';
 import { openPanel } from '../exporter/panel.js';
 import { importBandlab } from '../src/import/bandlab/import.ts';
 import { setTempo } from '../src/model/ops.ts';
@@ -106,7 +106,7 @@ test('saves a whole song, slowly, one request at a time, and OpenLabanda.Studio 
   expect(problems).toEqual([]);
   const { files, manifest } = await site.read();
   expect(manifest).toMatchObject({
-    format: 'openlab-bandlab-export', version: 1, revisionId: 'rev-000001', title: 'Tune: "7/8"', problems: [],
+    format: 'openlab-bandlab-export', version: 2, revisionId: 'rev-000001', title: 'Tune: "7/8"', problems: [],
     files: { samples: { 's-audio': 'samples/s-audio.wav', 's-static': 'samples/s-static.m4a', 's-midi': 'samples/s-midi.mid' }, renders: { t1: 'renders/t1.wav', t2: 'renders/t2.wav' }, mixdown: 'mixdown.wav' },
   });
   expect(files['renders/t1.wav']).toEqual(wav);
@@ -808,34 +808,109 @@ test('the panel explains, waits for a click, then sends the song to OpenLabanda.
   expect((await importBandlab(song, deps)).project.tracks).toHaveLength(3);
 });
 
-const LIBRARY = { location: new URL('https://www.bandlab.com/library') };
-/** The panel on a page with these songs, of which the pretend BandLab knows the first. */
-async function libraryPanel(titles: string[], site?: Awaited<ReturnType<typeof mock>>) {
-  const known = site ?? await mock();
-  async function* listSongs() { for (const [i, title] of titles.entries()) yield { revisionId: `rev-${String(i + 1).padStart(6, '0')}`, title }; }
-  const p = await panel({ ...known, settings: { ...known.settings, listSongs } as typeof known.settings }, LIBRARY);
+const ME = 'user-000001';
+const addresses = (...names: string[]) => ({ getEntriesByType: () => names.map((name) => ({ name })) });
+const LIBRARY = { location: new URL('https://www.bandlab.com/library/projects/recent'), performance: addresses(`https://www.bandlab.com/api/v1.3/users/${ME}/songs?limit=30`) };
+const idOf = (n: number) => String(n).padStart(6, '0');
+const pathOf = (c: Call) => new URL(c.path, 'http://x');
+/** BandLab's answers about a library with these songs, 30 at a time. */
+const songsOf = (songs: Record<string, unknown>[], other: (call: Call, nth: number) => Answer = () => undefined) => (call: Call, nth: number): Answer => {
+  const given = other(call, nth);
+  if (given) return given;
+  const { pathname, searchParams } = pathOf(call);
+  const one = Number(/\/songs\/song-(\d+)$/.exec(pathname)?.[1]);
+  const full = (i: number) => ({ id: `song-${idOf(i + 1)}`, author: { id: ME, name: 'Me' }, collaborators: null, canEdit: true, ...songs[i] });
+  if (one) return { json: { ...full(one - 1), revision: { id: `rev-${idOf(one)}` } } };
+  if (!pathname.endsWith(`/users/${ME}/songs`)) return undefined;
+  const from = Number(searchParams.get('after') ?? 0);
+  const data = songs.slice(from, from + 30).map((_, i) => full(from + i));
+  return { json: { data, paging: { cursors: { after: from + 30 < songs.length ? String(from + 30) : null }, limit: 30 } } };
+};
+/** The panel on the Library page of somebody with these songs, of which the pretend BandLab can export the first. */
+async function libraryPanel(given: (string | Record<string, unknown>)[], other?: (call: Call, nth: number) => Answer) {
+  const titles = given.map((g) => (typeof g === 'string' ? { name: g } : g));
+  const site = await mock(songsOf(titles, other));
+  const p = await panel(site, LIBRARY);
   const all = () => p.body.all() as (Element & { checked?: boolean; disabled?: boolean; type?: string })[];
-  await expect.poll(() => all().filter((e) => e.type === 'checkbox').length).toBe(titles.length);
-  await new Promise((r) => setTimeout(r));
+  const main = () => p.body.all().find((e) => /^Bring .*over$/.test(e.textContent)) as Element & { disabled?: boolean };
+  await expect.poll(() => main().disabled).toBe(false);
   const boxes = () => all().filter((e) => e.type === 'checkbox');
   const words = () => all().filter((e) => !e.hidden).map((e) => e.textContent).join(' ');
-  return { ...p, boxes, words, all, main: () => p.body.all().find((e) => /^Bring .*over$/.test(e.textContent)) as Element & { disabled?: boolean } };
+  const rows = () => all().find((e) => e.attributes['aria-label'] === 'Your songs')!.children;
+  /** Somebody chooses or types something. */
+  const set = (id: string, value: string) => { const e = all().find((x) => x.id === id)!; e.value = value; for (const f of [...e.listeners.input ?? [], ...e.listeners.change ?? []]) f({}); };
+  return { ...p, site, boxes, words, all, main, rows, set };
 }
+const listed = async (site: Awaited<ReturnType<typeof mock>>) => {
+  const pages = [];
+  for await (const page of listSongs({ userId: ME, getHeaders: async () => HEADERS, pace: libraryPace(), ...site.settings })) pages.push(page);
+  return pages;
+};
 
-test('while nobody knows how to list a library, the panel doesn\'t mention one', async () => {
-  const p = await panel(await mock(), LIBRARY);
-  const words = p.body.all().map((e) => e.textContent).join(' ');
-  expect(words).toContain('Bring this song to OpenLabanda.Studio');
-  expect(words).not.toMatch(/your songs|songs over|Choose the songs/i);
-  expect(bundle()).toMatch(/^const LIST_SONGS = null;$/m);
+test('reads the list of a library to its end, slowly, one page at a time', async () => {
+  const site = await mock(songsOf(Array.from({ length: 65 }, (_, i) => ({ name: `Tune ${i}` }))));
+  const pages = await listed(site);
+  expect(pages.map((x) => x.length)).toEqual([30, 30, 5]);
+  expect(new Set(pages.flat().map((x) => x.id)).size).toBe(65);
+  expect(site.calls.map((c) => c.path)).toEqual(['limit=30', 'after=30&limit=30', 'after=60&limit=30'].map((q) => `/api/v1.3/users/${ME}/songs?${q}`));
+  expect(site.calls.map((c) => c.at)).toEqual([0, 1200, 2400]);
+  expect(site.calls.every((c) => c.headers.authorization === SECRET)).toBe(true);
+  // Exactly one page, and nothing says that there is no other.
+  const full = Array.from({ length: 30 }, (_, i) => ({ id: `song-${idOf(i)}`, name: 'x' }));
+  const even = await mock((c) => ({ json: { data: c.path.includes('after') ? [] : full, paging: { cursors: { after: 'next' }, limit: 30 } } }));
+  expect((await listed(even)).map((x) => x.length)).toEqual([30, 0]);
 });
 
-test('on a project\'s page the panel stays with that one song, also when it could list more', async () => {
+test('a list that goes round in circles ends, and one that can\'t be read says so', async () => {
+  const full = Array.from({ length: 30 }, (_, i) => ({ id: `song-${idOf(i)}`, name: 'x' }));
+  const round = await mock((c) => ({ json: { data: full, paging: { cursors: { after: c.path.includes('after=a') ? 'b' : 'a' }, limit: 30 } } }));
+  await listed(round);
+  expect(round.calls).toHaveLength(3);
+  await expect(listed(await mock(() => ({ status: 403 })))).rejects.toThrow('BandLab answered with error 403. Try again later.');
+  await expect(listed(await mock(() => ({ json: { odd: 1 } })))).rejects.toThrow('could not be read');
+});
+
+test('says who is on a song, and leaves out other people\'s songs that can\'t be edited', async () => {
+  const other = { id: 'user-000002', name: 'Ana' };
+  const [songs] = await listed(await mock(songsOf([
+    { name: 'Mine', modifiedOn: '2026-11-02T10:00:00Z' }, { name: 'Ours', collaborators: [{ id: ME, name: 'Me' }, other, { id: 'user-000003', username: 'bo' }, null] },
+    { name: 'Theirs', author: other, collaborators: [{ id: ME, name: 'Me' }] }, { name: 'Closed', author: other, canEdit: false }, { name: 'Mine, but closed', canEdit: false },
+  ])));
+  expect(songs!.map((x) => [x.title, x.isMine, x.others])).toEqual([['Mine', true, []], ['Ours', true, ['Ana', 'bo']], ['Theirs', false, ['Ana']], ['Mine, but closed', true, []]]);
+  expect(songs![0]!.modifiedOn).toBe('2026-11-02T10:00:00Z');
+});
+
+test('learns whose library it is from the addresses that stand for oneself', () => {
+  const at = (path: string) => `https://www.bandlab.com/api/v1.3/users/${path}`;
+  // The browser may have forgotten one's own list, and a list alone can be anybody's.
+  expect(userIdFrom([at('other-0001/followers'), at('person-001/membership-plan'), at('other-0001/songs?limit=30')])).toBe('person-001');
+  expect(userIdFrom([at('other-0001/followers'), at('library-01/songs?limit=30')])).toBe('library-01');
+  // Somebody else's list was open before or after.
+  expect(userIdFrom([at('person-001/songs?limit=30'), at('person-001/conversations/count'), at('other-0001/songs?limit=30')])).toBe('person-001');
+  expect(userIdFrom([at('person-001/conversations/count')])).toBe('person-001');
+  expect(userIdFrom([at('other-0001'), at('other-0001/songsters'), 'https://evil.test/api/v1.3/users/person-001/songs?'])).toBeNull();
+});
+
+test('without the person\'s id it says what to do, and asks BandLab for nothing', async () => {
   const site = await mock();
-  const listSongs = vi.fn();
-  const p = await panel({ ...site, settings: { ...site.settings, listSongs } as typeof site.settings });
-  expect(p.find('Export this song').hidden).toBe(false);
-  expect(listSongs).not.toHaveBeenCalled();
+  const p = await panel(site, { ...LIBRARY, performance: addresses() });
+  expect(p.status()).toMatch(/Open your Library on BandLab, reload that page, then press the button again/);
+  expect([site.calls.length, p.frames.length]).toEqual([0, 0]);
+});
+
+test('the sign-in for the list comes from the Library page, because no project is known yet', async () => {
+  const p = await libraryPanel(['One']);
+  expect(p.frames.map((f) => f.src)).toEqual(['/library/projects/recent']);
+  expect(p.isUntouched()).toBe(true);
+});
+
+test('elsewhere than in the Library the panel stays with one song', async () => {
+  const site = await mock();
+  for (const path of ['/studio?id=rev-000001', '/track/post-0001', '/songs/song-000001', '/explore']) {
+    const p = await panel(site, { ...LIBRARY, location: new URL(path, 'https://www.bandlab.com') });
+    expect(p.find('Export this song').hidden, path).toBe(false);
+  }
+  expect(site.calls).toHaveLength(0);
 });
 
 test('lists the songs of a library, all ticked, and says how much room they need', async () => {
@@ -845,25 +920,42 @@ test('lists the songs of a library, all ticked, and says how much room they need
   expect(p.words()).toContain('They need about 2.3 GB of space to play, and about 5.3 GB in total');
   expect(p.main().textContent).toBe('Bring 21 songs over');
   expect(p.boxes().every((b) => b.checked)).toBe(true);
-  // With a word in the filter, All and None mean the songs that are shown.
-  const find = p.all().find((e) => e.id === 'find')!;
-  find.value = ' waltz';
-  find.listeners.input![0]!({});
-  await p.find('None').click();
+  // With a word in the filter, the two buttons mean the songs that are shown.
+  p.set('find', ' waltz');
+  await p.find('Untick all').click();
   expect(p.boxes().filter((b) => b.checked)).toHaveLength(11);
   expect(p.main().textContent).toBe('Bring 11 songs over');
-  find.value = '';
-  find.listeners.input![0]!({});
-  await p.find('None').click();
+  p.set('find', '');
+  await p.find('Untick all').click();
   expect(p.main().disabled).toBe(true);
   expect(p.words()).toContain('Choose the songs to bring over.');
-  await p.find('All').click();
+  await p.find('Tick all').click();
   expect(p.main().disabled).toBe(false);
   expect(p.opened).toEqual([]);
 
   const few = await libraryPanel(['One']);
   expect(few.all().find((e) => e.id === 'find')!.hidden).toBe(true);
   expect(few.main().textContent).toBe('Bring 1 song over');
+});
+
+test('shows when and with whom, and brings over only the kind that was chosen', async () => {
+  const ana = { id: 'user-000002', name: 'Ana' };
+  const p = await libraryPanel([{ name: 'Alone', modifiedOn: '2026-11-02T10:00:00Z' }, { name: 'Together', collaborators: [ana] }, { name: 'Hers', author: ana }]);
+  const dim = p.rows().map((r) => r.all().find((e) => e.tag === 'small')?.textContent);
+  expect(dim).toEqual([new Date('2026-11-02T10:00:00Z').toLocaleDateString(undefined, { dateStyle: 'medium' }), 'with Ana', 'with Ana']);
+  const shown = () => p.rows().map((r) => !r.hidden);
+  p.set('whose', 'mine');
+  expect([shown(), p.main().textContent]).toEqual([[true, true, false], 'Bring 2 songs over']);
+  p.set('whose', 'shared');
+  expect([shown(), p.main().textContent]).toEqual([[false, true, true], 'Bring 2 songs over']);
+  p.set('whose', 'all');
+  expect([shown(), p.main().textContent]).toEqual([[true, true, true], 'Bring 3 songs over']);
+});
+
+test('what was listed can come over also when the rest of the list can\'t be read', async () => {
+  const p = await libraryPanel(Array.from({ length: 40 }, (_, i) => `Tune ${i}`), (c) => (c.path.includes('after=') ? { status: 403 } : undefined));
+  expect(p.status()).toBe('The list of your songs could not be read to its end. BandLab answered with error 403. Try again later.');
+  expect(p.main().textContent).toBe('Bring 30 songs over');
 });
 
 test('five hundred songs, also with long names or none, are listed and sent with a name', async () => {
@@ -875,6 +967,7 @@ test('five hundred songs, also with long names or none, are listed and sent with
   void p.main().click();
   p.openlab.self.opener = p.bandlabHandle;
   p.bandlab.hear(p.openlabHandle, OPENLAB, { openlab: 1, type: 'ready' });
+  expect(p.opened, 'during the click itself').toHaveLength(1);
   await expect.poll(() => p.log.find(({ data }) => data.type === 'library')?.data.songs as { title: string }[] | undefined).toHaveLength(500);
   expect((p.log.find(({ data }) => data.type === 'library')!.data.songs as { title: string }[])[7]!.title).toBe('Untitled song');
   await p.find('Stop').click();
@@ -896,12 +989,11 @@ test('brings a library over, shows where it is, and says what is missing', async
     expect(await receive(p)).toBeNull();
     await sending;
     const during = [...seen].join(' ');
-    for (const part of ['Song 1 of 2: Tune', 'Track 1 of 2: \'Vox\'', 'Stop', 'Everything that came over is kept', 'about 0.3 GB free', 'may be too little, because about 0.5 GB']) expect(during).toContain(part);
+    for (const part of ['Looking up 1 of 2', 'Looking up 2 of 2', 'Song 1 of 2: Tune', 'Track 1 of 2: \'Vox\'', 'Stop', 'Everything that came over is kept', 'about 0.3 GB free', 'may be too little, because about 0.5 GB']) expect(during).toContain(part);
     expect(p.log.find(({ data }) => data.type === 'library')!.data).toMatchObject({ songs: [{ revisionId: 'rev-000001', title: 'Tune' }, { title: 'Gone' }] });
     expect(p.status()).toBe('1 of 2 songs are in OpenLabanda.Studio. Something is missing. The songs at the top of the list say what. The button tries that again.');
     const row = p.boxes()[0]!;
-    const rows = p.all().find((e) => e.attributes['aria-label'] === 'Your songs')!.children;
-    expect(rows.map((r) => r.all().filter((e) => !e.hidden && !e.children.length).map((e) => e.textContent).filter(Boolean).join(': ')))
+    expect(p.rows().map((r) => r.all().filter((e) => !e.hidden && !e.children.length).map((e) => e.textContent).filter(Boolean).join(': ')))
       .toEqual([expect.stringMatching(/^Gone: BandLab didn't find this project/), 'Tune: Already there', 'Unticked']);
     const about = p.all().find((e) => e.children.some((c) => c.children.some((x) => x.textContent.includes('terms restrict'))))!;
     expect([row.checked, about.hidden]).toEqual([true, true]);
@@ -921,12 +1013,95 @@ test('brings a library over, shows where it is, and says what is missing', async
   } finally { vi.unstubAllGlobals(); }
 });
 
-test('a list that can\'t be read, or a blocked tab, is explained', async () => {
+test('a song that can\'t be looked up is named, and the others come over at the same pace', async () => {
+  const p = await libraryPanel(['Tune', 'Lost', 'Odd'], (c) => (
+    c.path.endsWith('/songs/song-000002') ? { status: 404 } : c.path.endsWith('/songs/song-000003') ? { json: { id: 'song-000003' } } : undefined));
+  const sending = p.main().click();
+  p.openlab.hear(p.bandlabHandle, 'https://www.bandlab.com', {});
+  const told = () => p.log.filter(({ to }) => to === OPENLAB).map(({ data }) => data);
+  const answer = (data: object) => p.bandlab.hear(p.openlabHandle, OPENLAB, { openlab: 1, ...data });
+  // The studio's tab hears that this one is at work, or it would give up on it.
+  answer({ type: 'ready', again: true });
+  expect(told().map((d) => d.type)).toEqual(['busy']);
+  await expect.poll(() => told().some((d) => d.type === 'library')).toBe(true);
+  const { songs } = told().find((d) => d.type === 'library') as { songs: { revisionId: string }[] };
+  expect(songs.map((x) => x.revisionId)).toEqual(['rev-000001', 'song-000002', 'song-000003']);
+  p.onPost((d) => queueMicrotask(() => {
+    if (d.type === 'file') answer({ type: 'got', path: d.path });
+    if (d.type === 'end') answer({ type: 'saved', revisionId: 'rev-000001' });
+  }));
+  answer({ type: 'have', songs: {}, free: null });
+  await sending;
+  expect(p.status()).toContain('1 of 3 songs are in OpenLabanda.Studio. Something is missing.');
+  expect(told().at(-1)).toMatchObject({ type: 'library-end', stopped: null, failed: [
+    { revisionId: 'song-000002', title: 'Lost', reason: expect.stringContaining('didn\'t find this song') }, { revisionId: 'song-000003', reason: expect.stringContaining('which version') },
+  ] });
+  expect(p.words()).toContain('BandLab didn\'t find this song');
+  const api = p.site.api();
+  api.slice(1).forEach((c, i) => expect(c.at - api[i]!.at).toBeGreaterThanOrEqual(1200));
+  expect([p.site.isPaced(), p.frames.length], 'signed in once for the list and the songs').toEqual([true, 1]);
+});
+
+test('three songs in a row that can\'t be looked up, or a long pause, end it before anything is sent', async () => {
+  const p = await libraryPanel(['A', 'B', 'C', 'D'], (c) => (c.path.includes('/songs/') ? { status: 404 } : undefined));
+  await p.main().click();
+  expect(p.status()).toMatch(/^Three songs in a row could not be looked up: 'A', 'B', 'C'\. Try again later, or untick them/);
+  expect(p.status()).not.toContain('older version');
+  const q = await libraryPanel(['A', 'B'], (c) => (c.path.includes('/songs/') ? { status: 429, headers: { 'Retry-After': '3600' } } : undefined));
+  await q.main().click();
+  expect(q.status()).toContain('asked for a pause of 60 minutes');
+  for (const x of [p, q]) expect(x.log.map(({ data }) => data.type)).toEqual(['cancel']);
+});
+
+test('a list that can\'t be read is explained', async () => {
+  const p = await panel(await mock((c) => (c.path.includes('/songs?') ? { status: 403 } : undefined)), LIBRARY);
+  await expect.poll(p.status).toBe('The list of your songs could not be read. BandLab answered with error 403. Try again later.');
+  expect((p.find('Choose the songs to bring over.') !== undefined) && p.body.all().some((e) => /^Bring 0 songs over$/.test(e.textContent) && (e as Element & { disabled?: boolean }).disabled)).toBe(true);
+});
+
+const jpg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+test('a song\'s picture, date and people travel with it, and arrive in the project', async () => {
+  const about = (url: string, more = {}) => ({
+    modifiedOn: '2026-11-02T10:00:00Z', picture: { url, isDefault: false, ...more }, author: { id: 'user-000002', name: 'Ana', email: 'secret-9' }, collaborators: [{ id: ME, username: 'me' }, { id: 'user-000002', name: 'Ana' }],
+  });
+  const site = await mock((c) => (c.path.startsWith('/pictures/') ? { body: jpg } : undefined));
+  await site.run({ song: about(`${site.url}/pictures/one/80x80`) });
+  expect(site.calls.filter((c) => c.path.startsWith('/pictures')).map((c) => [c.path, c.headers.authorization])).toEqual([['/pictures/one/640x640', undefined]]);
+  const { files, manifest } = await site.read();
+  expect(files['cover.jpg']).toEqual(jpg);
+  expect(manifest.song).toEqual({ modifiedOn: '2026-11-02T10:00:00Z', author: { name: 'Ana' }, collaborators: [{ name: 'me' }, { name: 'Ana' }] });
+  const coverFrom = async (blob: Blob) => `data:image/jpeg;base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`;
+  const { project } = await importBandlab(site.zip(), { ...deps, coverFrom });
+  expect(project.cover).toBe(await coverFrom(new Blob([jpg])));
+  expect(project.origin).toMatchObject({ modifiedAt: '2026-11-02T10:00:00Z', people: ['Ana', 'me'] });
+
+  // Straight into the studio's tab as well.
+  const t = tabs();
+  const stop = new AbortController();
+  const sent = site.run({ sink: tabSink(t.bandlab.self, t.openlabHandle, `${OPENLAB}/`, stop), song: about(`${site.url}/pictures/one/`) });
+  expect((await importBandlab(await t.receive(), { ...deps, coverFrom })).project.cover).toBe(project.cover);
+  await sent;
+});
+
+test.each<[string, Answer, object]>([
+  ['refused', { status: 403 }, {}], ['broken', { status: 503 }, {}], ['no picture', { body: wav }, {}], ['BandLab\'s own', { body: jpg }, { isDefault: true }],
+])('a picture that is %s is left out, asked for once at most, and no problem', async (_, reply, more) => {
+  const site = await mock((c) => (c.path.startsWith('/pictures/') ? reply : undefined));
+  const { problems } = await site.run({ pace: libraryPace(), song: { picture: { url: `${site.url}/pictures/one`, ...more } } });
+  expect(problems).toEqual([]);
+  expect(site.calls.filter((c) => c.path.startsWith('/pictures')).length).toBe('isDefault' in more ? 0 : 1);
+  expect((await site.read()).manifest.files).not.toHaveProperty('cover');
+});
+
+test('a picture that the browser won\'t let the page read isn\'t taken for a lost connection', async () => {
   const site = await mock();
-  const listSongs = async () => { throw new Error('BandLab answered with error 500.'); };
-  const p = await panel({ ...site, settings: { ...site.settings, listSongs } as typeof site.settings }, LIBRARY);
-  await expect.poll(p.status).toBe('The list of your songs could not be read. BandLab answered with error 500.');
-  expect((p.find('Bring songs over') as Element & { disabled?: boolean }).disabled).toBe(true);
+  let asked = 0;
+  const { problems } = await site.run({
+    // The image server has answered before, so a cut there would count as a lost connection.
+    pace: { ...libraryPace(), answered: new Set(['https://images.test']) }, song: { picture: { url: 'https://images.test/v1.0/songs/one/' } },
+    fetch: (url: string, init: RequestInit) => { if (!url.startsWith('https://images.test')) return fetch(url, init); asked++; return Promise.reject(new TypeError('CORS')); },
+  });
+  expect([problems, asked]).toEqual([[], 1]);
 });
 
 test('without a sign-in it says so, tells OpenLabanda.Studio\'s tab, and can be tried again', async () => {
@@ -977,7 +1152,7 @@ test('asks for an address only when the page has none, and follows the page to a
   await p.find('Save as a file instead').click();
   expect(p.status()).toContain('is saved');
 
-  const library = await panel(await mock(), { location: new URL('https://www.bandlab.com/library') });
+  const library = await panel(await mock(), { location: new URL('https://www.bandlab.com/explore') });
   expect(box(library).hidden).toBe(false);
   await library.find('Export this song').click();
   expect(library.status()).toContain('isn\'t the address of a project');

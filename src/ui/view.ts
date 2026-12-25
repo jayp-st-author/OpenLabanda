@@ -21,6 +21,8 @@ export interface ViewState {
   height: number;
   /** Track height, 1 = normal. */
   rowScale: number;
+  /** Tracks shown as one line, with a lower lane. */
+  folded: ReadonlySet<Id>;
   snap: SnapDivision;
   snapOn: boolean;
   tool: Tool;
@@ -59,7 +61,7 @@ export const sizeOf = (matches: (query: string) => boolean): Size => (
 const SIDE = '(height < 500px) and (width >= 640px)';
 const matches = (query: string): boolean => typeof matchMedia === 'function' && matchMedia(query).matches;
 
-const screen = typeof innerWidth === 'number' ? { width: innerWidth, height: innerHeight } : { width: 1440, height: 900 };
+const screenHeight = typeof innerHeight === 'number' ? innerHeight : 900;
 
 const NUDGE = 'openlab:nudge';
 /** Kept on this computer: it belongs to how someone works, not to the song. */
@@ -72,9 +74,9 @@ function savedNudge(): number {
 
 export const useView = create<ViewState>(() => ({
   size: sizeOf(matches),
-  pps: 40, scrollX: 0, scrollY: 0, width: 1000, height: 400, rowScale: 1, snap: 'auto', snapOn: true, tool: 'select',
-  automation: false, armedAutomation: new Set(), automationLane: {}, follow: true, dockTab: sizeOf(matches) === 'phone' ? 'track' : 'clip', dockOpen: sizeOf(matches) !== 'phone' && screen.width >= 900,
-  dockHeight: Math.round(Math.max(200, Math.min(300, screen.height * 0.36))), positionAs: 'bars',
+  pps: 40, scrollX: 0, scrollY: 0, width: 1000, height: 400, rowScale: 1, folded: new Set(), snap: 'auto', snapOn: true, tool: 'select',
+  automation: false, armedAutomation: new Set(), automationLane: {}, follow: true, dockTab: sizeOf(matches) === 'phone' ? 'track' : 'clip', dockOpen: false,
+  dockHeight: Math.round(Math.max(200, Math.min(300, screenHeight * 0.36))), positionAs: 'bars',
   velocityLane: true, typingNotes: false, stretchWithTempo: false, nudge: savedNudge(), sampler: null, heldDock: null, choosing: false,
 }));
 /** The same store under the name the dock uses. */
@@ -112,3 +114,27 @@ export function setNudge(ms: number): void {
 }
 
 export const showDock = (dockTab: DockTab): void => useView.setState({ dockTab, dockOpen: true });
+// SOUNDS PANEL: this one line becomes `toggleSounds()` from ./sounds/state.ts as soon as that exists.
+export const openSounds = (): void => showDock('sound');
+
+const FOLDED = 'openlab:folded';
+type Folded = Record<Id, Id[]>;
+function savedFolds(): Folded {
+  try {
+    const all: unknown = JSON.parse(localStorage.getItem(FOLDED) ?? '{}');
+    return all && typeof all === 'object' ? all as Folded : {};
+  } catch { return {}; }
+}
+/** The tracks of a song that were folded in this browser. */
+export function foldedOf(songId: Id): ReadonlySet<Id> {
+  const ids = savedFolds()[songId];
+  return new Set(Array.isArray(ids) ? ids : []);
+}
+/** Fold a track, or unfold it. It belongs to how someone looks at the song, so it isn't an edit. */
+export function toggleFold(songId: Id, trackId: Id): void {
+  const folded = new Set(useView.getState().folded);
+  if (!folded.delete(trackId)) folded.add(trackId);
+  useView.setState({ folded });
+  const { [songId]: _, ...others } = savedFolds();
+  try { localStorage.setItem(FOLDED, JSON.stringify(folded.size ? { ...others, [songId]: [...folded] } : others)); } catch { /* Folded until the song is closed. */ }
+}
