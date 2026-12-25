@@ -4,7 +4,8 @@ import type { KeyboardEvent, PointerEvent } from 'react';
 import type { Id } from '../../model/types.ts';
 import { clamp } from '../../model/ops.ts';
 import { IconButton } from '../controls.tsx';
-import { noteOff, noteOn, onLiveNote } from '../session.ts';
+import { lift, press } from '../play.ts';
+import { onLiveNote } from '../session.ts';
 import { isBlackKey, noteName } from './music.ts';
 
 const WHITE = 26;
@@ -27,9 +28,9 @@ export function Keyboard({ trackId }: { trackId: Id }) {
 
   const play = (pitch: number | null, velocity = 0.8) => {
     if (playing.current === pitch) return;
-    if (playing.current !== null) noteOff(trackId, playing.current);
+    if (playing.current !== null) lift('screen', playing.current);
     playing.current = pitch;
-    if (pitch !== null) noteOn(trackId, pitch, velocity);
+    if (pitch !== null) press('screen', trackId, pitch, velocity);
   };
   useEffect(() => () => play(null), [trackId]);
 

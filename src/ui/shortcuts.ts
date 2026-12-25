@@ -7,7 +7,7 @@ import {
 import { leaveAlone, machine, playPattern, toggleLive } from './dock/pattern-play.ts';
 import { divisionSeconds } from './grid.ts';
 import { isTyping, matches, pianoStep } from './keys.ts';
-import { toggleTyping } from './midi-input.ts';
+import { letterScale, toggleTyping } from './midi-input.ts';
 import { toggleNotes } from './notes.ts';
 import { toggleRecording } from './recording.ts';
 import { gridSeconds, showDock, transport, useTransportState, useView } from './session.ts';
@@ -57,6 +57,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: 'C', label: 'Loop on or off', group: 'Play and record', run: toggleLoop },
   { keys: 'M', label: 'Metronome on or off', group: 'Play and record', run: () => transport.setMetronome(!useTransportState.getState().metronome) },
   { keys: 'K', label: 'Play notes with the letter keys', group: 'Play and record', run: toggleTyping },
+  { keys: 'Hold Tab', label: 'Sustain, while the letter keys play notes', group: 'Play and record' },
+  { keys: 'Z and X', label: 'An octave down or up, while the letter keys play notes. In the Scale layout: comma and full stop', group: 'Play and record' },
   { keys: 'Shift+L', label: 'Drum machine live: patterns switch at the next bar', group: 'Play and record', run: toggleLive },
 
   { keys: 'S', label: 'Slice at the playhead', group: 'Clips and notes', run: () => splitAt(transport.position()) },
@@ -113,6 +115,10 @@ export const SHORTCUTS: Shortcut[] = [
 ];
 
 const PIANO_EXTRAS = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'];
+/** Whether a key belongs to the letters that play notes. */
+const playsNotes = (code: string): boolean => (
+  letterScale() ? /^(Key[A-Z]|Comma|Period)$/.test(code) : pianoStep(code) !== null || PIANO_EXTRAS.includes(code)
+);
 /** Keys that keep repeating while held. All others act once. */
 const REPEATS = /Arrow|Ctrl\+Z|Ctrl\+Shift\+Z|\+\+$|\+-$/;
 
@@ -136,7 +142,7 @@ export function handleKey(e: KeyboardEvent): void {
   // A focused button or tab answers Space and Enter itself.
   if ((e.key === ' ' || e.key === 'Enter') && target?.closest('button, a, [role="button"]')) return;
   const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
-  if (plain && useView.getState().typingNotes && (pianoStep(e.code) !== null || PIANO_EXTRAS.includes(e.code))) return;
+  if (plain && useView.getState().typingNotes && playsNotes(e.code)) return;
   const hit = SHORTCUTS.find((s) => s.run && matches(s.keys, e));
   if (!hit) return;
   e.preventDefault();

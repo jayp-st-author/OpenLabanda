@@ -1,9 +1,14 @@
 /** Live playing from MIDI keyboards and the letter keys, onto the armed or chosen track. */
 import { create } from 'zustand';
 import type { Id } from '../model/types.ts';
-import { openComputerKeyboard, openMidiInput, type PlayHandlers } from '../midi/input.ts';
-import { currentTrack } from './actions.ts';
-import { noteOff, noteOn, player, toast, toastError, useView } from './session.ts';
+import { findTrack } from '../model/ops.ts';
+import { letterStep, type MidiDevice, openComputerKeyboard, openMidiInput, type PlayHandlers, type Scale } from '../midi/input.ts';
+import { currentTrack, song } from './actions.ts';
+import { keyScale, noteName, scaleById } from './dock/music.ts';
+import { playsKeys } from './dock/shared.tsx';
+import { anyGiven, trackOf, useKeyboards } from './keyboards.ts';
+import { holdTab, lift, press, setPedal, silence, usePlaying } from './play.ts';
+import { player, toast, toastError, useView } from './session.ts';
 import { armedTracks } from './recording.ts';
 
 function target(): Id | null {
@@ -14,11 +19,15 @@ function target(): Id | null {
   return track && track.kind !== 'audio' ? track.id : null;
 }
 
-/** Remembers which track each note went to, so letting go finds it after another track is chosen. */
-function handlers(): PlayHandlers {
-  const down = new Map<number, Id>();
-  const held = new Set<number>();
-  let pedal = false;
+/** What a keyboard plays goes to the track it was given, or else to the armed or chosen one. Without a `device` it is the letter keys. */
+function handlers(device?: MidiDevice): PlayHandlers {
+  const hand = device?.id ?? 'letters';
+  const given = () => (device ? trackOf(device) : null);
+  const to = () => given() ?? target();
+  // A pedal may be a device of its own, so it holds the notes of every keyboard that plays the same track.
+  const pedal = () => (device ? `pedal ${given()}` : hand);
+  /** The one that is down, by the name it had then. */
+  let held = '';
   let wheel = 0;
   let bentId: Id | null = null;
   /** The wheel moves to the track now played; the one before goes back in tune. */
@@ -28,29 +37,26 @@ function handlers(): PlayHandlers {
     bentId = trackId;
     if (bentId && wheel) player.bend(bentId, wheel * 2);
   };
-  const release = (pitch: number) => {
-    const trackId = down.get(pitch);
-    if (trackId) noteOff(trackId, pitch);
-    down.delete(pitch);
-  };
   return {
     noteOn(pitch, velocity) {
-      const trackId = target();
+      const trackId = to();
       follow(trackId);
-      if (!trackId) return;
-      held.delete(pitch);
-      release(pitch);
-      down.set(pitch, trackId);
-      noteOn(trackId, pitch, velocity);
+      if (trackId) press(hand, trackId, pitch, velocity, pedal());
     },
-    noteOff(pitch) { if (pedal) held.add(pitch); else release(pitch); },
+    noteOff: (pitch) => lift(hand, pitch),
     sustain(on) {
-      pedal = on;
-      if (!on) { for (const pitch of held) release(pitch); held.clear(); }
+      if (!device) { holdTab(on); return; }
+      if (held) setPedal(held, false);
+      held = on ? pedal() : '';
+      if (held) setPedal(held, true);
+    },
+    stop() {
+      if (!device) holdTab(false);
+      silence((key) => key.hand === hand);
     },
     /** Two semitones each way. */
     bend(amount) {
-      follow(target());
+      follow(to());
       wheel = amount;
       if (bentId) player.bend(bentId, amount * 2);
     },
@@ -67,9 +73,9 @@ export const controller = {
 export const useMapping = create(() => ({ on: false }));
 const isMapped = (): boolean => (localStorage.getItem(MAP_KEY) ?? '{}') !== '{}';
 
-/** Somebody who mapped a controller expects it to work as soon as the studio is open. Asks for nothing. */
+/** Somebody who mapped a controller or gave a track a keyboard expects it to work as soon as the studio is open. Asks for nothing. */
 export async function watchController(): Promise<void> {
-  if (!isMapped()) return;
+  if (!isMapped() && !anyGiven()) return;
   const allowed = await navigator.permissions?.query({ name: 'midi' as PermissionName }).catch(() => null);
   if (allowed?.state === 'granted') await startMidi();
 }
@@ -88,18 +94,29 @@ export async function startMidi(): Promise<void> {
   if (!('requestMIDIAccess' in navigator)) return;
   let names = '';
   if (isMapped()) await import('./midi-map.ts');
-  const play = handlers();
-  const on: PlayHandlers = {
-    ...play,
-    noteOn: (pitch, velocity, channel = 1, device) => { if (!controller.note(pitch, channel, device)) play.noteOn(pitch, velocity); },
-    control: (number, value, channel, device) => controller.control(number, value, channel, device),
+  const listen = (from: MidiDevice): PlayHandlers => {
+    const play = handlers(from);
+    return {
+      ...play,
+      noteOn: (pitch, velocity, channel = 1, device) => { if (!controller.note(pitch, channel, device)) play.noteOn(pitch, velocity); },
+      control: (number, value, channel, device) => controller.control(number, value, channel, device),
+    };
   };
-  midi ??= openMidiInput(on, (devices) => {
+  midi ??= openMidiInput(listen, (devices) => {
+    useKeyboards.setState({ devices });
     const next = devices.map((d) => d.name).join(', ');
     if (next && next !== names) toast({ text: `Ready to play: ${next}.` });
     names = next;
   });
   try { await midi; } catch (e) { midi = null; throw e; }
+}
+
+/** What the letters are steps of, or null when they are a piano. The pads of a kit have no scale. */
+export function letterScale(): Scale | null {
+  if (usePlaying.getState().layout === 'piano') return null;
+  const id = target();
+  const track = id && findTrack(song(), id);
+  return track && !playsKeys(track) ? null : keyScale(song().key) ?? { tonic: 0, steps: scaleById('major') };
 }
 
 let stopTyping: (() => void) | null = null;
@@ -111,8 +128,8 @@ export function toggleTyping(): void {
   if (!on) return;
   let base = 0;
   stopTyping = openComputerKeyboard(handlers(), (state) => {
-    if (base && base !== state.base) toast({ text: `The A key now plays C${state.base / 12 - 1}.` });
+    if (base && base !== state.base) toast({ text: `The A key now plays ${noteName(state.base + letterStep('KeyA', letterScale())!)}.` });
     base = state.base;
-  });
+  }, window, letterScale);
   if (!target()) toast({ text: 'Choose an instrument or drum track to play it with the letter keys.' });
 }

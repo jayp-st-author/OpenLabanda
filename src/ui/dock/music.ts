@@ -109,6 +109,40 @@ export function diatonicChords(tonic: number, steps: readonly number[]): { name:
   });
 }
 
+/** The scale of a song's key, or null without one. */
+export function keyScale(key: string | null): { tonic: number; steps: readonly number[] } | null {
+  const found = parseKey(key);
+  return found && { tonic: found.tonic, steps: scaleById(found.scale) };
+}
+
+export const LIVE_CHORDS = [
+  { value: 'off', label: 'Off' }, { value: 'key', label: 'In key' }, { value: 'maj', label: 'Major' }, { value: 'min', label: 'Minor' },
+  { value: 'sus4', label: 'Sus4' }, { value: 'dim', label: 'Diminished' }, { value: 'power', label: 'Power' },
+] as const;
+export type LiveChord = (typeof LIVE_CHORDS)[number]['value'];
+export const CHORD_SIZES = [{ value: 'triad', label: 'Triad' }, { value: '7', label: '7th' }, { value: '9', label: '9th' }] as const;
+export type ChordSize = (typeof CHORD_SIZES)[number]['value'];
+/** Each ends with its seventh and ninth. */
+const STACKS = { maj: [0, 4, 7, 11, 14], min: [0, 3, 7, 10, 14], sus4: [0, 5, 7, 10, 14], dim: [0, 3, 6, 9, 14], power: [0, 7, 10, 14] };
+
+/**
+ * What one key plays, from the bottom up. In key, a key of the scale plays the chord on that step, and any other key
+ * that of its nearest neighbour in the scale.
+ */
+export function liveChord(pitch: number, chord: LiveChord, size: ChordSize, key: ReturnType<typeof keyScale>): number[] {
+  if (chord === 'off' || (chord === 'key' && !key)) return [pitch];
+  const more = CHORD_SIZES.findIndex((s) => s.value === size);
+  let notes: number[];
+  if (chord === 'key') {
+    const { tonic, steps } = key!;
+    const root = toScale(pitch, tonic, steps);
+    const degree = steps.indexOf(mod12(root - tonic));
+    const above = (n: number) => steps[(degree + n) % steps.length]! + 12 * Math.floor((degree + n) / steps.length) - steps[degree]!;
+    notes = Array.from({ length: 3 + more }, (_, i) => root + above(2 * i));
+  } else notes = STACKS[chord].slice(0, STACKS[chord].length - 2 + more).map((s) => pitch + s);
+  return notes.filter((p) => p <= 127);
+}
+
 /** Build a chord upward from every note, skipping pitches already there. */
 export function stampChord(notes: readonly Note[], steps: readonly number[]): Note[] {
   const seen = new Set<string>();
@@ -138,9 +172,22 @@ export interface ArpOptions {
   swing: number;
 }
 
+/** The note of a chord that step `i` of an arpeggio plays, counted from its first. */
+export function arpNote<T extends { pitch: number }>(chord: readonly T[], pattern: ArpPattern, i: number, random: () => number = Math.random): T {
+  const up = [...chord].sort((a, b) => a.pitch - b.pitch);
+  if (pattern === 'random') return up[Math.floor(random() * up.length)]!;
+  const down = up.toReversed();
+  const order = pattern === 'down' ? down
+    : pattern === 'up-down' ? [...up, ...down.slice(1, -1)]
+      : pattern === 'down-up' ? [...down, ...up.slice(1, -1)] : up;
+  return order[i % order.length]!;
+}
+/** When step `i` comes, in seconds from step 0. */
+export const arpTime = (i: number, { rate, swing }: Pick<ArpOptions, 'rate' | 'swing'>): number => (i + (i % 2 ? swing / 3 : 0)) * rate;
+
 /** Play each chord one note at a time for as long as it was held. Single notes repeat. */
 export function arpeggiate(notes: readonly Note[], options: ArpOptions, random: () => number = Math.random): Note[] {
-  const { pattern, rate, length, swing } = options;
+  const { pattern, rate, length } = options;
   const chords: Note[][] = [];
   for (const n of sortNotes(notes)) {
     const chord = chords.at(-1);
@@ -151,16 +198,10 @@ export function arpeggiate(notes: readonly Note[], options: ArpOptions, random: 
   return chords.flatMap((chord) => {
     const start = chord[0]!.start;
     const end = Math.max(...chord.map((n) => n.start + n.duration));
-    const up = [...chord].sort((a, b) => a.pitch - b.pitch);
-    const down = up.toReversed();
-    const order = pattern === 'down' ? down
-      : pattern === 'up-down' ? [...up, ...down.slice(1, -1)]
-        : pattern === 'down-up' ? [...down, ...up.slice(1, -1)] : up;
     const count = Math.max(1, Math.ceil((end - start) / rate - 1e-6));
-    return Array.from({ length: count }, (_, i) => {
-      const from = pattern === 'random' ? up[Math.floor(random() * up.length)]! : order[i % order.length]!;
-      return { ...from, start: start + (i + (i % 2 ? swing / 3 : 0)) * rate, duration: Math.max(MIN_LENGTH, rate * length) };
-    });
+    return Array.from({ length: count }, (_, i) => (
+      { ...arpNote(chord, pattern, i, random), start: start + arpTime(i, options), duration: Math.max(MIN_LENGTH, rate * length) }
+    ));
   });
 }
 

@@ -99,7 +99,15 @@ export function useTransport(): Transport & typeof transport {
   return { ...useTransportState(), ...transport };
 }
 
-type NoteListener = (event: { on: boolean; trackId: Id; pitch: number; velocity: number }) => void;
+interface LiveNote {
+  on: boolean;
+  trackId: Id;
+  pitch: number;
+  velocity: number;
+  /** For the steps of an arpeggio: the exact song position, or null while the song stands still. */
+  at?: number | null;
+}
+type NoteListener = (event: LiveNote) => void;
 const listeners = new Set<NoteListener>();
 /** Hear every note played live, from any source. The recorder uses this. */
 export function onLiveNote(listener: NoteListener): () => void {
@@ -107,12 +115,19 @@ export function onLiveNote(listener: NoteListener): () => void {
   return () => { listeners.delete(listener); };
 }
 
+/** Say that a note began or ended which the player has scheduled already. */
+export const tellNote = (event: LiveNote): void => { for (const listener of listeners) listener(event); };
+
+/** What becomes of how hard a note is played. Filled in by play.ts. */
+export const touch = { velocity: (played: number): number => played };
+
 /** Play a note by hand: on-screen keys, pads, computer keys or MIDI. While recording, it is written down too. */
-export function noteOn(trackId: Id, pitch: number, velocity = 0.8): void {
+export function noteOn(trackId: Id, pitch: number, played = 0.8): void {
+  const velocity = touch.velocity(played);
   player.noteOn(trackId, pitch, velocity);
-  for (const listener of listeners) listener({ on: true, trackId, pitch, velocity });
+  tellNote({ on: true, trackId, pitch, velocity });
 }
 export function noteOff(trackId: Id, pitch: number): void {
   player.noteOff(trackId, pitch);
-  for (const listener of listeners) listener({ on: false, trackId, pitch, velocity: 0 });
+  tellNote({ on: false, trackId, pitch, velocity: 0 });
 }

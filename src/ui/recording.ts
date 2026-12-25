@@ -96,8 +96,11 @@ async function start(): Promise<void> {
   const session: Session = { parts, from, began: 0, loopStarts: new Set([song().loop.start]), channels, stop: () => {} };
   const loopEnd = () => song().loop.end;
   const offNotes = onLiveNote((n) => {
+    // An arpeggio runs during the count-in too, and those steps aren't part of the song.
+    if (n.at === null || (n.at !== undefined && !(session.began && player.ctx.currentTime >= session.began))) return;
     const part = parts.find((p) => p.track.id === n.trackId && !p.source);
-    if (n.on) part?.notes.on(n.pitch, n.velocity, transport.position()); else part?.notes.off(n.pitch, transport.position(), loopEnd());
+    const at = n.at ?? transport.position();
+    if (n.on) part?.notes.on(n.pitch, n.velocity, at); else part?.notes.off(n.pitch, at, loopEnd());
   });
   const offLoop = useStudio.subscribe((s) => { session.loopStarts.add(s.project.loop.start); });
   let last = -1;

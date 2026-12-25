@@ -10,9 +10,10 @@ import { hearInstrument, stopPreview } from './preview.ts';
 import { Keyboard } from './Keyboard.tsx';
 import { PadGrid } from './PadGrid.tsx';
 import { Params } from './Params.tsx';
+import { PlayBar } from './PlayBar.tsx';
 import { SamplerPanel } from './SamplerPanel.tsx';
 import { VocalTuning } from './VocalTuning.tsx';
-import { changeTrack, endGesture, instrumentOf } from './shared.tsx';
+import { changeTrack, endGesture, instrumentOf, playsKeys } from './shared.tsx';
 
 const CATEGORIES: Record<InstrumentCategory, string> = {
   keys: 'Keys', synth: 'Leads', bass: 'Bass', pad: 'Pads', pluck: 'Plucks and bells', strings: 'Strings', brass: 'Brass and wind', guitar: 'Guitar',
@@ -54,7 +55,8 @@ function InstrumentPanel({ track }: { track: Track }) {
             <Params defs={def.params} values={params} onChange={(p, v) => setParam(p.key, v)} onCommit={endGesture} midi="sound" />
           </div>
         )}
-        {(!def.pads && (def.id !== 'sampler' || params.mode === 'keys')) && <Keyboard trackId={track.id} />}
+        <PlayBar keys={playsKeys(track)} />
+        {playsKeys(track) && <Keyboard trackId={track.id} />}
       </div>
     </div>
   );
