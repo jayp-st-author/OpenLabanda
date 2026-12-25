@@ -6,12 +6,16 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Effects you add to a track that plays BandLab's own sound play on top of it. Until now the first new effect switched the whole track to OpenLabanda.Studio's effects. Measured with an effect that does nothing, on 25 tracks of three real songs: the song stays within -61 dB of BandLab's mix, where it was up to 6.6 dB off before. Effects that are already in BandLab's sound have a small lock.
+- A new tempo no longer takes BandLab's sound away from imported songs. Drum hits, notes and clips are taken from BandLab's recording at their new places. In seven real songs that finds 97 to 100 % of all drum hits, and as many notes when the song gets faster. At a slower tempo, long notes and tracks with an echo in time with the beat still play with OpenLabanda.Studio's instruments and effects. Back at the old tempo, everything is as it was.
+- Where an imported track does play with OpenLabanda.Studio's instruments or effects, it now has the loudness and tone of BandLab's version. Measured on 47 tracks of five real songs: instruments were off by 7.5 dB in loudness on average and are now off by 2.1, drums by 8.8 and now 4.0. A song of 19 tracks with all its instruments and drums switched to ours is off by 0.7 dB on average and by 4.1 in its worst second, which was 8.1.
 - Changing a beat or a melody on a track that plays BandLab's own sound keeps that sound. Each changed note is taken from another place in BandLab's recording where the same one plays. Measured by hiding parts of 18 real drum and instrument tracks and putting them together from the rest: 98 % was found, off by 0.4 dB in loudness on average. OpenLabanda.Studio's own instruments are off by 10 dB.
 - Editing a clip on a track that plays BandLab's own sound no longer switches the whole track to OpenLabanda.Studio's effects. BandLab's sound goes on everywhere you didn't change anything, and moves along with clips you move or copy. Measured on a real song with 19 tracks: the seconds an edit doesn't touch differ from BandLab's mix by -61 dB at worst. Before, that was up to -3 dB.
 - The BandLab exporter includes sampler sounds and unused drum patterns. The drum editor lets you place a saved pattern without adding it to the song on import.
 - Original effect values and vocal tuning preset names stay in the project when the editor uses different settings.
 - A new name, OpenLabanda.Studio, with a new logo and lavender in place of amber. It was called OpenLab Studio. Songs, `.olab` files and presets from before open as always. The studio is now at https://openlabanda.studio. Put the BandLab button in your bookmarks bar again, because the old one opens the old address.
 - Project page, licence, roadmap and contribution guide.
+- A progress wiki with every feature, what is missing and the milestones, made from the roadmap each time a new version goes online.
 - Project format, version 1.
 - Editing core: split, trim, loop, stretch, move and duplicate clips; quantize, swing, humanize, legato and transpose notes; automation; tempo changes; undo and redo.
 - 64 effects with an effect chain, wet/dry mix, automation and presets; vocal tuning by key and scale.
@@ -72,6 +76,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- A Ping-Pong Delay with an offset between left and right answers on the right as loudly as on the left, like in BandLab. Imported songs learn BandLab's sound again when you open them.
+- A clip nudged by a few milliseconds on a track with BandLab's own sound no longer begins twice, and a note cut short there is let go instead of fading away.
 - A song sent from BandLab's tab is always brought over by the newest version. A browser that had kept an older studio used that one's importer, and offered the update only afterwards.
 - Newly added De-Essers start at a gentler threshold (-14 dB), and Clean Limiter threshold automation carries over from BandLab imports.
 - Imported clips with changed speed or pitch start where BandLab puts them. They were up to 29 ms off when their track played as Editable.

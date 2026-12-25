@@ -32,9 +32,13 @@ describe('time', () => {
       ['studio-delay', { time: 0.25, dry: 0, wet: 100, lpf: 16000 }, 0.25, 0],
       ['wide-delay', { delayUnitSelection: 'delayTimeBeats', delayTimeBeats: 'dottedEighthNote', dry: 0, spread: 1 }, 0.375, 0],
       ['ping-pong-delay', { delayUnitSelection: 'delayTimeSec', delayTimeSec: 0.2, dryWetMix: 1 }, 0.4, 1],
+      // Far apart, the first repeat is on both sides, and the right one as loud as the left.
+      ['ping-pong-delay', { delayUnitSelection: 'delayTimeSec', delayTimeSec: 0.2, delayOffsetSec: 0.25, feedback: 0, dryWetMix: 1 }, 0.45, 1],
     ];
     const outs = await render([impulse(0.6), impulse(0.6)], ...cases.map(([id, p]) => fx(id, p)));
     cases.forEach(([id, , want, ch], i) => expect(Math.abs(peakAt(outs[i]![ch]!, 100, SR * 0.55) - want), `${id} ${want}`).toBeLessThan(0.001));
+    const [left, right] = outs.at(-1)!.map((x) => Math.max(...x.map(Math.abs)));
+    expect(right! / left!).toBeCloseTo(1, 2);
   });
 
   test('rhythm effects follow the beat and the sides', async () => {

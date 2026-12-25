@@ -64,7 +64,9 @@ An imported track shows a switch: **Exact** and **Editable**. In Exact its clips
 
 Nothing is blocked. Clips of an Exact track can be edited, and BandLab's sound goes on wherever they are as they were. It also moves along with a clip that is moved or copied, and changed notes are found elsewhere in BandLab's recording of the track. A clip that has to play with our effects or instrument loses the lock and the solid edge, and the first time a message says so: "What you changed on Vocals plays with OpenLabanda.Studio's effects. The rest keeps BandLab's sound.", or for notes "BandLab's recording of Bass doesn't have all of these notes, so OpenLabanda.Studio's instrument plays them. The rest keeps BandLab's sound.", with **Undo** and **Use them on the whole track**.
 
-A change to the effects, tuning or instrument of an Exact track switches all of it: "Vocals now plays your clips with OpenLabanda.Studio's effects." with **Undo** and **Keep the original sound**, which turns BandLab's render into ordinary clips instead and reapplies nothing. At another tempo BandLab's sound doesn't fit, so then Exact can't be chosen.
+New effects play on top of BandLab's sound. Those that are already in it have a small lock on their card.
+
+A change to one of those, to the tuning or to the instrument of an Exact track switches all of it: "Vocals now plays your clips with OpenLabanda.Studio's effects." with **Undo** and **Keep the original sound**, which turns BandLab's render into ordinary clips instead and reapplies only the effects that were added on top. At another tempo, clips and notes take their part of BandLab's sound along. Only a track with an effect in time with the song, or an automated one, becomes Editable then, and is Exact again when the old tempo is back.
 
 After an import, the report opens once: how close the song is to BandLab's mixdown, in words first ("Matches BandLab's mix") with the numbers under it, then notes grouped by track. It stays available from the song menu, with a Copy button.
 

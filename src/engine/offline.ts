@@ -1,12 +1,13 @@
 /** Rendering a project to audio, through the same mixer that plays it. */
 import type { Id, Project, Track } from '../model/types.ts';
-import { soundSignature } from '../model/ops.ts';
+import { addedTo, isOn, soundSignature } from '../model/ops.ts';
+import { measureLeft } from './added.ts';
 import type { EffectCategory } from '../effects/types.ts';
 import { effectById } from '../effects/registry.ts';
-import { createGraph, heardBuses, heardMix, isPlain, projectEnd, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
+import { createGraph, heardBuses, heardMix, isPlain, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
 import { isWhole } from './kept.ts';
-import type { AudioSource } from './regions.ts';
+import { type AudioSource, clipOf } from './regions.ts';
 import { keptParts, restEnd } from './rest.ts';
 
 export { projectEnd };
@@ -50,8 +51,8 @@ const LAST = 0.2;
 
 function workOf(t: Track): number {
   if (isPlain(t)) return 0;
-  const effects = t.effects.filter((e) => !e.bypass).map((e) => WORK[effectById(e.type)?.category ?? 'utility']);
-  return effects.reduce((a, b) => a + b, (t.autoPitch && !t.autoPitch.bypass ? 10 : 0) + (t.kind === 'audio' ? 0 : 8));
+  const effects = (isWhole(t) ? addedTo(t) : t.effects).filter(isOn).map((e) => WORK[effectById(e.type)?.category ?? 'utility']);
+  return effects.reduce((a, b) => a + b, isWhole(t) ? 0 : (t.autoPitch && !t.autoPitch.bypass ? 10 : 0) + (t.kind === 'audio' ? 0 : 8));
 }
 
 /**
@@ -155,19 +156,25 @@ export async function renderProject(project: Project, audio: AudioSource, option
     if (!neededAssets(alone).every(has)) throw new Error(`Some audio of "${t.name}" isn't loaded. Wait until the song has loaded, or mute the track to leave it out.`);
   }
 
-  const editable = tracks.filter((t) => !isWhole(t));
+  const editable = tracks.filter((t) => !isWhole(t) || !isPlain(t));
   const processed = !finished && (project.buses.some((b) => b.effects.length) || editable.some((t) => t.effects.length || t.autoPitch));
   // What the finished mix has besides the tracks plays along with them, unless only the tracks are wanted.
   const rest = !finished && !onlyTracks && includeMaster ? project.exactMix?.rest : null;
   const delayed = processed || (!finished && includeMaster && project.mastering !== null) || !!rest;
   const rings = processed || editable.some((t) => t.kind !== 'audio' && t.regions.length);
-  const whole = tracks.filter((t) => !editable.includes(t)).map((t) => t.exact!.assetId);
+  const whole = tracks.filter(isWhole).map((t) => t.exact!.assetId);
   const renders = whole.map((id) => audio.clip?.(id) ?? audio.get(id));
   const shares = rest && options.end === undefined && audio.shares?.(rest.assetId);
   const whatElse = shares && (audio.clip?.(rest.assetId) ?? audio.get(rest.assetId));
   // The finished mix may ring on after the last clip, and what it has besides the tracks does too.
   const ringing = rest && shares && whatElse ? restEnd(keptParts(project, rest, shares, whatElse.sampleRate), shares, whatElse) : 0;
   const end = options.end ?? finished?.end ?? Math.max(ringing, projectEnd({ ...project, tracks }), ...renders.map((r) => (r ? r.length / r.sampleRate : 0)));
+  // What the rest is still good for has to be known before any part of the render begins.
+  for (const t of rest ? heard : []) {
+    const render = t.exact && (audio.clip?.(t.exact.assetId) ?? audio.get(t.exact.assetId));
+    if (render && addedTo(t).some(isOn)) await measureLeft(t, project.bpm, 'channels' in render ? render : clipOf(render), deps ?? realDeps);
+    signal?.throwIfAborted();
+  }
   const frames = Math.round((end - start + (options.tail ?? (rings ? 2 : 0))) * sampleRate);
   if (!(frames > 0)) throw new Error('There is nothing to export yet. Add a clip, or choose a longer range.');
 

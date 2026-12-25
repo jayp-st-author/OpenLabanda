@@ -3,10 +3,10 @@ import { useMemo, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Effect, ParamValue, Project, Track } from '../../model/types.ts';
 import { lane } from '../../model/types.ts';
-import { moveEffect, removeEffect, setAutomation, updateEffect } from '../../model/ops.ts';
+import { isFrozen, isOn, layers, moveEffect, removeEffect, setAutomation, updateEffect } from '../../model/ops.ts';
 import { effectById, resolveParams } from '../../effects/registry.ts';
 import { writeAutomation } from '../actions.ts';
-import { IconButton, openMenu } from '../controls.tsx';
+import { IconButton, openMenu, Tooltip } from '../controls.tsx';
 import { Icon } from '../icons.tsx';
 import { toast, transport, useView } from '../session.ts';
 import { duplicateEffect, effectName, idleParams, putPoint } from './chain.ts';
@@ -59,6 +59,11 @@ export function EffectCard({ track, bus, effect, index, onGrab }: {
   };
   const move = (by: number) => change('Move effect', (p) => moveEffect(p, track.id, effect.id, Math.max(0, index + by)));
   const last = index === track.effects.length - 1;
+  // On tracks that play BandLab's sound, some effects are in it, and after choosing another chain in Editable none are heard.
+  const layered = layers(track);
+  const silent = track.playback === 'exact' && !isFrozen(track) && !layered;
+  const note = !isOn(effect) ? null : silent ? 'Not heard while this track plays BandLab\'s sound. Switch it to Editable to hear your effects.'
+    : layered?.inside.includes(effect) ? 'Already in BandLab\'s sound. If you change it, this track plays with OpenLabanda.Studio\'s effects.' : null;
 
   const idle = def ? idleParams(def, params) : null;
   const shown = def ? shownParams(def, selected).filter((p) => !idle!.has(p.key)) : [];
@@ -81,6 +86,11 @@ export function EffectCard({ track, bus, effect, index, onGrab }: {
           onClick={() => change(effect.bypass ? 'Turn effect on' : 'Turn effect off', (p) => updateEffect(p, track.id, effect.id, { bypass: !effect.bypass }))}
         />
         <h3 title={def?.about}>{name}</h3>
+        {note && (
+          <Tooltip text={note}>
+            <span className="dock-fx-lock" role="img" tabIndex={0} aria-label={note}><Icon name="lock" size={12} /></span>
+          </Tooltip>
+        )}
         <IconButton
           small icon="more" label={`More for ${name}`}
           onClick={(e) => openMenu(e.currentTarget, [

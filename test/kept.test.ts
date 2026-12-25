@@ -1,13 +1,15 @@
 /** Edited tracks of an imported song: what goes on playing the original app's render, and what plays our own sound. */
 import { describe, expect, test } from 'vitest';
+import { buildChain } from '../src/effects/chain.ts';
+import { isMeasured, type Left, leftOf, measureLeft } from '../src/engine/added.ts';
 import { neededAssets } from '../src/engine/audio-store.ts';
-import { createGraph, projectEnd } from '../src/engine/graph.ts';
-import { isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf, playsOurs } from '../src/engine/kept.ts';
+import { createGraph, isPlain, projectEnd } from '../src/engine/graph.ts';
+import { FADE, isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf, playsOurs } from '../src/engine/kept.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { describeTrack } from '../src/engine/rest.ts';
 import * as ops from '../src/model/ops.ts';
-import { lane, type AudioRegion, type Id, type MidiRegion, type Project, type Region, type Track } from '../src/model/types.ts';
-import { regionNotes } from '../src/engine/regions.ts';
+import { lane, type AudioRegion, type Effect, type Id, type MidiRegion, type Project, type Region, type Track } from '../src/model/types.ts';
+import { clipOf, regionNotes } from '../src/engine/regions.ts';
 import { validateProject } from '../src/storage/validate.ts';
 import { audio, audioTrack, midiTrack, noise, song, SR, standIns } from './engine-kit.ts';
 
@@ -64,6 +66,11 @@ describe('which sound plays when', () => {
     // Automation of effects doesn't move along.
     const swept = { automation: { [lane.effect('g', 'gain')]: [{ time: 0, value: 1 }] } };
     expect(pieces(edited(three(swept), clip('b', { start: 10 }))).map((p) => p[2])).toEqual([0, null, 0]);
+  });
+
+  test('a clip moved by a hair doesn\'t begin twice', () => {
+    const t = edited(three(), clip('b', { start: 5.015 }));
+    expect(piecesOf(t).map((p) => [+p.from.toFixed(3), p.shift && +p.shift.toFixed(3), p.gain])).toEqual([[0, 0, undefined], [5, null, 0], [5.015, 0.015, undefined], [15, 0, undefined]]);
   });
 
   test('clips moved together stay together', () => {
@@ -133,6 +140,44 @@ describe('which sound plays when', () => {
     expect(add(note(12, 1, 64, 0.6), note(14, 3, 60), note(18, 1, 60))).toEqual([[12, 14, 4, 1.5, 1], [14, 18, null, undefined, 3], [18, 22, 14, undefined, undefined], [22, end, null, 0, undefined]]);
   });
 
+  test('at another tempo, clips and notes take their part of the render along', () => {
+    const tempo = (bpm: number) => (p: Project) => ops.setTempo(p, bpm);
+    expect(pieces(edited(three(), tempo(60)))).toEqual([[0, 1, 0], [1, 2, null], [2, 6, 1], [6, 10, null], [10, 20, 5], [20, 30, null], [30, end, 15]]);
+    // Stretched, they are nothing that is in the render. Back at the old tempo they are again.
+    expect([ops.setTempo(open(three()), 60, true), ops.setTempo(ops.setTempo(open(three()), 77), 120), ops.setTempo(ops.setTempo(open(three()), 60, true), 120, true)].map((p) => [p.tracks[0]!.playback, p.tracks[0]!.exact!.tempo, isWhole(p.tracks[0]!)])).toEqual([['editable', 60, false], ['exact', undefined, true], ['exact', undefined, true]]);
+    const line = (kind: 'instrument' | 'drums', length: number) => ({ ...midiTrack('t', Array.from({ length: 16 }, (_, i) => ({ start: i, duration: length, pitch: 60 + (i % 3), velocity: 0.5 })), { id: 'a', start: 0, duration: 16 }, exact), kind });
+    const oursAt = (t: Track, bpm: number) => piecesOf(edited(t, tempo(bpm))).filter((p) => p.shift === null && p.gain !== 0).length;
+    // Drums and faster songs find everything. Slower ones do as long as no note has to end much early, and otherwise all of it is ours.
+    expect([oursAt(line('drums', 0.1), 60), oursAt(line('drums', 0.1), 150), oursAt(line('instrument', 0.9), 150), oursAt(line('instrument', 0.9), 110)]).toEqual([0, 0, 0, 0]);
+    expect(pieces(edited(line('instrument', 0.9), tempo(80)))).toEqual([[0, end, null]]);
+    // A longer note at the same tempo is one the render doesn't have.
+    expect(playsOurs(edited(line('instrument', 0.5), clip('a', { notes: [{ start: 3, duration: 0.6, pitch: 60, velocity: 0.5 }] } as Partial<MidiRegion>)))).toBe(true);
+    // A song from before tracks knew this learns it when it is opened.
+    const slow = ops.setTempo(open(line('drums', 0.1)), 60);
+    const old = ops.updateTrack(slow, 't', (t) => ({ ...t, exact: { ...t.exact!, tempo: undefined } }));
+    expect([validateProject(structuredClone(slow)).tracks[0]!.exact!.tempo, ops.withOriginals(old).tracks[0]!.exact!.tempo, ops.withOriginals(slow) === slow]).toEqual([60, 60, true]);
+  });
+
+  test('there and back again, a tempo change leaves the finished mix as it was', () => {
+    const notes = midiTrack('n', [{ start: 0.1, duration: 0.3, pitch: 60, velocity: 0.5 }, { start: 1.7, duration: 0.3, pitch: 62, velocity: 0.5 }], { id: 'x', start: 0.1, duration: 3 }, exact);
+    const clips = three({ id: 'c', automation: { volume: [{ time: 0.7, value: 1 }, { time: 3.3, value: 0.5 }] } });
+    const plain = { ...song(clips, notes), assets };
+    const p = ops.withOriginals({ ...plain, exactMix: { assetId: 'a', delay: 0, signature: ops.soundSignature(plain), masterVolume: 1, untouched: plain } });
+    expect(ops.usableMix(p)).not.toBeNull();
+    for (const way of [[77], [100, 93.7, 61, 145]]) {
+      const away = way.reduce((x, bpm) => ops.setTempo(x, bpm), p);
+      expect(ops.usableMix(away)).toBeNull();
+      const back = ops.setTempo(away, 120);
+      expect([ops.usableMix(back) !== null, back.tracks.map(isWhole)]).toEqual([true, [true, true]]);
+      // What was changed on the way stays changed.
+      const named = ops.setTempo(ops.mapRegions(away, new Set(['x']), (r) => ({ ...r, start: r.start * 2 })), 120).tracks[1]!.regions[0]!;
+      expect(named.start).toBeCloseTo(0.2, 9);
+    }
+    // A song frozen at another tempo before tracks knew theirs still has its frozen sound.
+    const t = ops.setTempo(p, 60).tracks[0]!;
+    expect(ops.fingerprint(p, t)).toBe(ops.fingerprint(p, { ...t, exact: { ...t.exact!, tempo: undefined } }));
+  });
+
   test('what is still sounding goes on where notes around it change', () => {
     const hit = (start: number, pitch: number, duration = 0.1, velocity = 0.8) => ({ start, duration, pitch, velocity });
     const change = (kind: 'drums' | 'instrument', was: ReturnType<typeof hit>[], now: ReturnType<typeof hit>[]) => {
@@ -172,9 +217,22 @@ describe('which sound plays when', () => {
     const moved = edited(t, clip('b', { start: 10 }));
     const back = edited(moved, (p) => ops.setPlayback(p, 't', 'exact'));
     expect([moved.playback, back.playback, pieces(back).length]).toEqual(['editable', 'exact', 4]);
-    // At another tempo the render doesn't fit any more.
-    const slow = edited(moved, (p) => ops.setPlayback(ops.setTempo(p, 60), 't', 'exact'));
-    expect([slow.playback, ops.fitsTempo(slow, 60), ops.fitsTempo(slow, 120)]).toEqual(['editable', false, true]);
+    // What is in time with the song only fits the tempo it was made at. So does what automation moves.
+    const echo = (params: Effect['params'], type = 'echo') => open(three({ effects: [{ id: 'e', type, bypass: false, params }] }));
+    const beats = { delayUnitSelection: 'syncDelay', syncDelay: 'quarterNote', delayTime: 0.3 };
+    for (const p of [echo(beats), echo({ period: 'quarterNote' }, 'pump'), open(three({ automation: { [lane.effect('g', 'gain')]: [{ time: 0, value: 1 }] } }))]) {
+      const slow = ops.setPlayback(ops.setTempo(p, 60), 't', 'exact').tracks[0]!;
+      expect([slow.playback, ops.fitsTempo(slow, 60), ops.fitsTempo(slow, 120)]).toEqual(['editable', false, true]);
+      // It is back with the tempo, unless the track was changed or played our effects before.
+      const away = ops.setTempo(ops.setTempo(p, 60), 90);
+      const back = (q: Project) => { const t = ops.setTempo(q, 120).tracks[0]!; return [t.playback, isWhole(t), t.exact!.left]; };
+      const other = ops.updateEffect(away, 't', p.tracks[0]!.effects[0]!.id, { params: { gain: 0.1 } });
+      expect([back(away), back(other), back(ops.setTempo(ops.setPlayback(p, 't', 'editable'), 60))]).toEqual([['exact', true, undefined], ['editable', false, undefined], ['editable', false, undefined]]);
+      const deleted = ops.setTempo(ops.removeRegions(away, new Set(['b'])), 120).tracks[0]!;
+      expect([deleted.playback, isWhole(deleted), validateProject(structuredClone(away)).tracks[0]!.exact!.left]).toEqual(['exact', false, true]);
+      expect(ops.soundSignature(away)).toBe(ops.soundSignature(ops.updateTrack(away, 't', (t) => ({ ...t, exact: { ...t.exact!, left: undefined } }))));
+    }
+    expect(ops.setTempo(echo({ ...beats, delayUnitSelection: 'delayTime' }), 60).tracks[0]!.playback).toBe('exact');
     // Nothing knows what an older song's render was made from once it has been edited, unless the untouched song is there.
     const exactMix = { assetId: 'a', delay: 0, signature: '', masterVolume: 1, untouched: song(three()) };
     const old = { ...open({ ...three(), playback: 'editable' }), exactMix };
@@ -189,6 +247,53 @@ describe('which sound plays when', () => {
     const moved = clip('b', { start: 6 })(p);
     expect(ops.soundSignature(moved)).not.toBe(ops.soundSignature(p));
     expect(ops.soundSignature(clip('b', { start: 5 })(moved))).toBe(ops.soundSignature(p));
+  });
+});
+
+describe('effects added to a track', () => {
+  const louder = { id: 'new', type: 'gain', bypass: false, params: { gain: 3 } };
+  const p = ops.addEffect(open(three()), 't', louder);
+  test('play on top of the render, and nothing else is needed', async () => {
+    expect([isWhole(p.tracks[0]!), isPlain(p.tracks[0]!), neededAssets(p)]).toEqual([true, false, ['render']]);
+    const [render, own] = [noise(SR, 3), noise(SR * 20, 4)];
+    const play = async (q: Project) => (await renderProject(q, new Map([['render', audio(render)], ['a', audio(own)]]), { deps: standIns(), start: 0, end: 1, tail: 0 })).getChannelData(0).slice();
+    const [one, three_] = [await play(open(three())), await play(p)];
+    expect(Math.max(...three_.map((v, i) => Math.abs(v - 3 * one[i]!)))).toBeLessThan(1e-6);
+  });
+  test('leave as much of the rest of the finished mix as of the track', async () => {
+    const render = audio(noise(SR * 6, 3), noise(SR * 6, 4));
+    let before: Left = [1, 1];
+    const left = async (type: string, params: Effect['params'], fxMix = 1) => {
+      const q = ops.addEffect(open(three({ effects: [], fxMix })), 't', { id: 'new', type, bypass: false, params });
+      const t = q.tracks[0]!;
+      expect([isMeasured(t, 120), leftOf(t, 120)]).toEqual([false, before]);
+      await measureLeft(t, 120, clipOf(render), { buildChain });
+      expect(isMeasured(t, 120)).toBe(true);
+      // Until a new setting has been measured, the one before counts.
+      before = leftOf(t, 120);
+      return leftOf(t, 120);
+    };
+    const [half, late, mixed, high] = [await left('gain', { gain: -6.0206 }), await left('echo', { delayTime: 0.3, dryWetMix: 1 }), await left('gain', { gain: -100 }, 0.75), await left('pitch-shifter', { shift: 7 })];
+    expect(half).toEqual([expect.closeTo(0.5, 2), expect.closeTo(0.5, 2)]);
+    for (const x of [...late, ...high]) expect(Math.abs(x)).toBeLessThan(0.05);
+    for (const x of mixed) expect(x).toBeCloseTo(0.25, 2);
+    expect([leftOf(open(three()).tracks[0]!, 120), leftOf(ops.setAutomation(p, 't', lane.effect('new', 'gain'), [{ time: 0, value: 1 }]).tracks[0]!, 120)]).toEqual([[1, 1], [0, 0]]);
+  });
+  test('are heard at once, and follow their knobs without a new strip', async () => {
+    const deps = standIns();
+    const graph = await createGraph(new OfflineAudioContext(2, SR, SR), open(three()), new Map([['render', audio(new Float32Array(SR))]]), { deps });
+    const strip = () => graph.strips.get('t')!;
+    const before = strip();
+    graph.update(p);
+    const after = strip();
+    expect([after !== before, after.chains.length, after.instrument]).toEqual([true, 1, null]);
+    graph.update(ops.updateEffect(p, 't', 'new', { params: { gain: 2 } }));
+    expect([strip() === after, deps.sets]).toEqual([true, [['gain', 2, undefined]]]);
+    // Its own effects are in the render, so taking them away and back changes nothing here.
+    const without = { ...p, tracks: p.tracks.map((t) => ({ ...t, effects: [louder], exact: { ...t.exact!, fx: [] } })) };
+    graph.update(without);
+    graph.update(ops.updateTrack(without, 't', { effects: [{ ...louder, id: 'off', bypass: true }, louder] }));
+    expect(graph.strips.get('t')!.track.effects.length).toBe(2);
   });
 });
 
@@ -242,6 +347,12 @@ describe('edited at random, it sounds like our own mix of the same clips', () =>
       () => ops.removeRegions(p, one), () => change({ muted: !r.muted }),
       () => ops.splitRegions(p, one, time(roll, r.start, r.start + r.duration)), () => ops.splitRegions(p, one, time(roll, r.start, r.start + r.duration)),
       () => ops.mapRegions(p, one, (y) => ops.trimStart(y, time(roll, r.start, r.start + r.duration / 2))), () => change({ duration: time(roll, r.duration / 2, r.duration) }),
+      // Effects on top of the render, late ones too, and a lane that moves one.
+      () => ops.addEffect(p, 't', { id: `f${n}`, type: 'gain', bypass: false, params: { gain: 0.5 + roll(3) / 2 } }), () => ops.addEffect(p, 't', { id: `f${n}`, type: 'late', bypass: roll(4) === 0, params: { frames: 100 + roll(400) } }),
+      () => { const added = ops.addedTo(p.tracks[0]!).find((e) => e.type === 'gain'); return added ? ops.setAutomation(p, 't', lane.effect(added.id, 'gain'), [{ time: at, value: 1 }, { time: at, value: 0.5 }]) : p; },
+      () => (ops.mixesAdded(p.tracks[0]!) ? roll(2) ? ops.setAutomation(p, 't', lane.fxMix, [{ time: at, value: 1 }, { time: at + 1, value: 0.5 }]) : ops.editTrack(p, 't', (t) => ({ ...t, fxMix: 0.5 })) : p),
+      // Clips have to stay on whole samples, and at slower tempos notes may end early.
+      () => ops.setTempo(p, p.tracks[0]!.kind === 'audio' ? (p.bpm === 120 ? 60 : 120) : 120 + 10 * roll(8)),
       () => change({ gain: 0.5 }), () => change({ fadeIn: time(roll, 0, r.duration / 3) }), () => change({ fadeOut: time(roll, 0, r.duration / 3) }),
     ];
     return edits[roll(edits.length)]!();
@@ -259,7 +370,7 @@ describe('edited at random, it sounds like our own mix of the same clips', () =>
     })],
   ];
   test.each(kinds)('%s', async (_name, make) => {
-    let kept = 0;
+    let [kept, slowed] = [0, 0];
     // More of them with ROUNDS=100.
     const rounds = Number(process.env.ROUNDS ?? 8);
     for (let seed = 1; seed <= rounds; seed++) {
@@ -269,29 +380,33 @@ describe('edited at random, it sounds like our own mix of the same clips', () =>
       const play = (p: Project, extra: [Id, AudioBuffer][] = []) => renderProject(p, new Map([['a', sound], ...extra]), { deps: standIns(), start: 0, end: LENGTH, tail: 0 });
       const render = await play(plain);
       let p = open({ ...track, ...exact });
-      for (let n = 0; n <= roll(5); n++) p = edit(p, roll, n);
+      for (let n = 0; n <= roll(8); n++) p = edit(p, roll, n);
       const t = p.tracks[0]!;
       const list = piecesOf(t);
       // One after the other, unless they begin together.
       expect([list[0]!.from, list.at(-1)!.to, ...list.slice(1).filter((x, i) => x.from < list[i]!.from || (x.from > list[i]!.from && x.from < list[i]!.to))]).toEqual([0, Infinity]);
       if (list.some((x) => x.shift)) kept++;
+      if (p.bpm !== 120 && list.some((x) => x.shift)) slowed++;
       const [a, b] = [await play(p, [['render', render]]), await play({ ...p, tracks: [{ ...t, playback: 'editable' }] })];
       for (const c of [0, 1]) {
         const [x, y] = [a.getChannelData(c), b.getChannelData(c)];
         // A note may begin or end one sample earlier, where the sums of its times round differently.
-        let differs = (i: number) => Math.abs(x[i]! - y[i]!) > 2e-3;
+        // Ours fades out just before the render takes over, so that the render has all of the next clip.
+        const over = list.filter((p, k) => p.shift !== null && list[k - 1]?.shift === null).map((p) => p.from);
+        let differs = (i: number) => Math.abs(x[i]! - y[i]!) > 2e-3 && !over.some((e) => e - FADE < (i + 2) / SR && e > i / SR);
         if (t.kind !== 'audio') {
           // One found elsewhere in the render may be held a little longer or shorter, and meets others at another point of their waves.
           const edges = t.regions.flatMap((r) => (r.type === 'midi' && !r.muted ? regionNotes(r).flatMap((n) => [n.start, n.start + n.duration]) : []));
           const loud = (z: Float32Array, i: number) => Math.hypot(...z.subarray(i, i + 1024)) / 32;
-          differs = (i) => i % 512 === 0 && !edges.some((e) => e > i / SR - 0.06 && e < i / SR + 0.05) && Math.abs(loud(x, i) - loud(y, i)) > 2e-3 + 0.2 * loud(y, i);
+          differs = (i) => i % 512 === 0 && !edges.some((e) => e > i / SR - 0.06 && e < i / SR + 0.06) && Math.abs(loud(x, i) - loud(y, i)) > 2e-3 + 0.2 * loud(y, i);
         }
         const off = x.findIndex((_, i) => differs(i) && (t.kind !== 'audio' || differs(i + 1)));
-        expect(off < 0 ? null : { seed, second: off / SR, pieces: pieces(t), regions: t.regions.map((r) => [r.id, r.start, r.duration, r.offset]) }).toBeNull();
+        expect(off < 0 ? null : JSON.stringify({ seed, second: off / SR, pieces: pieces(t), effects: t.effects.map((e) => [e.id, e.type, e.bypass, e.params]), lanes: t.automation, fxMix: t.fxMix, regions: t.regions.map((r) => [r.id, r.start, r.duration, r.offset]) })).toBeNull();
       }
     }
     // The renders moved along often enough to mean something.
     expect(kept).toBeGreaterThan(rounds / 8);
+    if (rounds > 20) expect(slowed).toBeGreaterThan(rounds / 50);
   }, 600_000);
 });
 

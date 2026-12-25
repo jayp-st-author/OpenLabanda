@@ -5,7 +5,7 @@ const FEEDBACK = 0.97;
 
 /**
  * Two delay lines, one per side, with filters in the loop. `spread` 0 keeps left and right apart;
- * at 1 the sound enters on the left and every repeat changes sides.
+ * at 1 the sound enters on the left, or on `both` sides, and every repeat changes sides.
  */
 function echo(g: Graph) {
   const input = g.stereo();
@@ -15,16 +15,18 @@ function echo(g: Graph) {
   const low = g.biquad('highpass', 10, -3);
   const high = g.biquad('lowpass', 20000, -3);
   const lines = [g.delay(0.3, LONGEST), g.delay(0.3, LONGEST)];
-  const enter = [0, 1, 2].map(() => g.gain());
+  const enter = [0, 1, 2, 3].map(() => g.gain());
   const straight = [g.gain(), g.gain()];
   const cross = [g.gain(), g.gain()];
   input.connect(split);
   split.connect(enter[0]!, 0);
   split.connect(enter[1]!, 1);
   split.connect(enter[2]!, 1);
+  split.connect(enter[3]!, 0);
   series(enter[0]!, lines[0]!);
   series(enter[1]!, lines[1]!);
   series(enter[2]!, lines[0]!);
+  series(enter[3]!, lines[1]!);
   lines.forEach((line, i) => {
     line.connect(merge, 0, i);
     loop.connect(straight[i]!, i);
@@ -42,11 +44,12 @@ function echo(g: Graph) {
       glide(lines[0]!.delayTime, t(seconds), at, 0.05);
       glide(lines[1]!.delayTime, t(seconds + offset), at, 0.05);
     },
-    repeat(feedback: number, spread: number, at: number) {
+    repeat(feedback: number, spread: number, at: number, both = false) {
       const f = Math.min(FEEDBACK, feedback);
       glide(enter[0]!.gain, 1 - spread / 2, at);
-      glide(enter[1]!.gain, 1 - spread, at);
+      glide(enter[1]!.gain, 1 - (both ? spread / 2 : spread), at);
       glide(enter[2]!.gain, spread / 2, at);
+      glide(enter[3]!.gain, both ? spread / 2 : 0, at);
       straight.forEach((s) => glide(s.gain, f * (1 - spread), at));
       cross.forEach((c) => glide(c.gain, f * spread, at));
     },
@@ -153,11 +156,12 @@ const pingPong = effect({
     return {
       input: mix.input, output: mix.output,
       on: {
-        'delayTimeSec delayTimeBeats delayUnitSelection delayOffsetSec delayOffsetBeats delayOffsetUnitSelection': (at) => e.time(
-          g.s('delayUnitSelection') === 'delayTimeSec' ? g.n('delayTimeSec') : g.note('delayTimeBeats'), at,
-          g.s('delayOffsetUnitSelection') === 'delayOffsetSec' ? g.n('delayOffsetSec') : g.note('delayOffsetBeats'),
-        ),
-        'feedback spread': (at) => e.repeat(g.n('feedback'), g.n('spread'), at),
+        'delayTimeSec delayTimeBeats delayUnitSelection delayOffsetSec delayOffsetBeats delayOffsetUnitSelection feedback spread': (at) => {
+          const offset = g.s('delayOffsetUnitSelection') === 'delayOffsetSec' ? g.n('delayOffsetSec') : g.note('delayOffsetBeats');
+          e.time(g.s('delayUnitSelection') === 'delayTimeSec' ? g.n('delayTimeSec') : g.note('delayTimeBeats'), at, offset);
+          // The offset already makes the first repeat bounce, from the left to the right.
+          e.repeat(g.n('feedback'), g.n('spread'), at, offset > 0);
+        },
         cutoff: (at) => e.highCut(g.n('cutoff'), at),
         dryWetMix: (at) => mix.round(g.n('dryWetMix'), at),
       },

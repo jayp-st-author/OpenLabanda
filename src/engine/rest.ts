@@ -14,6 +14,7 @@
 import type { AutomationPoint, Bus, Mastering, MixRest, Project, Region, RestTrack, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
 import { automationAt, digest, newMastering, regionEnd, straightPoints, thawed } from '../model/ops.ts';
+import { leftOf } from './added.ts';
 import { changes, isPieced, piecesOf } from './kept.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
 
@@ -21,7 +22,7 @@ import { BANDS, type Kept, type Shares } from './mastering.ts';
  * Raise this when anything of ours sounds different than before: the mixer, an effect, an instrument, tuning or
  * stretching. A rest only completes the mixer it was measured with, so songs then measure theirs again.
  */
-export const MIXER = 2;
+export const MIXER = 3;
 /** Whether the rest was measured with the mixer of now, or a newer one. */
 export const isCurrent = (rest: MixRest): boolean => (rest.mixer ?? 0) >= MIXER;
 
@@ -150,7 +151,8 @@ export function keptParts(p: Project, rest: MixRest, shares: Shares, rate: numbe
     if (known?.bpm !== p.bpm || known.buses !== p.buses) described.set(t, known = { bpm: p.bpm, buses: p.buses, as: describeTrack(t, p, rate) });
     let result = results.get(known.as);
     if (result?.was !== was) results.set(known.as, result = { was, kept: keptOf(was, known.as, blocks, shares.block / rate) });
-    return result.kept;
+    const { kept } = result, left = leftOf(t, p.bpm);
+    return left.every((x) => x === 1) ? kept : kept.length === 2 ? [kept[0]! * left[0], kept[1]! * left[1]] : (kept as Float32Array).map((x, i) => x * left[i % 2]!);
   });
 }
 

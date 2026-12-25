@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { addEffect, addTrack, findTrack, newMastering, newMidiRegion, newProject, newTrack, withOriginals } from '../src/model/ops.ts';
+import { addEffect, addTrack, editTrack, findTrack, newMastering, newMidiRegion, newProject, newTrack, withOriginals } from '../src/model/ops.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { encodeWav } from '../src/export/wav.ts';
 import { disk, none, studio, tone, ui } from './ui-kit.ts';
@@ -143,7 +143,10 @@ describe('Exact tracks', () => {
   it('says when an edit switches one, and can keep the original sound', () => {
     const id = open();
     const stop = ui.exact.watchExact();
+    // New effects play on top of the original sound.
     studio().edit('Add effect', (p) => addEffect(p, id, { id: 'e', type: 'reverb', bypass: false, params: {} }));
+    expect([findTrack(studio().project, id)!.playback, ui.toast.useToasts.getState().toasts]).toEqual(['exact', []]);
+    studio().edit('Vocal tuning', (p) => editTrack(p, id, (t) => ({ ...t, autoPitch: { bypass: false, tonic: 0, scale: [0], strength: 1, mix: 1 } })));
     const [shown] = ui.toast.useToasts.getState().toasts;
     expect(shown!.text).toBe('Vocals now plays your clips with OpenLabanda.Studio\'s effects.');
     expect(shown!.actions!.map((a) => a.label)).toEqual(['Undo', 'Keep the original sound']);
@@ -151,6 +154,7 @@ describe('Exact tracks', () => {
     const track = findTrack(studio().project, id)!;
     expect(track.playback).toBe('editable');
     expect(track.regions.every((r) => r.type === 'audio' && r.offset === r.start)).toBe(true);
+    expect(track.effects.map((e) => e.id)).toEqual(['e']);
     stop();
   });
 });

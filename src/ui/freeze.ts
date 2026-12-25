@@ -2,7 +2,7 @@
 import { neededAssets } from '../engine/audio-store.ts';
 import { isWhole } from '../engine/kept.ts';
 import { projectEnd, renderProject } from '../engine/offline.ts';
-import { alone, findTrack, fingerprint, newId, thaw, updateTrack } from '../model/ops.ts';
+import { addedTo, alone, findTrack, fingerprint, isOn, newId, thaw, updateTrack } from '../model/ops.ts';
 import type { Id, Track } from '../model/types.ts';
 import { edit, song } from './actions.ts';
 import { audio, toast } from './session.ts';
@@ -22,7 +22,7 @@ const SILENT = 1e-6;
 /** What freezing does to a track, or why it can't be frozen. */
 export const aboutFreezing = (t: Track): string => (
   t.playback === 'editable' ? 'Saves computing power'
-    : isWhole(t) ? 'Not needed: BandLab\'s own sound already costs almost no computing power' : 'Switch it to Editable first, then all of it can be frozen'
+    : isWhole(t) && !addedTo(t).some(isOn) ? 'Not needed: BandLab\'s own sound already costs almost no computing power' : 'Switch it to Editable first, then all of it can be frozen'
 );
 /** Whether it has anything to freeze. */
 export const canFreeze = (t: Track): boolean => (

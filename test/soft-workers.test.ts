@@ -65,6 +65,35 @@ async function same(p: Project, options: RenderOptions = {}): Promise<void> {
   expect(off).toBeLessThan(-90);
 }
 
+test('effects on top of an original render, and what the rest of the finished mix makes of them', async () => {
+  const added = (id: string, effects: Effect[], extra: Partial<Track> = {}) => clip(id, { effects, playback: 'exact', exact: { assetId: 'b', fx: [] }, ...extra });
+  const inRender = fx('overdrive');
+  const p: Project = {
+    ...song(added('softer', [fx('gain', { gain: -40 })]), added('both', [inRender, fx('studio-reverb')], { exact: { assetId: 'a', fx: [inRender.id] }, volume: 0.5 }), clip('driven', { effects: [fx('overdrive')] })),
+    assets: Object.fromEntries(['a', 'b'].map((id) => [id, { id, name: id, kind: 'audio' as const, ext: 'wav' }])),
+  };
+  await same(p);
+  const alone = { ...p, tracks: [p.tracks[1]!] };
+  const [wet, dry] = [await render(alone, { workers: true }), await render({ ...alone, tracks: [{ ...alone.tracks[0]!, effects: [inRender] }] }, { groups: 1 })];
+  expect(apart(wet, dry).off).toBeGreaterThan(-30);
+
+  // The part of the rest that belongs to a track goes with it when an effect turns it down.
+  const one = { ...p, tracks: [added('one', [])], mastering: null };
+  const shares = { tracks: 1, block: 2048, data: new Uint8Array(Math.ceil((SECONDS * SR) / 2048) * 16 * 2).fill(255) };
+  const rest = { assetId: 'rest', gain: 1, mastered: false, tracks: one.tracks.map((t) => describeTrack(t, one, SR)) };
+  const store = { get: (id: string) => (id === 'rest' ? sounds.get('a') : sounds.get(id)), shares: (id: string) => (id === 'rest' ? shares : undefined) };
+  const loudness = async (gain: number, options: RenderOptions) => {
+    const track = added('one', [fx('gain', { gain })]);
+    const out = await renderProject({ ...one, tracks: [track], exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1, rest } }, store, { end: 3, tail: 0, ...options });
+    return 10 * Math.log10(out.getChannelData(0).slice().reduce((sum, v) => sum + v * v, 0) / out.length);
+  };
+  for (const options of [{ workers: true }, { groups: 1 }]) {
+    const full = await loudness(0, options);
+    expect(await loudness(-20, options) - full).toBeCloseTo(-20, 0);
+  }
+  expect(warned).not.toHaveBeenCalled();
+}, 60_000);
+
 test('buses, sends, automation, fades, speed, pitch, notes, tails and mastering, with progress that only rises', async () => {
   const told: number[] = [];
   await same(made, { onProgress: (f) => told.push(f) });
