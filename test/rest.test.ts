@@ -12,7 +12,7 @@ import { beforeFader, newMastering, splitRegions, thaw, updateTrack, usableMix }
 import type { Mastering, MixRest, Project } from '../src/model/types.ts';
 import type { Shares } from '../src/engine/mastering.ts';
 import { validateProject } from '../src/storage/validate.ts';
-import { audio, audioTrack, noise, song, SR } from './engine-kit.ts';
+import { audio, audioTrack, midiTrack, noise, song, SR } from './engine-kit.ts';
 
 const SECONDS = 6;
 /** Noise in bursts, silent outside `from`..`to`. */
@@ -319,6 +319,24 @@ describe('what of the rest stays after an edit', () => {
     // Two of the same clip at once are not the same as one.
     const twice = updateTrack(p, 'dry', { regions: [...p.tracks[0]!.regions, { ...p.tracks[0]!.regions[0]!, id: 'again' }] });
     expect(kept(twice, 0, 30)).toBe(0);
+  });
+
+  test('a cut through a tuned, sped up or looped clip changes nothing, and another note only its own moment', () => {
+    const still = (was: Project, now: Project, t: number) => {
+      const k = keptParts(now, { ...rest, tracks: was.tracks.map((x) => describeTrack(x, was, SR)) }, shares, SR)![0]!;
+      return k.length === 2 ? k[0] : k[2 * Math.floor((t * SR) / BLOCK)];
+    };
+    const clip = p.tracks[0]!.regions[0]!;
+    for (const change of [{ pitchShift: -3 }, { playbackRate: 1.25, offset: 2 }, { reversed: true }, { loopLength: 7 }]) {
+      const was = updateTrack(p, 'dry', { regions: [{ ...clip, ...change } as typeof clip] });
+      const cut = splitRegions(was, new Set([clip.id]), 30.1);
+      expect(cut.tracks[0]!.regions).not.toHaveLength(1);
+      for (const t of [5, 30, 30.2, 55]) expect(still(was, cut, t), Object.keys(change)[0]).toBe(1);
+    }
+    const tune = midiTrack('dry', [0, 10, 20, 30].map((start) => ({ start, pitch: 60, velocity: 0.8, duration: 1 })), { duration: 60 });
+    const was = { ...p, tracks: [tune, ...p.tracks.slice(1)] };
+    const now = { ...p, tracks: [{ ...tune, regions: tune.regions.map((r) => (r.type === 'midi' ? { ...r, notes: r.notes.map((n, i) => (i === 1 ? { ...n, pitch: 62 } : n)) } : r)) }, ...p.tracks.slice(1)] };
+    expect([1, 10.5, 21, 31].map((t) => still(was, now, t))).toEqual([1, 0, 1, 1]);
   });
 
   test('turning up a very quiet track brings up its sound, not the traces of the others', () => {

@@ -76,6 +76,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Splitting a tuned, sped up, reversed or looped clip, or changing one note, on an imported track that has no sound of its own from BandLab no longer changes the rest of that clip. A split differed by up to -23 dB from before, and now by -105.
 - After a changed clip, BandLab's sound comes back sooner on tracks with chorus, drive, EQ and other effects that don't ring on: after a tenth of a second instead of three seconds, so the clips after it are often left alone.
 - Songs sound the same each time you play them, and like their export. Chorus, vibrato, phaser, doubler and tape began anywhere in their swing at each play, synth notes had other phases depending on where you started, and exports began with the compressor still ducked. In 60 made-up songs with random edits, 31 differed from their export by more than -60 dB somewhere, at worst by more than the song itself is loud there. Now none does.
 - The end of an imported song no longer gets louder after a change. Echoes and reverb that ring on after the last clip played twice, 6 dB too loud.
