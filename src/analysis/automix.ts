@@ -127,7 +127,7 @@ export interface MixTrack {
   most: number;
   /** Chosen by hand. */
   role?: Role;
-  /** Stays as it is, and the others are balanced around it. */
+  /** Stays as it is, and only takes its part of the room. */
   out?: boolean;
   /** Nothing can be put behind its effects. */
   fixed?: boolean;
@@ -215,7 +215,7 @@ export interface Settings {
 export interface MixedTrack extends Settings {
   id: string;
   role: Role;
-  /** Loudness that the track ends up with, in LUFS. */
+  /** Loudness that the track should have, in LUFS. One that is too quiet for it gets as near as it can. */
   target: number;
   volume: number;
   pan: number;
@@ -384,27 +384,36 @@ export function planMix(tracks: readonly MixTrack[], style: Style): Plan {
   });
 
   // Peaks of different tracks seldom meet, but they do add up to more than their power. The beginnings of sounds get past a compressor.
-  let top = 0;
-  for (let f = 0, end = Math.max(0, ...made.map((m) => m.t.sound.peaks.length)); f < end; f++) {
-    let all = 0;
-    for (const m of made) {
-      const peak = m.t.sound.peaks[f];
-      if (peak) all += (peak * gainOf(m.change - m.cuts[f]! / 2 + m.need)) ** TOGETHER;
+  const most = made.map((m) => 20 * Math.log10(m.t.most) + (m.t.fixed ? 0 : LIFT));
+  /** dB on the fader of a track. One that can't get as loud as it should stays below that, and holds nobody back. */
+  const level = (i: number, shift: number) => Math.min(made[i]!.need + shift, most[i]!);
+  const peaks = made.map((m) => m.t.sound.peaks.map((peak, f) => (peak * gainOf(m.change - m.cuts[f]! / 2)) ** TOGETHER));
+  // What stays as it is takes its part of the room.
+  const still = heard.filter((x) => x.t.out).map((x) => x.t.sound.peaks.map((peak) => (peak * x.t.gain) ** TOGETHER));
+  const topOf = (all: Float32Array[], gains: number[]): number => {
+    let top = 0;
+    for (let f = 0, end = Math.max(0, ...all.map((p) => p.length)); f < end; f++) {
+      let together = 0;
+      for (let i = 0; i < all.length; i++) together += (all[i]![f] ?? 0) * gains[i]!;
+      top = Math.max(top, together);
     }
-    top = Math.max(top, all ** (1 / TOGETHER));
+    return 20 * Math.log10(top ** (1 / TOGETHER) || 1);
+  };
+  const top = (shift: number) => topOf([...peaks, ...still], [...made.map((_, i) => gainOf(level(i, shift)) ** TOGETHER), ...still.map(() => 1)]);
+  // Only the room for all of them together decides how loud the mix is. Beside something loud that stays as it is, they give way by 6 dB at most.
+  let high = Math.max(...made.map((m, i) => most[i]! - m.need));
+  let shift = Math.min(high, PEAK - topOf(peaks, made.map((m) => gainOf(m.need) ** TOGETHER)) - (still.length ? 6 : 0));
+  for (let i = 0; i < 14 && high - shift > 0.01; i++) {
+    const middle = (shift + high) / 2;
+    if (top(middle) > PEAK) high = middle; else shift = middle;
   }
-  const upTo = (m: (typeof made)[number]) => 20 * Math.log10(m.t.most) + (m.t.fixed ? 0 : LIFT) - m.need;
-  let shift = Math.min(PEAK - 20 * Math.log10(top || 1), ...made.map(upTo));
-  // What stays as it is sets how loud the others are.
-  const still = heard.filter((x) => x.t.out).map((x) => x.t.sound.loudness + 20 * Math.log10(x.t.gain) - levelOf(x));
-  if (still.length) shift = Math.min(shift, sum(still) / still.length);
 
-  const moves = made.map((m) => m.need + shift - 20 * Math.log10(m.t.gain));
+  const moves = made.map((m, i) => level(i, shift) - 20 * Math.log10(m.t.gain));
   const middle = moves.toSorted((a, b) => a - b)[Math.floor(moves.length / 2)] ?? 0;
   return {
     kept,
     tracks: made.map((m, i) => {
-      const db = m.need + shift;
+      const db = level(i, shift);
       const volume = Math.min(m.t.most, gainOf(db));
       const lift = db - 20 * Math.log10(volume);
       const comp = m.comp ?? (lift > 0.05 ? { threshold: 0, ratio: 1, attack: 0.02, release: 0.3, lift } : null);

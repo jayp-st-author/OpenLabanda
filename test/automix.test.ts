@@ -73,6 +73,22 @@ describe('the mix', () => {
     expect(JSON.stringify(plan)).not.toMatch(/null,"why|NaN/);
     expect(planMix([track('Empty', sounds.silence)], 'balanced').tracks).toEqual([]);
   });
+  test('a track that can\'t get loud enough stays quiet, and the others hardly notice', () => {
+    const quiet = heard(guitar(S, 0.008, 1.5));
+    expect(quiet.loudness).toBeGreaterThan(-50);
+    const two = [track('Vocals', sounds.guitar), track('Drums', sounds.drums)];
+    const three = [...two, track('Effects', quiet, { role: 'effects' })];
+    const db = (tracks: MixTrack[], name: string) => 20 * Math.log10(of(tracks, name).volume) + (of(tracks, name).comp?.lift ?? 0);
+    for (const t of two) expect(Math.abs(db(three, t.id) - db(two, t.id)), t.name).toBeLessThan(1);
+    // Also as a voice that everything else should stay behind.
+    const hushed = [...two.slice(1), track('Guitar', sounds.guitar)];
+    for (const t of hushed) expect(Math.abs(db([...hushed, track('Vocals', quiet)], t.id) - db(hushed, t.id)), t.name).toBeLessThan(3);
+    expect(db([...hushed, track('Vocals', quiet)], 'Vocals')).toBeCloseTo(20 * Math.log10(2) + 12, 1);
+  });
+  test('a quiet track that is left out doesn\'t turn the others down', () => {
+    const quiet = track('Mine', heard(guitar(S, 0.008, 1.5)), { out: true });
+    planMix([...band, quiet], 'balanced').tracks.forEach((t) => expect(Math.abs(20 * Math.log10(t.volume / of(band, t.id).volume)), t.id).toBeLessThan(3));
+  });
   test('the styles differ in what they are named after', () => {
     const gap = (name: string, style: Parameters<typeof planMix>[1]) => of(band, name, style).target - of(band, 'Vocals', style).target;
     expect(gap('Drums', 'voice')).toBeLessThan(gap('Drums', 'balanced'));
