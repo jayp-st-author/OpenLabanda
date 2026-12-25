@@ -34,6 +34,7 @@ import { dismissToast, messageOf, type ShownToast, useToasts } from './toast.ts'
 import { nameVersion, TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
 import { AutoMixRow } from './automix/AutoMix.tsx';
 import { TrackHeads } from './TrackHeads.tsx';
+import { useLooper } from './looper/state.ts';
 import { newerCameIn, watchUpdates } from './updates.ts';
 import { watchSound } from './wake.ts';
 import { ClipBar } from './phone/ClipBar.tsx';
@@ -45,6 +46,7 @@ import './dialogs/dialogs.css';
 import './phone/phone.css';
 
 const MidiMapping = lazy(() => import('./MidiMapping.tsx'));
+const LooperPanel = lazy(() => import('./looper/LooperPanel.tsx'));
 const SoundsPanel = lazy(() => import('./sounds/SoundsPanel.tsx'));
 
 const openFiles = (files: File[], place?: DropPlace): void => void takeFiles(files, askStems, openReport, place);
@@ -74,6 +76,7 @@ export function App() {
   const phone = useView((s) => s.size === 'phone');
   const mapping = useMapping((s) => s.on);
   const sounds = useSounds((s) => s.open);
+  const looper = useLooper((s) => s.open);
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
@@ -126,6 +129,7 @@ export function App() {
             {phone && <ClipBar />}
           </main>
           <DockFrame />
+          {looper && <Suspense fallback={null}><LooperPanel /></Suspense>}
           <NotesPanel />
           <ChatPanel />
           {sounds && <Suspense fallback={null}><SoundsPanel placeOf={dropPlace} /></Suspense>}

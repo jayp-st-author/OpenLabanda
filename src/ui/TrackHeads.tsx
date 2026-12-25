@@ -41,6 +41,7 @@ import type { Row, TrackRow } from './timeline/layout.ts';
 import { rowsHeight } from './timeline/layout.ts';
 import { TakeHeads } from './timeline/TakeLanes.tsx';
 import { useRows } from './timeline/Timeline.tsx';
+import { showLooper } from './looper/state.ts';
 import { showSounds } from './sounds/state.ts';
 import { toggleFold } from './view.ts';
 import './heads.css';
@@ -76,6 +77,7 @@ export const addTrackMenu = (): { label: string; icon: IconName; about: string; 
   { label: 'Import a file', icon: 'folder', about: 'Audio, video, MIDI or a whole song', run: () => void chooseFiles().then((files) => takeFiles(files, askStems, openReport)) },
   // What is chosen there makes its own track.
   { label: 'Sounds', icon: 'note', about: 'Begin with a ready-made loop or a single sound', run: showSounds },
+  { label: 'Looper', icon: 'loop', about: 'Start and stop loops in time, and record what you play', run: showLooper },
 ];
 
 /** A name that turns into a field on double-click. */

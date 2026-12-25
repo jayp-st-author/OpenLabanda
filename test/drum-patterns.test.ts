@@ -238,7 +238,7 @@ describe('a new track', () => {
   const run = (name: string) => { studio().open(newProject()); item(name, addTrackMenu()).run(); return track(); };
   test('has everything, in order, each with a line about it', () => {
     const items = addTrackMenu();
-    expect(items.map((i) => i.label)).toEqual(['Voice or audio', 'Drum machine', 'Guitar', 'Instrument', 'Sampler', 'Bass', 'Import a file', 'Sounds']);
+    expect(items.map((i) => i.label)).toEqual(['Voice or audio', 'Drum machine', 'Guitar', 'Instrument', 'Sampler', 'Bass', 'Import a file', 'Sounds', 'Looper']);
     expect(items.every((i) => i.about)).toBe(true);
   });
   test('makes the right track in one undo step', () => {
