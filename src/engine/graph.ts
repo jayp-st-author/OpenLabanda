@@ -13,7 +13,7 @@ import type { EffectEnv, EffectNode } from '../effects/types.ts';
 import type { InstrumentDef, InstrumentNode } from '../instruments/types.ts';
 import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Chain, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { addedTo, alone, automationAt, isAudible, isGuided, isOn, mixesAdded, regionEnd, straightPoints, usableMix } from '../model/ops.ts';
+import { addedTo, alone, automationAt, isAudible, isGuided, isOn, mixesAdded, regionEnd, soundOf, straightPoints, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch } from '../effects/autopitch.ts';
 import { type Hear, isMeasured, measureLeft } from './added.ts';
@@ -318,12 +318,18 @@ class Strip {
       const mixes = !mixesAdded(track);
       if (isGuided(track)) {
         const was = track.exact!.was!;
+        // Up to the first difference both ways are one. Not while listening, where any knob may be turned next.
+        let same = 0;
+        if (graph.options.render && [was, track].every((c) => c.fxMix === 1 && !lanePoints(c, lane.fxMix))) {
+          while (same < inside.length && inside[same]!.id === was.effects[same]?.id && soundOf(was, inside[same]!) === soundOf(track, inside[same]!)) same++;
+        }
+        through(inside.slice(0, same), false);
         const [dry, before] = [last, this.latency];
-        through(was.effects, true, was);
+        through(was.effects.slice(same), true, was);
         matched();
         const [then, thenAfter] = [last, this.latency];
         [last, this.latency] = [dry, before];
-        through(inside, mixes);
+        through(inside.slice(same), mixes);
         matched();
         const now = last;
         heard();

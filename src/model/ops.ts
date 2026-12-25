@@ -83,6 +83,9 @@ function sound({ effects, fxMix, automation }: Chain, which?: (e: Effect) => boo
   const mix = automation[lane.fxMix]?.length ? automation[lane.fxMix] : fxMix;
   return JSON.stringify([on.map((e) => [e.id, e.type, e.params]), lanes.map((key) => [key, automation[key]]), which ? null : mix]);
 }
+/** What one effect of a chain does, its automation included. */
+export const soundOf = (c: Chain, { id }: Effect): string => sound(c, (e) => e.id === id);
+
 export interface Layers {
   /** The effects that are in the original app's render of a track, or belong between those. */
   inside: Effect[];

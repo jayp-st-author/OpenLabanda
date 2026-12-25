@@ -3,7 +3,7 @@ import type { Id, Project, Track } from '../../model/types.ts';
 import { isGuided } from '../../model/ops.ts';
 import { type Left, measured } from '../added.ts';
 import { createGraph, realDeps } from '../graph.ts';
-import { isPieced, isWhole } from '../kept.ts';
+import { isPieced, isUncut, isWhole } from '../kept.ts';
 import { type Match, matches } from '../match.ts';
 import type { Shares } from '../mastering.ts';
 import type { AudioSource, Clip } from '../regions.ts';
@@ -142,7 +142,7 @@ async function work({ project, buses, sounds, sampleRate, start, end, total, ste
   const graph = await createGraph(asContext(ctx), project, audio, { deps, onlyTracks, includeMaster, render: true, part });
   if (track !== null) graph.trackLatency = (await next('latency')).latency;
   // Only automation could still turn something up that begins at zero.
-  ctx.settled = track === null || (!isPieced(project.tracks[0]!) && Object.values(project.tracks[0]!.automation).every((points) => !points.length));
+  ctx.settled = track === null || ((!isPieced(project.tracks[0]!) || isUncut(project.tracks[0]!)) && Object.values(project.tracks[0]!.automation).every((points) => !points.length));
   const late = Math.round(graph.latency * sampleRate);
   const ahead = (2 * step) / sampleRate;
   const run = graph.schedule(start, 0, end, Math.min(end, start + ahead));

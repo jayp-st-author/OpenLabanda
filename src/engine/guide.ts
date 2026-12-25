@@ -29,6 +29,8 @@ const HUSH = 1e-5;
 /** What the peak falls by in a second, and to at the least. */
 const FALL = 0.5;
 const LEAST = 1e-3;
+/** -140 dB. What rings on below that is silence, so that long tails cost nothing. */
+const SILENT = 1e-7;
 
 // Both are also pasted into the worklet as text, so they may only use what is inside them.
 
@@ -119,26 +121,32 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
     this.busy = 0;
     this.port.onmessage = ({ data }) => { if (!data) this.dead = true; };
   }
-  /** Spectrum of one input in the last SIZE frames before \`end\`. */
+  /** Get the spectrum of one input in the last SIZE frames before \`end\` ready. Gives its peak, or 0 for silence. */
   read(input, end) {
     const { window, mask } = this, [re, im] = this.spectra[input], [l, r] = this.in[input];
+    let peak = 0;
     for (let i = 0; i < SIZE; i++) {
-      const p = (end - SIZE + i) & mask;
-      re[i] = l[p] * window[i];
-      im[i] = r[p] * window[i];
+      const p = (end - SIZE + i) & mask, a = l[p], b = r[p];
+      peak = Math.max(peak, a, -a, b, -b);
+      re[i] = a * window[i];
+      im[i] = b * window[i];
+    }
+    if (peak < ${SILENT}) {
+      re.fill(0);
+      im.fill(0);
+      return 0;
     }
     fft(re, im, this.t.cos, this.t.sin);
-    return this.spectra[input];
+    return peak;
   }
   frame(end) {
     const { window, mask, sides, changes, out, reach, sums, t } = this;
-    const was = this.read(1, end), is = this.read(2, end);
-    let peak = 0;
-    for (const data of this.in[1]) for (let i = 0; i < SIZE; i++) peak = Math.max(peak, Math.abs(data[(end - SIZE + i) & mask]));
+    const [, was, is] = this.spectra, peak = this.read(1, end), heard = this.read(2, end) || peak;
     this.top = Math.max(peak, this.top * ${FALL} ** (HOP / sampleRate), ${LEAST});
     const hush = (this.top * SIZE * ${HUSH}) ** 2;
     let any = false;
     for (const c of [0, 1]) {
+      if (!heard) { sides[c].fill(0); continue; }
       follow(was, is, c === 1, reach, ${MEMORY}, sums, sides[c]);
       if (compare(sides[c], hush, ${MOST}, changes[c])) any = true;
     }
@@ -151,13 +159,14 @@ registerProcessor('ol-guide', class extends AudioWorkletProcessor {
       }
       return;
     }
-    const [re, im] = this.read(0, end), [xr, xi] = is;
-    const [l, r] = changes;
+    const [re, im] = this.spectra[0], [xr, xi] = is, [l, r] = changes;
+    const there = this.read(0, end);
     let lacks = false;
     for (let i = 2; i < l.length; i += 4) if (l[i] || r[i]) { lacks = true; break; }
+    if (!there && !lacks) return;
     // What is heard by itself is there already.
-    if (lacks) {
-      const [or, oi] = this.read(3, end);
+    if (lacks && this.read(3, end)) {
+      const [or, oi] = this.spectra[3];
       for (let i = 0; i < SIZE; i++) { xr[i] -= or[i]; xi[i] -= oi[i]; }
     }
     for (let k = 0; k <= HALF; k++) {

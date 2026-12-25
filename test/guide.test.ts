@@ -5,7 +5,7 @@ import { createGuide } from '../src/engine/guide.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { prepareWorklets } from '../src/engine/worklet.ts';
 import * as ops from '../src/model/ops.ts';
-import type { Effect, Project, Region, Track } from '../src/model/types.ts';
+import { lane, type Effect, type Project, type Region, type Track } from '../src/model/types.ts';
 import { audio, audioTrack, midiTrack, noise, song, SR, standIns } from './engine-kit.ts';
 import { both } from './soft-kit.ts';
 
@@ -110,6 +110,8 @@ describe('the difference that a change makes', () => {
     const out = await guided([gap(render), gap(one()), gap(one(0.5)), null]);
     expect(apart(out, gap(louder(render, 0.5)))).toBeLessThan(-60);
     expect(out.every((x) => x.subarray(SR * 2, SR * 4.9).every((v) => v === 0))).toBe(true);
+    // What rings on far below what can be heard is silence too, and leaves the render alone.
+    expect(await guided([render, one(3e-8), one(1e-8), null])).toEqual(await guided([render, null, null, null]));
   });
 });
 
@@ -142,6 +144,21 @@ describe('a track with a changed effect', () => {
     graph.update(ops.updateEffect(set(0.5), 't', 'l', { bypass: true }));
     expect(strip(graph).latency).toBeCloseTo((300 + LATE) / SR, 9);
     graph.dispose();
+  });
+
+  test('a render works out what is the same before the change only once', async () => {
+    const chains = async (p: Project, render = true) => {
+      const graph = await createGraph(new OfflineAudioContext(2, SR, SR), p, sounds, { deps: standIns(), render });
+      const out = strip(graph).chains.map(({ chain, was, after }) => [['g', 'l'].filter((id) => chain.node(id)).join(''), !!was, Math.round(after * SR)]);
+      return graph.dispose(), out;
+    };
+    const late = ops.updateEffect(steady, 't', 'l', { params: { frames: 200 } });
+    expect(await chains(late)).toEqual([['g', false, 0], ['l', true, 0], ['l', false, 0]]);
+    expect(await chains(late, false)).toEqual([['gl', true, 0], ['gl', false, 0]]);
+    expect(await chains(set(0.5))).toEqual([['gl', true, 0], ['gl', false, 0]]);
+    // Not when automation moves it in another way, or when the dry sound joins in at the end.
+    expect((await chains(ops.setAutomation(late, 't', lane.effect('g', 'gain'), [{ time: 0, value: 1 }]))).length).toBe(2);
+    expect((await chains(ops.editTrack(late, 't', (t) => ({ ...t, fxMix: 0.5 })))).length).toBe(2);
   });
 
   test('it stays in time with the other tracks, whichever way is longer', async () => {
