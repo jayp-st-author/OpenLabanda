@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import * as ops from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
-import type { Effect, Project, Region, Track } from '../src/model/types.ts';
+import type { Chain, Effect, Project, Region, Track } from '../src/model/types.ts';
 import { lane } from '../src/model/types.ts';
 
 /** Where in the content a region is at a timeline moment: the definition of "sounds the same". */
@@ -96,22 +96,30 @@ describe('imported tracks', () => {
     const add = (index?: number) => ops.addEffect(p, s.track, fx('new'), index);
     const at = lane.effect('new', 'a'), line = [{ time: 0, value: 1 }];
     expect(ops.soundSignature(p)).toBe(ops.soundSignature(plain));
-    expect([p, add(), add(2), add(0)].map(is)).toEqual([['exact', 'off'], ['exact', 'off', 'new'], ['editable'], ['editable']]);
+    // Between its own, nothing is on top: the whole chain is heard against the old one.
+    expect([p, add(), add(2), add(0)].map(is)).toEqual([['exact', 'off'], ['exact', 'off', 'new'], ['exact'], ['exact']]);
+    expect([p, add(), add(2), add(0)].map((q) => ops.isGuided(q.tracks[0]!))).toEqual([false, false, true, true]);
     expect(is(ops.setAutomation(ops.updateEffect(add(), s.track, 'new', { params: { a: 2 } }), s.track, at, line))).toEqual(['exact', 'off', 'new']);
     expect(is(ops.removeEffect(add(), s.track, 'new'))).toEqual(['exact', 'off']);
     expect(ops.soundSignature(ops.removeEffect(add(), s.track, 'new'))).toBe(ops.soundSignature(p));
     // One that was off makes no difference until it is turned on, and that has to be behind the others.
     expect(is(ops.updateEffect(p, s.track, 'off', { params: {} }))).toEqual(['exact', 'off']);
-    expect(is(ops.updateEffect(p, s.track, 'off', { bypass: false }))).toEqual(['editable']);
+    const between = ops.updateEffect(p, s.track, 'off', { bypass: false }).tracks[0]!;
+    expect([between.playback, ops.isGuided(between), ops.addedTo(between)]).toEqual(['exact', true, []]);
     expect(is(ops.updateEffect(ops.moveEffect(p, s.track, 'off', 2), s.track, 'off', { bypass: false }))).toEqual(['exact', 'off']);
-    // What is in the render can't be changed any more, and one wet/dry mix can't take part of it back.
+    // What is in the render can be changed too, and the wet/dry mix of all: that is heard as the difference to what it was.
     const others = [
       ops.updateEffect(add(), s.track, 'one', { params: { a: 2 } }), ops.updateEffect(add(), s.track, 'two', { bypass: true }), ops.removeEffect(add(), s.track, 'one'),
       ops.setAutomation(p, s.track, lane.effect('one', 'a'), line), ops.editTrack(add(), s.track, (t) => ({ ...t, fxMix: 0.5 })), ops.setAutomation(add(), s.track, lane.fxMix, line),
     ];
-    expect(others.map((q) => q.tracks[0]!.playback)).toEqual(others.map(() => 'editable'));
+    expect(others.map((q) => [q.tracks[0]!.playback, ops.isGuided(q.tracks[0]!), ops.addedTo(q.tracks[0]!).length > 0])).toEqual(
+      [[true, true], [true, true], [true, true], [true, true], [true, false], [true, false]].map((x) => ['exact', ...x]),
+    );
+    // Where nobody knows how they were set, a change to them still makes all of it ours.
+    const unknown = ops.updateTrack(p, s.track, (t) => ({ ...t, exact: { ...t.exact!, was: undefined } }));
+    expect([is(ops.updateEffect(unknown, s.track, 'one', { params: { a: 2 } })), is(ops.addEffect(unknown, s.track, fx('new'), 0))]).toEqual([['editable'], ['editable']]);
     const half = ops.withOriginals(ops.updateTrack(plain, s.track, { fxMix: 0.5 }));
-    expect([is(ops.addEffect(half, s.track, fx('new', true))), is(ops.addEffect(half, s.track, fx('new')))]).toEqual([['exact', 'off', 'new'], ['editable']]);
+    expect([is(ops.addEffect(half, s.track, fx('new', true))), is(ops.addEffect(half, s.track, fx('new')))]).toEqual([['exact', 'off', 'new'], ['exact']]);
     // Without effects in the render, it is that of the new ones.
     const mixed = ops.setAutomation(ops.editTrack(ops.addEffect(s.p, s.track, fx('new')), s.track, (t) => ({ ...t, fxMix: 0.5 })), s.track, lane.fxMix, line);
     expect([is(mixed), ops.mixesAdded(mixed.tracks[0]!)]).toEqual([['exact', 'new'], true]);
@@ -122,8 +130,13 @@ describe('imported tracks', () => {
     expect([clips.effects.map((e) => e.id), Object.keys(clips.automation)]).toEqual([['off', 'new'], [at]]);
     expect(ops.addedTo({ ...clips, playback: 'exact' }).map((e) => e.id)).toEqual(['off', 'new']);
 
-    // After another chain was chosen in Editable, Exact is the render alone, and the next change to the effects makes it Editable again.
-    const swapped = (change: Partial<Track>) => ops.setPlayback(ops.updateTrack(add(), s.track, { playback: 'editable', ...change }), s.track, 'exact');
+    // With another chain chosen in Editable, none of the old one is left: the clips play by themselves, and it plays on top of them. From before that was known, Exact is the render
+    // alone, and the next change to the effects makes it Editable again.
+    const swapped = (change: Partial<Track>, was?: Chain) => (
+      ops.setPlayback(ops.updateTrack(add(), s.track, (t) => ({ ...t, playback: 'editable', ...change, exact: { ...t.exact!, was } })), s.track, 'exact')
+    );
+    const heard = swapped({ effects: [fx('other')] }, p.tracks[0]!.exact!.was).tracks[0]!;
+    expect([ops.playsClips(heard), ops.addedTo(heard).map((e) => e.id)]).toEqual([true, ['other']]);
     const exact = [swapped({}), swapped({ effects: [fx('other')] }), swapped({ effects: [fx('new'), fx('one'), fx('two')] }), swapped({ fxMix: 0.5 })];
     expect(exact.map(is)).toEqual([['exact', 'off', 'new'], ['exact'], ['exact'], ['exact']]);
     expect(is(ops.addEffect(exact[1]!, s.track, fx('more')))).toEqual(['editable']);
@@ -131,6 +144,70 @@ describe('imported tracks', () => {
     // A song from before renders knew their effects. The untouched one tells, where a track plays our own sound.
     const old: Project = { ...ops.updateTrack(add(), s.track, { playback: 'editable', exact: { assetId: 'render' } }), exactMix: { assetId: 'render', delay: 0, signature: '', masterVolume: 1, untouched: plain } };
     expect(is(ops.setPlayback(ops.withOriginals(old), s.track, 'exact'))).toEqual(['exact', 'off', 'new']);
+  });
+
+  test('with none of its effects left, a recording plays by itself until one is back', () => {
+    const s = imported();
+    const fx = (id: string, type = 'x'): Effect => ({ id, type, bypass: false, params: {} });
+    const p = ops.withOriginals(ops.updateTrack(s.p, s.track, { effects: [fx('one'), fx('tune', 'octaver')], exact: { assetId: 'render' } }));
+    const off = (id: string, q = p, bypass = true) => ops.updateEffect(q, s.track, id, { bypass });
+    const state = (q: Project) => { const t = q.tracks[0]!; return t.playback === 'editable' ? 'ours' : ops.layers(t)!.known; };
+    const none = off('tune', off('one'));
+    expect([off('one'), none, ops.removeEffect(none, s.track, 'one'), ops.addEffect(none, s.track, fx('new')), off('tune', none, false)].map(state)).toEqual(['guided', 'clips', 'clips', 'clips', 'guided']);
+    const back = off('one', off('tune', none, false), false);
+    expect([state(back), ops.soundSignature(back)]).toEqual(['same', ops.soundSignature(p)]);
+    // A clip that is stretched or tuned doesn't sound like the original app's by itself. Nor do notes, and vocal tuning is something left.
+    const plain = off('one', ops.withOriginals(ops.updateTrack(s.p, s.track, { effects: [fx('one')], exact: { assetId: 'render' } })));
+    const clip = (change: object, q = plain) => ops.editTrack(q, s.track, (t) => ({ ...t, regions: t.regions.map((r, i) => (i ? r : { ...r, ...change }) as Region) }));
+    expect([{ playbackRate: 1.1 }, { pitchShift: 2 }, { pitchShift: 2, muted: true }, { gain: 0.5, start: 9 }].map((c) => state(clip(c)))).toEqual(['guided', 'guided', 'clips', 'clips']);
+    expect(state(clip({ pitchShift: 2 }, none))).toBe('ours');
+    const track = (change: Partial<Track>) => state(ops.updateTrack(plain, s.track, change));
+    expect([{ autoPitch: { bypass: false } as Track['autoPitch'] }, { kind: 'instrument' as const }, { regions: [] }].map(track)).toEqual(['guided', 'guided', 'guided']);
+  });
+
+  test('a changed effect keeps the render, and taking the change back leaves no trace', () => {
+    const s = imported();
+    const fx = (id: string, type = 'x', params: Effect['params'] = { a: 1 }): Effect => ({ id, type, bypass: false, params, importedParams: { b: 1 } });
+    const line = (value: number) => [{ time: 0, value }, { time: 4, value: 1 }], at = lane.effect('one', 'a');
+    const plain = ops.updateTrack(s.p, s.track, { effects: [fx('one'), fx('tune', 'octaver'), fx('two')], fxMix: 0.8, automation: { volume: line(1), [at]: line(0) }, exact: { assetId: 'render' } });
+    const p = ops.withOriginals(plain);
+    expect(p.tracks[0]!.exact!.was).toEqual({ effects: plain.tracks[0]!.effects.map(({ importedParams: _, ...e }) => e), fxMix: 0.8, automation: { [at]: line(0) } });
+    const state = (q: Project) => { const t = q.tracks[0]!; return t.playback === 'editable' ? 'ours' : ops.isGuided(t) ? 'guided' : ops.layers(t)!.known; };
+    const set = (id: string, change: Partial<Effect>) => (q: Project) => ops.updateEffect(q, s.track, id, change);
+    const track = (change: Partial<Track>) => (q: Project) => ops.editTrack(q, s.track, (t) => ({ ...t, ...change }));
+    const back = track({ effects: plain.tracks[0]!.effects, fxMix: 0.8, automation: plain.tracks[0]!.automation });
+    const edits = [
+      set('one', { params: { a: 2 } }), set('two', { bypass: true }), track({ fxMix: 1 }), (q: Project) => ops.moveEffect(q, s.track, 'one', 2), (q: Project) => ops.removeEffect(q, s.track, 'one'),
+      (q: Project) => ops.setAutomation(q, s.track, at, line(0.5)), (q: Project) => ops.setAutomation(q, s.track, at, []), (q: Project) => ops.setAutomation(q, s.track, lane.fxMix, line(0)),
+    ];
+    for (const edit of edits) {
+      const q = edit(p);
+      expect([state(q), ops.soundSignature(q) === ops.soundSignature(p)]).toEqual(['guided', false]);
+      expect([state(back(q)), ops.soundSignature(back(q))]).toEqual(['same', ops.soundSignature(p)]);
+    }
+    // No filter makes another pitch, instrument or tuning.
+    const others = [set('tune', { params: { a: 2 } }), set('tune', { bypass: true }), (q: Project) => ops.addEffect(q, s.track, fx('new', 'pitch-shifter'), 0), track({ autoPitch: { bypass: false, tonic: 0, scale: [0], strength: 1, mix: 1 } })];
+    expect(others.map((edit) => state(edit(p)))).toEqual(others.map(() => 'ours'));
+    expect(state(ops.addEffect(ops.withOriginals(ops.updateTrack(plain, s.track, { fxMix: 1 })), s.track, fx('new', 'pitch-shifter')))).toBe('same');
+    // A copy goes on by itself, whatever has been removed.
+    const copied = ops.duplicateTrack(ops.removeEffect(p, s.track, 'one'), s.track).tracks[1]!;
+    expect([ops.isGuided(copied), copied.exact!.was!.effects.some((e) => ['one', 'tune', 'two'].includes(e.id)), Object.keys(copied.exact!.was!.automation)]).toEqual([true, false, [lane.effect(copied.exact!.was!.effects[0]!.id, 'a')]]);
+    expect(copied.exact!.fx).toEqual(copied.exact!.was!.effects.map((e) => e.id));
+
+    // Songs from before. Only the untouched song tells what a track that knows its effects had been set to.
+    const old = (change: Partial<Track>, untouched = true): Project => ({
+      ...ops.updateTrack(p, s.track, (t) => ({ ...t, exact: { ...t.exact!, was: undefined }, ...change })), ...(untouched && { exactMix: { assetId: 'render', delay: 0, signature: '', masterVolume: 1, untouched: plain } }),
+    });
+    const { effects } = plain.tracks[0]!;
+    const louder = [{ ...effects[0]!, params: { a: 5 } }, ...effects.slice(1)];
+    const known = (q: Project) => !!ops.withOriginals(q).tracks[0]!.exact!.was;
+    expect([old({}), old({ effects: louder, playback: 'editable' }), old({ effects: louder }), old({ fxMix: 1 }), old({}, false)].map(known)).toEqual([true, true, false, false, false]);
+    const unheard = old({ effects: louder });
+    expect([ops.withOriginals(unheard) === unheard, state(set('two', { bypass: true })(unheard))]).toEqual([true, 'ours']);
+    // Too much of it isn't kept, because it travels to others in one message.
+    const many = Array.from({ length: ops.MOST_MADE }, (_, i) => ({ time: i, value: 1 }));
+    expect(ops.withOriginals(ops.updateTrack(plain, s.track, { automation: { [at]: many } })).tracks[0]!.exact).toMatchObject({ made: {}, fx: ['one', 'tune', 'two'] });
+    expect(known(ops.updateTrack(plain, s.track, { automation: { [at]: many } }))).toBe(false);
   });
 
   test('turning the render into clips covers all of it, seamlessly', () => {

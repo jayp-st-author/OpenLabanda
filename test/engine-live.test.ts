@@ -152,7 +152,7 @@ test('an instrument hears about a new setting, a changed one and one that is gon
 });
 
 describe('finished mix and mastering', () => {
-  const LATE = 700;
+  const LATE = 6 * 128;
   const DELAY = 44;
   // Rises steadily, so every sample tells its place.
   const ramp = new Float32Array(3 * SR).map((_, i) => 0.5 + i / (6 * SR));
@@ -239,13 +239,13 @@ describe('effects know the time', () => {
 
   test('each run tells tracks and buses when the song reaches them', async () => {
     const autoPitch = { bypass: false } as Track['autoPitch'];
-    const p = { ...song(audioTrack('t', [clip], { effects: [effect(1)], autoPitch }), audioTrack('u', [clip], { effects: [late(700)] })), buses: [bus('b')] };
+    const p = { ...song(audioTrack('t', [clip], { effects: [effect(1)], autoPitch }), audioTrack('u', [clip], { effects: [late(768)] })), buses: [bus('b')] };
     const { graph, heard } = await open(p);
     const first = graph.schedule(1, 0.5, 2);
     const half = SR / 2;
-    expect(heard()).toEqual([['g', half + 700, SR], ['l', half, SR], ['b', half + 700, SR]]);
+    expect(heard()).toEqual([['g', half + 768, SR], ['l', half, SR], ['b', half + 768, SR]]);
     graph.schedule(0, first.end, 2);
-    expect(heard()).toEqual([['g', half + SR + 700, 0], ['l', half + SR, 0], ['b', half + SR + 700, 0]]);
+    expect(heard()).toEqual([['g', half + SR + 768, 0], ['l', half + SR, 0], ['b', half + SR + 768, 0]]);
   });
 
   test('a restarted track, a new bus and a changed delay are told again; a fader is not', async () => {
@@ -260,8 +260,8 @@ describe('effects know the time', () => {
     expect(heard()).toEqual([['g', soon, SR + soon]]);
     graph.update({ ...graph.project, buses: [bus('b'), bus('c')] });
     expect(heard()).toEqual([['c', soon, SR + soon]]);
-    edit({ effects: [late(700)] })(graph);
-    expect(heard().sort()).toEqual([['b', soon + 700, SR + soon], ['c', soon + 700, SR + soon], ['l', soon, SR + soon]]);
+    edit({ effects: [late(768)] })(graph);
+    expect(heard().sort()).toEqual([['b', soon + 768, SR + soon], ['c', soon + 768, SR + soon], ['l', soon, SR + soon]]);
   });
 
   test('automated settings arrive in the order of time, piece after piece', async () => {
@@ -321,14 +321,14 @@ describe('plans that no longer hold', () => {
   });
 
   test('stopping forgets what tracks and buses were told, each from when the sound would reach it', async () => {
-    const late = { id: 'l', type: 'late', bypass: false, params: { frames: 4410 } };
+    const late = { id: 'l', type: 'late', bypass: false, params: { frames: 35 * 128 } };
     const bus = { id: 'b', name: 'B', returnLevel: 1, effects: [effect(1, 'b')] };
     const deps = standIns();
     const p = { ...song(audioTrack('t', [clip], { effects: [effect(1)] }), audioTrack('u', [clip], { effects: [late] })), buses: [bus] };
     const graph = await createGraph(new OfflineAudioContext(2, SR, SR), p, one(), { deps });
     graph.schedule(0, 0).stop(0.5);
-    const near = (at: number) => expect.closeTo(at, 6);
-    expect(deps.cancels).toEqual([['g', near(0.6)], ['l', near(0.5)], ['b', near(0.6)]]);
+    const near = (at: number) => expect.closeTo(at, 6), after = 0.5 + (35 * 128) / SR;
+    expect(deps.cancels).toEqual([['g', near(after)], ['l', near(0.5)], ['b', near(after)]]);
   });
 
   test('a lap already planned is announced again after an automation edit', async () => {

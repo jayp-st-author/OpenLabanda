@@ -75,7 +75,8 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
 
     /** The rest itself. Without a file when the mixes have too little in common. */
     const subtract = async () => {
-      const dry = sidesOf((untouched && dryMixes.get(untouched)) ?? await renderProject(project, audio, only));
+      // As long as the finished mix: what our effects let ring after the last clip would otherwise count as missing, and play twice.
+      const dry = sidesOf((untouched && dryMixes.get(untouched)) ?? await renderProject(project, audio, { ...only, start: 0, end: length / sampleRate }));
       if (untouched) dryMixes.delete(untouched);
       const gains = new Float32Array((parts * PART * STRIDE) / CHECK);
       const sums = { peak: 1e-9, mine: 1e-12, theirs: 1e-12, product: 0 };

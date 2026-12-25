@@ -8,9 +8,10 @@ export function swing(g: Graph, seconds: number, phase: number) {
   input.connect(split);
   const sides = [0, phase].map((p, side) => {
     const line = g.delay(seconds, 0.1);
-    const lfo = g.lfo(1, p);
+    // In step with the song, or it would sound different every time it is played.
+    const lfo = g.cycle((x) => sine(x + p / (2 * Math.PI)));
     const depth = g.gain(0);
-    lfo.connect(depth).connect(line.delayTime);
+    lfo.node.connect(depth).connect(line.delayTime);
     split.connect(line, side);
     line.connect(merge, 0, side);
     return { lfo, depth };
@@ -18,7 +19,7 @@ export function swing(g: Graph, seconds: number, phase: number) {
   return {
     input,
     output: merge,
-    rate: (hz: number, at: number) => sides.forEach((s) => glide(s.lfo.frequency, hz, at)),
+    rate: (hz: number, at: number) => sides.forEach((s) => s.lfo.tempo(hz, at, true)),
     depth: (secs: number, at: number) => sides.forEach((s) => glide(s.depth.gain, secs, at, 0.05)),
   };
 }
@@ -124,9 +125,9 @@ const vibrato = effect({
 function phase(g: Graph, stages: number) {
   const input = g.gain();
   const output = g.gain(0.7);
-  const lfo = g.lfo(0.5);
+  const lfo = g.cycle(sine);
   const depth = g.gain(1700);
-  lfo.connect(depth);
+  lfo.node.connect(depth);
   const filters = Array.from({ length: stages }, () => {
     const f = g.biquad('allpass', 750, 0.5);
     depth.connect(f.detune);
@@ -134,7 +135,7 @@ function phase(g: Graph, stages: number) {
   });
   input.connect(output);
   series(input, ...filters, output);
-  return { input, output, filters, rate: (hz: number, at: number) => glide(lfo.frequency, hz, at) };
+  return { input, output, filters, rate: (hz: number, at: number) => lfo.tempo(hz, at, true) };
 }
 
 const phaser = effect({

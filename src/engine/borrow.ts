@@ -18,6 +18,8 @@ interface Moment {
   /** What was already held. */
   held: Played[];
   before: Moment | null;
+  /** How loud what was let go before still is, as the sum of levels. */
+  rings: number;
   /** When the next one begins. */
   next: number;
 }
@@ -47,8 +49,13 @@ const SHORTEST = 0.02;
 const EARLY = 0.15;
 /** Seconds in which a sound fades out that can't go on, because something else begins there in the render. */
 const SOFT = 0.2;
+/** Seconds after which a note that ended is hardly missed. */
+const LET = 1;
 /** Seconds in which a note is let go. */
 const RELEASE = 0.05;
+
+/** How much is left of a note some seconds after its end, about 35 dB less each second. */
+const fall = (seconds: number): number => Math.exp(-4 * Math.max(0, seconds));
 
 function moments(notes: readonly Played[], drums: boolean): Moment[] {
   const out: Moment[] = [];
@@ -59,8 +66,10 @@ function moments(notes: readonly Played[], drums: boolean): Moment[] {
       continue;
     }
     if (last) last.next = n.from;
-    const held = drums || !last ? [] : [...last.held, ...last.notes].filter((x) => x.to > n.from + SLACK).slice(-HANDS);
-    out.push({ at: n.from, notes: [n], held, before: last ?? null, next: Infinity });
+    const were = drums || !last ? [] : [...last.held, ...last.notes];
+    const held = were.filter((x) => x.to > n.from + SLACK).slice(-HANDS);
+    const rings = were.filter((x) => !(x.to > n.from + SLACK)).reduce((sum, x) => sum + x.level * fall(n.from - x.to), last ? last.rings * fall(n.from - last.at) : 0);
+    out.push({ at: n.from, notes: [n], held, before: last ?? null, rings, next: Infinity });
   }
   for (const m of out) for (const list of [m.notes, m.held]) list.sort((a, b) => a.pitch - b.pitch);
   return out;
@@ -101,6 +110,8 @@ function fit(here: Moment, there: Moment, drums: boolean, slower: number): { roo
   }
   if (drums && room < Math.min(need, HIT)) return null;
   if (!drums && room < need && [...here.notes, ...here.held].some((n) => !lasts(room, n.to - here.at, slower))) return null;
+  // Louder than the notes themselves, what rings on there would be heard as other notes.
+  if (there.rings - here.rings > theirs) return null;
   const gain = theirs > 0 ? mine / theirs : 1;
   if (!(gain <= LOUDER && gain >= 1 / LOUDER)) return null;
   const others = [...there.notes, ...there.held];
@@ -222,12 +233,23 @@ export function borrow(pieces: Piece[], now: readonly Played[], old: readonly Pl
   // What rings on goes on ringing, unless the next piece has that already.
   out.forEach((p, i) => {
     const after = out.slice(i + 1, i + 9).find((x) => x.from > p.from);
+    // The render goes on with all that our instrument still holds. Ringing out as well, it would be heard twice.
+    if (p.tail && !drums && after && after.shift !== null) {
+      const held = now.filter((n) => n.from < p.to - 1e-3 && n.to > Math.max(p.from, p.to - LET));
+      if (held.length && held.every((n) => n.to > p.to + SLACK)) p.tail = RELEASE;
+    }
+    // A note that ours plays again from its middle has to begin unheard, so what rang before is over by then. Otherwise it would be struck a second time.
+    const again = drums || !p.tail || p.shift !== null ? undefined : out.slice(i + 1).find((x) => x.shift === null && x.gain !== 0);
+    if (again && again.from < p.to + p.tail!) {
+      const first = now.reduce((t, n) => (n.from < again.from - 1e-3 && n.to > again.from + SLACK ? Math.min(t, n.from) : t), Infinity);
+      p.tail = Math.max(RELEASE, Math.min(p.tail!, first - p.to));
+    }
     if (p.shift === null || !after || whole.has(after)) return;
     const end = p.to - p.shift;
     const left = (old.find((n) => n.from > end - 1e-3)?.from ?? Infinity) - end;
     // One that is still held there is let go here.
     const held = !drums && old.some((n) => n.from < end - 1e-3 && n.to > end + SLACK);
-    const tail = Math.min(held ? RELEASE : 1, left);
+    const tail = Math.min(held ? RELEASE : LET, left);
     if (tail > SLACK) p.tail = tail;
     else if (after.gain === 0) p.fade = Math.min(held ? RELEASE : SOFT, (p.to - p.from) / 2);
   });

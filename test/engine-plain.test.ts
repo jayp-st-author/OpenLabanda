@@ -34,7 +34,7 @@ const clips = (id: string, extra: Partial<Track> = {}) => audioTrack(id, [
 ], extra);
 const sweep = [{ time: 0.5, value: 0.1 }, { time: 3, value: 0.9 }, { time: 3, value: 0.3 }, { time: 5.5, value: -0.7 }];
 const loud = sweep.map((p) => ({ ...p, value: Math.abs(p.value) }));
-const bus = { id: 'b', name: 'B', returnLevel: 0.5, effects: [{ id: 'late', type: 'late', bypass: false, params: { frames: 500 } }] };
+const bus = { id: 'b', name: 'B', returnLevel: 0.5, effects: [{ id: 'late', type: 'late', bypass: false, params: { frames: 512 } }] };
 
 describe('the same samples as with a strip for every track', () => {
   test('volume, pan, mute and solo, bit for bit', async () => {
@@ -46,7 +46,7 @@ describe('the same samples as with a strip for every track', () => {
   });
 
   test('automation, sends and tracks with effects, up to a hundred thousandth', async () => {
-    const effects: Track['effects'] = [{ id: 'g', type: 'gain', bypass: false, params: { gain: 0.5 } }, { id: 'l', type: 'late', bypass: false, params: { frames: 300 } }];
+    const effects: Track['effects'] = [{ id: 'g', type: 'gain', bypass: false, params: { gain: 0.5 } }, { id: 'l', type: 'late', bypass: false, params: { frames: 256 } }];
     const p = {
       ...song(
         exact('1', { automation: { volume: loud, pan: sweep }, sends: [{ busId: 'b', level: 0.4 }] }), clips('2', { effects, pan: 0.2 }),
@@ -54,7 +54,7 @@ describe('the same samples as with a strip for every track', () => {
       ), buses: [bus],
     };
     // The live mixer lets the delays be heard; a render cuts them off.
-    const late = 800;
+    const late = 768;
     const [a, b] = [await render(p), await live(p)];
     const n = SECONDS * SR - late;
     expect(worst(a.map((x) => x.subarray(0, n)) as Sides, b.map((x) => x.subarray(late)) as Sides)).toBeLessThan(1e-5);

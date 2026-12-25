@@ -6,9 +6,9 @@
  * really different, our instrument and effects play, for as long as the change can be heard. `exact.made` has the
  * clips the render was made from.
  */
-import type { AudioRegion, AutomationPoint, MidiRegion, Region, Track } from '../model/types.ts';
-import { lane } from '../model/types.ts';
-import { addedTo, clipWork, digest, isFrozen, isOn, MOST_MADE, regionEnd } from '../model/ops.ts';
+import type { AudioRegion, AutomationPoint, Effect, MidiRegion, Region, Track } from '../model/types.ts';
+import { effectById } from '../effects/registry.ts';
+import { addedTo, clipWork, digest, isFrozen, isGuided, isMoved, isOn, MOST_MADE, playsClips, regionEnd } from '../model/ops.ts';
 import { borrow, type Played } from './borrow.ts';
 import { envelope, regionNotes, repeats } from './regions.ts';
 
@@ -29,8 +29,12 @@ export interface Piece {
 export const FADE = 0.01;
 /** Seconds that effects and instruments may go on sounding after what set them off. */
 const RING = 3;
-/** The same for a track that is only tuned. */
+/** The same for a track that is only tuned, or has nothing but effects of these kinds. */
 const SHORT = 0.1;
+const BRIEF = new Set<string | undefined>(['eq', 'drive', 'modulation', 'utility']);
+export const ringOf = (t: Track, effects: Effect[]): number => (
+  t.kind !== 'audio' || effects.some((e) => !BRIEF.has(effectById(e.type)?.category)) ? RING : SHORT
+);
 /** With this much silence before it, a clip has little left in it of what rang before. */
 const QUIET = 1;
 /** How many seconds before and after a change to look for a better moment to switch. */
@@ -50,23 +54,26 @@ const near = (a: number, b: number): boolean => Math.abs(a - b) < NEAR;
 /** A part of a clip that sounds the same as any other with the same `what`, counted from `anchor`. */
 interface Sound { from: number; to: number; what: string; anchor: number; /** Where its fade begins or ends. */ edge: number }
 
+/** Stretched and back again, a clip has its old numbers, but for the last digits. */
+const even = (x: number): string => x.toFixed(6);
 const contentOf = (r: AudioRegion): string => {
   const edits = r.pitchEdits?.length ? digest(JSON.stringify(r.pitchEdits)) : '';
-  return [r.assetId, r.gain, r.playbackRate, r.playbackRate !== 1 && r.preservePitch, r.pitchShift, r.reversed, edits].join();
+  const rate = even(r.playbackRate);
+  return [r.assetId, r.gain, rate, rate !== even(1) && r.preservePitch, r.pitchShift, r.reversed, edits].join();
 };
 /** Timeline position of the first moment of its content, which may lie outside the clip. */
 const anchorOf = (r: AudioRegion): number => r.start - r.offset / r.playbackRate;
 
-function audioSounds(r: AudioRegion): Sound[] {
+export function audioSounds(r: AudioRegion): Sound[] {
   const { start, fadeIn, fadeOut } = r;
   const end = regionEnd(r);
   const content = contentOf(r);
   const parts = fadeIn + fadeOut > r.duration
-    ? [{ a: start, b: end, what: `${content}/${fadeIn}/${fadeOut}/${r.duration}`, edge: start }]
+    ? [{ a: start, b: end, what: `${content}/${even(fadeIn)}/${even(fadeOut)}/${even(r.duration)}`, edge: start }]
     : [
-      { a: start, b: start + fadeIn, what: `${content}/${fadeIn}`, edge: start },
+      { a: start, b: start + fadeIn, what: `${content}/${even(fadeIn)}`, edge: start },
       { a: start + fadeIn, b: end - fadeOut, what: content, edge: 0 },
-      { a: end - fadeOut, b: end, what: `${content}\\${fadeOut}`, edge: end },
+      { a: end - fadeOut, b: end, what: `${content}\\${even(fadeOut)}`, edge: end },
     ];
   const out: Sound[] = [];
   for (const repeat of repeats(r, start, end)) {
@@ -81,7 +88,7 @@ function audioSounds(r: AudioRegion): Sound[] {
 
 type NoteSound = Sound & Played;
 const noted = { true: new WeakMap<Region, NoteSound[]>(), false: new WeakMap<Region, NoteSound[]>() };
-function noteSounds(r: MidiRegion, drums: boolean): NoteSound[] {
+export function noteSounds(r: MidiRegion, drums: boolean): NoteSound[] {
   const known = noted[`${drums}`];
   // While clips are dragged, the ones they are compared with stay the same.
   let sounds = known.get(r);
@@ -246,7 +253,9 @@ function plan(t: Track): Piece[] {
   if (!spans.length) return original;
 
   const inside = t.effects.filter((e) => isOn(e) && !addedTo(t).includes(e));
-  const ring = t.kind !== 'audio' || inside.length ? RING : SHORT;
+  // As they are in the render, which is what goes on or moves along.
+  const { effects, automation } = t.exact.was ?? { effects: inside, automation: t.automation };
+  const ring = ringOf(t, [...inside, ...effects.filter(isOn)]);
   const all = [...old, ...mine];
   const starts = all.map((s) => s.from).sort((a, b) => a - b);
   /** Another instrument shouldn't take over in the middle of a note, if there is a moment close by where none is held. */
@@ -261,7 +270,7 @@ function plan(t: Track): Piece[] {
   )), ring);
 
   // Automation of effects stays where it is in the song, so a clip or note sounds different anywhere else.
-  const still = inside.some((e) => Object.entries(t.automation).some(([key, points]) => points.length && (key === lane.fxMix || key.startsWith(lane.effect(e.id, '')))));
+  const still = effects.some((e) => isOn(e) && isMoved(e, automation));
   const audio = (regions: Region[]) => regions.filter((r) => r.type === 'audio');
   const moved = still ? [] : moves(audio(was), audio(now), changed, ring);
   const pieces: Piece[] = [];
@@ -301,19 +310,24 @@ function plan(t: Track): Piece[] {
 }
 
 const plans = new WeakMap<Track, Piece[]>();
-/** What plays when, from 0 to the end of time without a gap. */
-export function piecesOf(t: Track): Piece[] {
+/** What the render still has of a track, from 0 to the end of time without a gap. */
+export function stillOf(t: Track): Piece[] {
   let known = plans.get(t);
   if (!known) plans.set(t, known = plan(t));
   return known;
 }
+const CLIPS: Piece[] = [{ from: 0, to: Infinity, shift: null }];
+/** What plays when: the same, but for a track that plays its clips by themselves. */
+export const piecesOf = (t: Track): Piece[] => (playsClips(t) ? CLIPS : stillOf(t));
 
-/** Whether nothing but the render of the original app, or a frozen one, is heard, be it through effects added since. */
-export function isWhole(t: Track): boolean {
+/** Whether the original app's render, or a frozen one, plays from beginning to end. */
+export function isUncut(t: Track): boolean {
   if (t.playback !== 'exact' || !t.exact) return false;
   const [first, ...others] = piecesOf(t);
   return !others.length && first!.shift === 0 && first!.gain === undefined;
 }
+/** Whether it does, and nothing of ours is needed for it but effects added since. */
+export const isWhole = (t: Track): boolean => isUncut(t) && !isGuided(t);
 /** The piece that plays a recording from the render, but for a fade where it begins, if there is one. */
 export const pieceOf = (t: Track, r: AudioRegion): Piece | undefined => (
   piecesOf(t).find((p) => p.shift !== null && p.from < r.start + 3 * FADE + NEAR && p.to > regionEnd(r) - NEAR)
@@ -332,12 +346,12 @@ export function oursOfNote(t: Track, from: number, to: number): Span[] {
   if (t.kind === 'drums') return ours.some((p) => from > p.from - HIT && from < p.to - NEAR) ? [{ from, to }] : [];
   return ours.flatMap((p, i) => {
     if (p.from > to - NEAR || p.to < from + NEAR) return [];
-    // One that is taken over begins where it always did, so that it is in full swing. Nobody hears that, unless ours still rings from before.
-    const before = ours[i - 1];
-    return [{ from: !before || endOf(before) <= from ? from : Math.max(from, p.from), to: Math.min(to, p.to) }];
+    // One that is taken over begins where it always did, so that it is in full swing, or as soon as nobody hears that, because ours still rang from before.
+    const free = ours.slice(0, i).reduce((time, x) => Math.max(time, endOf(x)), from);
+    return [{ from: Math.max(from, Math.min(free, p.from)), to: Math.min(to, p.to) }];
   });
 }
-/** Whether the render is heard in some places and the clips in others. */
+/** Whether our own sound of the clips runs along: to be heard in some places, or to tell what a changed effect does to the render. */
 export const isPieced = (t: Track): boolean => t.playback === 'exact' && !!t.exact && !isWhole(t);
 
 /** How open our own sound of the track is, as a lane. */

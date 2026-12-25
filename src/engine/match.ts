@@ -6,7 +6,7 @@
  * imported (src/import/match.ts). An equaliser after the effects then makes up for it wherever our own sound plays.
  */
 import type { Id, Track } from '../model/types.ts';
-import { isOn, renderOf } from '../model/ops.ts';
+import { isGuided, isOn, renderOf } from '../model/ops.ts';
 
 /** Centres of the equaliser's bands in Hz, an octave apart. The outer two are shelves. */
 export const CENTRES = [50, 100, 200, 400, 800, 1600, 3200, 6400, 12800];
@@ -36,7 +36,7 @@ export function matchOf(t: Track): readonly number[] | null {
   if (t.kind !== 'audio') return match.instrument === t.instrument?.id ? match.gains : null;
   const fx = t.exact!.fx ?? [], on = t.effects.filter(isOn);
   // Clips cut out of the render itself have none of its effects.
-  return match.instrument === null && fx.length && fx.every((id, i) => on[i]?.id === id) ? match.gains : null;
+  return match.instrument === null && fx.length && (isGuided(t) || fx.every((id, i) => on[i]?.id === id)) ? match.gains : null;
 }
 
 export interface MatchNode { input: AudioNode; output: AudioNode; dispose(): void }

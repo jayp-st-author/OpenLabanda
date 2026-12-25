@@ -261,19 +261,6 @@ export class Graph {
     return node;
   }
 
-  /** A running LFO; `phase` in radians, 0 is a sine starting upwards. */
-  lfo(hz: number, phase = 0): OscillatorNode {
-    const node = this.own(this.ctx.createOscillator());
-    node.frequency.value = hz;
-    if (phase) {
-      const real = new Float32Array([0, Math.sin(phase)]);
-      const imag = new Float32Array([0, Math.cos(phase)]);
-      node.setPeriodicWave(this.ctx.createPeriodicWave(real, imag, { disableNormalization: true }));
-    }
-    node.start();
-    return node;
-  }
-
   /** A repeating control signal in step with the song; `shape` gets 0..1 through the cycle. */
   cycle(shape: (x: number) => number): { node: AudioNode; tempo: Tempo } {
     const node = this.worklet('ol-cycle', { shape: Float32Array.from({ length: 2048 }, (_, i) => shape(i / 2048)) }, 0);

@@ -42,6 +42,19 @@ export function joinSpans(spans: Span[]): Span[] {
   return out;
 }
 
+const imported = new WeakMap<AudioBuffer, Span[]>();
+/** The parts of a recording that an imported song stretched when it was untouched. */
+export const importedSpans = (source: AudioBuffer): Span[] => imported.get(source) ?? [];
+export const keepSpans = (source: AudioBuffer, spans: Span[]): void => { imported.set(source, spans); };
+/**
+ * The parts to make copies of, for all that is needed of a recording. A copy that begins elsewhere has other phases, and
+ * what a finished mix has besides our tracks only fits the ones it was measured with. So those stay, whatever else is needed.
+ */
+export function spansFor(source: AudioBuffer, needed: Span[]): Span[] {
+  const known = importedSpans(source);
+  return [...known.filter((k) => needed.some((s) => covers(k, s))), ...joinSpans(needed.filter((s) => !known.some((k) => covers(k, s))))];
+}
+
 interface Copy { span: Span; clip: Promise<Clip>; made?: Clip }
 const cache = new WeakMap<AudioBuffer, Copy[]>();
 

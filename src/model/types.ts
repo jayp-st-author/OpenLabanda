@@ -194,8 +194,9 @@ export interface Track {
   /**
    * `exact` plays `exact.assetId`, the original app's own render of this track with instrument,
    * tuning and effects already in it, straight into the fader. Instrument, autoPitch and effects are then
-   * silent but stay editable; the first edit to any of them switches the track to `editable`. Effects added
-   * after those in `exact.fx` play on top of the render; see `layers` in ops.ts. After an edit to its regions
+   * silent but stay editable. An edit to the effects is heard as the difference it makes to the render, as told by
+   * `exact.was` (see `isGuided` in ops.ts); one to instrument, tuning or pitch effects switches the track to
+   * `editable`. Effects added after those in `exact.fx` play on top of the render; see `layers` in ops.ts. After an edit to its regions
    * the render goes on wherever they still are as they were in `exact.made`; see src/engine/kept.ts. Volume,
    * pan, mute, solo and sends work the same way in both modes.
    *
@@ -215,8 +216,13 @@ export interface Track {
     left?: boolean;
     /** The effects that are in the original app's render. */
     fx?: Id[];
+    /** How they were set when it was made, if there are any and that is known; see `remembering` in ops.ts. */
+    was?: Chain;
   } | null;
 }
+
+/** All of a track's effects, their wet/dry mix, and the automation of both. */
+export type Chain = Pick<Track, 'effects' | 'fxMix' | 'automation'>;
 
 /** What the original app's render of a track was made from. */
 export interface MadeFrom {

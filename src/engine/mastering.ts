@@ -223,6 +223,8 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
     // Which frame of the song comes next. Spectra are always taken at the same places of it, wherever playback began.
     this.song = 0;
     this.last = 0;
+    // For how many frames nothing has come in.
+    this.silent = SIZE;
     // How much of the windows each frame has got, because a jump leaves some places with more and some with less.
     // Never less than half, though: only the edge of the very first window has that, and dividing by it would make
     // a huge peak of nothing, which the limiter then takes most of a second to recover from.
@@ -334,15 +336,21 @@ registerProcessor('ol-mastering', class extends AudioWorkletProcessor {
   process([input, rest], [output]) {
     if (this.dead) return false;
     const n = output[0].length, { at, plan } = this;
+    let quiet = true;
     for (let c = 0; c < 2; c++) {
       const x = input[c] || input[0];
       // One broken sample would otherwise stay in the limiter for good.
-      for (let i = 0; i < n; i++) this.in[c][(at + i) & MASK] = x && Number.isFinite(x[i]) ? x[i] : 0;
+      for (let i = 0; i < n; i++) if ((this.in[c][(at + i) & MASK] = x && Number.isFinite(x[i]) ? x[i] : 0) !== 0) quiet = false;
     }
     // The rest brings along which frame of the song it is. Where that makes no jump, it can be trusted.
     const songs = rest && rest.length > 2 ? rest[2] : null;
-    if (songs && Math.abs(songs[n - 1] - songs[0] - n + 1) < 5) this.song = songs[0];
+    if (songs && Math.abs(songs[n - 1] - songs[0] - n + 1) < 5) {
+      // After silence there is no gap to bridge, so the first spectrum is taken where it always is in the song.
+      if (this.song !== songs[0] && this.silent >= SIZE && this.ringing <= 0) this.last = at - (((songs[0] % HOP) + HOP) % HOP);
+      this.song = songs[0];
+    }
     this.song += n;
+    this.silent = quiet ? this.silent + n : 0;
     if (this.o.shares) {
       const playing = this.kept && rest && rest.length;
       this.ringing = playing ? SIZE + HOP : this.ringing - n;

@@ -107,8 +107,8 @@ export class Monitor {
     this.plug();
   }
 
-  /** Seconds that the effects hold the sound back. */
-  get latency(): number { return this.graph?.latency ?? 0; }
+  /** Seconds that the effects hold the sound back. The mixer counts in whole blocks, which only clips wait for. */
+  get latency(): number { return this.graph?.strips.get(this.trackId)?.latency ?? 0; }
 
   /** The effects behind that, the slowest first. */
   get causes(): { name: string; seconds: number }[] {

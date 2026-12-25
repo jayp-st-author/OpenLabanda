@@ -13,22 +13,24 @@
  */
 import type { AutomationPoint, Bus, Mastering, MixRest, Project, Region, RestTrack, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { automationAt, digest, isAudible, newMastering, regionEnd, straightPoints, thawed } from '../model/ops.ts';
+import { automationAt, clipWork, digest, isAudible, newMastering, regionEnd, straightPoints, thawed } from '../model/ops.ts';
 import { leftOf } from './added.ts';
-import { changes, isPieced, piecesOf } from './kept.ts';
+import { audioSounds, changes, isPieced, noteSounds, ringOf, stillOf } from './kept.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
 
 /**
  * Raise this when anything of ours sounds different than before: the mixer, an effect, an instrument, tuning or
  * stretching. A rest only completes the mixer it was measured with, so songs then measure theirs again.
  */
-export const MIXER = 3;
+export const MIXER = 4;
 /** Whether the rest was measured with the mixer of now, or a newer one. */
 export const isCurrent = (rest: MixRest): boolean => (rest.mixer ?? 0) >= MIXER;
 
 const CHUNK = 'olsh';
 /** Seconds that effects may go on sounding after what set them off. */
 const RING = 3;
+/** Most notes and repeats of a track that are told apart. */
+const MANY = 1000;
 /** Later than any song ends. */
 const FOREVER = 1e9;
 /** A part of the rest never gets louder than this many times, because a trace of the other tracks comes with it. */
@@ -56,39 +58,30 @@ function sending(t: Track, buses: Bus[]): string {
   return open.length ? digest(JSON.stringify(open)) : '';
 }
 
-/** What a clip plays and where. */
-function soundsOf(r: Region, after: string, rate: number): RestTrack['sounds'] {
-  const end = regionEnd(r);
-  const { id: _id, name: _name, start, duration, fadeIn, fadeOut, muted: _muted, ...rest } = r;
-  let what: string;
-  if (r.type === 'audio' && r.playbackRate === 1 && !r.loopLength && !r.pitchShift && !r.reversed && !r.pitchEdits?.length) {
-    what = `${r.assetId}@${Math.round((start - r.offset) * rate)}*${r.gain}`;
-  } else {
-    // Anything more special only counts as the same while the whole clip is.
-    what = digest(JSON.stringify([rest, start, duration]));
-  }
-  const parts = [
-    { from: start, to: start + fadeIn, what: `${what}/${start}+${fadeIn}` },
-    { from: start + fadeIn, to: end - fadeOut, what },
-    { from: end - fadeOut, to: end, what: `${what}\\${end}-${fadeOut}` },
-  ];
-  return parts.filter((p) => p.to > p.from).map((p) => ({ ...p, what: p.what + after }));
+/** What a clip plays and where: every note, and every part of a recording, so that a change or a cut leaves the others as they were. */
+function soundsOf(r: Region, { kind, regions }: Track, after: string, rate: number): RestTrack['sounds'] {
+  // This is kept with the song, so where there are too many, a clip counts as one.
+  if (clipWork(regions) > MANY) return [{ from: r.start, to: regionEnd(r), what: digest(JSON.stringify({ ...r, id: '', name: '' })) + after }];
+  const frame = (time: number) => Math.round(time * rate);
+  return (r.type === 'audio' ? audioSounds(r) : noteSounds(r, kind === 'drums')).map(({ from, to, what, anchor, edge }) => (
+    { from, to, what: `${what}@${frame(anchor)}${frame(edge) ? `/${frame(edge)}` : ''}${after}` }
+  ));
 }
 
 /** What a track sounds like, short enough to keep with the song. A frozen one sounds like what it was made from. */
 export function describeTrack(track: Track, { bpm, buses }: Pick<Project, 'bpm' | 'buses'>, rate: number): RestTrack {
   const t = thawed(track);
   const sent = sending(t, buses);
-  const pieces = piecesOf(t).map((p) => ({ ...p, to: Math.min(p.to, FOREVER) }));
+  const pieces = stillOf(t).map((p) => ({ ...p, to: Math.min(p.to, FOREVER) }));
   const ours = pieces.filter((p) => p.shift === null && p.gain !== 0);
   const after = (ours.length ? processing(t, bpm) : '') + sent;
   return {
     id: t.id, volume: t.volume, pan: t.pan, volumes: t.automation[lane.volume] ?? [], pans: t.automation[lane.pan] ?? [],
     // The pieces of an edited track last until our effects have rung out.
-    ring: (isPieced(t) ? sent : after) ? RING : 0,
+    ring: sent ? RING : after && !isPieced(t) ? ringOf(t, t.effects.filter((e) => !e.bypass)) : 0,
     sounds: [
       ...pieces.flatMap(({ from, to, shift, gain = 1 }) => (shift === null ? [] : [{ from, to, what: `${t.exact!.assetId}@${Math.round(shift * rate)}*${gain}${sent}` }])),
-      ...(ours.length ? t.regions.filter((r) => !r.muted).flatMap((r) => soundsOf(r, after, rate)) : []).flatMap((s) => (
+      ...(ours.length ? t.regions.filter((r) => !r.muted).flatMap((r) => soundsOf(r, t, after, rate)) : []).flatMap((s) => (
         ours.map((p) => ({ ...s, from: Math.max(s.from, p.from), to: Math.min(s.to, p.to) })).filter((x) => x.to > x.from)
       )),
     ],

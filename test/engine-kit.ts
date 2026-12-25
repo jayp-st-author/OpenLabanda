@@ -52,6 +52,7 @@ export function standIns(): GraphDeps & { played: Played[]; sets: [string, unkno
           return (t) => s.stop(t);
         },
         set(key, value) { sets.push([key, value, undefined]); },
+        sync() {},
         stopAll() { all.stops++; },
         dispose() { output.disconnect(); },
       };

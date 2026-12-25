@@ -7,7 +7,7 @@ import { newMastering, soundSignature } from '../model/ops.ts';
 import { AudioStore } from '../engine/audio-store.ts';
 import { compareMixes } from '../engine/compare.ts';
 import { learnMastering } from '../engine/mastering.ts';
-import { projectEnd, renderProject, type RenderOptions } from '../engine/offline.ts';
+import { renderProject, type RenderOptions } from '../engine/offline.ts';
 import { withSums } from './lanes.ts';
 import type { ImportResult, OnProgress } from './types.ts';
 
@@ -58,10 +58,10 @@ export async function finishImport({ project, assets, audio = new AudioStore(asy
   let dry: AudioBuffer | null = null;
   const wanted = project.mastering ? !project.mastering.bypass : !project.origin!.revisionId;
   try {
-    // What comes after the mix has nothing to be compared with. One clip far behind the song would take gigabytes.
-    const end = projectEnd(project) > mix.duration + 1 ? mix.duration + 1 : undefined;
     const ours = dry = await renderProject(project, audio, {
-      includeMaster: false, tail: 0, end, deps, onProgress: (f) => onProgress(f * 0.9, 'Lining the tracks up with BandLab\'s mix'),
+      // To the end of the mix, because effects ring on after the last clip. What comes after it has nothing to be compared
+      // with, and one clip far behind the song would take gigabytes.
+      includeMaster: false, start: 0, end: mix.duration, tail: 0, deps, onProgress: (f) => onProgress(f * 0.9, 'Lining the tracks up with BandLab\'s mix'),
     });
     const old = project.mastering;
     const { name, intensity } = old?.learned ?? { name: 'BandLab', intensity: 0.5 };

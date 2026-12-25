@@ -93,7 +93,7 @@ export function withinReach({ tracks, markers, assets, exactMix }: Pick<Project,
       if (r.type === 'audio' && r.playbackRate > 1_000) return false;
       if (r.type === 'midi' && r.notes.some((n, i) => Math.abs(n.start) > limit || n.duration > limit || (i && n.start < r.notes[i - 1]!.start))) return false;
     }
-    for (const points of Object.values(t.automation)) if (points.some((x) => Math.abs(x.time) > limit)) return false;
+    for (const points of [t, t.exact?.was].flatMap((x) => Object.values(x?.automation ?? {}))) if (points.some((x) => Math.abs(x.time) > limit)) return false;
     if (t.instrument?.pads?.some((pad) => pad.length > limit || pad.offset > limit)) return false;
   }
   // It is never shown, but played through once to measure it.
