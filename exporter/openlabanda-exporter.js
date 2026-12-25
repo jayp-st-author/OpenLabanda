@@ -104,7 +104,7 @@ function revisionIdFrom(link) {
 
 /**
  * The id of the person who is signed in, from the addresses BandLab's page has asked for, or null. Other people's ids
- * are in some of those too, so only the ones that stand for oneself count, the Library's own list first.
+ * are in some of those too, also in lists of songs, so an address that only oneself asks for comes before a list.
  * @param {string[]} addresses oldest first
  */
 function userIdFrom(addresses) {
@@ -112,7 +112,7 @@ function userIdFrom(addresses) {
     new RegExp(`^https://www.bandlab.com/api/v[\\d.]+/users/([\\w-]{6,64})/(?:${what})`).exec(address)?.[1] ?? []));
   const own = ids('conversations/count|membership-plan');
   const lists = ids('songs\\?');
-  return lists.findLast((id) => own.includes(id)) ?? lists.at(-1) ?? own.at(-1) ?? null;
+  return lists.findLast((id) => own.includes(id)) ?? own.at(-1) ?? lists.at(-1) ?? null;
 }
 
 /** A copy of BandLab's data without anything that could grant access. @returns {any} */

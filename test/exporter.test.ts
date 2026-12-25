@@ -882,7 +882,9 @@ test('says who is on a song, and leaves out other people\'s songs that can\'t be
 
 test('learns whose library it is from the addresses that stand for oneself', () => {
   const at = (path: string) => `https://www.bandlab.com/api/v1.3/users/${path}`;
-  expect(userIdFrom([at('other-0001/followers'), at('person-001/membership-plan'), at('library-01/songs?limit=30')])).toBe('library-01');
+  // The browser may have forgotten one's own list, and a list alone can be anybody's.
+  expect(userIdFrom([at('other-0001/followers'), at('person-001/membership-plan'), at('other-0001/songs?limit=30')])).toBe('person-001');
+  expect(userIdFrom([at('other-0001/followers'), at('library-01/songs?limit=30')])).toBe('library-01');
   // Somebody else's list was open before or after.
   expect(userIdFrom([at('person-001/songs?limit=30'), at('person-001/conversations/count'), at('other-0001/songs?limit=30')])).toBe('person-001');
   expect(userIdFrom([at('person-001/conversations/count')])).toBe('person-001');
