@@ -1,13 +1,15 @@
 /** The studio's side of a whole library, as people see it once it is switched on. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { attribute, closeAll, fire, focused, settle, show } from './dock-kit.ts';
+import { attribute, closeAll, fire, focused, settle, show, Stand } from './dock-kit.ts';
 import type { Original } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { twoTabs } from './fixtures/two-tabs.ts';
 
 vi.mock('../src/ui/library.tsx', async (original) => ({ ...await original<object>(), LIBRARY_READY: true }));
 Object.assign(globalThis, { location: { origin: '', pathname: '' } });
+Object.assign(Stand.prototype, { showModal() {}, close() {} });
 const { db } = await import('../src/ui/session.ts');
+const { DialogHost } = await import('../src/ui/dialogs/ask.tsx');
 const { StartScreen } = await import('../src/ui/StartScreen.tsx');
 const { LibraryScreen, receiveSongs } = await import('../src/ui/library.tsx');
 const { useApp } = await import('../src/ui/song.ts');
@@ -21,6 +23,7 @@ beforeEach(() => {
     if (!all.has(name)) all.set(name, new FakeDb());
     return all.get(name)!.factory().open(name, version);
   } });
+  vi.stubGlobal('navigator', undefined);
   Object.assign(db, { db: null });
   localStorage.removeItem('openlab:library');
   useApp.setState({ library: null, notice: '', busy: null, screen: 'start' });
@@ -46,7 +49,7 @@ it('shows each song\'s state, speaks once for a song, and ends with what is here
   expect(p.addresses).toEqual(['/studio/']);
   expect(screen.text()).toContain('Waiting for BandLab\'s tab');
   expect(focused.el, 'the heading').toBe(screen.get('Bringing your songs over'));
-  p.say({ type: 'library', songs, skipped: [] });
+  p.say({ type: 'library', songs });
   await expect.poll(() => p.heard('have')).toBe(1);
   await later();
   expect(states(screen)).toEqual(['waiting', 'waiting', 'waiting']);
@@ -67,7 +70,7 @@ it('shows each song\'s state, speaks once for a song, and ends with what is here
   expect(states(screen)).toEqual(['ready', 'failed', 'coming']);
   p.say({ type: 'end', problems: [], files: {} });
   await expect.poll(() => p.heard('saved')).toBe(2);
-  p.say({ type: 'library-end', stopped: null, failed: [{ title: 'Two', reason: 'It is gone.' }] });
+  p.say({ type: 'library-end', stopped: null, failed: [{ revisionId: 'made-up-1', title: 'Two', reason: 'It is gone.' }] });
   await p.done;
   await later();
   expect(screen.text()).toContain('2 of 3 songs are here');
@@ -83,7 +86,7 @@ it('shows each song\'s state, speaks once for a song, and ends with what is here
 it('stops, and the start screen says how far it came until that is dismissed', async () => {
   const p = open();
   const screen = show(LibraryScreen, {});
-  p.say({ type: 'library', songs, skipped: [] });
+  p.say({ type: 'library', songs });
   await expect.poll(() => p.heard('have')).toBe(1);
   p.say({ type: 'begin', revisionId: 'made-up-0', part: 'project', manifest, revision: {}, total: 1 });
   p.say({ type: 'end', problems: [], files: {} });
@@ -160,4 +163,48 @@ it('makes them one at a time, and pauses until somebody goes on', async () => {
     await expect.poll(async () => { await later(); return next.text(); }).not.toContain('from BandLab ready');
     expect(begun).toEqual(['One', 'Two', 'Three']);
   } finally { db.saveMade = save; }
+});
+
+it('says which songs aren\'t ready, and deletes what came of one, but never offers that for a song that is', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await waiting(['One', 'Two', 'Three'], 'Two');
+  await db.changeOriginal('made-up-2', (now) => ({ ...now!, due: false, done: 'no', files: { 'samples/a.wav': 'a' } }), { id: 'a', blob: new Blob([new Uint8Array(3e6)]) });
+  localStorage.setItem('openlab:library', '["made-up-0","made-up-1","made-up-2"]');
+  const dialog = show(DialogHost, {});
+  const start = show(StartScreen, { openFiles: () => {} });
+  await expect.poll(async () => { await later(); return start.text(); }).toMatch(/could not be opened: Two\.[^]*1 of 3 songs is here\.[^]*2 songs from BandLab aren't ready/);
+  const offers = () => start.all('button').map((b) => String(attribute(b, 'aria-label'))).filter((l) => l.startsWith('Delete what'));
+  expect(offers()).toEqual(['Delete what came over of Two', 'Delete what came over of Three']);
+  fire(start.all('button').find((b) => attribute(b, 'aria-label') === 'Delete what came over of Three')!, 'onClick');
+  expect(dialog.text()).toMatch(/What came over of "Three" will be gone from this browser\. That frees 3 MB\./);
+  fire(dialog.get('Cancel'), 'onClick');
+  expect(await db.originals()).toHaveLength(3);
+  fire(start.get('Delete what came over of all 2'), 'onClick');
+  expect(dialog.text()).toContain('What came over of 2 songs');
+  fire(dialog.get('Delete what came over'), 'onClick');
+  await expect.poll(async () => (await db.originals()).map((o) => o.title)).toEqual(['One']);
+  await expect.poll(async () => { await later(); return start.text(); }).not.toMatch(/ready|could not be opened/);
+  expect(start.text()).toContain('All songs are here, but 1 of 1 still lack');
+  expect([await db.asset('a'), (await db.list()).length]).toEqual([undefined, 1]);
+});
+
+it('while another tab brings songs over, it says only that', async () => {
+  let done = () => {};
+  const over = new Promise<void>((r) => { done = r; });
+  let held = [{ name: 'openlab-library', clientId: 'other' }];
+  const request = async (name: string, options: unknown, work = options as (lock?: object) => unknown) => {
+    if (name === 'openlab-library') await over;
+    return work({});
+  };
+  vi.stubGlobal('navigator', { locks: { request, query: async () => ({ held, pending: [] }) } });
+  await waiting(['One']);
+  localStorage.setItem('openlab:library', '["made-up-0","made-up-1"]');
+  const start = show(StartScreen, { openFiles: () => {} });
+  await expect.poll(async () => { await later(); return start.text(); }).toContain('Your songs from BandLab are coming over in another tab.');
+  expect(start.text()).not.toMatch(/Press the bookmark|ready/);
+  expect(await db.list()).toEqual([]);
+  held = [];
+  done();
+  await expect.poll(async () => { await later(); return start.text(); }).toContain('1 of 2 songs is here. Press the bookmark');
+  expect(start.text()).not.toContain('in another tab');
 });

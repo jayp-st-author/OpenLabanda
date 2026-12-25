@@ -1,12 +1,13 @@
 /** Many songs coming over from BandLab: their screen, and the lines on the start screen after a stop. */
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { FULL, type LibrarySong, makeSong, receiveLibrary } from '../import/library.ts';
-import { isFull } from '../storage/db.ts';
+import { FULL, isReceiving, LIBRARY_LOCK, type LibrarySong, makeSong, receiveLibrary } from '../import/library.ts';
+import { isFull, type Original } from '../storage/db.ts';
 import { Button, Progress } from './controls.tsx';
+import { askSure } from './dialogs/ask.tsx';
 import { importDeps } from './files.ts';
-import { plural } from './format.ts';
-import { db } from './session.ts';
+import { formatSize, plural } from './format.ts';
+import { db, toastError } from './session.ts';
 import { useApp } from './song.ts';
 import './library.css';
 
@@ -92,18 +93,69 @@ async function unfinished(): Promise<string> {
   return whole < ids.length ? `${count} Press the bookmark on bandlab.com again to go on.` : '';
 }
 
-/** On the start screen after a stop or a reload. `changed` hears of every new song. */
-export function LibraryLine({ changed }: { changed(): void }) {
+type Left = Awaited<ReturnType<typeof db.songless>>;
+
+/** On the start screen after a stop or a reload. `changed` hears of every new song, and `songs` is new after every look at them. */
+export function LibraryLine({ songs, changed }: { songs: unknown; changed(): void }) {
+  const [isElsewhere, setElsewhere] = useState<boolean>();
   const [text, setText] = useState('');
-  const look = () => { unfinished().then(setText, console.error); };
-  useEffect(look, []);
+  const [left, setLeft] = useState<Left>([]);
+  const [failed, setFailed] = useState<Original[]>([]);
+  const look = () => { Promise.all([isReceiving(), unfinished(), db.songless()]).then(([is, line, list]) => { setElsewhere(is); setText(line); setLeft(list); }, console.error); };
+  useEffect(look, [songs]);
+  useEffect(() => {
+    if (!isElsewhere) return;
+    const control = new AbortController();
+    // Granted when the other tab is done.
+    navigator.locks.request(LIBRARY_LOCK, { signal: control.signal }, () => {}).then(changed, () => {});
+    return () => control.abort();
+  }, [isElsewhere]);
+  if (isElsewhere === undefined) return null;
+  if (isElsewhere) return <p className="notice library-line">Your songs from BandLab are coming over in another tab.</p>;
+
+  const discard = (list: Left) => {
+    const [first] = list;
+    askSure({
+      title: 'Delete what came over?', action: 'Delete what came over',
+      text: `What came over of ${list.length === 1 ? `"${first!.title}"` : plural(list.length, 'song')} will be gone from this browser. That frees ${formatSize(list.reduce((sum, o) => sum + o.size, 0))}. Nothing changes on BandLab, and the bookmark there can bring ${list.length === 1 ? 'it' : 'them'} over again.`,
+      done: () => {
+        const ids = list.map((o) => o.revisionId);
+        // Nobody is asked to go on with these any more.
+        const wanted = JSON.parse(localStorage.getItem(UNFINISHED) ?? '[]') as string[];
+        localStorage.setItem(UNFINISHED, JSON.stringify(wanted.filter((id) => !ids.includes(id))));
+        db.dropOriginals(ids).catch(toastError).finally(changed);
+      },
+    });
+  };
+  // Not those that were deleted since.
+  const broken = failed.filter((o) => o.project || left.some((l) => l.revisionId === o.revisionId)).map((o) => o.title);
   return (
     <>
-      <Making changed={() => { look(); changed(); }} />
+      <Making changed={changed} fail={(o) => setFailed((list) => [...list.filter((f) => f.revisionId !== o.revisionId), o])} />
+      {broken.length > 0 && (
+        <p className="notice" role="alert">
+          {plural(broken.length, 'song')} from BandLab could not be opened: {broken.join(', ')}. {broken.length === 1 ? 'It is' : 'They are'} kept, and OpenLabanda.Studio tries again next time.
+        </p>
+      )}
       {text && (
         <p className="notice library-line">
           {text} <Button onClick={() => { localStorage.removeItem(UNFINISHED); setText(''); }}>Dismiss</Button>
         </p>
+      )}
+      {left.length > 0 && (
+        <details className="library-left">
+          <summary>{plural(left.length, 'song')} from BandLab {left.length === 1 ? 'isn\'t' : 'aren\'t'} ready ({formatSize(left.reduce((sum, o) => sum + o.size, 0))})</summary>
+          <ul aria-label="Songs that aren't ready">
+            {left.map((o) => (
+              <li key={o.revisionId}>
+                <span className="library-name">{o.title}</span>
+                <span className="dim">{o.done === 'no' ? 'Not all of it came over' : 'Not made into a song yet'}</span>
+                <Button danger aria-label={`Delete what came over of ${o.title}`} onClick={() => discard([o])}>Delete what came over</Button>
+              </li>
+            ))}
+          </ul>
+          {left.length > 1 && <Button danger icon="trash" onClick={() => discard(left)}>{`Delete what came over of all ${left.length}`}</Button>}
+        </details>
       )}
     </>
   );
@@ -116,26 +168,25 @@ const usePause = create(() => ({ on: false }));
  * Makes the songs that came over but weren't made yet when the studio was closed, one at a time. Only on the start
  * screen, because it is hard work for the computer and could be heard in a song that plays.
  */
-function Making({ changed }: { changed(): void }) {
+function Making({ changed, fail }: { changed(): void; fail(original: Original): void }) {
   const isPaused = usePause((s) => s.on);
   const [now, setNow] = useState({ at: 0, all: 0, title: '' });
-  const [failed, setFailed] = useState<string[]>([]);
   const [why, setWhy] = useState('');
   useEffect(() => {
     let isOver = false;
     (async () => {
       const left = await db.unmade();
       if (isPaused) { setNow({ at: 0, all: left.length, title: '' }); return; }
-      for (const [i, { revisionId, title }] of left.entries()) {
+      for (const [i, original] of left.entries()) {
         if (isOver) return;
-        setNow({ at: i + 1, all: left.length, title });
+        setNow({ at: i + 1, all: left.length, title: original.title });
         try {
-          await makeSong(revisionId, db, importDeps);
+          await makeSong(original.revisionId, db, importDeps);
           changed();
         } catch (e) {
           console.error(e);
           if (isFull(e)) { setWhy(FULL); break; }
-          setFailed((list) => [...list.filter((t) => t !== title), title]);
+          fail(original);
         }
       }
       if (!isOver) setNow({ at: 0, all: 0, title: '' });
@@ -151,11 +202,6 @@ function Making({ changed }: { changed(): void }) {
         </p>
       )}
       {why && <p className="notice" role="alert">{why}</p>}
-      {failed.length > 0 && (
-        <p className="notice" role="alert">
-          {plural(failed.length, 'song')} from BandLab could not be opened: {failed.join(', ')}. {failed.length === 1 ? 'It is' : 'They are'} kept, and OpenLabanda.Studio tries again next time.
-        </p>
-      )}
     </>
   );
 }

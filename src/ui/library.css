@@ -12,3 +12,7 @@
 .library .coming .library-state { color: var(--lamp); }
 .library li p { flex: 0 0 100%; font-size: 13px; overflow-wrap: anywhere; }
 .library-line .ctl-button { margin-top: 8px; }
+.library-left { width: 100%; font-size: 14px; }
+.library-left summary { padding: 8px 0; cursor: pointer; }
+.library-left ul { max-height: 240px; margin: 0 0 8px; padding: 0; overflow: auto; list-style: none; }
+.library-left li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
