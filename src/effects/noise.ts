@@ -5,13 +5,12 @@ export const noiseFrames = 2048;
 
 // One complex transform packs left and right. Equal gain on mirror bins applies the
 // same real mask to both channels, keeping the stereo image even on opposite phases.
-export const noiseProcessor = `${base}
+export const noiseRemover = `${base}
 const fft = ${fft.toString()}, twiddles = ${twiddles.toString()};
 const N = ${noiseFrames}, M = N - 1, H = N / 4, B = N / 2;
 const { cos, sin } = twiddles(N);
 const win = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
-registerProcessor('ol-noise', class extends Base {
-  static get parameterDescriptors() { return clocked(DESCRIPTORS); }
+class NoiseRemover extends Base {
   constructor() {
     super();
     this.input = [new Float32Array(N), new Float32Array(N)];
@@ -21,8 +20,14 @@ registerProcessor('ol-noise', class extends Base {
     this.floor = new Float64Array(B + 1);
     this.slow = new Float64Array(B + 1);
     this.mask = new Float64Array(B + 1);
+    // Whatever else is done to each band; nothing here.
+    this.also = new Float64Array(B + 1).fill(1);
     this.pos = 0; this.age = 0;
   }
+  /** Whether sound only passes through, delayed. */
+  idle(p) { return p.amount[0] < 0.00001; }
+  /** For those that build on this: set \`also\` from the power of each band. */
+  shape() {}
   frame(p) {
     const r = this.re, s = this.im, power = this.power;
     for (let i = 0; i < N; i++) {
@@ -66,9 +71,10 @@ registerProcessor('ol-noise', class extends Base {
       const target = min + (1 - min) * keep * keep * (3 - 2 * keep);
       this.mask[i] += (target - this.mask[i]) * (this.age <= 4 ? 1 : target > this.mask[i] ? 0.85 : close);
     }
+    this.shape(p, power, active);
     for (let i = 0; i < N; i++) {
       const j = i > B ? N-i : i;
-      const gain = (2*this.mask[j] + this.mask[Math.max(0,j-1)] + this.mask[Math.min(B,j+1)]) * 0.25;
+      const gain = (2*this.mask[j] + this.mask[Math.max(0,j-1)] + this.mask[Math.min(B,j+1)]) * 0.25 * this.also[j];
       r[i] *= gain; s[i] *= gain;
     }
     fft(s, r, cos, sin);
@@ -81,13 +87,13 @@ registerProcessor('ol-noise', class extends Base {
   }
   process([main], [out], p) {
     if (this.dead) return false;
-    const t = this.clock(p);
+    const t = this.clock(p), idle = this.idle(p);
     if (this.moved) this.age = 0;
     for (let i = 0; i < out[0].length; i++) {
       const j = this.pos;
       for (let c = 0; c < 2; c++) {
         const x = main[c] || main[0];
-        out[c][i] = p.amount[0] < 0.00001 ? this.input[c][j] : this.output[c][j];
+        out[c][i] = idle ? this.input[c][j] : this.output[c][j];
         this.output[c][j] = 0;
         this.input[c][j] = x ? ok(x[i]) : 0;
       }
@@ -96,4 +102,9 @@ registerProcessor('ol-noise', class extends Base {
     }
     return true;
   }
+}`;
+
+export const noiseProcessor = `${noiseRemover}
+registerProcessor('ol-noise', class extends NoiseRemover {
+  static get parameterDescriptors() { return clocked(DESCRIPTORS); }
 });`;
