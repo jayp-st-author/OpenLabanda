@@ -116,7 +116,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
             {signedIn && bands && screens && <><h2>Bands</h2><screens.BandLinks open={showBand} current={band} /></>}
             <hr />
             {link({ view: 'deleted', name: 'Deleted songs', icon: <Icon name="trash" /> }, bin.songs.length)}
-            <button type="button" onClick={openBandlabDialog}><Icon name="bring" /><span>{BRING_SONGS}</span></button>
+            {!phone && <button type="button" onClick={openBandlabDialog}><Icon name="bring" /><span>{BRING_SONGS}</span></button>}
           </nav>
           <p className="dim">
             {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
@@ -133,6 +133,8 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
             </section>
           ) : view === 'deleted' ? <Deleted {...bin} then={then} refresh={refresh} /> : (
             <section aria-label={[...PLACES, ...ONLINE_PLACES].find((p) => p.view === view)!.name}>
+              {/* The list has no room for it on a phone. Without any songs it is at the bottom. */}
+              {phone && view === 'bandlab' && !isEmpty && <Button icon="bring" className="home-bring" onClick={openBandlabDialog}>{BRING_SONGS}</Button>}
               <div className="home-tools">
                 {!isEmpty && <Menu className="ctl-button" label={`Sort by: ${SORTS[sort]}`} items={sortItems}><span>{SORTS[sort]}</span><Icon name="chevron" size={12} /></Menu>}
                 <span className="home-tools-gap" />

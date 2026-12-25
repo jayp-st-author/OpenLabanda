@@ -78,6 +78,12 @@ it('the Library on a phone begins at its top, however long it is', () => {
   expect([phone(old, '.home-body')['justify-content'], cutOff(old)]).toEqual(['center', ['.home-body']]);
 });
 
+it('the links of the Library go on in a second line on a phone, instead of out of sight', () => {
+  const nav = situations(rulesOf(read('home/home.css')), '.home-side nav').find((s) => s.page === 'html[data-size=\'phone\']')!.style;
+  expect(nav['flex-flow']).toBe('row wrap');
+  expect(nav).not.toHaveProperty('overflow-x');
+});
+
 it('no column that scrolls puts its content in the middle', () => {
   expect(every.length).toBeGreaterThan(500);
   expect(cutOff(every)).toEqual([]);

@@ -256,7 +256,12 @@ it('shows all of 40 songs on a phone, with the search and the tabs', async () =>
     await until(() => s.all('li').length).toBe(40);
     expect(names(s)).toHaveLength(40);
     expect(s.find('Search songs and people')).toBeDefined();
-    expect(s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words)).toEqual(['All songs', 'From BandLab', 'Deleted songs', 'Bring my BandLab songs']);
+    expect(s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words)).toEqual(['All songs', 'From BandLab', 'Deleted songs']);
+    // The row of links has no room for it, so it is on top of the view for these songs, and first in Import.
+    const bring = () => s.all('button').filter((b) => b.words === 'Bring my BandLab songs').length;
+    expect([bring(), labels(menu(s, 'Import'))[0]]).toEqual([0, 'Bring my BandLab songs']);
+    useHome.setState({ view: 'bandlab' }); refresh();
+    expect(bring()).toBe(1);
   } finally { useView.setState({ size: 'wide' }); }
 });
 
