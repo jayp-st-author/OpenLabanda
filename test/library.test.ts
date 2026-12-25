@@ -681,6 +681,20 @@ test.each<[string, object[]]>([
   expect(t.openlab.isQuiet()).toBe(true);
 });
 
+test('a file that is sent twice doesn\'t stop the library, and the last one counts', async () => {
+  const t = twoTabs();
+  const db = newTab();
+  const stop = new AbortController();
+  const over = receiveLibrary(t.openlab.self as unknown as Window, db, deps, () => {}, stop.signal);
+  const again = { ...file, blob: new Blob(['second']) };
+  for (const m of [library, begin, file, again, { type: 'end', problems: [], files: { samples: { a: file.path } } }]) t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...m });
+  await vi.waitFor(() => expect(t.log.map(({ data }) => data.type)).toEqual(['ready', 'have', 'got', 'got', 'saved']));
+  const [original] = await db.originals();
+  expect(await (await db.asset(original!.files[file.path]!))!.text()).toBe('second');
+  stop.abort();
+  expect(await over).toBe('');
+});
+
 test('it listens to nobody but the BandLab tab that opened it, and says when there is none', async () => {
   const t = twoTabs();
   const stop = new AbortController();
