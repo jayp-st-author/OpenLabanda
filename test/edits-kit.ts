@@ -319,7 +319,8 @@ export const EDITS: Record<string, Change> = {
   delete: onClip((p, r) => ops.removeRegions(p, only(r))),
   loop: clip((r, d) => ops.loopTo(r, round(r.start + r.duration * d.between(0.5, 2.5)))),
   stretch: clip((r, d) => ops.stretchTo(r, r.duration * d.pick([0.8, 1.25]))),
-  'clip gain': clip((r, d) => ({ ...r, gain: r.gain * d.pick([0.5, 1.5]) })),
+  // Less than 3 dB up: it can't make a note hit harder than it goes, but it can make the render louder.
+  'clip gain': clip((r, d) => ({ ...r, gain: r.gain * d.pick([0.5, 1.4]) })),
   'mute clip': clip((r) => ({ ...r, muted: !r.muted })),
   fades: clip((r, d) => ({ ...r, fadeIn: round(r.duration * d.between(0, 0.4)), fadeOut: round(r.duration * d.between(0, 0.4)) })),
   reverse: clip((r) => reverseRegion(r, lengthOf(r) ?? LONG), isAudio),
