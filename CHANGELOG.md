@@ -76,6 +76,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Stretching a clip and putting it back by hand brings back BandLab's sound, and a recording at its own speed is no longer sent through the stretcher. The speed came back as 0.9999999999, so OpenLabanda.Studio's effects played the clip instead. Moving a clip with a fade away from the start of the song and back no longer changes it either.
 - Held notes on an imported track are no longer struck twice when two places close together were changed. OpenLabanda.Studio's instrument began a held note again in its middle, in a made-up song 5.1 dB too loud. Now it begins where nobody hears it.
 - Notes and drum hits exactly halfway between two samples, like every other sixteenth at 120 bpm, no longer begin one sample earlier or later depending on where you start playing. That changed a hit by up to -16 dB. A part of a song without mastering now also exports with the same synth sound as the whole, where it differed by up to -39 dB.
 - A new note on an imported track no longer brings the end of a loud chord with it. It was taken from a place in BandLab's recording where such a chord had just been let go, in a made-up song 8.4 dB too loud for a second. Now another place is used, or OpenLabanda.Studio's instrument.

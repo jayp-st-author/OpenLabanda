@@ -333,6 +333,9 @@ describe('what of the rest stays after an edit', () => {
       expect(cut.tracks[0]!.regions).not.toHaveLength(1);
       for (const t of [5, 30, 30.2, 55]) expect(still(was, cut, t), Object.keys(change)[0]).toBe(1);
     }
+    // Moved away and back by hand, a clip may begin a hair after the song does.
+    const faded = updateTrack(p, 'dry', { regions: [{ ...clip, fadeIn: 1 }] });
+    expect(still(faded, updateTrack(faded, 'dry', { regions: [{ ...clip, fadeIn: 1, start: 0.1 + 0.2 - 0.3 }] }), 0.5)).toBe(1);
     const tune = midiTrack('dry', [0, 10, 20, 30].map((start) => ({ start, pitch: 60, velocity: 0.8, duration: 1 })), { duration: 60 });
     const was = { ...p, tracks: [tune, ...p.tracks.slice(1)] };
     const now = { ...p, tracks: [{ ...tune, regions: tune.regions.map((r) => (r.type === 'midi' ? { ...r, notes: r.notes.map((n, i) => (i === 1 ? { ...n, pitch: 62 } : n)) } : r)) }, ...p.tracks.slice(1)] };

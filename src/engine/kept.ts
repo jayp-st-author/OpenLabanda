@@ -55,9 +55,12 @@ const near = (a: number, b: number): boolean => Math.abs(a - b) < NEAR;
 /** A part of a clip that sounds the same as any other with the same `what`, counted from `anchor`. */
 interface Sound { from: number; to: number; what: string; anchor: number; /** Where its fade begins or ends. */ edge: number }
 
+/** Stretched and back again, a clip has its old numbers, but for the last digits. */
+const even = (x: number): string => x.toFixed(6);
 const contentOf = (r: AudioRegion): string => {
   const edits = r.pitchEdits?.length ? digest(JSON.stringify(r.pitchEdits)) : '';
-  return [r.assetId, r.gain, r.playbackRate, r.playbackRate !== 1 && r.preservePitch, r.pitchShift, r.reversed, edits].join();
+  const rate = even(r.playbackRate);
+  return [r.assetId, r.gain, rate, rate !== even(1) && r.preservePitch, r.pitchShift, r.reversed, edits].join();
 };
 /** Timeline position of the first moment of its content, which may lie outside the clip. */
 const anchorOf = (r: AudioRegion): number => r.start - r.offset / r.playbackRate;
@@ -67,11 +70,11 @@ export function audioSounds(r: AudioRegion): Sound[] {
   const end = regionEnd(r);
   const content = contentOf(r);
   const parts = fadeIn + fadeOut > r.duration
-    ? [{ a: start, b: end, what: `${content}/${fadeIn}/${fadeOut}/${r.duration}`, edge: start }]
+    ? [{ a: start, b: end, what: `${content}/${even(fadeIn)}/${even(fadeOut)}/${even(r.duration)}`, edge: start }]
     : [
-      { a: start, b: start + fadeIn, what: `${content}/${fadeIn}`, edge: start },
+      { a: start, b: start + fadeIn, what: `${content}/${even(fadeIn)}`, edge: start },
       { a: start + fadeIn, b: end - fadeOut, what: content, edge: 0 },
-      { a: end - fadeOut, b: end, what: `${content}\\${fadeOut}`, edge: end },
+      { a: end - fadeOut, b: end, what: `${content}\\${even(fadeOut)}`, edge: end },
     ];
   const out: Sound[] = [];
   for (const repeat of repeats(r, start, end)) {

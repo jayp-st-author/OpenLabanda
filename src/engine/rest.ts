@@ -64,7 +64,7 @@ function soundsOf(r: Region, { kind, regions }: Track, after: string, rate: numb
   if (clipWork(regions) > MANY) return [{ from: r.start, to: regionEnd(r), what: digest(JSON.stringify({ ...r, id: '', name: '' })) + after }];
   const frame = (time: number) => Math.round(time * rate);
   return (r.type === 'audio' ? audioSounds(r) : noteSounds(r, kind === 'drums')).map(({ from, to, what, anchor, edge }) => (
-    { from, to, what: `${what}@${frame(anchor)}${edge ? `/${frame(edge)}` : ''}${after}` }
+    { from, to, what: `${what}@${frame(anchor)}${frame(edge) ? `/${frame(edge)}` : ''}${after}` }
   ));
 }
 

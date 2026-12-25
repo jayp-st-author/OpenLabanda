@@ -38,6 +38,13 @@ describe('which sound plays when', () => {
     expect(pieces(edited(cut, clip('c', { start: 16 }))).length).toBe(3);
     const back = edited(edited(t, clip('b', { start: 6 })), clip('b', { start: 5 }));
     expect([isWhole(back), back.exact!.made!.regions === t.regions]).toEqual([true, true]);
+    // Stretched and back again, whatever the last digits of its speed and fades are by then.
+    for (const [playbackRate, k] of [[1, 1.1], [1, 0.7], [1.0833, 1.1], [0.77, 1.3]] as const) {
+      const old = three();
+      old.regions[1] = { ...old.regions[1]!, playbackRate, fadeIn: 0.3, fadeOut: 0.7 } as AudioRegion;
+      const same = edited(old, (p) => ops.mapRegions(ops.mapRegions(p, new Set(['b']), (r) => ops.stretchTo(r, r.duration * k)), new Set(['b']), (r) => ops.stretchTo(r, 3)));
+      expect([isWhole(same), playbackRate !== 1 || (same.regions[1] as AudioRegion).playbackRate === 1]).toEqual([true, true]);
+    }
   });
 
   test('a deleted, muted or trimmed clip only changes its own place, until the effects have rung out', () => {

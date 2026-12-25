@@ -400,9 +400,10 @@ export function stretchTo(r: Region, duration: number): Region {
   const length = Math.max(MIN_LENGTH, duration);
   const k = length / r.duration;
   const common = { duration: length, loopLength: loopOf(r.loopLength * k), fadeIn: r.fadeIn * k, fadeOut: r.fadeOut * k };
-  return r.type === 'audio'
-    ? { ...r, ...common, playbackRate: r.playbackRate / k }
-    : { ...r, ...common, offset: r.offset * k, notes: scaleNotes(r.notes, k) };
+  if (r.type === 'midi') return { ...r, ...common, offset: r.offset * k, notes: scaleNotes(r.notes, k) };
+  const rate = r.playbackRate / k;
+  // Back at its own speed, a recording plays as it is, not stretched by next to nothing.
+  return { ...r, ...common, playbackRate: Math.abs(rate - 1) < 1e-9 ? 1 : rate };
 }
 
 // --- Notes ----------------------------------------------------------------------------------
