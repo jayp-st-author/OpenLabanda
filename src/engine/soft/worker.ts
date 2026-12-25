@@ -6,7 +6,7 @@ import { createGraph, realDeps } from '../graph.ts';
 import { isPieced, isUncut, isWhole } from '../kept.ts';
 import { type Match, matches } from '../match.ts';
 import type { Shares } from '../mastering.ts';
-import type { AudioSource, Clip } from '../regions.ts';
+import { type AudioSource, type Clip, stored } from '../regions.ts';
 import { keepSpans, type Span } from '../stretch.ts';
 import { names, OfflineAudioContext } from './context.ts';
 import { AudioBuffer } from './core.ts';
@@ -97,9 +97,9 @@ function sourceOf(sounds: Sound[]): { audio: AudioSource; idOf: Map<object, Id> 
     let buffer = buffers.get(id);
     if (!buffer) {
       const { clip, channels: numberOfChannels, length, sampleRate } = sound;
-      const whole = clip?.segments.length === 1 && clip.channels[0]!.length === length;
+      const whole = clip && !clip.values && clip.segments.length === 1 && clip.channels[0]!.length === length;
       buffer = new AudioBuffer({ length, numberOfChannels, sampleRate }, whole ? clip.channels as Float32Array<ArrayBuffer>[] : undefined);
-      if (clip && !whole) clip.channels.forEach((data, c) => { for (const s of clip.segments) buffer!.copyToChannel(data.subarray(s.from, s.from + s.frames), c, s.at); });
+      if (clip && !whole) clip.channels.forEach((_, c) => { for (const s of clip.segments) buffer!.copyToChannel(stored(clip, c, s.from, s.from + s.frames), c, s.at); });
       buffers.set(id, buffer);
       idOf.set(buffer, id);
       if (sound.spans) keepSpans(buffer as unknown as globalThis.AudioBuffer, sound.spans);

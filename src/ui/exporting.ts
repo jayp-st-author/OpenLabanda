@@ -2,6 +2,7 @@
 import type { Project } from '../model/types.ts';
 import { usableMix } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
+import { inWords } from '../engine/memory.ts';
 import { renderProject } from '../engine/offline.ts';
 import { exportMidi } from '../export/midi.ts';
 import type { M4aBitrate } from '../export/m4a.ts';
@@ -77,6 +78,8 @@ export async function exportSong(project: Project, options: ExportOptions, signa
   };
   try {
     return await Promise.race([work(), stopped]);
+  } catch (error) {
+    throw inWords(error, 'There isn\'t enough free memory to export this, so no file was made. Your song is safe.');
   } finally {
     setTimeout(() => window.removeEventListener('unhandledrejection', quiet), 10_000);
   }
