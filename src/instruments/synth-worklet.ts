@@ -417,6 +417,7 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       { name: 'bend', defaultValue: 0, automationRate: 'k-rate' },
       { name: 'kill', defaultValue: 0, automationRate: 'a-rate' },
       { name: 'song', defaultValue: 0, automationRate: 'k-rate' },
+      { name: 'fine', defaultValue: 0, automationRate: 'k-rate' },
     ];
   }
   constructor({ processorOptions: o }) {
@@ -534,7 +535,7 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
     for (let i = 0; i < k.length; i++) if (k[i] !== this.killed) { this.killed = k[i]; events.push({ i, l: -1, v: -1 }); }
     if (!events.length && !this.voices.length && this.quiet > 0.15 * SR) return true;
     // Not while something rings: chorus and tremolo would jump.
-    if (!this.voices.length) this.song = params.song[0];
+    if (!this.voices.length) this.song = params.song[0] + params.fine[0];
     this.L.fill(0); this.R.fill(0);
     let at = 0;
     if (events.length) {
