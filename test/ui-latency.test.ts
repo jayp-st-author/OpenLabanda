@@ -4,7 +4,7 @@ import type { AudioRegion } from '../src/model/types.ts';
 import { studio, ui } from './ui-kit.ts';
 
 const SR = 44100;
-class Real extends AudioContext { constructor() { super({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions); } }
+class Real extends AudioContext { constructor() { super({ sampleRate: SR }); } }
 // The kit puts a context there that never runs. This one runs, without the computer's sound output.
 Object.defineProperty(globalThis, 'AudioContext', { get: () => Real, set() {}, configurable: true });
 

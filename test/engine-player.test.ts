@@ -13,7 +13,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let player: Player;
 async function open(p: Project) {
   const deps = standIns();
-  player = new Player(store, { deps, context: new AudioContext({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions) });
+  player = new Player(store, { deps, context: new AudioContext({ sampleRate: SR }) });
   await player.setProject(p);
   // Meters are there once somebody looks at them, as the screen does from the start.
   for (const id of ['master', ...p.tracks.map((t) => t.id)]) player.level(id);
@@ -181,7 +181,7 @@ describe('transport', () => {
     }) as unknown as AudioStore;
     const put = (id: string, v: number) => { files.set(id, level(v)); progress(files.size, 3); };
     const heard = (v: number) => vi.waitFor(() => expect(player.level('master').peak).toBeCloseTo(v, 4), 3000);
-    player = new Player(slow, { deps: standIns(), context: new AudioContext({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions) });
+    player = new Player(slow, { deps: standIns(), context: new AudioContext({ sampleRate: SR }) });
     const opening = player.setProject(p);
     await vi.waitFor(() => expect(progress).toHaveLength(0));
     await player.play(0);
@@ -265,7 +265,7 @@ describe('transport', () => {
     const unedited: Project = { ...plain, exactMix: { assetId: 'late', delay: 0, masterVolume: 1, signature: soundSignature(plain) } };
     const muted = { ...unedited, tracks: unedited.tracks.map((t) => ({ ...t, muted: true })) };
     const heard: boolean[] = [];
-    player = new Player(store, { deps: standIns(), context: new AudioContext({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions) });
+    player = new Player(store, { deps: standIns(), context: new AudioContext({ sampleRate: SR }) });
     player.onHeardMix = (now) => {
       expect(player.heardMix).toBe(now);
       heard.push(now);
@@ -291,7 +291,7 @@ describe('transport', () => {
       // Ready from the start, it is told as well.
       await player.dispose();
       heard.length = 0;
-      player = new Player(store, { deps: standIns(), context: new AudioContext({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions) });
+      player = new Player(store, { deps: standIns(), context: new AudioContext({ sampleRate: SR }) });
       player.onHeardMix = (now) => heard.push(now);
       await player.setProject(unedited);
       expect(heard).toEqual([true]);

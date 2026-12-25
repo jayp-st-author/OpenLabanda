@@ -20,7 +20,7 @@ beforeEach(() => {
       enumerateDevices: async () => [{ kind: 'audioinput', deviceId: 'm', label: '' }, { kind: 'videoinput', deviceId: 'v', label: '' }],
     },
   });
-  ctx = new AudioContext({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions);
+  ctx = new AudioContext({ sampleRate: SR });
   // A counter instead of a microphone: any lost or repeated sample shows.
   ctx.createMediaStreamSource = () => {
     const buffer = ctx.createBuffer(1, 5 * SR, SR);

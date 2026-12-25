@@ -5,6 +5,12 @@ import { addRegion, addTrack, newAudioRegion, newMidiRegion, newProject, newTrac
 import { useStudio } from '../src/model/store.ts';
 import type { Project } from '../src/model/types.ts';
 
+// A context that never opens the computer's sound output.
+class SilentContext extends OfflineAudioContext {
+  outputLatency = 0;
+  baseLatency = 0;
+  constructor() { super(2, 128, 44100); }
+}
 const load = async () => ({
   actions: await import('../src/ui/actions.ts'), gestures: await import('../src/ui/timeline/gestures.ts'), layout: await import('../src/ui/timeline/layout.ts'),
   session: await import('../src/ui/session.ts'), files: await import('../src/ui/files.ts'), song: await import('../src/ui/song.ts'),
@@ -24,7 +30,7 @@ export const none = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: f
 beforeAll(async () => {
   const kept = new Map<string, string>();
   Object.assign(globalThis, {
-    window: globalThis, innerWidth: 1440, innerHeight: 900, requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, addEventListener: () => {}, removeEventListener: () => {},
+    AudioContext: SilentContext, window: globalThis, innerWidth: 1440, innerHeight: 900, requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, addEventListener: () => {}, removeEventListener: () => {},
     localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) },
   });
   // On a server zustand shows a store's first state; here the present one matters.

@@ -10,7 +10,7 @@ let toEffect: typeof import('../src/ui/dock/chain.ts')['toEffect'];
 beforeAll(async () => { ({ toEffect } = await import('../src/ui/dock/chain.ts')); });
 
 const SR = 44100;
-class Real extends AudioContext { constructor() { super({ sampleRate: SR, sinkId: { type: 'none' } } as AudioContextOptions); } }
+class Real extends AudioContext { constructor() { super({ sampleRate: SR }); } }
 // The kit puts a context there that never runs. This one runs, without the computer's sound output.
 Object.defineProperty(globalThis, 'AudioContext', { get: () => Real, set() {}, configurable: true });
 
