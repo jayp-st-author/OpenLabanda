@@ -112,7 +112,8 @@ own dry sound +                                         +-> guide -> effects add
 - Both chains need the clips and the instrument, so a guided track counts as edited (`isPieced`), and its recordings are loaded. Until they are there, it plays the render without the change. Where one of its clips plays our own sound, that is *now*.
 - Effects that change the pitch (`TUNING`) are left out, because no filter turns one note into another. If they are set as before, the others can be changed.
 - `was` counts towards `MOST_MADE`. Songs that knew their effects before there was `was` only get it from the untouched song. If a track in one had been changed and set back to Exact, it doesn't get any: its changes weren't heard, and still aren't.
-- A gain leaves phases alone. So a change that takes away most of a reverb or an echo makes the render softer where they ring, but doesn't make it dry.
+- A gain leaves phases alone. So a change that takes away most of a reverb or an echo makes the render softer where they ring, but doesn't make it dry. After an equaliser or an overdrive is turned off, the turn it gave the waves is still there. Neither changes how loud any frequency is.
+- Measured against a known truth, on 23 tracks of three real songs: 43 changed knobs are off by 0.8 dB in loudness on average and 98.7 % similar, where our own effects are off by 4.4 dB and 84 % similar. Of 23 effects turned off, the loudness is off by 1.8 dB instead of 3.8, but the similarity is 79 % instead of 85, because of those phases.
 
 ### Our own sound of an imported track
 
