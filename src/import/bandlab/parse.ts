@@ -32,7 +32,6 @@ const maybe = (v: unknown): number | undefined => {
 };
 const num = (v: unknown, fallback: number, min = -Infinity, max = Infinity) =>
   clamp(maybe(v) ?? fallback, min, max);
-/** For keys that come from the file: finds only what was put there, not what every object inherits. */
 /**
  * What some kinds of vocal tuning do besides tuning, as effects at the start of the chain. Measured. 'natural' evens out
  * a little; 'modernRap' puts a copy one octave lower under the voice and evens out a lot.
@@ -43,6 +42,7 @@ const TUNING_KINDS: Record<string, Json[]> = {
   modernRap: [{ slug: 'modernRap' }, { slug: 'compr1176', params: { gain: 14, makeup: -1, attack: 4, release: 7.5, ratio: '4' } }],
 };
 
+/** For keys that come from the file: finds only what was put there, not what every object inherits. */
 const own = <T>(map: Record<string, T>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
 /** Seconds. No song is longer, and numbers up to here stay finite in every sum we make. */
 const DAY = 86_400;
