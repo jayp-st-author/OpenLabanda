@@ -12,6 +12,7 @@ import { readMidi } from '../midi/file.ts';
 import { readBundle } from '../storage/bundle.ts';
 import { openZip } from '../storage/zip.ts';
 import { edit, song } from './actions.ts';
+import { coverFrom } from './cover.ts';
 import { plural } from './format.ts';
 import { db, toast, toastError, transport } from './session.ts';
 import { readSound } from './sounds.ts';
@@ -28,7 +29,7 @@ export const importDeps: ImportDeps = {
     const m = readMidi(bytes);
     return { ...m, bpm: m.bpm ?? 120, timeSignature: m.timeSignature ?? [4, 4] };
   },
-  effectForBandlab, resolveParams, matchImported,
+  effectForBandlab, resolveParams, matchImported, coverFrom,
 };
 
 const busy = (text: string, fraction = 0) => useApp.setState({ busy: { text, fraction } });

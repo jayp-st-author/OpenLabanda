@@ -31,7 +31,7 @@ function checkManifest(manifest: Json): void {
     throw new Error('This wasn\'t made by the OpenLabanda.Studio exporter, so it can\'t be opened as a BandLab song.');
   }
   if (typeof manifest.version !== 'number') throw new Error(damaged);
-  if (manifest.version > 1) {
+  if (manifest.version > 2) {
     throw new Error('This song was saved by a newer exporter than this version of OpenLabanda.Studio understands. Reload OpenLabanda.Studio to update it, then try again.');
   }
 }
@@ -119,9 +119,16 @@ export async function importBandlab(
   const usable = (list: [string, string][]) => Object.fromEntries(list.filter((e) => blobs.has(e[1])));
   const { project, assetPaths } = parseRevision({
     ...revision, id: revision.id || manifest.revisionId, name: revision.name || manifest.title,
+    // From version 2 on, what BandLab's list of songs says of it.
+    song: { ...(revision.song as Json | undefined), ...(manifest.song as Json | undefined) },
   }, {
     samples: usable(samples), renders: usable(renders), mixdown: mixdown && blobs.has(mixdown) ? mixdown : null,
   }, { ...deps, midi, durations, assetId });
+
+  // Nobody misses a picture that can't be read, so no note says so.
+  const picture = (manifest.files as Json | undefined)?.cover;
+  const cover = typeof picture === 'string' && names.has(picture) && await source.read(picture).then((blob) => deps.coverFrom?.(blob)).catch(() => undefined);
+  if (cover) project.cover = cover;
 
   const problems = Array.isArray(manifest.problems) ? manifest.problems.filter((p) => typeof p === 'string') : [];
   if (problems.length) {

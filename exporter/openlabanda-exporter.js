@@ -102,6 +102,19 @@ function revisionIdFrom(link) {
   return id && /^[\w-]{6,64}$/.test(id) ? id : null;
 }
 
+/**
+ * The id of the person who is signed in, from the addresses BandLab's page has asked for, or null. Other people's ids
+ * are in some of those too, also in lists of songs, so an address that only oneself asks for comes before a list.
+ * @param {string[]} addresses oldest first
+ */
+function userIdFrom(addresses) {
+  const ids = (/** @type {string} */ what) => addresses.flatMap((address) => (
+    new RegExp(`^https://www.bandlab.com/api/v[\\d.]+/users/([\\w-]{6,64})/(?:${what})`).exec(address)?.[1] ?? []));
+  const own = ids('conversations/count|membership-plan');
+  const lists = ids('songs\\?');
+  return lists.findLast((id) => own.includes(id)) ?? own.at(-1) ?? lists.at(-1) ?? null;
+}
+
 /** A copy of BandLab's data without anything that could grant access. @returns {any} */
 function withoutSecrets(/** @type {any} */ value) {
   if (Array.isArray(value)) return value.map(withoutSecrets);
@@ -195,14 +208,16 @@ function createZip(write, at = 0) {
  *
  * Many songs over one line. `library` answers with what is already there, `song` is the sink of one of them.
  * @typedef {{
- *   library: (songs: Song[]) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' }>, free: number | null }>,
+ *   library: (songs: { revisionId: string, title: string }[]) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' }>, free: number | null }>,
  *   song: (revisionId: string, part: Part) => Sink,
  *   finish: (stopped: string | null, failed: Failed[]) => void,
  * }} LibrarySink
  *
- * @typedef {{ revisionId: string, title: string }} Song
+ * A song of a library. BandLab's list doesn't say its newest version, `revisionId`; `exportLibrary` looks that up when
+ * it is missing, and notes it here with what BandLab says `about` the song.
+ * @typedef {{ id?: string, revisionId?: string, title: string, about?: any }} Song
  * @typedef {'project' | 'renders'} Part
- * @typedef {{ revisionId: string, title: string, reason: string }} Failed
+ * @typedef {{ revisionId: string, title: string, reason: string }} Failed with the song's `id` when its newest version isn't known
  */
 
 /** @param {(bytes: Uint8Array) => unknown} write @returns {Sink} */
@@ -259,6 +274,8 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.
       if (begun && data.again) return;
+      // Looking up many songs takes longer than it would wait for a tab that says nothing.
+      if (data.again) post({ type: 'busy' });
       if (begun) return fail('OpenLabanda.Studio\'s tab was reloaded before the song was complete.');
       ready = true;
       answered('ready');
@@ -337,6 +354,29 @@ function typeOf(b) {
   return null;
 }
 
+/** @param {Uint8Array} b */
+function pictureTypeOf(b) {
+  const text = (/** @type {number} */ from, /** @type {number} */ to) => String.fromCharCode(...b.subarray(from, to));
+  return b[0] === 0xff && b[1] === 0xd8 ? 'jpg' : text(1, 4) === 'PNG' ? 'png' : text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP' ? 'webp' : null;
+}
+
+/**
+ * The address of a song's own picture, or null. BandLab's image servers take a size after the address, and the
+ * studio makes it 320 wide.
+ * @param {any} picture
+ */
+function pictureAddress(picture) {
+  const url = picture?.url;
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || picture.isDefault) return null;
+  return /\?|\.\w{3,4}$/.test(url) ? url : `${url.replace(/(\/\d+x\d+)?\/?$/, '')}/640x640`;
+}
+
+const list = (/** @type {any} */ v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+const text = (/** @type {any} */ v) => (typeof v === 'string' ? v.trim() : '');
+const nameOf = (/** @type {any} */ person) => text(person?.name) || text(person?.username);
+const isId = (/** @type {any} */ v) => typeof v === 'string' && /^[\w-]{6,64}$/.test(v);
+const reason = (/** @type {number} */ status) => (status ? `BandLab answered with error ${status}` : 'there was no answer');
+
 /** BandLab wants no more requests, or not from us. Ends the export early but keeps what was saved. */
 class Stopped extends Error {}
 /** The sign-in wasn't accepted. For a library that may be about this one song. */
@@ -349,6 +389,8 @@ class Refused extends Stopped {}
  * @returns {{ lastCall: number, slowDowns: number, headers: Record<string, string> | null, answered?: Set<string> }}
  */
 const newPace = () => ({ lastCall: -Infinity, slowDowns: 0, headers: null });
+/** The same for a whole library, from its list to its last song. @returns {ReturnType<typeof newPace>} */
+const libraryPace = () => ({ ...newPace(), answered: new Set() });
 
 /** @param {Every} every @returns {(ms: number, signal: AbortSignal) => Promise<unknown>} */
 const sleeper = (every) => (ms, signal) => new Promise((resolve, reject) => {
@@ -359,43 +401,28 @@ const sleeper = (every) => (ms, signal) => new Promise((resolve, reject) => {
   signal.addEventListener('abort', cancel);
 });
 
-/**
- * Reads one project and hands it to `sink`. Files that fail are listed in the manifest's
- * `problems`; only a project that can't be read at all, a cancel or a failing disk ends in an error.
- * If BandLab wanted it to stop, `stopped` says so.
- *
- * @param {{
- *   revisionId: string,
- *   sink: Sink,
- *   getHeaders: (signal: AbortSignal, again: boolean) => Promise<Record<string, string>>,
- *   signal?: AbortSignal,
- *   onProgress?: (p: { done: number, total: number, text: string }) => void,
- *   base?: string, staticBase?: string, fetch?: typeof fetch,
- *   now?: () => number, every?: Every, sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>,
- *   clock?: () => number, parts?: 'all' | Part, have?: Map<string, string>, pace?: ReturnType<typeof newPace>,
- * }} options `getHeaders` gives the page's own API headers; `again` asks for
- * new ones, because BandLab refused the last. `clock` is for how long something may take. `parts` leaves out the tracks' WAVs, or everything else.
- * `have` holds the files the other side has, path without ending to whole path; what is sent is added.
- * @returns {Promise<{ title: string, problems: string[], stopped: Stopped | null, isStuck: boolean }>}
- * `isStuck` when none of the tracks it asked for came
- */
-async function exportSong({
-  revisionId, sink, getHeaders, signal = new AbortController().signal, onProgress = () => {},
-  base = 'https://www.bandlab.com/api/v1.3', staticBase = 'https://static.bandlab.com',
-  fetch = globalThis.fetch.bind(globalThis), now = Date.now, every = pageTimer(globalThis), sleep = sleeper(every),
-  clock = now, parts = 'all', have = new Map(), pace = newPace(),
-}) {
-  let done = 0;
-  let total = 1;
-  const say = (/** @type {string} */ text) => onProgress({ done, total, text });
+const API = 'https://www.bandlab.com/api/v1.3';
 
+/**
+ * What every request goes through, so that they all keep to one pace.
+ * @typedef {{
+ *   getHeaders: (signal: AbortSignal, again: boolean) => Promise<Record<string, string>>,
+ *   signal?: AbortSignal, say?: (text: string) => void, fetch?: typeof fetch, now?: () => number, every?: Every,
+ *   sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>, clock?: () => number, pace?: ReturnType<typeof newPace>,
+ * }} Net
+ * @param {Net} net
+ */
+function requester({
+  getHeaders, signal = new AbortController().signal, say = () => {}, fetch = globalThis.fetch.bind(globalThis),
+  now = Date.now, every = pageTimer(globalThis), sleep = sleeper(every), clock = now, pace = newPace(),
+}) {
   /**
    * One request, strictly after the previous one, and its answer: `data` is JSON from the API and
    * bytes from elsewhere, or null when it broke off. No answer at all counts as status 0. A `guess`
-   * is an address that may not exist: it is not worth a new sign-in or a second try. In a library, `steady`
+   * is an address that may not exist, or not let this page read it: it is not worth a new sign-in or a second try. In a library, `steady`
    * is worth another try after an error of BandLab's.
    */
-  async function request(/** @type {string} */ url, { api = false, method = 'GET', guess = false, steady = false } = {}) {
+  return async function request(/** @type {string} */ url, { api = false, method = 'GET', guess = false, steady = false } = {}) {
     for (let refused = 0, tries = 0; ;) {
       signal.throwIfAborted();
       if (api) {
@@ -405,7 +432,7 @@ async function exportSong({
         pace.lastCall = now();
       }
       const limit = new AbortController();
-      const end = clock() + (api ? 60_000 : 900_000);
+      const end = clock() + (api || guess ? 60_000 : 900_000);
       const stopLimit = every(() => { if (clock() >= end) limit.abort(); }, 1000);
       let status = 0;
       let after = null;
@@ -430,7 +457,7 @@ async function exportSong({
       }
       if (pace.answered) {
         const { origin } = new URL(url);
-        const isLost = isCut && (api ? !status : pace.answered.has(origin));
+        const isLost = isCut && (api ? !status : !guess && pace.answered.has(origin));
         const wait = WAITS[tries++];
         if ((isLost && wait) || (steady && status >= 500 && tries < 4)) {
           say(`${isLost ? 'There is no connection' : `BandLab answered with error ${status}`}. Trying again in ${wait} seconds.`);
@@ -459,8 +486,108 @@ async function exportSong({
       }
       return { ok: status >= 200 && status < 300, status, data };
     }
+  };
+}
+
+/**
+ * The songs in somebody's Library on BandLab, the last changed first, in the portions BandLab gives. Other people's songs
+ * that this person may not edit are left out. `others` are the names of everybody else on the song.
+ * @param {Net & { userId: string, base?: string }} options
+ * @returns {AsyncGenerator<{ id: string, title: string, modifiedOn: string, isMine: boolean, others: string[] }[]>}
+ */
+async function* listSongs({ userId, base = API, ...net }) {
+  const request = requester(net);
+  const seen = new Set();
+  for (let after = ''; ;) {
+    const { ok, status, data } = await request(`${base}/users/${encodeURIComponent(userId)}/songs?${after ? `after=${encodeURIComponent(after)}&` : ''}limit=30`, { api: true, steady: true });
+    if (!ok) throw new Error(`${reason(status)[0].toUpperCase()}${reason(status).slice(1)}. Try again later.`);
+    if (!Array.isArray(data?.data)) throw new Error('BandLab\'s answer could not be read. Try again later.');
+    yield list(data.data).filter((s) => isId(s.id) && (s.canEdit !== false || s.author?.id === userId)).map((s) => ({
+      id: s.id, title: text(s.name) || 'Untitled song', modifiedOn: text(s.modifiedOn), isMine: s.author?.id === userId,
+      others: [...new Set([s.author, ...list(s.collaborators)].filter((p) => p?.id !== userId).map(nameOf).filter(Boolean))],
+    }));
+    const { cursors, limit } = data.paging ?? {};
+    seen.add(after);
+    after = cursors?.after ? String(cursors.after) : '';
+    if (!data.data.length || data.data.length < (Number(limit) || 30) || seen.has(after)) return;
   }
-  const reason = (/** @type {number} */ status) => (status ? `BandLab answered with error ${status}` : 'there was no answer');
+}
+
+/**
+ * Asks for the newest version of every song that lacks it. Ends in an error when BandLab wants no more requests, or after
+ * three songs in a row that can't be read.
+ * @param {Song[]} songs @param {Net & { base?: string, onProgress: (p: { fraction: number, song: string, text: string }) => void }} options
+ * @returns {Promise<Map<Song, string>>} the songs that could not be looked up, and why
+ */
+async function lookUp(songs, { base = API, onProgress, ...net }) {
+  const missing = songs.filter((s) => !s.revisionId);
+  const lost = new Map();
+  let at = 0;
+  const say = (/** @type {string} */ text) => onProgress({ fraction: 0, song: `Looking up ${at} of ${missing.length}`, text });
+  const request = requester({ ...net, say });
+  let wasRefused = false;
+  /** @type {Song[]} */
+  let inARow = [];
+  for (const song of missing) {
+    at++;
+    say('');
+    try {
+      const { ok, status, data } = await request(`${base}/songs/${encodeURIComponent(song.id ?? '')}`, { api: true, steady: true });
+      if (!ok) {
+        throw new Error(status === 403 || status === 404 ? 'BandLab didn\'t find this song, or your account can\'t open it.'
+          : `The song could not be looked up: ${reason(status)}. Try again later.`);
+      }
+      if (!isId(data?.revision?.id)) throw new Error('BandLab doesn\'t say which version of this song is the newest.');
+      song.revisionId = data.revision.id;
+      song.about = data;
+      wasRefused = false;
+      inARow = [];
+    } catch (error) {
+      net.signal?.throwIfAborted();
+      // As in `exportLibrary`: one song may be closed to this person, two mean that nobody is signed in any more.
+      const isRefused = error instanceof Refused;
+      if (error instanceof Stopped && (wasRefused || !isRefused)) throw error;
+      wasRefused = isRefused;
+      lost.set(song, /** @type {Error} */ (error).message);
+      inARow.push(song);
+      if (inARow.length === 3) throw new Error(`Three songs in a row could not be looked up: ${inARow.map(({ title }) => `'${title}'`).join(', ')}. Try again later, or untick them to go on with the others.`);
+    }
+  }
+  return lost;
+}
+
+/**
+ * Reads one project and hands it to `sink`. Files that fail are listed in the manifest's
+ * `problems`; only a project that can't be read at all, a cancel or a failing disk ends in an error.
+ * If BandLab wanted it to stop, `stopped` says so.
+ *
+ * @param {{
+ *   revisionId: string,
+ *   sink: Sink,
+ *   getHeaders: (signal: AbortSignal, again: boolean) => Promise<Record<string, string>>,
+ *   signal?: AbortSignal,
+ *   onProgress?: (p: { done: number, total: number, text: string }) => void,
+ *   base?: string, staticBase?: string, fetch?: typeof fetch,
+ *   now?: () => number, every?: Every, sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>,
+ *   clock?: () => number, parts?: 'all' | Part, have?: Map<string, string>, pace?: ReturnType<typeof newPace>, song?: any,
+ * }} options `getHeaders` gives the page's own API headers; `again` asks for
+ * new ones, because BandLab refused the last. `clock` is for how long something may take. `parts` leaves out the tracks' WAVs, or everything else.
+ * `song` is what BandLab says about the song itself, when that is known; otherwise the project's own data has to do.
+ * `have` holds the files the other side has, path without ending to whole path; what is sent is added.
+ * @returns {Promise<{ title: string, problems: string[], stopped: Stopped | null, isStuck: boolean }>}
+ * `isStuck` when none of the tracks it asked for came
+ */
+async function exportSong({
+  revisionId, sink, getHeaders, signal = new AbortController().signal, onProgress = () => {},
+  base = API, staticBase = 'https://static.bandlab.com',
+  fetch = globalThis.fetch.bind(globalThis), now = Date.now, every = pageTimer(globalThis), sleep = sleeper(every),
+  clock = now, parts = 'all', have = new Map(), pace = newPace(), song = undefined,
+}) {
+  let done = 0;
+  let total = 1;
+  const say = (/** @type {string} */ text) => onProgress({ done, total, text });
+
+  const request = requester({ getHeaders, signal, say, fetch, now, every, sleep, clock, pace });
 
   /** @returns {Promise<{ bytes: Uint8Array, type: string } | string>} the file, or what went wrong */
   async function download(/** @type {string} */ url) {
@@ -481,8 +608,6 @@ async function exportSong({
   }
   if (!revision || typeof revision !== 'object') throw new Error('BandLab\'s answer could not be read. Try again later.');
 
-  const list = (/** @type {any} */ v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
-  const text = (/** @type {any} */ v) => (typeof v === 'string' ? v.trim() : '');
   const tracks = list(revision.tracks).filter((t) => t.id);
   const samples = new Map(list(revision.samples).filter((s) => s.id && s.status !== 'Empty' && s.name !== 'regions-mix').map((s) => [String(s.id), s]));
   // The mix before mastering is large and not needed. Clips may name a sample the list leaves out.
@@ -497,9 +622,10 @@ async function exportSong({
   const mix = revision.mixdown;
   const title = text(revision.song?.name) || text(revision.name) || 'BandLab song';
   const [withProject, withRenders] = [parts !== 'renders', parts !== 'project'];
-  total = 1 + (withProject ? samples.size + (mix ? 1 : 0) : 0) + (withRenders ? filled.length : 0);
+  const picture = pictureAddress((song ?? revision.song)?.picture);
+  total = 1 + (withProject ? samples.size + (mix ? 1 : 0) + (picture ? 1 : 0) : 0) + (withRenders ? filled.length : 0);
 
-  /** @type {{ samples: Record<string, string>, renders: Record<string, string>, mixdown: string | null }} */
+  /** @type {{ samples: Record<string, string>, renders: Record<string, string>, mixdown: string | null, cover?: string }} */
   const files = { samples: {}, renders: {}, mixdown: null };
   /** @type {string[]} */
   const problems = [];
@@ -512,13 +638,20 @@ async function exportSong({
   for (const id of samples.keys()) known('samples', id);
   for (const { id } of filled) known('renders', id);
   if (mix) files.mixdown = have.get('mixdown') ?? null;
+  if (have.has('cover')) files.cover = have.get('cover');
   const send = async (/** @type {string} */ name, /** @type {{ bytes: Uint8Array, type: string }} */ got) => {
     const path = `${name}.${got.type}`;
     await sink.file(path, got.bytes);
     have.set(name, path);
     return path;
   };
-  const about = { format: 'openlab-bandlab-export', version: 1, exportedAt: new Date(now()).toISOString(), revisionId, title };
+  const about = {
+    format: 'openlab-bandlab-export', version: 2, exportedAt: new Date(now()).toISOString(), revisionId, title,
+    // Of the people only their names.
+    ...(song && { song: withoutSecrets({
+      modifiedOn: text(song.modifiedOn), author: { name: nameOf(song.author) }, collaborators: list(song.collaborators).map((p) => ({ name: nameOf(p) })),
+    }) }),
+  };
   await sink.begin({ ...about, files, problems }, withoutSecrets(revision), total - 1);
   done = 1;
 
@@ -532,6 +665,16 @@ async function exportSong({
       last = typeof got === 'string' ? got : 'the file was of the wrong kind';
     }
     return last;
+  }
+
+  /** BandLab's image servers may not let this page read it. Then the song just has none. @param {string} url */
+  async function savePicture(url) {
+    say('Saving the song\'s picture');
+    const { ok, data } = await request(url, { guess: true });
+    if (!ok || !data) return;
+    const bytes = new Uint8Array(data);
+    const type = pictureTypeOf(bytes);
+    if (type) files.cover = await send('cover', { bytes, type });
   }
 
   async function saveMix() {
@@ -597,6 +740,7 @@ async function exportSong({
   let stopped = null;
   try {
     if (withProject) {
+      if (picture) { if (!files.cover) await savePicture(picture); done++; }
       if (mix) { if (!files.mixdown) await saveMix(); done++; }
       let n = 0;
       for (const [id, s] of samples) { n++; if (!files.samples[id]) await saveSample(id, s, n); done++; }
@@ -627,10 +771,11 @@ async function exportSong({
  * Reads many projects, one after the other, in two rounds: first what makes each of them a song, then
  * BandLab's WAV of every track. A song that can't be read is noted and left out. The queue ends early when
  * BandLab wants it to, without a connection, or after three such songs in a row, and `stopped` says why.
- * `getHeaders` also gets the song's revision id.
+ * Before that it looks up the newest version of the songs that lack it. `getHeaders` also gets the song's revision id, once
+ * there is one.
  *
- * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'pace' | 'getHeaders'> & {
- *   getHeaders: (signal: AbortSignal, again: boolean, revisionId: string) => Promise<Record<string, string>>,
+ * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'song' | 'getHeaders'> & {
+ *   getHeaders: (signal: AbortSignal, again: boolean, revisionId?: string) => Promise<Record<string, string>>,
  *   songs: Song[], sink: LibrarySink,
  *   onHave?: (have: Awaited<ReturnType<LibrarySink['library']>>) => void,
  *   onProgress?: (p: { fraction: number, song: string, text: string }) => void,
@@ -639,19 +784,21 @@ async function exportSong({
  * that are there now, `failed` says what is missing of which
  */
 async function exportLibrary({
-  songs, sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, ...options
+  songs, sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, pace = libraryPace(), ...options
 }) {
   const clock = awake(options.now);
-  const there = await sink.library(songs);
+  const lost = await lookUp(songs, { ...options, signal, clock, pace, getHeaders, onProgress });
+  // One without a version goes by its own id, so that both tabs can say what is wrong with it.
+  const named = songs.map((song) => ({ ...song, revisionId: song.revisionId ?? song.id ?? '', reason: lost.get(song) }));
+  const there = await sink.library(named);
   onHave(there);
-  const pace = { ...newPace(), answered: new Set() };
-  const queue = songs.map((song) => {
+  const queue = named.map((song) => {
     const { files, done } = there.songs[song.revisionId] ?? { files: [], done: 'no' };
-    return { ...song, done, have: new Map(files.map((path) => [path.replace(/\.\w+$/, ''), path])), isLost: false };
+    return { ...song, done, have: new Map(files.map((path) => [path.replace(/\.\w+$/, ''), path])), isLost: !!song.reason };
   });
   const here = new Set(queue.filter((s) => s.done !== 'no'));
   /** @type {Failed[]} */
-  const failed = [];
+  const failed = named.flatMap(({ revisionId, title, reason }) => (reason ? [{ revisionId, title, reason }] : []));
   /** @type {string | null} */
   let stopped = null;
   /** What was said when the last song was refused. @type {string | null} */
@@ -661,10 +808,10 @@ async function exportLibrary({
     for (const [n, song] of queue.entries()) {
       if (stopped) break;
       if (song.isLost || song.done === 'all' || song.done === part) continue;
-      const { revisionId, title, have } = song;
+      const { revisionId, title, have, about } = song;
       try {
         const result = await exportSong({
-          ...options, signal, clock, revisionId, parts: part, have, pace, sink: sink.song(revisionId, part),
+          ...options, signal, clock, revisionId, song: about, parts: part, have, pace, sink: sink.song(revisionId, part),
           getHeaders: (s, again) => getHeaders(s, again, revisionId),
           onProgress: ({ done, total, text }) => onProgress({
             fraction: (round * queue.length + n + done / total) / (2 * queue.length), song: `Song ${n + 1} of ${queue.length}: ${title}`, text,
@@ -770,10 +917,11 @@ function watchHeaders(win, signal, refused) {
 }
 
 /**
- * The headers of the page's own API calls. BandLab's studio makes those only while it loads, so this
- * loads it once more in a hidden frame and watches there and on the page itself. The first call seen
+ * The headers of the page's own API calls. BandLab's pages make those mostly while they load, so this
+ * loads the project, or without one the Library, once more in a hidden frame and watches there and on the page
+ * itself. The first call seen
  * is enough. The frame is always removed again, and nothing is ever sent from here.
- * @param {any} win the page's window @param {string} revisionId @param {AbortSignal} signal
+ * @param {any} win the page's window @param {string | undefined} revisionId @param {AbortSignal} signal
  * @param {{ refused?: string, every?: Every, now?: () => number }} [options] `refused` as in `watchHeaders`
  * @returns {Promise<Record<string, string>>}
  */
@@ -781,7 +929,7 @@ async function signIn(win, revisionId, signal, { refused, every = pageTimer(win)
   signal.throwIfAborted();
   const over = new AbortController();
   const frame = Object.assign(win.document.createElement('iframe'), {
-    src: `/studio?id=${encodeURIComponent(revisionId)}`,
+    src: revisionId ? `/studio?id=${encodeURIComponent(revisionId)}` : '/library/projects/recent',
     tabIndex: -1,
     style: 'position: fixed; left: -9999px; top: 0; width: 1024px; height: 720px; border: 0; visibility: hidden',
   });
@@ -823,14 +971,6 @@ const OPENLAB = 'https://openlabanda.studio/';
 
 const README = 'https://github.com/jayp-st-author/OpenLabanda/tree/main/exporter#what-it-accesses';
 
-/**
- * Lists the songs of the person who is signed in: `({ win, signal, every, now })` gives them one by one, or
- * all at once, as `{ revisionId, title }`. How BandLab's library page loads its list still has to
- * be measured. Until then this is null, and nobody sees that many songs can come over at once. When it is
- * known, also turn on LIBRARY_READY in src/ui/library.tsx.
- */
-const LIST_SONGS = null;
-
 // Rough sizes of a song in MB, to say how much room is needed: as it first plays, and with every track's WAV.
 const FIRST = 110;
 const WHOLE = 250;
@@ -848,15 +988,16 @@ section { display: flex; flex-direction: column; position: fixed; right: 16px; b
 h2 { margin: 0 0 8px; font-size: 18px; outline: none; }
 p, ul { margin: 0 0 12px; } ul { padding-left: 20px; } a { color: #b9a5f0; }
 label { display: block; margin-bottom: 4px; }
-input { box-sizing: border-box; width: 100%; margin-bottom: 12px; padding: 8px; font: inherit; color: inherit; background: #0f0d0b; border: 1px solid #8a7d6f; border-radius: 4px; }
+input, select { box-sizing: border-box; width: 100%; margin-bottom: 12px; padding: 8px; font: inherit; color: inherit; background: #0f0d0b; border: 1px solid #8a7d6f; border-radius: 4px; }
 progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: #b9a5f0; }
 button { margin: 0 8px 8px 0; padding: 8px 14px; font: inherit; color: inherit; background: none; border: 1px solid #8a7d6f; border-radius: 4px; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
 .find { display: flex; }
-.find input { flex: 1; min-width: 0; margin: 0 8px 8px 0; }
+.find select { flex: 1; min-width: 0; margin: 0 8px 8px 0; }
 .words .songs { flex: 0 1 auto; min-height: 90px; overflow: auto; list-style: none; padding: 0; }
 .songs label { display: flex; gap: 8px; margin: 0; padding: 4px; overflow-wrap: anywhere; }
 .songs span { flex: 1; min-width: 0; }
+.songs small { color: #b0a493; }
 .songs p { margin: 0 4px 8px 30px; overflow-wrap: anywhere; }
 .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .songs input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: #b9a5f0; }
@@ -865,10 +1006,10 @@ button.main { color: #171412; background: #b9a5f0; border-color: #b9a5f0; font-w
 .error { color: #b9a5f0; }
 @media (max-height: 700px) { section { padding: 14px 16px 6px; font-size: 14px; line-height: 1.4; } }`;
 
-/** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...), timing and `listSongs` */
+/** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...), timing and `getHeaders` */
 function openPanel(win = globalThis, settings = {}) {
   const doc = win.document;
-  if (win.location.hostname !== 'www.bandlab.com') return win.alert('Open your project on www.bandlab.com first, then start the exporter there.');
+  if (win.location.hostname !== 'www.bandlab.com') return win.alert('Open your project or your Library on www.bandlab.com first, then start the exporter there.');
   const open = doc.getElementById('openlabanda-exporter');
   if (open) return open.focus();
 
@@ -883,8 +1024,7 @@ function openPanel(win = globalThis, settings = {}) {
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
 
-  const listSongs = settings.listSongs ?? LIST_SONGS;
-  const isLibrary = !!listSongs && !revisionIdFrom(win.location.href);
+  const isLibrary = /^\/library(\/|$)/.test(win.location.pathname);
   const heading = el('h2', { id: 'title', tabIndex: -1, textContent: `Bring ${isLibrary ? 'your songs' : 'this song'} to OpenLabanda.Studio` });
   const link = el('input', { id: 'link', type: 'url' });
   const address = el('div', { hidden: !!revisionIdFrom(win.location.href) },
@@ -892,7 +1032,7 @@ function openPanel(win = globalThis, settings = {}) {
   const choice = el('div', { className: 'flat', hidden: true });
   const about = el('div', {},
     el('p', { textContent: `This copies ${isLibrary ? '' : 'one of '}your own BandLab projects to OpenLabanda.Studio in a new tab, and changes nothing in ${isLibrary ? 'them' : 'it'}.` }),
-    el('p', { textContent: 'Your sign-in is used only for BandLab, and only while this window works.' }),
+    el('p', { textContent: 'Your sign-in is used only for BandLab, and only while this window is open.' }),
     el('p', {},
       el('span', { textContent: 'BandLab\'s terms restrict automated tools, so using this one is your decision. ' }),
       el('a', { href: README, target: '_blank', rel: 'noreferrer', textContent: 'What it does' })));
@@ -1045,57 +1185,95 @@ function openPanel(win = globalThis, settings = {}) {
     }
   }
 
-  /** The songs in the list, by revision id. `why` is what went wrong. @type {Map<string, { song: import('./core.js').Song, box: any, row: any, note: any, why: any }>} */
+  // What the list and the songs share: how fast BandLab is asked, and the page's own API headers, which live only here.
+  const pace = libraryPace();
+  /** @type {Record<string, string> | undefined} */
+  let headers;
+  const headersFor = (/** @type {import('./core.js').Every} */ every, /** @type {(() => number) | undefined} */ now) => (
+    async (/** @type {AbortSignal} */ s, /** @type {boolean} */ again, /** @type {string | undefined} */ id = undefined) => (
+      headers = await signIn(win, id, s, { refused: again ? headers?.Authorization : undefined, every, now })));
+
+  /** The songs in the list, by their id. `why` is what went wrong. @type {Map<string, { song: import('./core.js').Song, isMine: boolean, isShared: boolean, box: any, row: any, note: any, why: any }>} */
   const rows = new Map();
+  let isListed = false;
   const list = el('ul', { className: 'songs' });
   list.setAttribute('aria-label', 'Your songs');
   const need = el('p');
-  const chosen = () => [...rows.values()].filter(({ box }) => box.checked);
+  const find = el('input', { id: 'find', type: 'search', placeholder: 'Find a song', hidden: true });
+  find.setAttribute('aria-label', 'Find a song');
+  const whose = el('select', { id: 'whose' }, ...[['all', 'All'], ['mine', 'Mine'], ['shared', 'Collaborations']].map(([value, textContent]) => el('option', { value, textContent })));
+  whose.setAttribute('aria-label', 'Which songs to show');
+  const isWanted = (/** @type {any} */ r) => (whose.value === 'mine' ? r.isMine : whose.value === 'shared' ? r.isShared : true);
+  const isShown = (/** @type {any} */ r) => isWanted(r) && r.song.title.toLowerCase().includes(find.value.trim().toLowerCase());
+  // A search only finds a song. The choice above the list also says which ones come over.
+  const chosen = () => [...rows.values()].filter((r) => r.box.checked && isWanted(r));
   const count = () => {
     const { length } = chosen();
     const missing = chosen().filter(({ note }) => !note.textContent).length;
     need.textContent = missing ? `They need ${inGB(missing * FIRST)} of space to play, and ${inGB(missing * WHOLE)} in total with BandLab's sound of every track.`
       : length ? 'These are all there already.' : 'Choose the songs to bring over.';
     send.textContent = `Bring ${length} ${length === 1 ? 'song' : 'songs'} over`;
-    send.disabled = !length;
+    send.disabled = !length || !isListed;
   };
 
+  const refresh = () => {
+    for (const r of rows.values()) r.row.hidden = !isShown(r);
+    count();
+  };
+  const tick = (/** @type {string} */ textContent, /** @type {boolean} */ checked) => {
+    const button = el('button', { type: 'button', textContent });
+    // They follow what is shown, so 'Untick all' and a word choose just the songs with that word.
+    button.addEventListener('click', () => {
+      for (const r of rows.values()) if (isShown(r)) r.box.checked = checked;
+      count();
+    });
+    return button;
+  };
+
+  function addSong(/** @type {{ id: string, title: string, modifiedOn: string, isMine: boolean, others: string[] }} */ { id, title, modifiedOn, isMine, others }) {
+    if (rows.has(id)) return;
+    const box = el('input', { type: 'checkbox', checked: true });
+    const note = el('b');
+    const why = el('p', { hidden: true });
+    const name = el('span', {}, el('span', { className: 'short', title, textContent: title }));
+    const date = new Date(modifiedOn);
+    const dim = [Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { dateStyle: 'medium' }), others.length ? `with ${others.join(', ')}` : ''].filter(Boolean).join(' ');
+    if (dim) name.append(el('small', { className: 'short', textContent: dim }));
+    const row = el('li', {}, el('label', {}, box, name, note), why);
+    rows.set(id, { song: { id, title }, isMine, isShared: others.length > 0, box, row, note, why });
+    list.append(row);
+  }
+
   async function readList() {
+    // Only BandLab's page knows who is signed in, and it says so in the addresses it asks for.
+    const userId = userIdFrom(win.performance.getEntriesByType('resource').map((/** @type {any} */ { name }) => name));
+    if (!userId) return show('BandLab\'s page doesn\'t say whose songs to list. Open your Library on BandLab, reload that page, then press the button again.', true);
     show('Reading the list of your songs');
     const timers = createTimers(win);
+    find.addEventListener('input', refresh);
+    whose.addEventListener('change', refresh);
+    list.addEventListener('change', count);
+    choice.append(find, el('div', { className: 'find' }, whose, tick('Tick all', true), tick('Untick all', false)), list, need);
+    let problem = '';
     try {
-      for await (const { revisionId, title } of await listSongs({ win, signal: closed.signal, every: timers.every, now: settings.now ?? Date.now })) {
-        if (rows.has(revisionId)) continue;
-        const song = { revisionId, title: title?.trim() || 'Untitled song' };
-        const box = el('input', { type: 'checkbox', checked: true });
-        const note = el('b');
-        const why = el('p', { hidden: true });
-        const row = el('li', {}, el('label', {}, box, el('span', { className: 'short', title: song.title, textContent: song.title }), note), why);
-        rows.set(revisionId, { song, box, row, note, why });
-        list.append(row);
+      for await (const songs of listSongs({
+        userId, signal: closed.signal, every: timers.every, pace, say: show, getHeaders: headersFor(timers.every, settings.now), ...settings,
+      })) {
+        songs.forEach(addSong);
+        find.hidden = rows.size <= 20;
+        choice.hidden = !rows.size;
+        refresh();
+        show(`Reading the list of your songs, ${rows.size} so far`);
       }
-      if (!rows.size) return show('There are no songs in this list.', true);
-      const find = el('input', { id: 'find', type: 'search', placeholder: 'Find a song', hidden: rows.size <= 20 });
-      find.setAttribute('aria-label', 'Find a song');
-      const isShown = (/** @type {any} */ { song }) => song.title.toLowerCase().includes(find.value.trim().toLowerCase());
-      find.addEventListener('input', () => { for (const r of rows.values()) r.row.hidden = !isShown(r); });
-      // They follow the filter, so 'None' and a word choose just the songs with that word.
-      const tick = (/** @type {string} */ textContent, /** @type {boolean} */ checked) => {
-        const button = el('button', { type: 'button', textContent });
-        button.addEventListener('click', () => {
-          for (const r of rows.values()) if (isShown(r)) r.box.checked = checked;
-          count();
-        });
-        return button;
-      };
-      list.addEventListener('change', count);
-      choice.append(el('div', { className: 'find' }, find, tick('All', true), tick('None', false)), list, need);
-      count();
-      choice.hidden = false;
-      status.hidden = true;
     } catch (error) {
-      show(`The list of your songs could not be read. ${/** @type {Error} */ (error).message}`, true);
+      problem = `The list of your songs could not be read${rows.size ? ' to its end' : ''}. ${/** @type {Error} */ (error).message}`;
     } finally { timers.end(); }
+    // What is there can come over, also when the rest of the list is missing.
+    isListed = true;
+    count();
+    if (problem) show(problem, true);
+    else if (rows.size) status.hidden = true;
+    else show('There are no songs in your Library.', true);
   }
 
   async function runLibrary() {
@@ -1112,25 +1290,24 @@ function openPanel(win = globalThis, settings = {}) {
     bar.max = 1;
     bar.value = 0;
     detail.textContent = '';
-    show('Waiting for OpenLabanda.Studio\'s tab');
+    show(songs.some((s) => !s.revisionId) ? 'Looking up your songs' : 'Waiting for OpenLabanda.Studio\'s tab');
     room.hidden = false;
     const kept = 'Everything that came over is kept.';
     room.textContent = `First every song comes over, then BandLab's sound of every track. Keep both tabs open. You can stop at any time. ${kept}`;
     const clock = awake(settings.now);
-    /** @type {Record<string, string> | undefined} */
-    let headers;
+    pace.slowDowns = 0;
     let isDone = false;
     let hasAnswered = false;
     try {
       const { came, stopped, failed } = await exportLibrary({
-        songs, signal, every: timers.every,
+        songs, signal, every: timers.every, pace,
         sink: tabSink(win, tab, openlab, job, closed.signal, clock, timers.every),
-        getHeaders: async (s, again, id) => headers = await signIn(win, id, s, { refused: again ? headers?.Authorization : undefined, every: timers.every, now: clock }),
+        getHeaders: headersFor(timers.every, clock),
         onHave: ({ songs: there, free }) => {
           hasAnswered = true;
-          for (const [id, { done }] of Object.entries(there)) if (done === 'all' && rows.has(id)) rows.get(id).note.textContent = 'Already there';
+          for (const { song, note } of rows.values()) if (there[song.revisionId ?? '']?.done === 'all') note.textContent = 'Already there';
           count();
-          const mb = songs.filter(({ revisionId: id }) => there[id]?.done !== 'all').length * WHOLE;
+          const mb = songs.filter(({ revisionId }) => there[revisionId ?? '']?.done !== 'all').length * WHOLE;
           if (free === null) return;
           room.textContent += ` This browser has ${inGB(free / 1e6)} free for songs.`;
           if (free / 1e6 < mb) room.textContent += ` That may be too little, because ${inGB(mb)} may be needed. What fits comes over.`;
@@ -1146,9 +1323,9 @@ function openPanel(win = globalThis, settings = {}) {
       isDone = !stopped && !failed.length;
       show(`${came} of ${songs.length} songs are in OpenLabanda.Studio.${stopped ? ` ${stopped} ${kept} The button goes on from there.` : failed.length ? ' Something is missing. The songs at the top of the list say what. The button tries that again.' : ' Go on in its tab.'}`, !!stopped);
       const missing = [];
-      for (const { revisionId: id } of songs) {
-        const { row, note, why } = rows.get(id);
-        why.textContent = failed.filter((f) => f.revisionId === id).map((f) => f.reason).join(' ');
+      for (const { id = '', revisionId = id } of songs) {
+        const { row, note, why } = /** @type {any} */ (rows.get(id));
+        why.textContent = failed.filter((f) => f.revisionId === revisionId).map((f) => f.reason).join(' ');
         if (why.textContent) {
           why.hidden = row.hidden = false;
           missing.push(row);
@@ -1160,9 +1337,10 @@ function openPanel(win = globalThis, settings = {}) {
     } catch (error) {
       const { name, message } = /** @type {Error} */ (error);
       const isCancelled = signal.aborted && name === 'AbortError';
+      const isTab = signal.aborted && !isCancelled;
       job.abort(error);
       show(`${isCancelled ? 'Stopped.' : message} ${kept} The button goes on from there.${
-        signal.aborted && !isCancelled && !hasAnswered ? ' If that tab shows its Library, it is an older version. Reload it first.' : ''}`, !isCancelled);
+        isTab && !hasAnswered ? ' If that tab shows its Library, it is an older version. Reload it first.' : ''}`, !isCancelled);
     } finally {
       running = null;
       timers.end();

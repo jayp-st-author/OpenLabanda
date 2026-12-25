@@ -1,4 +1,4 @@
-/** The studio's side of a whole library, as people see it once it is switched on. */
+/** The studio's side of a whole library, as people see it. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { attribute, closeAll, fire, focused, settle, show, Stand } from './dock-kit.ts';
 import { newProject } from '../src/model/ops.ts';
@@ -6,7 +6,6 @@ import type { Original } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { twoTabs } from './fixtures/two-tabs.ts';
 
-vi.mock('../src/ui/library.tsx', async (original) => ({ ...await original<object>(), LIBRARY_READY: true }));
 Object.assign(globalThis, { location: { origin: '', pathname: '' } });
 Object.assign(Stand.prototype, { showModal() {}, close() {} });
 const { db } = await import('../src/ui/session.ts');
