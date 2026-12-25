@@ -1,3 +1,4 @@
+import { stretch } from '../src/engine/pacer.ts';
 import { expect, test } from 'vitest';
 import { compareMixes } from '../src/engine/compare.ts';
 import { audio, noise, SR } from './engine-kit.ts';
@@ -42,4 +43,10 @@ test('a five-minute song takes a few seconds', async () => {
   const t = performance.now();
   expect((await compareMixes(long, long)).offsetSeconds).toBe(0);
   expect(performance.now() - t).toBeLessThan(15_000);
+});
+
+test('a stretch from after the end of a sound is silence', () => {
+  const three = [new Float32Array([1, 2, 3])];
+  expect(stretch(three, 5, 7)).toEqual([new Float32Array(2)]);
+  expect(stretch(three, -1, 5)).toEqual([new Float32Array([0, 1, 2, 3, 0, 0])]);
 });

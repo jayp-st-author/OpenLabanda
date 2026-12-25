@@ -35,6 +35,6 @@ export const onPage = <A extends unknown[], R>(sum: (...args: A) => R): InParts<
 export const stretch = (sides: readonly Float32Array[], from: number, to: number): Float32Array<ArrayBuffer>[] => sides.map((data) => {
   const out = new Float32Array(to - from);
   const first = Math.min(data.length, Math.max(0, from));
-  out.set(data.subarray(first, Math.max(first, to)), first - from);
+  out.set(data.subarray(first, Math.max(first, to)), Math.max(0, first - from));
   return out;
 });
