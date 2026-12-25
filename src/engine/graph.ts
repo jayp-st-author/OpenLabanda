@@ -24,6 +24,7 @@ import { createGuide, type GuideNode } from './guide.ts';
 import { createMatch, matchOf, type MatchNode } from './match.ts';
 import { createMastering, type Kept, type MasteringNode, type Shares } from './mastering.ts';
 import { takeOut } from './memory.ts';
+import { addVoices, balance, type Piece, type Voice as Plain } from './plain.ts';
 import { addClip, addRegionAudio, clipOf, envelope, frameAt, laneValues, needsStretch, regionNotes, struckAt, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
 import { covers, forgetStretched, joinSpans, keepSpans, spanOf, spansFor, stretched, type Span } from './stretch.ts';
@@ -251,17 +252,6 @@ class SpectrumTap {
     this.tap = null;
   }
 }
-
-/**
- * Pan is a balance, as in BandLab: each side keeps its own sound and only changes level, along the sine and
- * cosine of an equal-power curve that is 1 in the middle. A StereoPannerNode would fold one side into the
- * other. Rounded the way the nodes of a moving pan do it.
- */
-const balance = (pan: number): [left: number, right: number] => {
-  const angle = ((pan + 1) * Math.PI) / 4;
-  const level = (v: number) => Math.fround(Math.fround(Math.SQRT2) * Math.fround(v));
-  return [level(Math.cos(angle)), level(Math.sin(angle))];
-};
 
 /** One track's part of the mixer. As few nodes as possible, because each one costs time in every track. */
 class Strip {
@@ -694,29 +684,6 @@ class BusStrip {
 }
 
 const silence = (channels: number, frames: number) => Array.from({ length: channels }, () => new Float32Array(frames));
-
-/** Add `frames` of `data` to `out`, turned up twice and rounded after each time. */
-function addTurned(out: Float32Array, at: number, data: Float32Array | Int16Array, from: number, frames: number, first: number, second: number, values?: Float32Array): void {
-  const { fround } = Math;
-  if (values) for (let i = 0; i < frames; i++) out[at + i]! += fround(fround(values[data[from + i]! + 32768]! * first) * second);
-  else for (let i = 0; i < frames; i++) out[at + i]! += fround(fround(data[from + i]! * first) * second);
-}
-
-/** The same with a level or a pan that moves; `sideOf` turns a value of the pan into a level. */
-function addMoved(out: Float32Array, data: Float32Array, first: number, level: Float32Array | undefined, second: number, moved: Float32Array | undefined, sideOf: ((pan: number) => number) | null): void {
-  const { fround } = Math;
-  let [last, side] = [NaN, second];
-  for (let i = 0; i < data.length; i++) {
-    const v = data[i]!;
-    // Between clips there is nothing to turn up or down.
-    if (v === 0) continue;
-    if (moved && moved[i] !== last) {
-      last = moved[i]!;
-      side = sideOf ? sideOf(last) : last;
-    }
-    out[i]! += fround(fround(v * (level ? level[i]! : first)) * side);
-  }
-}
 
 export class Graph {
   readonly ctx: BaseAudioContext;
@@ -1293,47 +1260,47 @@ export class Graph {
     return channels;
   }
 
-  /**
-   * The `plain` tracks between two timeline frames, behind their faders, or for a bus: behind their sends as well.
-   * Rounds after every step like the nodes of a strip do, and adds the last track first like the audio library
-   * of the tests, so it comes to the same samples there.
-   */
-  plainMix(from: number, to: number, busId: Id | null): Float32Array<ArrayBuffer>[] | null {
-    const { sampleRate } = this.ctx;
-    const { fround } = Math;
-    const frames = to - from;
-    let sum: Float32Array<ArrayBuffer>[] | null = null;
-    for (const t of this.plain.toReversed()) {
-      const send = openSends(t).find((s) => s.busId === busId);
-      if (busId !== null && !send) continue;
-      const still = fround(t.volume);
-      const steadyOf = (c: number) => (send ? fround(send.level) : t.pan === 0 ? 1 : balance(t.pan)[c]!);
-      const [levels, moves] = [lanePoints(t, lane.volume), lanePoints(t, send ? lane.send(send.busId) : lane.pan)];
-      const render = isWhole(t) && !levels && !moves ? this.clip(t.exact!.assetId) : undefined;
-      if (render?.sampleRate === sampleRate) {
-        // Most of an imported song is this, so it is added without a copy, and without its silences.
-        const heard = render.segments.filter((s) => s.at < to && s.at + s.frames > from);
-        if (heard.length) sum ??= silence(2, frames);
-        for (const s of heard) {
-          const [first, end] = [Math.max(from, s.at), Math.min(to, s.at + s.frames)];
-          sum!.forEach((out, c) => addTurned(out, first - from, render.channels[c] ?? render.channels[0]!, first - s.at + s.from, end - first, still, steadyOf(c), render.values));
-        }
-        continue;
-      }
-      const sound = this.mix(t, from, to);
-      if (!sound) continue;
-      sum ??= silence(2, frames);
-      const level = levels && laneValues(levels, from, frames, sampleRate);
-      // The fader is followed by the balance, or by what goes to the bus.
-      const moved = moves && laneValues(moves, from, frames, sampleRate);
-      sum.forEach((out, c) => {
-        const data = sound[c] ?? sound[0]!;
-        const steady = steadyOf(c);
-        if (!level && !moved) addTurned(out, 0, data, 0, frames, still, steady);
-        else addMoved(out, data, still, level, steady, moved, send ? null : (pan) => balance(pan)[c]!);
-      });
+  /** What a track plays between two timeline frames, as it is stored where possible. The pieces are not copies. */
+  pieces(t: Track, from: number, to: number): Piece[] {
+    const render = isWhole(t) ? this.clip(t.exact!.assetId) : undefined;
+    if (render?.sampleRate !== this.ctx.sampleRate) {
+      const channels = this.mix(t, from, to);
+      return channels ? [{ at: 0, channels }] : [];
     }
-    return sum;
+    // Most of an imported song is this, so it goes without a copy, and without its silences.
+    return render.segments.filter((s) => s.at < to && s.at + s.frames > from).map((s) => {
+      const [first, end] = [Math.max(from, s.at), Math.min(to, s.at + s.frames)];
+      return { at: first - from, channels: render.channels.map((data) => data.subarray(first - s.at + s.from, end - s.at + s.from)) };
+    });
+  }
+
+  /** What `addVoices` needs for `plainMix`. */
+  voices(from: number, to: number, busId: Id | null): Plain[] {
+    // The last track first, like the audio library of the tests, so it comes to the same samples there.
+    return this.plain.toReversed().flatMap((t): Plain[] => {
+      const send = openSends(t).find((s) => s.busId === busId);
+      if (busId !== null && !send) return [];
+      const level = send && Math.fround(send.level);
+      return [{
+        pieces: this.pieces(t, from, to), volume: Math.fround(t.volume), isSend: !!send,
+        steady: level !== undefined ? [level, level] : t.pan === 0 ? [1, 1] : balance(t.pan),
+        levels: lanePoints(t, lane.volume), moves: lanePoints(t, send ? lane.send(send.busId) : lane.pan),
+      }];
+    });
+  }
+
+  /** The table for the whole numbers in `pieces`. One store has one for each sample rate. */
+  get values(): Float32Array | undefined {
+    for (const t of this.plain) {
+      const values = isWhole(t) && this.clip(t.exact!.assetId)?.values;
+      if (values) return values;
+    }
+    return undefined;
+  }
+
+  /** The `plain` tracks between two timeline frames, behind their faders, or for a bus: behind their sends as well. */
+  plainMix(from: number, to: number, busId: Id | null): Float32Array<ArrayBuffer>[] | null {
+    return addVoices(this.voices(from, to, busId), from, to - from, this.ctx.sampleRate, this.values);
   }
 
   /** A recording that starts `skip` seconds into it at timeline 0; null where it is silent. */

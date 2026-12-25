@@ -1,0 +1,87 @@
+/** What workers do for an import comes to the same, sample for sample, as the page doing it. */
+import { afterEach, expect, test, vi } from 'vitest';
+import { AudioStore } from '../src/engine/audio-store.ts';
+import { checksum, readWav } from '../src/engine/files.ts';
+import { renderProject } from '../src/engine/offline.ts';
+import { findPcm, readPcm } from '../src/engine/pcm.ts';
+import { encodeWav } from '../src/export/wav.ts';
+import { dryMix, withoutOff } from '../src/import/dry.ts';
+import { endResting, withSums } from '../src/import/lanes.ts';
+import { crc32 } from '../src/storage/zip.ts';
+import type { Project } from '../src/model/types.ts';
+import { audio, audioTrack, noise, song, SR } from './engine-kit.ts';
+import { NodeWorker, started } from './workers.ts';
+
+const useWorkers = (Kind: unknown = NodeWorker) => { vi.stubGlobal('Worker', Kind); vi.stubGlobal('navigator', { hardwareConcurrency: 4, maxTouchPoints: 0 }); };
+afterEach(() => { endResting(); for (const w of started.splice(0)) w.terminate(); vi.unstubAllGlobals(); });
+class Broken extends NodeWorker { constructor() { super(new URL('./nothing-here.ts', import.meta.url)); } }
+
+/** Longer than two parts. */
+const SECONDS = 13;
+const sound = (seed: number, from = 0, to = SECONDS, sides = 2) => audio(...Array.from({ length: sides }, (_, c) => (
+  noise(SECONDS * SR, seed + 9 * c).map((v, i) => (i < from * SR || i >= to * SR ? 0 : v * 0.3))
+)));
+
+test('recorded tracks added up in parts are the render, sample for sample', async () => {
+  const files = new Map([
+    ['long', sound(1)], ['gaps', audio(...[3, 4].map((seed) => noise(SECONDS * SR, seed).map((v, i) => (Math.floor(i / SR) % 5 < 3 ? v * 0.3 : 0))))],
+    // Its sound ends right behind the first part.
+    ['short', sound(5, 2, (1 << 18) / SR + 0.001)], ['mono', sound(7, 0, SECONDS, 1)], ['clips', sound(8)],
+  ].map(([id, x]) => [id as string, encodeWav(x as AudioBuffer, 16)]));
+  const exact = (id: string, more = {}) => audioTrack(id, [], { playback: 'exact', exact: { assetId: id }, ...more });
+  const project: Project = song(
+    exact('long', { pan: -0.4, volume: 0.7 }), exact('gaps', { volume: 0.83 }), exact('short', { pan: 0.9 }),
+    exact('mono', { automation: { volume: [{ time: 1, value: 0.2 }, { time: 9, value: 1 }], pan: [{ time: 2, value: -1 }, { time: 10, value: 0.8 }] } }),
+    audioTrack('clips', [{ id: 'one', assetId: 'clips', duration: 3.3, fadeOut: 0.5 }, { id: 'two', assetId: 'clips', start: 5.21, offset: 1.7, duration: 6, gain: 0.6 }], { volume: 0.61 }),
+  );
+  const store = new AudioStore(async (id) => files.get(id));
+  await store.loadProject(project);
+  const length = SECONDS * SR - 777;
+  const good = await renderProject(project, store, { includeMaster: false, start: 0, end: length / SR, tail: 0 });
+  useWorkers();
+  // A worker that gives up leaves its parts to the page.
+  const complain = vi.spyOn(console, 'error').mockImplementation(() => {});
+  for (const Kind of [NodeWorker, Broken]) {
+    useWorkers(Kind);
+    const mine = await withSums(SR, ({ add }) => dryMix(project, store, { length, sampleRate: SR, add }));
+    expect(started).toHaveLength(3);
+    started.length = 0;
+    endResting();
+    expect(mine.length).toBe(length);
+    for (const c of [0, 1]) expect(Buffer.from(mine.getChannelData(c).buffer).equals(Buffer.from(good.getChannelData(c).buffer))).toBe(true);
+  }
+  expect(complain).toHaveBeenCalled();
+  complain.mockRestore();
+  // Tracks whose effects are all off are added up as well. Only the order may differ, and with it the last digits.
+  useWorkers();
+  const effects = [{ id: 'drive', type: 'overdrive', params: {}, bypass: true }];
+  const off = { ...project, tracks: project.tracks.map((t) => (t.id === 'clips' ? { ...t, effects } : t)) };
+  const [theirs, mine] = [await renderProject(off, store, { includeMaster: false, start: 0, end: length / SR, tail: 0, workers: false }), await withSums(SR, ({ add }) => dryMix(off, store, { length, sampleRate: SR, add }))];
+  expect(started).toHaveLength(3);
+  const [a, b] = [theirs.getChannelData(0), mine.getChannelData(0)];
+  expect(a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i]!)), 0)).toBeLessThan(1e-6);
+}, 60_000);
+
+test('only effects that change nothing are left out', () => {
+  const effect = (bypass: boolean) => ({ id: 'drive', type: 'overdrive', params: {}, bypass });
+  const left = (more: object) => withoutOff(audioTrack('a', [], more)).effects.length;
+  expect(left({ effects: [effect(true), effect(true)] })).toBe(0);
+  expect(left({ effects: [effect(true), effect(false)] })).toBe(2);
+  expect(left({ effects: [effect(true)], fxMix: 0.7 })).toBe(1);
+  expect(left({ effects: [effect(true)], automation: { fxMix: [{ time: 0, value: 1 }] } })).toBe(1);
+});
+
+test('files are read and checked in a worker as on the page', async () => {
+  const file = encodeWav(sound(1, 3, 9), 16);
+  const pcm = (await findPcm(file, SR))!;
+  const [clip, sum] = [await readPcm(file, pcm, SR), crc32(0, new Uint8Array(await file.arrayBuffer()))];
+  expect(clip.segments).toHaveLength(1);
+  for (const Kind of [NodeWorker, Broken]) {
+    useWorkers(Kind);
+    expect(await Promise.all([readWav(file, pcm, SR), checksum(file)])).toEqual([clip, sum]);
+    expect(started.length).toBeGreaterThan(0);
+    // They go when nothing has come for a while.
+    await vi.waitFor(() => expect(started.every((w) => w.ended)).toBe(true));
+    started.length = 0;
+  }
+});
