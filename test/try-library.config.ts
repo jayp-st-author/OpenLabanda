@@ -4,19 +4,19 @@
  *   npx vite --config test/try-library.config.ts
  *
  * Then open http://localhost:5312. That page stands in for bandlab.com. The studio is at http://localhost:5311, so they
- * are two sites, as in real life. Only this studio has the library switched on and takes the page for BandLab; a build
+ * are two sites, as in real life. Only this studio takes the page for BandLab; a build
  * knows nothing of it.
  */
 import { createServer } from 'node:http';
 import type { Plugin } from 'vite';
 import base from '../vite.config.ts';
-import { madeUpAnswer } from './fixtures/made-up-bandlab.ts';
+import { madeUpAnswer, madeUpSongs } from './fixtures/made-up-bandlab.ts';
 
 const PORT = 5311;
 const STUDIO = `http://localhost:${PORT}/`;
 const BANDLAB = `http://localhost:${PORT + 1}`;
 const SWAPS: [file: string, from: string, to: string][] = [
-  ['/src/ui/library.tsx', 'LIBRARY_READY: boolean = false', 'LIBRARY_READY: boolean = true'],
+  ['/exporter/core.js', '^https://www.bandlab.com/api', `^${BANDLAB}/api`],
   ['/src/import/receive.ts', '\'https://www.bandlab.com\'', `'${BANDLAB}'`],
   ['/exporter/panel.js', 'win.location.hostname !== \'www.bandlab.com\'', 'false'],
 ];
@@ -40,10 +40,10 @@ const answers = (url, init) => {
   if (isMeant) return Promise.resolve(new Response(null, { status: Number(status), headers: after ? { 'Retry-After': after } : {} }));
   return fetch(url.replace('https://cdn.test', '/files'), init);
 };
-get('bookmark').onclick = () => openPanel(window, {
-  openlab: '${STUDIO}', base: '${BANDLAB}/api', fetch: answers, getHeaders: async () => ({}),
-  listSongs: () => Array.from({ length: Number(get('count').value) }, (_, i) => ({ revisionId: 'made-up-' + (i + 1), title: i % 10 === 4 ? 'A tune with a very long name '.repeat(8) + (i + 1) : i % 10 === 7 ? '' : 'Tune ' + (i + 1) })),
-});
+// The window learns from this address whose songs to list.
+get('bookmark').onclick = async () => { await fetch('/api/v1.3/users/made-up-me/songs?count=' + get('count').value); openPanel(window, {
+  openlab: '${STUDIO}', base: '${BANDLAB}/api/v1.3', fetch: answers, getHeaders: async () => ({}),
+}); };
 </script>`;
 
 const pretend: Plugin = {
@@ -57,9 +57,17 @@ const pretend: Plugin = {
   },
   configureServer(server) {
     const polls = new Map<string, number>();
+    let count = 12;
     const site = createServer((req, res) => {
-      const path = req.url!.split('?')[0]!;
-      if (path === '/') { res.setHeader('Content-Type', 'text/html'); res.end(page); return; }
+      const { pathname: path, searchParams } = new URL(req.url!, BANDLAB);
+      if (path === '/') { res.writeHead(302, { Location: '/library' }); res.end(); return; }
+      if (path === '/library') { res.setHeader('Content-Type', 'text/html'); res.end(page); return; }
+      if (/\/songs(\/|$)/.test(path)) {
+        count = Number(searchParams.get('count')) || count;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(madeUpSongs(path, searchParams, count)));
+        return;
+      }
       const before = polls.get(path) ?? 0;
       if (req.method === 'GET') polls.set(path, before + 1);
       const answer = madeUpAnswer(path, req.method!, before, 8);

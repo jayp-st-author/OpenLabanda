@@ -11,6 +11,7 @@
  */
 import type { Asset, Id, InstrumentRef, Project, SamplerPad } from '../model/types.ts';
 import { isAsImported } from '../model/ops.ts';
+import { aboutOf, type SongAbout } from './about.ts';
 import { usedAssets } from './validate.ts';
 
 export interface ProjectInfo {
@@ -18,6 +19,9 @@ export interface ProjectInfo {
   name: string;
   /** Milliseconds since 1970. */
   savedAt: number;
+  /** When it first was in this browser. Like `about`, songs from before the Library had them get theirs from `fillAbout`. */
+  createdAt?: number;
+  about?: SongAbout;
 }
 
 export interface VersionInfo extends ProjectInfo {
@@ -111,6 +115,8 @@ type Stores = (name: StoreName) => IDBObjectStore;
 const SONGS: StoreName[] = ['info', 'projects', 'assets', 'originals'];
 const TAKES: StoreName[] = ['takes', 'pieces'];
 const KITS: StoreName[] = ['kits'];
+/** For what the Library shows of old songs. Every tab fills that in for itself, so the others needn't hear of it. */
+const ABOUT: StoreName[] = ['info', 'projects'];
 /** What each version of the storage added. */
 const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, KITS, ['originals']];
 const DAY = 86_400_000;
@@ -213,10 +219,11 @@ export class ProjectDb {
       value = await work((name) => tx.objectStore(name));
     } catch (e) {
       try { tx.abort(); } catch { /* It already ended. */ }
-      throw e instanceof DOMException || !(e instanceof Error) ? explain(e) : e;
+      // What was still being read when it ended only knows that it did. The transaction knows why.
+      throw e instanceof DOMException || !(e instanceof Error) ? explain(tx.error ?? e) : e;
     }
     await done.catch((e) => { throw explain(e); });
-    if (mode === 'readwrite' && stores !== TAKES) this.channel?.postMessage(null);
+    if (mode === 'readwrite' && stores !== TAKES && stores !== ABOUT) this.channel?.postMessage(null);
     return value;
   }
 
@@ -227,7 +234,7 @@ export class ProjectDb {
   /** Projects, the last saved first. */
   async list(): Promise<ProjectInfo[]> {
     const all = await this.transact('readonly', (s) => this.infos(s));
-    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt }) => ({ id, name, savedAt }));
+    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt, createdAt, about }) => ({ id, name, savedAt, createdAt, about }));
   }
 
   /** Deleted songs that can still come back, the last deleted first, and the bytes of audio only they use. */
@@ -270,8 +277,8 @@ export class ProjectDb {
     this.askToStay();
     const lost = await this.transact('readwrite', async (s) => {
       const stored = new Set(await result(s('assets').getAllKeys()));
+      await this.write(s, project, null, '');
       for (const [id, blob] of assets) s('assets').put(blob, id);
-      this.write(s, project, null, '');
       return [...usedAssets(project)].filter((id) => !stored.has(id) && !assets.has(id)).flatMap((id) => project.assets[id] ?? []);
     });
     // Recordings that are now part of the song need no copy any more.
@@ -283,8 +290,14 @@ export class ProjectDb {
   }
 
   /** Returns when it was saved, as the lists show it. */
-  private write(s: Stores, project: Project, of: Id | null, label: string, id = project.id): number {
-    const info: Info = { id, name: project.name, savedAt: Date.now(), of, label, assets: Object.keys(project.assets) };
+  private async write(s: Stores, project: Project, of: Id | null, label: string, id = project.id, asCame?: boolean): Promise<number> {
+    const savedAt = Date.now();
+    const info: Info = { id, name: project.name, savedAt, of, label, assets: Object.keys(project.assets) };
+    if (of === null) {
+      const old = await result(s('info').get(id)) as Info | undefined;
+      // Of a song from before that was noted, when it was saved last is the oldest that is known here.
+      Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project, asCame) } satisfies Partial<Info>);
+    }
     s('info').put(info, id);
     s('projects').put(project, id);
     return info.savedAt;
@@ -299,13 +312,48 @@ export class ProjectDb {
     });
   }
 
+  /** Give a song a picture, or none. As with its name, that isn't a change of the song that would move it up in the list. */
+  async setCover(id: Id, cover: string | undefined): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      const [info, old] = await Promise.all([result(s('info').get(id)), result(s('projects').get(id))]) as [Info?, Project?];
+      if (!info || !old) throw gone();
+      const { cover: _, ...bare } = old;
+      const project: Project = cover ? { ...bare, cover } : bare;
+      s('info').put({ ...info, about: aboutOf(project, info.about && info.about.cameAt !== undefined) }, id);
+      s('projects').put(project, id);
+    });
+  }
+
+  /**
+   * Look into songs saved before the list knew more than their names, one at a time, and keep what it shows of them.
+   * `filled` hears of each. When they were saved stays as it is.
+   */
+  async fillAbout(filled: () => void, signal?: AbortSignal): Promise<void> {
+    const all = await this.transact('readonly', (s) => this.infos(s), ABOUT);
+    for (const { id } of all.filter((i) => i.of === null && !i.deletedAt && !i.about)) {
+      if (signal?.aborted) return;
+      try {
+        await this.transact('readwrite', async (s) => {
+          const [info, project] = await Promise.all([result(s('info').get(id)), result(s('projects').get(id))]) as [Info?, Project?];
+          if (!info || !project || info.about) return;
+          const traces = [info.savedAt, Date.parse(project.origin?.importedAt ?? ''), ...all.filter((i) => i.of === id).map((i) => i.savedAt)];
+          s('info').put({ ...info, createdAt: Math.min(...traces.filter((t) => !Number.isNaN(t))), about: aboutOf(project) }, id);
+        }, ABOUT);
+      } catch (e) {
+        // A damaged song keeps its place in the list, and doesn't stop the others.
+        console.error(e);
+      }
+      filled();
+    }
+  }
+
   /** Copy a project. Its versions stay with the original. */
   duplicate(id: Id, name?: string): Promise<Project> {
     return this.transact('readwrite', async (s) => {
       const project = await result(s('projects').get(id)) as Project | undefined;
       if (!project) throw gone();
       const copy = { ...project, id: newId(), name: name ?? `${project.name} copy` };
-      this.write(s, copy, null, '');
+      await this.write(s, copy, null, '');
       return copy;
     });
   }
@@ -382,7 +430,7 @@ export class ProjectDb {
       const project = await result(s('projects').get(id)) as Project | undefined;
       if (!project) throw gone();
       const version = newId();
-      this.write(s, project, id, label, version);
+      await this.write(s, project, id, label, version);
       return { id: version, name: project.name, savedAt: Date.now(), label };
     });
   }
@@ -399,8 +447,8 @@ export class ProjectDb {
       const [info, project] = await Promise.all([result(s('info').get(versionId)), result(s('projects').get(versionId))]) as [Info?, Project?];
       if (!info?.of || !project) throw new Error('This version is no longer stored in this browser.');
       const current = await result(s('projects').get(info.of)) as Project | undefined;
-      if (current) this.write(s, current, info.of, `Before going back to "${info.label}"`, newId());
-      this.write(s, project, null, '');
+      if (current) await this.write(s, current, info.of, `Before going back to "${info.label}"`, newId());
+      await this.write(s, project, null, '');
       return project;
     });
   }
@@ -498,8 +546,9 @@ export class ProjectDb {
       const [now, info] = await Promise.all([result(s('originals').get(original.revisionId)), result(s('info').get(project.id))]) as [Original?, Info?];
       // Looked at again, because another tab may have been quicker.
       if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return;
-      // Giving it another name on the start screen doesn't count as a change.
-      const madeAt = this.write(s, { ...project, name: info?.name ?? project.name }, null, '');
+      // Giving it another name or picture in the Library doesn't count as a change.
+      const cover = info?.about?.cover ?? project.cover;
+      const madeAt = await this.write(s, { ...project, name: info?.name ?? project.name, ...(cover && { cover }) }, null, '', project.id, true);
       s('originals').put({ ...now, project: project.id, madeAt, due: now.received !== original.received }, now.revisionId);
     });
   }

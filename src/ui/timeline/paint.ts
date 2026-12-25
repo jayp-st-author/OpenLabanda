@@ -27,6 +27,15 @@ export function mix(a: string, b: string, share: number): string {
   return out;
 }
 
+/**
+ * The colours of a clip: a dark ground of the track's colour, a darker strip for the name, and the sound in the full
+ * colour. A chosen clip is lighter, besides its outline, and a muted one grey. The name reads 4.5:1 or better on any colour.
+ */
+export function clipColors(track: string, muted: boolean, selected: boolean): { ground: string; strip: string; wave: string } {
+  const wave = muted ? '#7a7067' : track;
+  return { ground: mix(wave, INK.bg, selected ? 0.52 : 0.62), strip: mix(wave, INK.bg, selected ? 0.66 : 0.74), wave };
+}
+
 export interface LiveTake { trackId: Id; start: number; end: number; /** Loudness per step, 0..1. */ levels: readonly number[]; step: number }
 
 export interface Scene {
@@ -124,23 +133,22 @@ function paintClip(s: Scene, row: TrackRow, r: Region): void {
   const top = row.y - scrollY + 2;
   const h = row.clipHeight - 5;
   const w = right - left - 1;
-  const quiet = r.muted;
-  const color = quiet ? '#7a7067' : row.track.color;
   const selected = s.selected.has(r.id);
+  const { ground, strip, wave } = clipColors(row.track.color, r.muted, selected);
   const piece = r.type === 'audio' ? pieceOf(row.track, r) : undefined;
   const exact = !isOurs(row.track, r);
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(left, top, w, h, Math.min(4, w / 2));
-  ctx.fillStyle = mix(color, INK.bg, selected ? 0.62 : 0.74);
+  ctx.fillStyle = ground;
   ctx.fill();
   ctx.clip();
-  ctx.fillStyle = mix(color, INK.bg, selected ? 0.3 : 0.48);
+  ctx.fillStyle = strip;
   ctx.fillRect(left, top, w, CLIP_HEADER);
 
   const bodyTop = top + CLIP_HEADER + 2;
   const bodyHeight = h - CLIP_HEADER - 5;
-  ctx.fillStyle = quiet ? mix(color, INK.bg, 0.3) : mix(color, INK.text, 0.18);
+  ctx.fillStyle = wave;
   if (r.type === 'audio') paintWave(s, piece ? asRendered(r, row.track.exact!.assetId, piece.shift!) : r, bodyTop, bodyHeight);
   else paintNotes(s, r, bodyTop, bodyHeight);
 

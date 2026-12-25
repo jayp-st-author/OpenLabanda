@@ -1,4 +1,4 @@
-/** My songs online, the ones shared with me, and invitations. On the start screen and in the account menu. */
+/** My songs online, the ones shared with me, and invitations. In the Library and in the account menu. */
 import { useEffect, useMemo, useState } from 'react';
 import { endInvite } from '../../online/invites.ts';
 import type { OnlineSong } from '../../online/songs.ts';
@@ -42,6 +42,18 @@ const about = (s: OnlineSong): string => [
   s.from && !s.name.startsWith('Copy of') && `copy of ${s.from.name} by ${s.from.by}`,
 ].filter(Boolean).join(', ');
 
+/** Take a song offline, or leave someone else's. */
+export function askEndSharing(s: OnlineSong, isHere: boolean): void {
+  const owner = s.role === 'owner';
+  askSure({
+    title: owner ? `Stop sharing "${s.name}"?` : `Leave "${s.name}"?`,
+    text: `${owner ? 'It goes offline for everyone, with its messages and online versions. If you published it, that is taken down too.' : 'You no longer see what the others change.'} ${isHere ? 'The copy on this computer stays.' : 'It was never opened on this computer, so there is no copy of it here.'}`,
+    action: owner ? 'Stop sharing' : 'Leave song',
+    done: () => run(endSharing(s.id, s.role).then(() => { refreshQuietly(); toast({ text: owner ? 'The song is no longer online.' : 'You left the song.' }); })),
+  });
+}
+export const endLabel = (s: OnlineSong): string => (s.role === 'owner' ? 'Stop sharing' : 'Leave song');
+
 /** With a `band` only what is in it. */
 export function OnlineSongs({ band }: { band?: string }) {
   const all = useOnline((s) => s.songs);
@@ -55,55 +67,33 @@ export function OnlineSongs({ band }: { band?: string }) {
     return (
       <>
         <p className="dim" role="status">{here.length ? 'These open without a connection. The rest shows once there is one.' : 'Your online songs show once there is a connection.'}</p>
-        <ul>{here.map((l) => <li key={l.id}><button type="button" className="start-song" onClick={() => open(openSaved(l.id))}><span>{l.name}</span></button></li>)}</ul>
+        <ul>{here.map((l) => <li key={l.id}><button type="button" className="online-song" onClick={() => open(openSaved(l.id))}><span>{l.name}</span></button></li>)}</ul>
       </>
     );
   }
   if (band && !songs.length) return <p className="dim">None yet. Open one of your online songs, press Share and choose this band.</p>;
   if (!songs.length) return <p className="dim">Nothing yet. Open a song, press Share, and it shows here on every device you sign in on.</p>;
-  const end = (s: OnlineSong) => {
-    const owner = s.role === 'owner';
-    askSure({
-      title: owner ? `Stop sharing "${s.name}"?` : `Leave "${s.name}"?`,
-      text: `${owner ? 'It goes offline for everyone, with its messages and online versions. If you published it, that is taken down too.' : 'You no longer see what the others change.'} ${here.some((l) => l.song === s.id) ? 'The copy on this computer stays.' : 'It was never opened on this computer, so there is no copy of it here.'}`,
-      action: owner ? 'Stop sharing' : 'Leave song',
-      done: () => run(endSharing(s.id, s.role).then(() => { refreshQuietly(); toast({ text: owner ? 'The song is no longer online.' : 'You left the song.' }); })),
-    });
-  };
   return (
     <ul>
       {songs.map((s) => (
         <li key={s.id}>
-          <button type="button" className="start-song" onClick={() => open(openOnline(s.id))}><span>{s.name}</span><span className="dim">{about(s)}</span></button>
-          <Menu label={`More for ${s.name}, online`} items={() => [{ label: s.role === 'owner' ? 'Stop sharing' : 'Leave song', run: () => end(s) }]}><Icon name="more" /></Menu>
+          <button type="button" className="online-song" onClick={() => open(openOnline(s.id))}><span>{s.name}</span><span className="dim">{about(s)}</span></button>
+          <Menu label={`More for ${s.name}, online`} items={() => [{ label: endLabel(s), run: () => askEndSharing(s, here.some((l) => l.song === s.id)) }]}><Icon name="more" /></Menu>
         </li>
       ))}
     </ul>
   );
 }
 
-/** Songs that are listed as online ones, so they need no second place in the list of recent songs. */
-export function useLinkedIds(): Set<string> {
+/** Which songs in this browser belong to which online. */
+export function useLinks(): Link[] {
   const songs = useOnline((s) => s.songs);
   const person = useOnline((s) => s.me?.id);
-  const [ids, setIds] = useState<Set<string>>(new Set());
-  useEffect(() => { linkedHere().then((l) => setIds(new Set(l.filter((x) => !songs || songs.some((s) => s.id === x.song)).map((x) => x.id))), console.debug); }, [songs, person]);
-  return ids;
+  const [links, setLinks] = useState<Link[]>([]);
+  useEffect(() => { if (person) linkedHere().then(setLinks, console.debug); else setLinks([]); }, [songs, person]);
+  return links;
 }
 
-/** The part of the start screen that is about songs online. */
-export function OnlineList() {
-  const me = useOnline((s) => s.me);
-  useEffect(refreshQuietly, []);
-  if (!me) return null;
-  return (
-    <section className="online-list" aria-label="Online">
-      <h2>Online</h2>
-      <Invitations />
-      {me.invited && me.name && <OnlineSongs />}
-    </section>
-  );
-}
 export function SongsDialog() {
   useEffect(refreshQuietly, []);
   return <Dialog title="Online songs" onClose={closeDialog}><div className="online-list"><Invitations /><OnlineSongs /></div></Dialog>;

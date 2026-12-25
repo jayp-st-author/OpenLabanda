@@ -35,7 +35,7 @@ export function watchRefusals(): void {
       showDialog(
         <Dialog title="Your last change isn't in the song" onClose={closeDialog}>
           <p>{reason} The song now shows what everyone has.</p>
-          <p>Nothing of yours is lost: "{copy.name}" on your start screen is the song as you had it.</p>
+          <p>Nothing of yours is lost: "{copy.name}" in your Library is the song as you had it.</p>
           <div className="ctl-dialog-actions"><Button onClick={() => open(copy)}>Open my version</Button><Button primary onClick={closeDialog}>Go on here</Button></div>
         </Dialog>,
       );

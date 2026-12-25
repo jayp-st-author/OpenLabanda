@@ -50,6 +50,13 @@ export const formatSize = (bytes: number): string => (
 
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
+/** The time of day for today, and otherwise the day. */
+export function formatClock(when: number, now = Date.now()): string {
+  const date = new Date(when);
+  return date.toDateString() === new Date(now).toDateString()
+    ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 export function formatWhen(when: number | string | Date, now = Date.now()): string {
   const date = new Date(when);
   const minutes = Math.round((now - date.getTime()) / 60_000);

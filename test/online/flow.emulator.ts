@@ -33,6 +33,8 @@ const addNote = (start: number, pitch: number) => (p: Project): Project => ({
 const room = (t: Tab) => t.run((a) => a.online.useOnline.getState().room);
 const me = (t: Tab) => t.run((a) => a.online.useOnline.getState().me);
 const number = (t: Tab) => t.run((a) => a.room.liveSong()!.song.confirmed.number);
+/** The one song on Ben's computer. */
+const reopen = (t: Tab) => t.run(async (x) => { await x.song.openSaved((await x.studio.db.list())[0]!.id); });
 const wait = { timeout: 15_000, interval: 20 };
 const settled = async (...all: Tab[]) => {
   for (const t of all) await expect.poll(() => t.run((a) => a.room.liveSong()?.song.settled), wait).toBe(true);
@@ -198,7 +200,7 @@ test('a lost connection and a closed tab lose nothing', async () => {
   // Opened again while still away: signed in, with the unsent words in place.
   b = await at(bens);
   b.line.cut();
-  await b.run((x) => x.song.reopenLast());
+  await reopen(b);
   expect(shared(b).notes).toBe('Written offline');
   await new Promise((r) => { setTimeout(r, 1500); });
   expect(me(b)?.name).toBe('Ben');
@@ -233,7 +235,7 @@ test('an edit whose answer got lost is in the song once', async () => {
 
 test('the same song in two tabs of one browser', async () => {
   const two = await at(bens);
-  await two.run((x) => x.song.reopenLast());
+  await reopen(two);
   await expect.poll(() => room(two)?.line, wait).toBe('online');
   const notes = (t: Tab) => shared(t).tracks[2]!.regions.flatMap((r) => (r.type === 'midi' ? r.notes.map((n) => n.start) : []));
   const before = notes(a);
@@ -254,7 +256,7 @@ test('the same song in two tabs of one browser', async () => {
   await new Promise((r) => { setTimeout(r, 800); });
   for (const t of tabs) t.kill();
   b = await at(bens);
-  await b.run((x) => x.song.reopenLast());
+  await reopen(b);
   await expect.poll(() => room(a)!.messages.slice(-2).map((m) => m.text), wait).toEqual(['From the first tab', 'From the second tab']);
   await expect.poll(() => room(b)?.outbox, wait).toEqual([]);
   await settled(a, b);

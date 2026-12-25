@@ -7,7 +7,7 @@ import { finishImport } from '../src/import/finish.ts';
 import { parseRevision } from '../src/import/bandlab/parse.ts';
 import type { ManifestFiles } from '../src/import/bandlab/parse.ts';
 import type { ImportResult } from '../src/import/types.ts';
-import { automationAt, updateTrack, usableMix } from '../src/model/ops.ts';
+import { automationAt, isAsImported, updateTrack, usableMix } from '../src/model/ops.ts';
 import type { AudioRegion, MidiRegion } from '../src/model/types.ts';
 import { validateProject } from '../src/storage/validate.ts';
 import { makeSong, MIX_DELAY, midiFile, wavFile, zipOf } from './fixtures/make-song.ts';
@@ -628,8 +628,30 @@ test('files that are not an export are refused in plain words', async () => {
   await expect(open(new Blob([]))).rejects.toThrow('isn\'t a song exported');
   await expect(open(await zipOf({ 'Vox.wav': 'x' }))).rejects.toThrow('import it as stems');
   await expect(open(await zipOf({ 'manifest.json': { format: 'other' } }))).rejects.toThrow('wasn\'t made by');
-  await expect(open(await zipOf({ 'manifest.json': { ...manifest, version: 2 } }))).rejects.toThrow('newer exporter');
+  await expect(open(await zipOf({ 'manifest.json': { ...manifest, version: 3 } }))).rejects.toThrow('newer exporter');
   await expect(open(await zipOf({ 'manifest.json': manifest }))).rejects.toThrow('damaged');
   await expect(open(await zipOf({ 'manifest.json': '{"form', 'revision.json': {} }))).rejects.toThrow('damaged');
   await expect(open(song.zip.slice(0, 100_000))).rejects.toThrow('damaged');
+});
+
+test('the picture, date and people of a song come along, and the untouched copy holds no second picture', async () => {
+  const picture = new Blob(['a picture']);
+  const cover = 'data:image/jpeg;base64,AAAA';
+  const mixdown = new Blob([wavFile([Float32Array.from({ length: 4410 }, (_, i) => Math.sin(i / 10) / 2)]) as BlobPart]);
+  const open = (manifest: object, revision: object, coverFrom?: (b: Blob) => Promise<string>) => importBandlab({
+    manifest: { format: 'openlab-bandlab-export', version: 2, files: { mixdown: 'mixdown.wav', cover: 'cover.png' }, ...manifest }, revision: { id: 'r1', ...revision },
+    files: new Map([['cover.png', picture], ['mixdown.wav', mixdown]]),
+  }, { ...deps, coverFrom });
+  const song = { modifiedOn: '2026-11-02T10:00:00Z', author: { name: 'Ana' }, collaborators: [{ name: 'Bo' }, { name: 'Ana' }, { name: '' }] };
+  const p = await finishImport(await open({ song }, { song: { name: 'Tune' }, creator: { name: 'Bo' }, modifiedOn: '2025-01-01T00:00:00Z' }, async (b) => { expect(b).toBe(picture); return cover; }));
+  expect([p.name, p.cover, p.origin!.modifiedAt, p.origin!.people]).toEqual(['Tune', cover, '2026-11-02T10:00:00Z', ['Ana', 'Bo']]);
+  expect(p.exactMix!.untouched).not.toHaveProperty('cover');
+  expect(isAsImported(p), 'a picture is no edit').toBe(true);
+  expect(() => validateProject(JSON.parse(JSON.stringify(p)))).not.toThrow();
+
+  // An older file has only what is in the project itself, and an unreadable picture is none.
+  const old = (await open({ version: 1 }, { creator: { username: 'ana' }, modifiedOn: '2025-01-01T00:00:00Z' }, async () => { throw new Error('unreadable'); })).project;
+  expect(old.origin).toMatchObject({ modifiedAt: '2025-01-01T00:00:00Z', people: ['ana'] });
+  const none = (await open({ version: 1 }, { modifiedOn: 'some day' })).project;
+  for (const [x, key] of [[old, 'cover'], [none, 'cover'], [none.origin!, 'modifiedAt'], [none.origin!, 'people']] as const) expect(x).not.toHaveProperty(key);
 });

@@ -4,10 +4,11 @@ import type { MouseEvent, PointerEvent, ReactNode } from 'react';
 import type { Id, Project, Region } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { createClip, selectedRegions, song } from '../actions.ts';
-import { IconButton, openMenu } from '../controls.tsx';
+import { IconButton, type MenuItem, openMenu } from '../controls.tsx';
 import { originalId, takesOf } from '../edits.ts';
 import { formatBars } from '../format.ts';
-import { divisionSeconds } from '../grid.ts';
+import { divisionSeconds, SNAP_DIVISIONS } from '../grid.ts';
+import { showKeys } from '../keys.ts';
 import { type LaneInfo, shownLane } from '../lanes.ts';
 import { gridSeconds, onFrame, showDock, transport, useTransportState, useView } from '../session.ts';
 import { liveTakes } from '../recording.ts';
@@ -26,7 +27,9 @@ import { usePinch } from './pinch.ts';
 import { type ViewState, zoomTo } from '../view.ts';
 import './timeline.css';
 
-export const viewRows = (p: Project, v: Pick<ViewState, 'rowScale' | 'automation' | 'size'>): Row[] => layoutRows(p, v.rowScale, v.automation, v.size === 'phone', laneCounts(p));
+export const viewRows = (p: Project, v: Pick<ViewState, 'rowScale' | 'automation' | 'size'> & { folded?: ViewState['folded'] }): Row[] => (
+  layoutRows(p, v.rowScale, v.automation, v.size === 'phone', laneCounts(p), v.folded)
+);
 
 /** The rows of the open song, shared by the timeline and the track heads. */
 export function useRows(): Row[] {
@@ -34,8 +37,9 @@ export function useRows(): Row[] {
   const rowScale = useView((s) => s.rowScale);
   const automation = useView((s) => s.automation);
   const size = useView((s) => s.size);
+  const folded = useView((s) => s.folded);
   const open = useTakes((s) => s.open);
-  return useMemo(() => viewRows(project, { rowScale, automation, size }), [project, rowScale, automation, size, open]);
+  return useMemo(() => viewRows(project, { rowScale, automation, size, folded }), [project, rowScale, automation, size, folded, open]);
 }
 
 /** Room to work after the last clip. */
@@ -321,6 +325,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
   return (
     <div className="tl">
       <Ruler />
+      <ViewTools />
       <div
         ref={scroller} className="tl-scroll" tabIndex={0} role="group"
         aria-label="Timeline. Left and Right move the playhead. Alt with Left and Right chooses a clip, Alt and Shift with Left and Right moves it."
@@ -350,18 +355,29 @@ export function Timeline({ children }: { children?: ReactNode }) {
         </div>
       </div>
       <div ref={playhead} className="tl-playhead" />
-      <ZoomButtons />
       <Announcer />
     </div>
   );
 }
 
-function ZoomButtons() {
+/** At the right end of the ruler: how the timeline is seen. Phones have these behind More controls. */
+export function ViewTools() {
+  const phone = useView((s) => s.size === 'phone');
+  const snapOn = useView((s) => s.snapOn);
+  const snap = useView((s) => s.snap);
+  const follow = useView((s) => s.follow);
+  if (phone) return null;
+  const snapMenu = (): MenuItem[] => [
+    { label: 'Snap to grid', checked: snapOn, shortcut: 'G', run: () => useView.setState({ snapOn: !snapOn }) }, 'line',
+    ...SNAP_DIVISIONS.map((d) => ({ label: d.label, checked: d.value === snap, run: () => useView.setState({ snap: d.value, snapOn: true }) })),
+  ];
   const zoom = (k: number) => () => zoomTo(useView.getState().pps * k);
   return (
-    <div className="tl-zoom">
-      <IconButton icon="zoomOut" label="Zoom out" onClick={zoom(1 / 1.5)} />
-      <IconButton icon="zoomIn" label="Zoom in" onClick={zoom(1.5)} />
+    <div className="tl-tools" role="group" aria-label="View">
+      <IconButton icon="magnet" on={snapOn} label={`Snap: ${snapOn ? SNAP_DIVISIONS.find((d) => d.value === snap)!.label : 'off'}`} shortcut="G" aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, snapMenu(), 'Snap')} />
+      <IconButton icon="follow" on={follow} label="Follow the playhead" onClick={() => useView.setState({ follow: !follow })} />
+      <IconButton icon="zoomOut" label="Zoom out" shortcut={showKeys('Ctrl+-')} onClick={zoom(1 / 1.5)} />
+      <IconButton icon="zoomIn" label="Zoom in" shortcut={showKeys('Ctrl++')} onClick={zoom(1.5)} />
     </div>
   );
 }

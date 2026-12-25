@@ -608,7 +608,7 @@ export function watchRoom(): void {
   const own = stored = db.asset.bind(db);
   // Everything that reads sounds comes through here: the player, exporting, copying.
   db.asset = async (id) => await own(id) ?? await fetchSound(id);
-  // The start screen knows nothing of the shared song. The name in the storage can't tell, because it may simply be older.
+  // The Library knows nothing of the shared song. The name in the storage can't tell, because it may simply be older.
   const rename = db.rename.bind(db);
   db.rename = async (id, name) => { await rename(id, name); await keep.rename(id, name); };
   Object.assign(sharing, { load, opened, closing, keepVersion: (title: string) => keepVersion(title).catch(toastError), goBack: (p: Project) => { if (!now) return false; goBack(p); return true; } } satisfies typeof sharing);

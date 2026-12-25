@@ -26,6 +26,8 @@ export class Stand extends EventTarget {
   getBoundingClientRect() { return { left: 0, top: 0, right: 600, bottom: 200, width: 600, height: 200 }; }
   getContext() { return null; }
   get children(): Stand[] { return this.fiber.kids.flatMap(hosts).map((f) => f.el!); }
+  /** Its text, as somebody reads it. */
+  get words(): string { return read(this.fiber).trim(); }
   setPointerCapture() {} scrollTo() {} select() {} showPopover() {} hidePopover() {} showModal() {} close() {}
   matches(selector: string): boolean {
     return selector.split(',').some((part) => {
@@ -231,7 +233,7 @@ const kept = new Map<string, string>();
 class SilentContext extends OfflineAudioContext { outputLatency = 0; baseLatency = 0; constructor() { super(2, 128, 44100); } }
 Object.assign(globalThis, {
   window: globalThis, innerWidth: 1440, innerHeight: 900, Element: Stand, HTMLElement: Stand, AudioContext: SilentContext,
-  document: { get activeElement() { return focused.el; }, elementFromPoint: () => null, querySelector: () => null, body: null, createElement: () => ({ getContext: () => null }), addEventListener() {}, removeEventListener() {} },
+  document: { get activeElement() { return focused.el; }, elementFromPoint: () => null, getElementById: () => null, querySelector: () => null, body: null, createElement: () => ({ getContext: () => null }), addEventListener() {}, removeEventListener() {} },
   addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page),
   requestAnimationFrame: () => 1, cancelAnimationFrame() {}, ResizeObserver: class { observe() {} disconnect() {} },
   localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) },

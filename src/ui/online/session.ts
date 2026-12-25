@@ -1,4 +1,4 @@
-/** Signing in and what follows from it: a name, invitations, and the lists on the start screen. */
+/** Signing in and what follows from it: a name, invitations, and the lists in the Library. */
 import { signOut, watchPerson } from '../../online/auth.ts';
 import { bands } from '../../online/bands.ts';
 import { onlineAvailable } from '../../online/config.ts';

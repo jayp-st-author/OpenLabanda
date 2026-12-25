@@ -1,4 +1,0 @@
-.empty-song { grid-area: 2 / 2; z-index: 1; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px; padding: 16px; pointer-events: none; }
-.empty-song .ctl-button { pointer-events: auto; background: var(--panel); color: var(--dim); }
-.empty-song .ctl-button:hover, .empty-song .ctl-button:focus-visible { color: var(--text); }
-html[data-size='phone'] .empty-song { grid-area: 1 / 1; flex-direction: column; flex-wrap: nowrap; justify-content: center; align-items: center; }

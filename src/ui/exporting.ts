@@ -1,8 +1,9 @@
 /** Making files out of the song. */
 import type { Project } from '../model/types.ts';
-import { usableMix } from '../model/ops.ts';
+import { usableMix, withOriginals } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
-import { inWords } from '../engine/memory.ts';
+import { AudioStore } from '../engine/audio-store.ts';
+import { inWords, letGo } from '../engine/memory.ts';
 import { renderProject } from '../engine/offline.ts';
 import { exportMidi } from '../export/midi.ts';
 import type { M4aBitrate } from '../export/m4a.ts';
@@ -11,7 +12,7 @@ import { exportStems } from '../export/stems.ts';
 import type { StemFormat } from '../export/stems.ts';
 import { encodeWav, type WavBits } from '../export/wav.ts';
 import { restMeasured } from './rest-watch.ts';
-import { audio, syncPlayer } from './session.ts';
+import { audio, db, syncPlayer } from './session.ts';
 
 export type Kind = 'wav' | 'mp3' | 'm4a' | 'stems' | 'midi';
 export interface ExportOptions {
@@ -38,6 +39,33 @@ export function peakOf(buffer: Pick<AudioBuffer, 'numberOfChannels' | 'getChanne
   let peak = 0;
   for (let c = 0; c < buffer.numberOfChannels; c++) for (const v of buffer.getChannelData(c)) peak = Math.max(peak, Math.abs(v));
   return peak;
+}
+
+/** Make all of a mix louder or quieter. */
+function scale(buffer: AudioBuffer, level: number): void {
+  if (level === 1) return;
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < data.length; i++) data[i]! *= level;
+  }
+}
+
+/** A song that isn't open, as a file to listen to: what exporting it as 16-bit WAV would give. */
+export async function mixOf(project: Project, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Blob> {
+  const song = withOriginals(project);
+  // Not the studio's own, which would hand everything over to whichever song opens next.
+  const sounds = new AudioStore((id) => db.asset(id));
+  try {
+    await sounds.loadProject(song, (done, total) => { if (!signal.aborted) onProgress(total ? 0.2 * done / total : 0.2); });
+    signal.throwIfAborted();
+    const buffer = await renderProject(song, sounds, { signal, onProgress: (f) => onProgress(0.2 + 0.8 * f) });
+    scale(buffer, 1 / Math.max(1, peakOf(buffer)));
+    const file = encodeWav(buffer, 16, { dither: true });
+    letGo(buffer);
+    return file;
+  } catch (error) {
+    throw inWords(error, 'There isn\'t enough free memory to play this song here. Your song is safe.');
+  }
 }
 
 export async function exportSong(project: Project, options: ExportOptions, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Exported> {
@@ -67,12 +95,7 @@ export async function exportSong(project: Project, options: ExportOptions, signa
     // Only 32-bit WAV can hold more than full level. Everything else gets quieter as a whole instead of losing its peaks.
     const most = kind !== 'wav' ? CEILING : bits === 32 ? Infinity : 1;
     const level = normalise && peak > 0 ? CEILING / peak : peak > Math.max(1, most) ? most / peak : 1;
-    if (level !== 1) {
-      for (let c = 0; c < buffer.numberOfChannels; c++) {
-        const data = buffer.getChannelData(c);
-        for (let i = 0; i < data.length; i++) data[i]! *= level;
-      }
-    }
+    scale(buffer, level);
     const lowered = normalise ? 1 : 1 / level;
     const encoding = (f: number) => { if (!signal.aborted) onProgress(share + f * (1 - share)); };
     if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, encoding, signal), ext: 'mp3', lowered, seconds: buffer.duration };

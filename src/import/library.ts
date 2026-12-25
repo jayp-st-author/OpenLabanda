@@ -30,7 +30,7 @@ export interface LibraryState {
 }
 
 type Part = 'project' | 'renders';
-const PATHS: Record<Part, RegExp> = { project: /^(samples|mixdown)/, renders: /^renders/ };
+const PATHS: Record<Part, RegExp> = { project: /^(samples|mixdown|cover)/, renders: /^renders/ };
 /** How often BandLab's tab hears that this one is only busy, in ms. */
 const BUSY = 10_000;
 /** What a round of a song takes, roughly, in bytes. The panel in exporter/panel.js says the same. */

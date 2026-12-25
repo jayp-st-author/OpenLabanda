@@ -77,11 +77,12 @@ const nudgeMenu = (): MenuItem[] => {
 
 /** Which kind comes first is a guess from the sound, as far as it is loaded. */
 function notesMenu(clip: AudioRegion): MenuItem[] {
-  const kinds: MenuItem[] = [
+  const drums: MenuItem = { label: 'Drums', icon: 'drums', run: () => run(clipIntoNotes('drums', clip)) };
+  const played: MenuItem[] = [
     { label: 'Melody', icon: 'keys', run: () => run(clipIntoNotes('melody', clip)) },
-    { label: 'Drums', icon: 'drums', run: () => run(clipIntoNotes('drums', clip)) },
+    { label: 'Chords', icon: 'keys', run: () => run(clipIntoNotes('chords', clip)) },
   ];
-  return guessDrums(clip) ? kinds.reverse() : kinds;
+  return guessDrums(clip) ? [drums, ...played] : [...played, drums];
 }
 
 export function clipMenu(region: Region, time: number): MenuItem[] {
