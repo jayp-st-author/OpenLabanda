@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { CLICK_SOUNDS, type ClickSound } from '../engine/clicks.ts';
 import { useStudio } from '../model/store.ts';
 import { changeTempo, createMarker, edit, endGesture, redo, run, song, toggleLoop, undo } from './actions.ts';
-import { Button, Fader, IconButton, Menu, type MenuItem, Meter, NumberField, openMenu, Select, Switch } from './controls.tsx';
+import { Button, Fader, IconButton, Menu, type MenuItem, Meter, NumberField, openMenu, Select, Switch, Tooltip } from './controls.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
 import { ExportDialog } from './dialogs/ExportDialog.tsx';
 import { MasterFilesDialog } from './dialogs/MasterFilesDialog.tsx';
@@ -74,7 +74,7 @@ function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuI
     { label: 'Keyboard shortcuts', icon: 'keys', shortcut: showKeys('Ctrl+/'), run: () => showDialog(<ShortcutsDialog />) },
     'line',
     ...hiddenItems(),
-    { label: 'Close song', run: () => run(closeSong()) },
+    { label: 'Back to Library', run: () => run(closeSong()) },
   ];
 }
 
@@ -97,7 +97,7 @@ function SongTitle({ openFiles }: { openFiles(files: File[]): void }) {
   }, [loading]);
   return (
     <div className="bar-song">
-      <Mark size={24} busy={slow} />
+      <Tooltip text="Library"><button type="button" className="ctl-icon bar-home" aria-label="Library" onClick={() => run(closeSong())}><Mark size={24} busy={slow} /></button></Tooltip>
       <Menu label={`Song menu, ${name}${news ? '. The import brought lyrics or notes' : ''}`} items={() => songMenu(openFiles, phone && !!line)} className={`bar-name${news ? ' bar-dot' : ''}`}><span>{name}</span><Icon name="chevron" size={12} /></Menu>
       {save === 'failed'
         ? <button type="button" className="bar-save failed" onClick={() => void saveNow()}>Not saved. Try again</button>

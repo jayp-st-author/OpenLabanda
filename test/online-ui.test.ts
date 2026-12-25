@@ -25,7 +25,7 @@ const { ShareDialog } = await import('../src/ui/online/ShareDialog.tsx');
 const { ChatPanel, openChat } = await import('../src/ui/online/Chat.tsx');
 const { useNotes } = await import('../src/ui/notes.ts');
 const { TopBar } = await import('../src/ui/TopBar.tsx');
-const { StartScreen } = await import('../src/ui/StartScreen.tsx');
+const { Home } = await import('../src/ui/home/Home.tsx');
 const { transport, useView } = await import('../src/ui/session.ts');
 const { outlines } = await import('../src/ui/online/Others.tsx');
 const { keep } = await import('../src/ui/online/keep.ts');
@@ -234,7 +234,7 @@ it('keeps unsent edits with the song', async () => {
   expect([await keep.outbox(project.id), (await keep.outbox('another song')).length]).toEqual([[], 1]);
 });
 
-it('a song comes back with its newest name: from the start screen, or as it was before the tab was gone', async () => {
+it('a song comes back with its newest name: from the Library, or as it was before the tab was gone', async () => {
   const { watchRoom } = await import('../src/ui/online/room.ts');
   const { db } = await import('../src/ui/session.ts');
   const { sharing } = await import('../src/ui/song.ts');
@@ -269,11 +269,11 @@ it('keeps what a listener recorded in a song of their own, and says so', async (
 it('shows nothing of all this where no server is set up', async () => {
   vi.stubEnv('VITE_DOORMAN_URL', '');
   vi.resetModules();
-  const bare = { ...await import('../src/ui/TopBar.tsx'), ...await import('../src/ui/StartScreen.tsx'), ...await import('../src/ui/online/Account.tsx') };
+  const bare = { ...await import('../src/ui/TopBar.tsx'), ...await import('../src/ui/home/Home.tsx'), ...await import('../src/ui/online/Account.tsx') };
   const bar = show(bare.TopBar, { openFiles() {} });
-  const start = show(bare.StartScreen, { openFiles() {} });
+  const start = show(bare.Home, { openFiles() {} });
   for (const s of [bar, start]) for (const name of ['Share', 'Chat', 'Sign in', /^Account/]) expect(s.find(name)).toBeUndefined();
   expect(start.text()).toContain('Nothing is uploaded.');
   expect(bare.accountItems()).toEqual([]);
-  expect(show(StartScreen, { openFiles() {} }).find(/^Account, Anna Ray/)).toBeDefined();
+  expect(show(Home, { openFiles() {} }).find(/^Account, Anna Ray/)).toBeDefined();
 });

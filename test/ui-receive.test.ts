@@ -77,12 +77,12 @@ describe('a song sent from BandLab\'s tab', () => {
     expect(studio().project).toBe(before);
     expect(late.reports()).toBe(0);
   });
-  it('goes to the start screen with a reason when nothing arrives', async () => {
+  it('goes to the Library with a reason when nothing arrives', async () => {
     const alone = page(false);
     await alone.done;
     expect(alone.addresses).toHaveLength(1);
     expect(app()).toMatchObject({ screen: 'start', busy: null });
-    const start = () => renderToString(createElement(ui.start.StartScreen, { openFiles: () => {} })).replaceAll('&#x27;', '\'');
+    const start = () => renderToString(createElement(ui.home.Home, { openFiles: () => {} })).replaceAll('&#x27;', '\'');
     expect(start()).toContain('BandLab\'s tab can\'t be reached.');
     const left = page();
     left.opener.closed = true;
@@ -96,7 +96,7 @@ describe('a song sent from BandLab\'s tab', () => {
 it('says nothing about whole libraries yet', () => {
   localStorage.setItem('openlab:library', '["made-up-1"]');
   expect(LIBRARY_READY).toBe(false);
-  expect(renderToString(createElement(ui.start.StartScreen, { openFiles: () => {} }))).not.toMatch(/songs? (is|are) here/);
+  expect(renderToString(createElement(ui.home.Home, { openFiles: () => {} }))).not.toMatch(/songs? (is|are) here/);
   localStorage.removeItem('openlab:library');
 });
 
@@ -117,12 +117,12 @@ describe('the "Send to OpenLabanda.Studio" bookmark', () => {
     expect(result).toBeUndefined();
     expect(said).toEqual([expect.stringContaining('www.bandlab.com')]);
   });
-  it('is offered first in the dialog, and on a start screen without songs', () => {
+  it('is offered first in the dialog, and in a Library without songs', () => {
     const html = (element: Parameters<typeof renderToString>[0]) => renderToString(element).replaceAll('&#x27;', '\'');
     const dialog = html(createElement(ui.bring.BandlabDialog));
     const at = ['January 22, 2027', 'Send to OpenLabanda.Studio', 'Drop the ZIP file here', 'are lost'].map((text) => dialog.indexOf(text));
     expect(at.every((n, i) => n > (at[i - 1] ?? 0))).toBe(true);
-    for (const text of [dialog, html(createElement(ui.start.Invitation))]) {
+    for (const text of [dialog, html(createElement(ui.invitation.Invitation))]) {
       expect(text).toContain('Ctrl+Shift+B');
       expect(text).toContain('BandLab\'s terms restrict automated tools');
     }
