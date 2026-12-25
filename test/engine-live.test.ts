@@ -4,7 +4,7 @@ import { buildChain } from '../src/effects/chain.ts';
 import { createGraph, type EffectChain, type Graph } from '../src/engine/graph.ts';
 import type { AudioRegion, Project, Track } from '../src/model/types.ts';
 import { lane } from '../src/model/types.ts';
-import { newMastering, sliceRegion, soundSignature } from '../src/model/ops.ts';
+import { newMastering, sliceRegion, soundSignature, withOriginals } from '../src/model/ops.ts';
 import { audio, audioTrack, midiTrack, song, SR, standIns } from './engine-kit.ts';
 
 const LENGTH = 1.5;
@@ -387,6 +387,22 @@ describe('content', () => {
     const t = audioTrack('t', [clip], { effects: [effect(0.5)], exact: { assetId: 'one' }, playback: 'exact' });
     const d = await play(song(t), edit({ playback: 'editable' }));
     expect([before(d), after(d)]).toEqual([1, 0.5]);
+  });
+
+  test('an edited clip of an original render plays its new sound, and the render goes on around it without a hole', async () => {
+    const [a, b] = [{ ...clip, id: 'a', duration: 1 }, { ...clip, id: 'b', start: 1, offset: 1, duration: 2 }];
+    const { tracks: [t] } = withOriginals(song(audioTrack('t', [a, b], { effects: [effect(0.5)], exact: { assetId: 'one' }, playback: 'exact' })));
+    const louder = (gain: number) => edit({ regions: [t!.regions[0]!, { ...t!.regions[1]!, gain } as AudioRegion] });
+    // One edit, or a drag with one after another, each heard before the next.
+    for (const gains of [[1.5], [1.2, 1.4, 1.5]]) {
+      const d = await play(song(t!), (g) => { for (const gain of gains) louder(gain)(g); });
+      expect(range(d, 0.1, 0.98).map((v) => +v.toFixed(2))).toEqual([expect.closeTo(1, 0), 1]);
+      expect(range(d, 0.1, 0.98)[0]).toBeGreaterThan(0.7);
+      expect(range(d, 1.01, LENGTH).map((v) => +v.toFixed(4))).toEqual([0.75, 0.75]);
+    }
+    // Taken back, all of it is the render again.
+    const back = await play(song(t!), (g) => { louder(2)(g); g.update(song(t!)); });
+    expect(range(back, 0.6, LENGTH)).toEqual([1, 1]);
   });
 
   test('an effect that delays its track keeps everything together', async () => {

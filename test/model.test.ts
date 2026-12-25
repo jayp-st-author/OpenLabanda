@@ -74,15 +74,16 @@ describe('regions', () => {
 describe('imported tracks', () => {
   const imported = () => {
     const s = song();
-    const p = { ...s.p, assets: { render: { id: 'render', name: 'Vocals', kind: 'audio' as const, ext: 'wav', duration: 14 } } };
-    return { ...s, p: ops.updateTrack(p, s.track, { playback: 'exact', exact: { assetId: 'render' } }) };
+    const p: Project = { ...s.p, assets: { render: { id: 'render', name: 'Vocals', kind: 'audio' as const, ext: 'wav', duration: 14 } } };
+    return { ...s, p: ops.withOriginals(ops.updateTrack(p, s.track, { playback: 'exact', exact: { assetId: 'render' } })) };
   };
 
-  test('mixing keeps the exact sound; editing the content does not', () => {
+  test('mixing keeps the exact sound, and so do clips; editing what they go through does not', () => {
     const { p, id, track } = imported();
     expect(ops.updateTrack(p, track, { volume: 0.5 }).tracks[0]!.playback).toBe('exact');
     expect(ops.setAutomation(p, track, lane.volume, [{ time: 0, value: 1 }]).tracks[0]!.playback).toBe('exact');
-    expect(ops.moveRegions(p, new Set([id]), 1).tracks[0]!.playback).toBe('editable');
+    const moved = ops.moveRegions(p, new Set([id]), 1).tracks[0]!;
+    expect([moved.playback, moved.exact]).toEqual(['exact', { assetId: 'render', made: { bpm: p.bpm, regions: p.tracks[0]!.regions } }]);
     expect(ops.addEffect(p, track, { id: 'e', type: 'x', bypass: false, params: {} }).tracks[0]!.playback).toBe('editable');
   });
 

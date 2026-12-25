@@ -1,6 +1,7 @@
 /** Moving a whole song to another key. Pure: a song in, a new song out. */
 import type { Effect, Project, Region, Track } from '../model/types.ts';
 import { renderToClips, thaw, thawed } from '../model/ops.ts';
+import { isPieced } from '../engine/kept.ts';
 import { effectById } from '../effects/registry.ts';
 import { instrumentById } from '../instruments/registry.ts';
 import { parseKey } from './dock/music.ts';
@@ -14,6 +15,8 @@ export function isDrums(t: Track): boolean {
   const { id, params } = t.instrument;
   return id === 'sampler' ? params.mode !== 'keys' : !!instrumentById(id)?.pads;
 }
+/** Only the original app's render of the whole track, and nothing of ours. */
+const isExact = (t: Track): boolean => t.playback === 'exact' && !!t.exact && !isPieced(t);
 const moves = (t: Track): boolean => !isDrums(t) && (t.regions.length > 0 || t.playback === 'exact');
 
 /**
@@ -37,7 +40,7 @@ const movedClip = (pitchShift: number, by: number) => moved(pitchShift, by, -24,
 /** How many notes and audio clips can't go that far. They stay where they are. */
 export function leftOut(p: Project, semitones: number): { notes: number; clips: number } {
   // What plays the original app's render becomes clips that weren't shifted before.
-  const regions = p.tracks.map(thawed).filter((t) => moves(t) && !(t.playback === 'exact' && t.exact)).flatMap((t) => t.regions);
+  const regions = p.tracks.map(thawed).filter((t) => moves(t) && !isExact(t)).flatMap((t) => t.regions);
   return {
     notes: regions.reduce((n, r) => n + (r.type === 'midi' ? r.notes.filter((x) => movedNote(x.pitch, semitones) === null).length : 0), 0),
     clips: regions.filter((r) => r.type === 'audio' && movedClip(r.pitchShift, semitones) === null).length,
@@ -55,16 +58,20 @@ const moveRegion = (r: Region, semitones: number): Region => (r.type === 'midi'
   ? { ...r, notes: r.notes.map((n) => ({ ...n, pitch: movedNote(n.pitch, semitones) ?? n.pitch })) }
   : { ...r, pitchShift: movedClip(r.pitchShift, semitones) ?? r.pitchShift });
 
-/** Every note and sound but the drums. What plays the original app's render keeps that sound, as clips that can be shifted. */
+/**
+ * Every note and sound but the drums. What plays the original app's render keeps that sound, as clips that can be
+ * shifted, unless its clips have been edited: then the clips are shifted.
+ */
 export function transposeSong(p: Project, semitones: number, key: string): Project {
   p = thaw(p, (t) => !isDrums(t));
-  const exact = p.tracks.filter((t) => moves(t) && t.playback === 'exact' && t.exact);
+  const exact = p.tracks.filter((t) => moves(t) && isExact(t));
   const from = exact.reduce((x, t) => renderToClips(x, t.id), p);
   return {
     ...from, key,
     buses: from.buses.map((b) => ({ ...b, effects: b.effects.map((e) => moveEffect(e, semitones)) })),
     tracks: from.tracks.map((t, i) => (isDrums(p.tracks[i]!) ? t : {
       ...t,
+      playback: 'editable',
       regions: t.regions.map((r) => moveRegion(r, semitones)),
       autoPitch: t.autoPitch && { ...t.autoPitch, tonic: mod12(t.autoPitch.tonic + semitones) },
       effects: t.effects.map((e) => moveEffect(e, semitones)),

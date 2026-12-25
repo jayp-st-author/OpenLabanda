@@ -5,6 +5,7 @@ import type { EffectCategory } from '../effects/types.ts';
 import { effectById } from '../effects/registry.ts';
 import { createGraph, heardBuses, heardMix, isPlain, projectEnd, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
+import { isWhole } from './kept.ts';
 import type { AudioSource } from './regions.ts';
 import { keptParts, restEnd } from './rest.ts';
 
@@ -148,13 +149,13 @@ export async function renderProject(project: Project, audio: AudioSource, option
   for (const t of heard) {
     const alone = {
       ...project, exactMix: null,
-      tracks: [{ ...t, regions: t.regions.filter((r) => !r.muted), instrument: t.playback === 'exact' && t.exact ? null : t.instrument }],
+      tracks: [{ ...t, regions: t.regions.filter((r) => !r.muted), instrument: isWhole(t) ? null : t.instrument }],
     };
     const has = (id: Id) => audio.clip?.(id) ?? audio.get(id);
     if (!neededAssets(alone).every(has)) throw new Error(`Some audio of "${t.name}" isn't loaded. Wait until the song has loaded, or mute the track to leave it out.`);
   }
 
-  const editable = tracks.filter((t) => t.playback !== 'exact' || !t.exact);
+  const editable = tracks.filter((t) => !isWhole(t));
   const processed = !finished && (project.buses.some((b) => b.effects.length) || editable.some((t) => t.effects.length || t.autoPitch));
   // What the finished mix has besides the tracks plays along with them, unless only the tracks are wanted.
   const rest = !finished && !onlyTracks && includeMaster ? project.exactMix?.rest : null;

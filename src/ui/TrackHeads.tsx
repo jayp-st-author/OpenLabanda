@@ -5,7 +5,7 @@ import { defaultInstrumentParams } from '../instruments/registry.ts';
 import { sampler } from '../instruments/sampler.ts';
 import type { Id, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { isFrozen, TRACK_COLORS } from '../model/ops.ts';
+import { fitsTempo, isFrozen, setPlayback, TRACK_COLORS } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import {
   changeTrack, copyTrack, createDrums, createGroup, createTrack, deleteTrack, edit, endGesture, gestureBase, run, setPan, setVolume, song, toggleAutomationArm, toggleMute, toggleSolo,
@@ -21,7 +21,7 @@ import { bassRig, guitarRig } from './dock/presets.ts';
 import { dropTrack, groupVolume, setGroup, setGroupVolume, ungroup, updateGroup } from './edits.ts';
 import { chooseFiles, takeFiles } from './files.ts';
 import { formatDb, formatPan } from './format.ts';
-import { canFreeze, freezeTrack, playsRender, unfreezeTrack } from './freeze.ts';
+import { aboutFreezing, canFreeze, freezeTrack, unfreezeTrack } from './freeze.ts';
 import type { IconName } from './icons.tsx';
 import { Icon } from './icons.tsx';
 import { inputLevel } from './inputs.ts';
@@ -102,7 +102,7 @@ export function trackMenu(t: Track): MenuItem[] {
     { label: 'Duplicate', icon: 'copy', shortcut: 'Shift+D', run: () => copyTrack(t.id) },
     { label: 'Delete', icon: 'trash', shortcut: 'Shift+Delete', run: () => deleteTrack(t.id) },
     isFrozen(t) ? { label: 'Unfreeze', icon: 'snowflake', run: () => unfreezeTrack(t.id) } : {
-      label: 'Freeze', icon: 'snowflake', about: playsRender(t) ? 'Not needed: BandLab\'s own sound already costs almost no computing power' : 'Saves computing power',
+      label: 'Freeze', icon: 'snowflake', about: aboutFreezing(t),
       disabled: !canFreeze(t), run: () => run(freezeTrack(t.id)),
     },
     { label: 'Arm automation', icon: 'automation', shortcut: 'Shift+A', run: () => toggleAutomationArm(t.id) },
@@ -117,14 +117,19 @@ export function trackMenu(t: Track): MenuItem[] {
 }
 
 export function PlaybackSwitch({ track }: { track: Track }) {
+  const fits = useStudio((s) => fitsTempo(track, s.project.bpm));
   if (isFrozen(track)) return <IconButton small icon="snowflake" label={`Unfreeze ${track.name}`} onClick={() => unfreezeTrack(track.id)} />;
   if (!track.exact) return null;
-  const set = (playback: Track['playback']) => { if (playback !== track.playback) changeTrack(playback === 'exact' ? 'Play Exact' : 'Play Editable', track.id, { playback }); };
+  const set = (playback: Track['playback']) => { if (playback !== track.playback) edit(playback === 'exact' ? 'Play Exact' : 'Play Editable', (p) => setPlayback(p, track.id, playback)); };
+  const options = [
+    ['exact', 'Exact', fits ? `BandLab\'s own sound${track.exact.made ? '. Only clips you change play with OpenLabanda\'s effects' : ' of this track'}` : 'BandLab\'s own sound only fits the tempo the song had'],
+    ['editable', 'Editable', 'All of your clips with OpenLabanda\'s effects'],
+  ] as const;
   return (
     <div className="head-switch" role="radiogroup" aria-label={`How ${track.name} plays`}>
-      {([['exact', 'Exact', 'BandLab\'s own sound of this track'], ['editable', 'Editable', 'Your clips with OpenLabanda\'s effects']] as const).map(([value, text, tip]) => (
+      {options.map(([value, text, tip]) => (
         <Tooltip key={value} text={tip}>
-          <button type="button" role="radio" aria-checked={track.playback === value} onClick={() => set(value)}>
+          <button type="button" role="radio" aria-checked={track.playback === value} disabled={value === 'exact' && !fits} onClick={() => set(value)}>
             {value === 'exact' && <Icon name="lock" size={11} />}{text}
           </button>
         </Tooltip>

@@ -1,6 +1,7 @@
 /** One part of a render, worked out by our own mixer in a Web Worker: a track, or all that needs the whole mix. See pool.ts. */
 import type { Id, Project } from '../../model/types.ts';
 import { createGraph, realDeps } from '../graph.ts';
+import { isPieced } from '../kept.ts';
 import type { Shares } from '../mastering.ts';
 import type { AudioSource, Clip } from '../regions.ts';
 import type { Span } from '../stretch.ts';
@@ -100,7 +101,7 @@ const asContext = (ctx: OfflineAudioContext) => ctx as unknown as BaseAudioConte
 
 /** How late the effects of these tracks make them, found out by building them without anything to play. */
 async function latencyOf(project: Project, ids: Id[], sampleRate: number): Promise<number> {
-  const tracks = project.tracks.filter((t) => ids.includes(t.id)).map((t) => ({ ...t, kind: 'audio' as const, instrument: null, regions: [], sends: [] }));
+  const tracks = project.tracks.filter((t) => ids.includes(t.id)).map((t) => ({ ...t, kind: 'audio' as const, instrument: null, regions: [], sends: [], playback: 'editable' as const }));
   const graph = await createGraph(asContext(new OfflineAudioContext(2, 1, sampleRate)), { ...project, tracks, buses: [], exactMix: null, mastering: null }, new Map(), { render: true });
   graph.dispose();
   return graph.trackLatency;
@@ -128,7 +129,7 @@ async function work({ project, buses, sounds, sampleRate, start, end, total, ste
   const graph = await createGraph(asContext(ctx), project, audio, { deps, onlyTracks, includeMaster, render: true, part });
   if (track !== null) graph.trackLatency = (await next('latency')).latency;
   // Only automation could still turn something up that begins at zero.
-  ctx.settled = track === null || Object.values(project.tracks[0]!.automation).every((points) => !points.length);
+  ctx.settled = track === null || (!isPieced(project.tracks[0]!) && Object.values(project.tracks[0]!.automation).every((points) => !points.length));
   const late = Math.round(graph.latency * sampleRate);
   const ahead = (2 * step) / sampleRate;
   const run = graph.schedule(start, 0, end, Math.min(end, start + ahead));

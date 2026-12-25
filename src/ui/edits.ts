@@ -125,7 +125,7 @@ export function soundsOf(p: Project, family: Id): { assetId: Id; number: number 
 
 // --- Tracks and groups ----------------------------------------------------------------------
 
-/** What a clip drag onto an Exact track, or any other first edit, replaced. */
+/** The tracks that an edit made leave Exact, as they were. */
 export function switchedTracks(before: Project, after: Project): Track[] {
   return before.tracks.filter((t) => t.playback === 'exact' && after.tracks.some((x) => x.id === t.id && x.playback === 'editable'));
 }

@@ -16,6 +16,7 @@ import { automationAt, regionEnd, straightPoints, usableMix } from '../model/ops
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch } from '../effects/autopitch.ts';
 import { fallbackInstrument, instrumentById } from '../instruments/registry.ts';
+import { endOf, FADE, isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf } from './kept.ts';
 import { createMastering, type MasteringNode, type Shares } from './mastering.ts';
 import { addClip, addRegionAudio, clipOf, envelope, laneValues, needsStretch, regionNotes, type AudioSource, type Clip } from './regions.ts';
 import { keptParts, restEnd, UNMASTERED } from './rest.ts';
@@ -87,12 +88,11 @@ export const QUANTUM = 128;
 export const SILENT_END = 2 * QUANTUM;
 const MAX_CHUNK = 10;
 
-const isExact = (t: Track): boolean => t.playback === 'exact' && t.exact !== null;
 const pitchOn = (t: Track): AutoPitch | null => (t.autoPitch && !t.autoPitch.bypass ? t.autoPitch : null);
 const lanePoints = (t: Track, key: string): AutomationPoint[] | undefined => (t.automation[key]?.length ? straightPoints(key, t.automation[key]) : undefined);
 
 /** Nothing but recorded sound going through the mixer. */
-export const isPlain = (t: Track): boolean => isExact(t) || (t.kind === 'audio' && !t.effects.length && !pitchOn(t));
+export const isPlain = (t: Track): boolean => isWhole(t) || (t.kind === 'audio' && !t.effects.length && !pitchOn(t));
 /** Sends that do something. Imported songs have many that are turned all the way down. */
 export const openSends = (t: Track) => t.sends.filter((s) => s.level > 0 || lanePoints(t, lane.send(s.busId)));
 
@@ -104,9 +104,13 @@ const hasSteps = (t: Track): boolean => t.effects.some((e) => Object.keys(t.auto
 
 /** When the last sound of the song is written, without what effects let ring. */
 export function projectEnd(project: Project): number {
-  const ends = project.tracks.flatMap((t) => (
-    (isExact(t) && project.assets[t.exact!.assetId]?.duration) || t.regions.filter((r) => !r.muted).map(regionEnd)
-  ));
+  const ends = project.tracks.flatMap((t) => {
+    const clips = t.regions.filter((r) => !r.muted).map(regionEnd);
+    const length = t.playback === 'exact' && t.exact && project.assets[t.exact.assetId]?.duration;
+    if (!length) return clips;
+    const render = piecesOf(t).flatMap((x) => (x.shift === null ? [] : Math.min(x.to, length + x.shift)));
+    return isWhole(t) ? render : [...render, ...clips];
+  });
   return ends.reduce((a, b) => Math.max(a, b), 0);
 }
 
@@ -222,6 +226,10 @@ class Strip {
   chain: EffectChain | null = null;
   autoPitch: ReturnType<GraphDeps['createAutoPitch']> | null = null;
   instrument: InstrumentNode | null = null;
+  /** Only where the original render is heard in some places: closes our own sound there. */
+  own: GainNode | null = null;
+  /** Then keys played by hand need an instrument that doesn't go through that. */
+  private keys: InstrumentNode | null = null;
   /** Only tracks that pan get these: even centred, they can alter the last bits of the sound. */
   private sides: { split: ChannelSplitterNode; levels: [GainNode, GainNode]; join: ChannelMergerNode } | null = null;
   /** Only when pan is automated: its `pan` sets the balance; the sound itself doesn't go through it. */
@@ -251,7 +259,7 @@ class Strip {
     this.fader = new GainNode(ctx, { ...stereo, gain: this.start(lane.volume, track.volume) });
 
     let last: AudioNode = this.input;
-    if (!isExact(track)) {
+    if (!isWhole(track)) {
       const settings = pitchOn(track);
       if (settings) {
         this.autoPitch = deps.createAutoPitch(ctx, settings);
@@ -268,7 +276,9 @@ class Strip {
         if (mix) last = this.blend(before, last, this.chain.latency);
         this.latency += this.chain.latency;
       }
-      if (track.kind !== 'audio') this.startInstrument();
+      if (track.kind !== 'audio') this.instrument = this.newInstrument(this.input);
+      // Without anything on the way to the gate, `mix` does it.
+      if (isPieced(track) && last !== this.gate) last = last.connect(this.own = new GainNode(ctx, { ...stereo, gain: ownLevel(track)[0]!.value }));
     }
     if (last !== this.gate) last.connect(this.gate);
     this.gate.connect(this.fader).connect(graph.dry);
@@ -291,9 +301,9 @@ class Strip {
   /** What needs new nodes when it changes. Everything else can be adjusted while playing. */
   static shapeOf(t: Track, p: Project): string {
     const instrument = t.kind === 'audio' ? null : [t.instrument?.id, t.instrument?.pads];
-    if (isExact(t)) return JSON.stringify(['exact', t.exact!.assetId, instrument]);
+    if (isWhole(t)) return JSON.stringify(['exact', t.exact!.assetId, instrument]);
     return JSON.stringify([
-      p.bpm, t.kind, instrument, !!pitchOn(t),
+      isPieced(t) && t.exact!.assetId, p.bpm, t.kind, instrument, !!pitchOn(t),
       t.effects.map((e) => [e.id, e.type, e.bypass]), !!lanePoints(t, lane.fxMix),
     ]);
   }
@@ -315,19 +325,25 @@ class Strip {
 
   /** Play a key by hand. A track that plays its original render only gets an instrument when this asks for it. */
   keyDown(pitch: number, velocity: number): ((at: number) => void) | null {
-    if (!this.instrument && this.track.kind !== 'audio') this.startInstrument();
-    return this.instrument?.play(pitch, velocity, this.graph.ctx.currentTime, null) ?? null;
+    if (this.track.kind === 'audio') return null;
+    const instrument = this.own ? this.keys ??= this.newInstrument(this.gate) : this.instrument ??= this.newInstrument(this.input);
+    return instrument.play(pitch, velocity, this.graph.ctx.currentTime, null);
   }
 
-  private startInstrument(): void {
+  bend(semitones: number): void {
+    (this.own ? this.keys : this.instrument)?.set('bend', semitones);
+  }
+
+  private newInstrument(into: AudioNode): InstrumentNode {
     const { ctx, deps, project, audio } = this.graph;
     const ref = this.track.instrument;
     const def = (ref && deps.instrumentById(ref.id)) ?? deps.fallbackInstrument(this.track.kind);
-    this.instrument = def.create(ctx, ref?.params ?? {}, {
+    const instrument = def.create(ctx, ref?.params ?? {}, {
       bpm: project.bpm, pads: ref?.pads ?? [], getAudio: (id) => audio.get(id),
     });
     this.missing = (ref?.pads ?? []).map((p) => p.assetId).filter((id) => !audio.get(id));
-    this.instrument.output.connect(this.input);
+    instrument.output.connect(into);
+    return instrument;
   }
 
   /** The two gains that make the balance, put in when the track first pans. */
@@ -463,11 +479,12 @@ class Strip {
   dispose(): void {
     this.disposed = true;
     this.instrument?.dispose();
+    this.keys?.dispose();
     this.autoPitch?.dispose();
     this.chain?.dispose();
     this.panSource?.stop();
     this.meter?.drop();
-    for (const node of [this.input, this.gate, this.fader, this.sides?.split, ...(this.sides?.levels ?? []), this.sides?.join, this.panSource, this.panner, ...[...this.sends.values()].map((s) => s.node)]) node?.disconnect();
+    for (const node of [this.input, this.own, this.gate, this.fader, this.sides?.split, ...(this.sides?.levels ?? []), this.sides?.join, this.panSource, this.panner, ...[...this.sends.values()].map((s) => s.node)]) node?.disconnect();
   }
 
   retire(now: number): void {
@@ -837,7 +854,7 @@ export class Graph {
         const before = strip.track;
         if (t === before) continue;
         strip.update(t, now);
-        if (!isExact(t) && t.regions !== before.regions) restart.add(t.id);
+        if (!isWhole(t) && (t.regions !== before.regions || t.exact !== before.exact)) restart.add(t.id);
         else if (t.automation !== before.automation || t.sends !== before.sends || (t.effects !== before.effects && hasSteps(t))) relane.add(t.id);
       } else {
         this.replace(t, now);
@@ -902,9 +919,10 @@ export class Graph {
 
   /** The faders a track's automation moves, with the points they follow. */
   lanes(strip: Strip): { param: AudioParam; points: AutomationPoint[] }[] {
-    const { track, fader, panner, sends, wetDry } = strip;
+    const { track, fader, panner, sends, wetDry, own } = strip;
     const mix = lanePoints(track, lane.fxMix) ?? [];
     const all: [AudioParam | undefined, AutomationPoint[] | undefined][] = [
+      [own?.gain, own ? ownLevel(track) : undefined],
       [fader.gain, lanePoints(track, lane.volume)],
       [panner?.pan, lanePoints(track, lane.pan)],
       [wetDry?.wet.gain, mix],
@@ -990,7 +1008,7 @@ export class Graph {
   }
 
   private stretchedRegions(): { id: Id; r: AudioRegion }[] {
-    return this.tracks().flatMap((t) => (isExact(t) ? [] : t.regions.flatMap((r) => (r.type === 'audio' && needsStretch(r) ? [{ id: t.id, r }] : []))));
+    return this.tracks().flatMap((t) => (isWhole(t) ? [] : t.regions.flatMap((r) => (r.type === 'audio' && needsStretch(r) ? [{ id: t.id, r }] : []))));
   }
 
   /** The parts of a recording to stretch. Clips that share or adjoin sound get one copy, or a split would be heard. */
@@ -1005,11 +1023,43 @@ export class Graph {
 
   /** The recorded sound of a track between two timeline frames; null when there is none. */
   mix(track: Track, from: number, to: number): Float32Array<ArrayBuffer>[] | null {
-    if (isExact(track)) {
-      const clip = this.clip(track.exact!.assetId);
-      if (!clip) this.lack(track.id, 'exact');
-      return clip ? this.whole(clip, 0, from, to) : null;
+    if (!isWhole(track)) {
+      const own = this.clips(track, from, to);
+      return isPieced(track) && isPlain(track) ? this.kept(track, from, to, own) : own;
     }
+    const clip = this.clip(track.exact!.assetId);
+    if (!clip) this.lack(track.id, 'exact');
+    return clip ? this.whole(clip, 0, from, to) : null;
+  }
+
+  /** What an edited track still plays of the original render. Our own sound of it joins in where that is silent, if given. */
+  kept(track: Track, from: number, to: number, own: Float32Array<ArrayBuffer>[] | null = null): Float32Array<ArrayBuffer>[] | null {
+    const { sampleRate } = this.ctx;
+    const frames = to - from;
+    let out = own;
+    if (own) {
+      const level = laneValues(ownLevel(track), from, frames, sampleRate);
+      for (const data of own) for (let i = 0; i < frames; i++) data[i]! *= level[i]!;
+    }
+    const clip = this.clip(track.exact!.assetId);
+    if (!clip) this.lack(track.id, 'exact');
+    for (const piece of clip ? piecesOf(track) : []) {
+      if (piece.shift === null) continue;
+      const a = Math.max(from, Math.floor((piece.from - FADE) * sampleRate));
+      const b = Math.min(to, Math.ceil(endOf(piece) * sampleRate));
+      const sound = b > a && this.whole(clip!, -piece.shift, a, b);
+      if (!sound) continue;
+      out ??= silence(sound.length, frames);
+      if (out.length < sound.length) out = [out[0]!, out[0]!.slice()];
+      out.forEach((data, c) => {
+        const more = sound[c] ?? sound[0]!;
+        for (let i = 0, k = a - from; i < more.length; i++) if (more[i] !== 0) data[k + i]! += more[i]! * levelAt(piece, (a + i) / sampleRate);
+      });
+    }
+    return out;
+  }
+
+  private clips(track: Track, from: number, to: number): Float32Array<ArrayBuffer>[] | null {
     const sampleRate = this.ctx.sampleRate;
     const parts: { r: AudioRegion; clip: Clip }[] = [];
     for (const r of track.regions) {
@@ -1104,7 +1154,7 @@ export class Graph {
 
   /** Pitch wheel, in semitones. */
   bend(trackId: Id, semitones: number): void {
-    this.strips.get(trackId)?.instrument?.set('bend', semitones);
+    this.strips.get(trackId)?.bend(semitones);
   }
 
   level(id: Id | 'master'): Level {
@@ -1145,6 +1195,8 @@ interface Stream {
 
 /** What one track of a run has scheduled so far. */
 interface Voice extends Stream {
+  /** What an edited track still plays of the original render, straight into the gate. */
+  kept: Stream | null;
   /** Next timeline second that needs notes. */
   notes: number;
   ramps: { param: AudioParam; points: AutomationPoint[]; next: number }[];
@@ -1218,6 +1270,7 @@ export class Run {
     strip.chain?.sync?.(this.contextTime(since) + strip.chainWait, since);
     this.voices.set(strip.track.id, {
       ...this.open(strip.input, since, strip.wait, fade, (from, to) => this.graph.mix(strip.track, from, to)),
+      kept: strip.own && this.open(strip.gate, since, this.graph.trackLatency, fade, (from, to) => this.graph.kept(strip.track, from, to)),
       notes: since, ...this.beginLanes(strip, since, fade),
     });
   }
@@ -1280,6 +1333,7 @@ export class Run {
   private fill(strip: Strip, voice: Voice): void {
     const time = Math.min(this.until, this.timelineTime(this.scheduled));
     this.playAudio(voice);
+    if (voice.kept) this.playAudio(voice.kept);
     this.playNotes(strip, voice, time);
     this.playLanes(voice, time, strip.chainWait);
   }
@@ -1318,17 +1372,22 @@ export class Run {
   private playNotes(strip: Strip, voice: Voice, to: number): void {
     const { instrument, track } = strip;
     // One for live keys must not double the notes in the original render.
-    if (!instrument || isExact(track)) return;
+    if (!instrument || isWhole(track)) return;
     const wait = strip.wait;
     const chase = voice.notes === voice.since;
+    const pieced = isPieced(track);
     for (const r of track.regions) {
       if (r.type !== 'midi' || r.muted || r.start >= to || regionEnd(r) <= voice.notes) continue;
       const level = envelope(r);
       for (const n of regionNotes(r, { from: voice.notes, to, chase, drums: track.kind === 'drums' })) {
-        const duration = Math.min(n.duration, this.until - n.start);
         // Clips share the instrument, so a clip's gain and fades act on how hard its notes are played.
         const velocity = Math.min(1, n.velocity * (level?.(n.start) ?? 1));
-        if (velocity > 0) instrument.play(n.pitch, velocity, this.contextTime(n.start) + wait, duration);
+        if (!(velocity > 0)) continue;
+        const whole = { from: n.start, to: n.start + n.duration };
+        // What the render plays must not ring in ours as well.
+        for (const { from, to: end } of pieced ? oursOfNote(track, whole.from, whole.to) : [whole]) {
+          if (from < this.until) instrument.play(n.pitch, velocity, this.contextTime(from) + wait, Math.min(end, this.until) - from);
+        }
       }
     }
     voice.notes = to;
@@ -1419,6 +1478,8 @@ export class Run {
     if (!voice) return;
     this.voices.delete(id);
     this.fadeOut(voice, at);
+    // It doesn't go through the effects, so it is as late as they are.
+    if (voice.kept) this.fadeOut(voice.kept, at + voice.kept.wait - voice.wait);
   }
 
   private fadeOut(voice: Stream, at: number): void {
@@ -1440,7 +1501,7 @@ export class Run {
 
   /** All of it has been heard. */
   finish(): void {
-    for (const stream of [...this.voices.values(), this.finished, this.rest]) stream?.gain.disconnect();
+    for (const stream of [...[...this.voices.values()].flatMap((v) => [v, v.kept]), this.finished, this.rest]) stream?.gain.disconnect();
     this.graph.runs.delete(this);
   }
 

@@ -1,6 +1,7 @@
 /** Several people, one song: whatever they do and however bad the line is, they end up with the same one. */
 import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { isPieced } from '../src/engine/kept.ts';
 import { effectForBandlab, resolveParams } from '../src/effects/registry.ts';
 import { importBandlab } from '../src/import/bandlab/import.ts';
 import { matchImported } from '../src/instruments/registry.ts';
@@ -62,7 +63,7 @@ function smallSong(): Project {
   const make = (id: Id, kind: Track['kind'], more: Partial<Track>): Track => ({ ...ops.newTrack(kind, id), id, ...more });
   const audio = (id: Id, start: number): Region => ({ ...ops.newAudioRegion('a1', start, 3, id), id });
   const midi = (id: Id, notes: Note[]): Region => ({ ...ops.newMidiRegion(0, 8, notes, id), id });
-  return {
+  return ops.withOriginals({
     ...ops.newProject('Song'), id: 'song', mastering: ops.newMastering('warm'),
     assets: { a1: asset('a1'), a2: asset('a2'), render: asset('render') },
     groups: [{ id: 'g1', name: 'Voices', color: '#ffb000', collapsed: false }],
@@ -78,7 +79,7 @@ function smallSong(): Project {
       make('keys', 'instrument', { regions: [midi('n1', [note(0), note(1), note(1, 64), note(2)])], instrument: { id: 'piano', params: { tone: 0.5, decay: 1 } } }),
       make('beat', 'drums', { regions: [midi('n2', [note(0, 36), note(0.5, 38)])], instrument: { id: 'sampler', params: {}, pads: [pad(36, 'a1'), pad(38, 'a2')] } }),
     ],
-  };
+  });
 }
 
 /** Everything a person could do, each with real functions of ops.ts. */
@@ -380,7 +381,6 @@ describe('changes', () => {
   test('a moved clip is a move, and one track dragged is one change', () => {
     const p = smallSong();
     expect(diff(p, ops.moveRegions(p, only('r1'), 1, 1))).toEqual([
-      { at: ['tracks', 'vox'], set: { playback: 'editable' } },
       { at: ['tracks', 'double', 'regions'], move: 'r1', after: 'r3' }, { at: ['regions', 'r1'], set: { start: 1 } },
     ]);
     expect(diff(p, ops.moveTrack(p, 'vox', 3))).toEqual([{ at: ['tracks'], move: 'vox', after: 'beat' }]);
@@ -486,6 +486,19 @@ describe('two people', () => {
 });
 
 describe('undo with others around', () => {
+  test('undoing the first edit of an Exact track leaves the edits of others on it audible', () => {
+    const { a, b, sync } = studio(2);
+    a.edit((p) => ops.mapRegions(p, only('r1'), (r) => ({ ...r, gain: 2 })));
+    sync();
+    b.edit((p) => ops.removeRegions(p, only('r2')));
+    sync();
+    a.undo();
+    sync();
+    const vox = ops.findTrack(b.project, 'vox')!;
+    expect([vox.playback, vox.regions.map((r) => r.id), vox.exact!.made!.regions.map((r) => r.id)]).toEqual(['exact', ['r1'], ['r1', 'r2']]);
+    expect(isPieced(vox)).toBe(true);
+  });
+
   test('undoing tempo keeps later additions by someone else on their beat', () => {
     const { a, b, sync, people, server } = studio(2);
     a.edit((p) => ops.setTempo(p, 60));

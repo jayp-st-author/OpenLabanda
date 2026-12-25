@@ -151,7 +151,7 @@ export const isHeard = (e: PitchEdit): boolean => e.shift !== 0 || !!e.drift;
 export const needsStretch = (r: AudioRegion): boolean => stretchRate(r) !== 1 || r.pitchShift !== 0 || !!r.pitchEdits?.some(isHeard);
 
 /** The parts of a region: one, or one for each repeat. */
-function* repeats(r: AudioRegion | MidiRegion, from: number, to: number): Generator<{ start: number; end: number }> {
+export function* repeats(r: AudioRegion | MidiRegion, from: number, to: number): Generator<{ start: number; end: number }> {
   const end = regionEnd(r);
   // Repeats too short to be heard would never finish.
   if (!(r.loopLength > 1e-3)) {
@@ -189,6 +189,8 @@ const MIN_REST = 0.01;
  */
 export function regionNotes(
   r: MidiRegion, { from = r.start, to = regionEnd(r), chase = false, drums = false } = {},
+  /** Told for each note where all of it would begin. */
+  onNote?: (begin: number) => void,
 ): Note[] {
   const out: Note[] = [];
   const edge = chase ? from - EPS : from;
@@ -220,6 +222,7 @@ export function regionNotes(
         if (!chase || (start < edge && !(held && end > from + MIN_REST))) continue;
         start = from;
       }
+      onNote?.(zero + n.start);
       out.push({ ...n, start, duration: Math.max(0, end - start) });
     }
   }

@@ -1,0 +1,317 @@
+/** Edited tracks of an imported song: what goes on playing the original app's render, and what plays our own sound. */
+import { describe, expect, test } from 'vitest';
+import { neededAssets } from '../src/engine/audio-store.ts';
+import { createGraph, projectEnd } from '../src/engine/graph.ts';
+import { isPieced, isWhole, levelAt, oursOfNote, ownLevel, piecesOf, playsOurs } from '../src/engine/kept.ts';
+import { renderProject } from '../src/engine/offline.ts';
+import { describeTrack } from '../src/engine/rest.ts';
+import * as ops from '../src/model/ops.ts';
+import { lane, type AudioRegion, type Id, type MidiRegion, type Project, type Region, type Track } from '../src/model/types.ts';
+import { regionNotes } from '../src/engine/regions.ts';
+import { validateProject } from '../src/storage/validate.ts';
+import { audio, audioTrack, midiTrack, noise, song, SR, standIns } from './engine-kit.ts';
+
+const gain = (value = 1): Track['effects'] => [{ id: 'g', type: 'gain', bypass: false, params: { gain: value } }];
+const exact: Partial<Track> = { playback: 'exact', exact: { assetId: 'render' } };
+const three = (extra: Partial<Track> = {}) => audioTrack('t', [
+  { id: 'a', start: 1, duration: 2, offset: 0 }, { id: 'b', start: 5, duration: 3, offset: 2 }, { id: 'c', start: 15, duration: 3, offset: 5 },
+], { effects: gain(), ...exact, ...extra });
+const assets = { render: { id: 'render', name: 'R', kind: 'audio' as const, ext: 'wav', duration: 20 }, a: { id: 'a', name: 'A', kind: 'audio' as const, ext: 'wav', duration: 20 } };
+const open = (t: Track): Project => ops.withOriginals({ ...song(t), assets });
+const edited = (t: Track, change: (p: Project) => Project): Track => change(open(t)).tracks[0]!;
+/** [from, to, shift] of each piece. */
+const pieces = (t: Track) => piecesOf(t).map((p) => [+p.from.toFixed(4), +p.to.toFixed(4), p.shift === null ? null : +p.shift.toFixed(4)]);
+const clip = (id: Id, change: Partial<Region>) => (p: Project) => ops.mapRegions(p, new Set([id]), (r) => ({ ...r, ...change }) as Region);
+const end = Infinity;
+
+describe('which sound plays when', () => {
+  test('nothing but the render until something is really different', () => {
+    const t = three();
+    expect(isWhole(t)).toBe(true);
+    const cut = edited(t, (p) => ops.splitRegions(p, new Set(['a', 'b', 'c']), 6.2));
+    expect([cut.playback, cut.regions.length, pieces(cut)]).toEqual(['exact', 4, [[0, end, 0]]]);
+    expect(pieces(edited(cut, clip('c', { start: 16 }))).length).toBe(3);
+    const back = edited(edited(t, clip('b', { start: 6 })), clip('b', { start: 5 }));
+    expect([isWhole(back), back.exact!.made!.regions === t.regions]).toEqual([true, true]);
+  });
+
+  test('a deleted, muted or trimmed clip only changes its own place, until the effects have rung out', () => {
+    const [none, last] = [edited(three(), (p) => ops.removeRegions(p, new Set(['b']))), edited(three(), (p) => ops.removeRegions(p, new Set(['c'])))];
+    expect(pieces(none)).toEqual([[0, 5, 0], [5, 15, null], [15, end, 0]]);
+    expect(pieces(last)).toEqual([[0, 15, 0], [15, end, null]]);
+    expect(pieces(edited(three(), clip('b', { muted: true })))).toEqual(pieces(none));
+    expect(pieces(edited(three(), clip('b', { duration: 2 })))).toEqual([[0, 7, 0], [7, 15, null], [15, end, 0]]);
+    // The next clip has enough silence before it to go on as it was.
+    expect(pieces(edited(three(), (p) => ops.removeRegions(p, new Set(['a']))))).toEqual([[0, 1, 0], [1, 5, null], [5, end, 0]]);
+  });
+
+  test('without effects nothing rings', () => {
+    expect(pieces(edited(three({ effects: [] }), clip('b', { duration: 2 })))).toEqual([[0, 7, 0], [7, 15, null], [15, end, 0]]);
+    const close = audioTrack('t', [{ id: 'a', start: 0, duration: 4 }, { id: 'b', start: 4, duration: 4, offset: 4 }], exact);
+    // The render has the old clip right before the next one, so it takes over just after that has begun.
+    expect(pieces(edited(close, clip('a', { gain: 0.5 })))).toEqual([[0, 4.01, null], [4.01, end, 0]]);
+    // With them, what rings on into the next clip is ours for a while.
+    expect(pieces(edited({ ...close, effects: gain() }, clip('a', { gain: 0.5 })))).toEqual([[0, 7.01, null], [7.01, end, 0]]);
+  });
+
+  test('a moved or copied clip takes the render along', () => {
+    expect(pieces(edited(three(), clip('b', { start: 10 })))).toEqual([[0, 5, 0], [5, 10, null], [10, 15, 5], [15, end, 0]]);
+    const copied = edited(three(), (p) => ops.updateTrack(ops.addRegion(p, 't', { ...p.tracks[0]!.regions[0]!, id: 'd', start: 25 }), 't', { volume: 0.5 }));
+    // Up to where the render goes on with another clip.
+    expect(pieces(copied)).toEqual([[0, 25, 0], [25, 29, 24], [29, end, null]]);
+    // Onto another clip, both go through our effects.
+    expect(pieces(edited(three(), clip('a', { start: 6 }))).map((p) => p[2])).toEqual([0, null, 0]);
+    // Automation of effects doesn't move along.
+    const swept = { automation: { [lane.effect('g', 'gain')]: [{ time: 0, value: 1 }] } };
+    expect(pieces(edited(three(swept), clip('b', { start: 10 }))).map((p) => p[2])).toEqual([0, null, 0]);
+  });
+
+  test('clips moved together stay together', () => {
+    const rows = audioTrack('t', [0, 1, 2, 3].map((i) => ({ id: `r${i}`, start: 4 + i, duration: 1, offset: i * 3 })), { effects: gain(), ...exact });
+    expect(pieces(edited(rows, (p) => ops.moveRegions(p, new Set(['r0', 'r1', 'r2', 'r3']), 8)))).toEqual([[0, 4, 0], [4, 12, null], [12, end, 8]]);
+    // One alone still has the end of the clip before it in the render.
+    expect(pieces(edited(rows, clip('r2', { start: 20 })))).toEqual([[0, 6, 0], [6, 10, null], [10, 20, 0], [20, end, null]]);
+  });
+
+  test('what still rings before a moved clip fades out instead of being cut off', () => {
+    const t = edited(three(), clip('c', { start: 8.5 }));
+    expect(piecesOf(t).map(({ from, to, shift, tail }) => [from, to, shift, tail])).toEqual([[0, 8.5, 0, 3], [8.5, end, -6.5, undefined]]);
+    // Only until the render has something else there.
+    const near = edited(three(), (p) => ops.moveRegions(ops.removeRegions(p, new Set(['b'])), new Set(['c']), -11.5));
+    expect(piecesOf(near).map((p) => [p.shift, p.tail && +p.tail.toFixed(4)])).toEqual([[0, 1.5], [-11.5, undefined]]);
+  });
+
+  test('a changed note is ours with what rings after it, and nothing switches in the middle of another', () => {
+    const notes = [0, 1, 2].map((start) => ({ start, duration: 0.5, pitch: 60, velocity: 0.8 }));
+    const keys = midiTrack('t', notes, { id: 'a', start: 2 }, exact);
+    const t = { ...keys, regions: [...keys.regions, { ...keys.regions[0]!, id: 'b', start: 12 }] };
+    const changed = edited(t, clip('a', { notes: notes.map((n, i) => (i === 1 ? { ...n, pitch: 61 } : n)) } as Partial<MidiRegion>));
+    expect(pieces(changed)).toEqual([[0, 3, 0], [3, 4, null], [4, end, 0]]);
+    // A chord every second, a long note from 4.5 to 6.2, and one from 8.5 to 9.5.
+    const long = [...Array.from({ length: 20 }, (_, i) => ({ start: i, duration: 0.9, pitch: 60, velocity: 0.8 })), { start: 4.5, duration: 1.7, pitch: 50, velocity: 0.5 }, { start: 8.5, duration: 1, pitch: 50, velocity: 0.5 }];
+    const song20 = midiTrack('t', long.sort((a, b) => a.start - b.start), { id: 'a', start: 0, duration: 20 }, exact);
+    const louder = edited(song20, clip('a', { notes: long.map((n) => (n.start === 5 ? { ...n, velocity: 1 } : n)) } as Partial<MidiRegion>));
+    expect(pieces(louder)).toEqual([[0, 5, 0], [5, 6, 0], [6, end, 0]]);
+    expect(piecesOf(louder).map((p) => p.gain)).toEqual([undefined, 1.1538, undefined]);
+    // Cutting a clip in the middle of a note leaves that note whole.
+    expect(pieces(edited(t, (p) => ops.splitRegions(p, new Set(['a']), 2.25)))).toEqual([[0, end, 0]]);
+    expect(pieces(edited(t, clip('b', { name: 'Chorus', start: 13 })))).toEqual([[0, 12, 0], [12, 13, null], [13, end, 1]]);
+  });
+
+  test('changed notes are found elsewhere in the render', () => {
+    // Four bars of kick (36) and snare (38), with an open hat (46) at the end of the second.
+    const beat = Array.from({ length: 16 }, (_, i) => ({ start: i / 2, duration: 0.1, pitch: i % 2 ? 38 : 36, velocity: 0.8 }));
+    const hits = [...beat, { start: 3.75, duration: 0.1, pitch: 46, velocity: 0.5 }].sort((a, b) => a.start - b.start);
+    const kit = { ...midiTrack('t', hits, { id: 'a', start: 0, duration: 8 }, exact), kind: 'drums' as const };
+    const play = (notes: typeof hits) => edited(kit, clip('a', { notes: notes.toSorted((a, b) => a.start - b.start) } as Partial<MidiRegion>));
+    // One more hat, two bars later. There it ended with the next kick.
+    const more = play([...hits, { start: 7.75, duration: 0.1, pitch: 46, velocity: 0.5 }]);
+    expect([pieces(more), playsOurs(more)]).toEqual([[[0, 7.75, 0], [7.75, 8, 4], [8, end, null]], false]);
+    // Without a snare, the kick before it fades out in time, and nothing of ours comes in.
+    const less = play(hits.filter((n) => n.start !== 5.5));
+    expect(piecesOf(less).map(({ from, to, shift, gain, fade }) => [from, to, shift, gain, fade])).toEqual([[0, 5.5, 0, undefined, 0.2], [5.5, 6, null, 0, undefined], [6, end, 0, undefined, undefined]]);
+    expect(playsOurs(less)).toBe(false);
+    // Two that never came together play one over the other. The kick has the hat's end in it, so it is quieter than the snare's.
+    const both = play([...hits, { start: 7.5, duration: 0.1, pitch: 36, velocity: 0.8 }]);
+    expect([pieces(both).filter(([from]) => from === 7.5).map(([, , shift]) => shift! % 1), playsOurs(both)]).toEqual([[0.5, 0], false]);
+    // All of it louder is still the same sound, but not the render as it is.
+    const loud = edited(kit, clip('a', { gain: 1.5 }));
+    expect([piecesOf(loud), isWhole(loud), playsOurs(loud)]).toEqual([[{ from: 0, to: end, shift: 0, gain: 1.5 }], false, false]);
+    // What the render has nowhere is ours.
+    const other = play([...hits, { start: 7.75, duration: 0.1, pitch: 49, velocity: 0.5 }]);
+    expect([pieces(other), playsOurs(other)]).toEqual([[[0, 7.75, 0], [7.75, end, null]], true]);
+
+    const keys = midiTrack('t', [
+      { start: 0, duration: 2, pitch: 60, velocity: 0.8 }, { start: 0, duration: 2, pitch: 64, velocity: 0.8 }, { start: 4, duration: 1, pitch: 60, velocity: 0.8 },
+      { start: 8, duration: 1, pitch: 64, velocity: 0.4 },
+    ], { id: 'a', start: 0, duration: 20 }, exact);
+    const add = (...notes: typeof hits) => piecesOf(edited(keys, (p) => clip('a', { notes: [...(keys.regions[0] as MidiRegion).notes, ...notes.map((n) => ({ ...n, id: `${n.start}` }))] } as Partial<MidiRegion>)(p)))
+      .filter((p) => p.from >= 12).map(({ from, to, shift, gain, tail }) => [from, to, shift, gain, tail]);
+    const note = (start: number, duration: number, pitch: number, velocity = 0.8) => ({ start, duration, pitch, velocity });
+    // A chord let go early, a single note of the same kind and louder, and one that nothing is long enough for.
+    expect(add(note(12, 0.5, 60), note(12, 0.5, 64), note(16, 1, 64, 0.6))).toEqual([[12, 12.5, 12, undefined, 0.05], [12.5, 16, null, 0, undefined], [16, end, 8, 1.5, undefined]]);
+    expect(add(note(12, 1, 64, 0.6), note(14, 3, 60), note(18, 1, 60))).toEqual([[12, 14, 4, 1.5, 1], [14, 18, null, undefined, 3], [18, 22, 14, undefined, undefined], [22, end, null, 0, undefined]]);
+  });
+
+  test('what is still sounding goes on where notes around it change', () => {
+    const hit = (start: number, pitch: number, duration = 0.1, velocity = 0.8) => ({ start, duration, pitch, velocity });
+    const change = (kind: 'drums' | 'instrument', was: ReturnType<typeof hit>[], now: ReturnType<typeof hit>[]) => {
+      const sorted = (x: typeof was) => x.toSorted((a, b) => a.start - b.start);
+      return edited({ ...midiTrack('t', sorted(was), { id: 'a', start: 0, duration: 20 }, exact), kind }, clip('a', { notes: sorted(now) } as Partial<MidiRegion>));
+    };
+    const told = (t: Track) => piecesOf(t).map((p) => [p.from, p.to, p.shift ?? (p.gain === 0 ? 'silence' : 'ours'), p.tail]);
+
+    // A long note under a melody: with one note of that gone, the long one goes on, and nothing of the other is heard.
+    const [drone, melody] = [hit(0, 40, 16), Array.from({ length: 16 }, (_, i) => hit(i, 60 + i, 0.5))];
+    const without = change('instrument', [drone, ...melody], [drone, ...melody.filter((n) => n.start !== 8)]);
+    expect(told(without)).toEqual([[0, 8, 0, undefined], [8, 9, 'ours', 3], [9, end, 0, undefined]]);
+    expect([oursOfNote(without, 0, 16), oursOfNote(without, 7, 7.5), oursOfNote(without, 10, 10.5)]).toEqual([[{ from: 0, to: 9 }], [], []]);
+    expect(levelAt(piecesOf(without)[0]!, 8)).toBe(0);
+
+    // Twice within three seconds, ours is still open the second time, so the long note begins there again.
+    const twice = change('instrument', [drone, ...melody], [drone, ...melody.filter((n) => n.start !== 8 && n.start !== 11)]);
+    expect(oursOfNote(twice, 0, 16)).toEqual([{ from: 0, to: 9 }, { from: 10, to: 12 }]);
+
+    // A new drum rings on over the ones that follow, and only that one is ours.
+    const beat = Array.from({ length: 16 }, (_, i) => hit(i / 2, i % 2 ? 38 : 36));
+    const crash = change('drums', beat, [...beat, hit(1.25, 49)]);
+    expect(told(crash)).toEqual([[0, 1.25, 0, 0.25], [1.25, 1.5, 'ours', 3], [1.5, end, 0, undefined]]);
+    expect([oursOfNote(crash, 1.25, 1.35), oursOfNote(crash, 1.5, 1.6), ownLevel(crash).map((p) => [+p.time.toFixed(2), p.value])]).toEqual([[{ from: 1.25, to: 1.35 }], [], [[0, 0], [1.24, 0], [1.25, 1], [4.49, 1], [4.5, 0]]]);
+    // The start of a kick doesn't stand in for all of it.
+    expect(told(change('drums', [hit(0, 36), hit(0.05, 42)], [hit(0, 36), hit(0.05, 42), hit(4, 36)]))[1]).toEqual([4, end, 'ours', 3]);
+    // Silent hits change nothing.
+    expect(isWhole(change('drums', beat, [...beat, hit(1.25, 49, 0.1, 0)]))).toBe(true);
+    // Two found one by one end when both have to.
+    const pair = change('drums', [hit(0, 36), hit(0.5, 42), hit(1, 38), hit(2, 42)], [hit(0, 36), hit(0.5, 42), hit(1, 38), hit(2, 42), hit(5, 36), hit(5, 38), hit(7, 41)]);
+    expect(told(pair).slice(-4)).toEqual([[5, 5.5, 5, undefined], [5, 6, 4, undefined], [6, 7, 'silence', undefined], [7, end, 'ours', 3]]);
+  });
+
+  test('anything but clips makes the whole track ours, and it can go back', () => {
+    const t = edited(three(), (p) => ops.updateEffect(p, 't', 'g', { params: { gain: 0.5 } }));
+    expect([t.playback, isPieced(t)]).toEqual(['editable', false]);
+    const moved = edited(t, clip('b', { start: 10 }));
+    const back = edited(moved, (p) => ops.setPlayback(p, 't', 'exact'));
+    expect([moved.playback, back.playback, pieces(back).length]).toEqual(['editable', 'exact', 4]);
+    // At another tempo the render doesn't fit any more.
+    const slow = edited(moved, (p) => ops.setPlayback(ops.setTempo(p, 60), 't', 'exact'));
+    expect([slow.playback, ops.fitsTempo(slow, 60), ops.fitsTempo(slow, 120)]).toEqual(['editable', false, true]);
+    // Nothing knows what an older song's render was made from once it has been edited, unless the untouched song is there.
+    const exactMix = { assetId: 'a', delay: 0, signature: '', masterVolume: 1, untouched: song(three()) };
+    const old = { ...open({ ...three(), playback: 'editable' }), exactMix };
+    expect([open({ ...three(), playback: 'editable' }), ops.withOriginals(clip('b', { start: 10 })(old))].map((p) => p.tracks[0]!.exact!.made?.regions.map((r) => r.start))).toEqual([undefined, [1, 5, 15]]);
+    // Nor when it was set back to Exact after an edit. All of the render plays then, and the next edit makes it ours as it always did.
+    const again = ops.withOriginals({ ...song(three({ regions: three().regions.slice(1) })), exactMix });
+    expect([isWhole(again.tracks[0]!), clip('b', { start: 10 })(again).tracks[0]!.playback]).toEqual([true, 'editable']);
+  });
+
+  test('the song sounds as finished again when a clip is back in its place', () => {
+    const p = open(three());
+    const moved = clip('b', { start: 6 })(p);
+    expect(ops.soundSignature(moved)).not.toBe(ops.soundSignature(p));
+    expect(ops.soundSignature(clip('b', { start: 5 })(moved))).toBe(ops.soundSignature(p));
+  });
+});
+
+describe('everything around it', () => {
+  const moved = open(edited(three(), clip('b', { start: 10 })));
+  test('both sounds are loaded, and the song ends with the last of them', () => {
+    expect([neededAssets(open(three())), neededAssets(moved)]).toEqual([['render'], ['render', 'a']]);
+    expect([projectEnd(moved), projectEnd(open(edited(three(), (p) => ops.removeRegions(p, new Set(['c'])))))]).toEqual([20, 15]);
+  });
+
+  test('the rest of the finished mix goes on where the render is in its place', () => {
+    const [was, now] = [open(three()), moved].map((p) => describeTrack(p.tracks[0]!, p, SR));
+    expect(was!.sounds).toEqual([{ from: 0, to: 1e9, what: 'render@0*1' }]);
+    expect(now!.sounds.filter((s) => s.what === 'render@0*1').map((s) => [s.from, s.to])).toEqual([[0, 5], [15, 1e9]]);
+    expect(now!.ring).toBe(0);
+  });
+
+  test('a key played by hand is heard where the render plays', async () => {
+    const deps = standIns();
+    const keys = midiTrack('t', [{ start: 0, duration: 1, pitch: 60, velocity: 0.5 }], { id: 'a', start: 5 }, { ...exact, effects: gain(0) });
+    const p = open(edited(keys, clip('a', { gain: 0.5 })));
+    const ctx = new OfflineAudioContext(2, SR, SR);
+    const graph = await createGraph(ctx, p, new Map([['render', audio(new Float32Array(SR))]]), { deps });
+    graph.schedule(0, 0);
+    expect(graph.noteOn('t', 64, 0.25)).toBe(true);
+    expect((await ctx.startRendering()).getChannelData(0)[SR / 2]).toBeCloseTo(0.25, 5);
+  });
+});
+
+/**
+ * With a render that is what our own effects make of the original clips, any edited track must sound the same whether
+ * it plays that render or not. If a piece had the wrong part of the render, this noise would be nothing like it.
+ */
+describe('edited at random, it sounds like our own mix of the same clips', () => {
+  const LENGTH = 28;
+  const sound = audio(noise(LENGTH * SR, 1), noise(LENGTH * SR, 2));
+  const dice = (seed: number) => { const all = noise(4000, seed); let i = 0; return (n: number) => Math.floor(((all[i++]! + 1) / 2) * n); };
+  /** Whole samples, or the render would have to be moved by parts of one. */
+  const time = (roll: (n: number) => number, from: number, to: number) => Math.round((from + roll(1000) / 1000 * (to - from)) * SR) / SR;
+
+  const edit = (p: Project, roll: (n: number) => number, n: number): Project => {
+    const { regions } = p.tracks[0]!;
+    const r = regions[roll(regions.length)];
+    if (!r) return p;
+    const one = new Set([r.id]);
+    const change = (x: Partial<AudioRegion>) => ops.mapRegions(p, one, (y): Region => ({ ...y, ...x }) as Region);
+    const at = time(roll, 8, 26);
+    const edits: (() => Project)[] = [
+      () => change({ start: at }), () => change({ start: at }),
+      () => ops.addRegion(p, 't', { ...r, id: `n${n}`, start: at }), () => ops.addRegion(p, 't', { ...r, id: `n${n}`, start: at }),
+      () => ops.removeRegions(p, one), () => change({ muted: !r.muted }),
+      () => ops.splitRegions(p, one, time(roll, r.start, r.start + r.duration)), () => ops.splitRegions(p, one, time(roll, r.start, r.start + r.duration)),
+      () => ops.mapRegions(p, one, (y) => ops.trimStart(y, time(roll, r.start, r.start + r.duration / 2))), () => change({ duration: time(roll, r.duration / 2, r.duration) }),
+      () => change({ gain: 0.5 }), () => change({ fadeIn: time(roll, 0, r.duration / 3) }), () => change({ fadeOut: time(roll, 0, r.duration / 3) }),
+    ];
+    return edits[roll(edits.length)]!();
+  };
+
+  const kinds: [string, (roll: (n: number) => number) => Track][] = [
+    ['clips', (roll) => audioTrack('t', Array.from({ length: 5 }, (_, i) => ({
+      id: `c${i}`, start: time(roll, i * 3, i * 3 + 2), duration: time(roll, 0.3, 2.5), offset: time(roll, 0, 12), reversed: roll(5) === 0, loopLength: roll(4) ? 0 : 0.25, fadeOut: roll(3) ? 0 : 0.1,
+    })))],
+    ['clips through effects', (roll) => ({ ...kinds[0]![1](roll), effects: [...gain(0.5), { id: 'l', type: 'late', bypass: false, params: { frames: 300 } }] })],
+    ['notes', (roll) => ({
+      ...midiTrack('t', []), regions: Array.from({ length: 3 }, (_, i) => ({
+        ...ops.newMidiRegion(time(roll, i * 4, i * 4 + 1), 2.5, Array.from({ length: 4 }, () => ({ start: time(roll, 0, 2.4), duration: time(roll, 0.05, 0.6), pitch: 40 + roll(40), velocity: 0.1 + roll(8) / 100 }))), id: `c${i}`,
+      })),
+    })],
+  ];
+  test.each(kinds)('%s', async (_name, make) => {
+    let kept = 0;
+    // More of them with ROUNDS=100.
+    const rounds = Number(process.env.ROUNDS ?? 8);
+    for (let seed = 1; seed <= rounds; seed++) {
+      const roll = dice(seed);
+      const track = make(roll);
+      const plain = song(track);
+      const play = (p: Project, extra: [Id, AudioBuffer][] = []) => renderProject(p, new Map([['a', sound], ...extra]), { deps: standIns(), start: 0, end: LENGTH, tail: 0 });
+      const render = await play(plain);
+      let p = open({ ...track, ...exact });
+      for (let n = 0; n <= roll(5); n++) p = edit(p, roll, n);
+      const t = p.tracks[0]!;
+      const list = piecesOf(t);
+      // One after the other, unless they begin together.
+      expect([list[0]!.from, list.at(-1)!.to, ...list.slice(1).filter((x, i) => x.from < list[i]!.from || (x.from > list[i]!.from && x.from < list[i]!.to))]).toEqual([0, Infinity]);
+      if (list.some((x) => x.shift)) kept++;
+      const [a, b] = [await play(p, [['render', render]]), await play({ ...p, tracks: [{ ...t, playback: 'editable' }] })];
+      for (const c of [0, 1]) {
+        const [x, y] = [a.getChannelData(c), b.getChannelData(c)];
+        // A note may begin or end one sample earlier, where the sums of its times round differently.
+        let differs = (i: number) => Math.abs(x[i]! - y[i]!) > 2e-3;
+        if (t.kind !== 'audio') {
+          // One found elsewhere in the render may be held a little longer or shorter, and meets others at another point of their waves.
+          const edges = t.regions.flatMap((r) => (r.type === 'midi' && !r.muted ? regionNotes(r).flatMap((n) => [n.start, n.start + n.duration]) : []));
+          const loud = (z: Float32Array, i: number) => Math.hypot(...z.subarray(i, i + 1024)) / 32;
+          differs = (i) => i % 512 === 0 && !edges.some((e) => e > i / SR - 0.06 && e < i / SR + 0.05) && Math.abs(loud(x, i) - loud(y, i)) > 2e-3 + 0.2 * loud(y, i);
+        }
+        const off = x.findIndex((_, i) => differs(i) && (t.kind !== 'audio' || differs(i + 1)));
+        expect(off < 0 ? null : { seed, second: off / SR, pieces: pieces(t), regions: t.regions.map((r) => [r.id, r.start, r.duration, r.offset]) }).toBeNull();
+      }
+    }
+    // The renders moved along often enough to mean something.
+    expect(kept).toBeGreaterThan(rounds / 8);
+  }, 600_000);
+});
+
+test('no file can hold the page up with clips to compare', () => {
+  const many = (n: number, extra: Partial<AudioRegion> = {}) => Array.from({ length: n }, (_, i) => ({ id: `r${i}`, start: i, duration: 0.8, offset: (i * 7) % 90, ...extra }));
+  const took = (t: Track) => { const from = performance.now(); piecesOf(t); const ms = performance.now() - from; if (process.env.TOLD) console.log(Math.round(ms)); return ms; };
+  // The most that is compared, all of it moved, as while dragging. A quarter of a second on an idle PC.
+  const t = open(audioTrack('t', many(1900), { effects: gain(), ...exact }));
+  expect(t.tracks[0]!.exact!.made).toBeDefined();
+  expect(took(ops.moveRegions(t, new Set(t.tracks[0]!.regions.map((r) => r.id)), 0.5).tracks[0]!)).toBeLessThan(5000);
+  expect(open(audioTrack('t', many(2100), exact)).tracks[0]!.exact!.made).toBeUndefined();
+  const notes = (n: number, pitch: (i: number) => number) => Array.from({ length: n }, (_, i) => ({ start: i / 8, duration: 0.1, pitch: pitch(i), velocity: 0.5 + (i % 7) / 20 }));
+  for (const pitch of [() => 60, (i: number) => 40 + (i * i) % 30]) {
+    const keys = open(midiTrack('t', notes(6000, pitch), { id: 'a', start: 0, duration: 800 }, exact));
+    expect(keys.tracks[0]!.exact!.made).toBeDefined();
+    expect(took(clip('a', { notes: notes(6000, (i) => pitch(i + 1)) } as Partial<MidiRegion>)(keys).tracks[0]!)).toBeLessThan(5000);
+  }
+  const made = (regions: Track['regions']) => ({ ...open(audioTrack('t', many(3), exact)).tracks[0]!, exact: { assetId: 'render', made: { bpm: 120, regions } } });
+  for (const regions of [many(20_000), many(10, { duration: 100, loopLength: 0.0011 })].map((r) => audioTrack('x', r).regions)) {
+    expect(() => validateProject({ ...open(made(regions)), format: 'openlab-project', version: 1 })).toThrow('exact.made');
+    expect(took({ ...made([]), regions })).toBeLessThan(5000);
+  }
+});

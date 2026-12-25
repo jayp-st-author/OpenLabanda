@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import type { AudioStore } from '../engine/audio-store.ts';
 import type { Id, Project } from '../model/types.ts';
-import { newProject } from '../model/ops.ts';
+import { newProject, withOriginals } from '../model/ops.ts';
 import { formatSize, plural } from './format.ts';
 import { useStudio } from '../model/store.ts';
 import { askSure } from './dialogs/ask.tsx';
@@ -169,6 +169,7 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
   transport.seek(0);
   releaseInput();
   choosePoints(null);
+  project = withOriginals(project);
   useStudio.getState().open(project);
   sharing.opened(project);
   for (const [id, blob] of sounds ?? []) keepFile(id, blob);
@@ -257,7 +258,7 @@ export async function saveVersion(): Promise<void> {
 }
 export async function restoreVersion(versionId: Id): Promise<void> {
   if (!await settled()) return;
-  if (sharing.goBack(await db.load(versionId))) return;
+  if (sharing.goBack(withOriginals(await db.load(versionId)))) return;
   await openProject(await db.restore(versionId));
   toast({ text: 'The song is back at that version. What you had before is in the version history.' });
 }

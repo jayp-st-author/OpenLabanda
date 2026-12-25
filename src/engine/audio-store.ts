@@ -1,5 +1,6 @@
 /** Decoded audio of the open project. Holds only what the current playback modes need. */
 import type { Id, Project } from '../model/types.ts';
+import { isWhole } from './kept.ts';
 import type { Shares } from './mastering.ts';
 import { clipOf, type AudioSource, type Clip } from './regions.ts';
 import { readShares } from './rest.ts';
@@ -16,7 +17,7 @@ export function neededAssets(project: Project): Id[] {
   if (project.exactMix?.rest) ids.add(project.exactMix.rest.assetId);
   for (const t of project.tracks) {
     if (t.playback === 'exact' && t.exact) ids.add(t.exact.assetId);
-    else for (const r of t.regions) if (r.type === 'audio') ids.add(r.assetId);
+    if (!isWhole(t)) for (const r of t.regions) if (r.type === 'audio') ids.add(r.assetId);
     // Also next to an original render, because keys can be played by hand at any time.
     if (t.kind !== 'audio') for (const pad of t.instrument?.pads ?? []) ids.add(pad.assetId);
   }
@@ -227,7 +228,7 @@ export class AudioStore implements AudioSource {
     }
     // Only whole renders can have silences left out; clips and pads need their audio in one piece.
     const whole = new Set(neededAssets({
-      ...project, exactMix: null, tracks: project.tracks.map((t) => (t.playback === 'exact' && t.exact ? { ...t, exact: null, regions: [] } : t)),
+      ...project, exactMix: null, tracks: project.tracks.map((t) => (t.playback === 'exact' && t.exact ? { ...t, exact: null, regions: isWhole(t) ? [] : t.regions } : t)),
     }));
     const queue = ids.filter((id) => {
       if (this.lost.has(id)) return false;

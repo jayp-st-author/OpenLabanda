@@ -193,15 +193,23 @@ export interface Track {
   automation: Record<string, AutomationPoint[]>;
   /**
    * `exact` plays `exact.assetId`, the original app's own render of this track with instrument,
-   * tuning and effects already in it, straight into the fader. Regions, instrument, autoPitch and
-   * effects are then silent but stay editable; the first edit to any of them switches the track to
-   * `editable`. Volume, pan, mute, solo and sends work the same way in both modes.
+   * tuning and effects already in it, straight into the fader. Instrument, autoPitch and effects are then
+   * silent but stay editable; the first edit to any of them switches the track to `editable`. After an edit
+   * to its regions the render goes on wherever they still are as they were in `exact.made`; see
+   * src/engine/kept.ts. Volume, pan, mute, solo and sends work the same way in both modes.
    *
    * With `exact.before` the track is frozen: `assetId` is then our own render of it, and `before` the original app's
    * render it had, or null. See `thawed` in ops.ts. `of` is the `fingerprint` of what our render was made from.
    */
   playback: 'exact' | 'editable';
-  exact: { assetId: Id; before?: Id | null; of?: string } | null;
+  exact: { assetId: Id; before?: Id | null; of?: string; /** Unless there is too much of it; see `withOriginals`. */ made?: MadeFrom } | null;
+}
+
+/** What the original app's render of a track was made from. */
+export interface MadeFrom {
+  /** It only fits a song at this tempo. */
+  bpm: number;
+  regions: Region[];
 }
 
 /** Names of automation lanes. */

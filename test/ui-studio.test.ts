@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { addTrack, findTrack, newMastering, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
+import { addEffect, addTrack, findTrack, newMastering, newMidiRegion, newProject, newTrack, withOriginals } from '../src/model/ops.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { encodeWav } from '../src/export/wav.ts';
 import { disk, none, studio, tone, ui } from './ui-kit.ts';
@@ -115,13 +115,35 @@ describe('clip commands', () => {
 });
 
 describe('Exact tracks', () => {
-  it('says when an edit switches one, and can keep the original sound', () => {
+  const open = () => {
     const p = studio().project;
     const id = p.tracks[0]!.id;
-    studio().open({ ...p, tracks: p.tracks.map((t) => (t.id === id ? { ...t, playback: 'exact', exact: { assetId: 'tone' } } : t)) });
-    const stop = ui.exact.watchExact();
+    studio().open(withOriginals({ ...p, tracks: p.tracks.map((t) => (t.id === id ? { ...t, playback: 'exact', exact: { assetId: 'tone' } } : t)) }));
     studio().selectRegions([p.tracks[0]!.regions[0]!.id]);
+    return id;
+  };
+  it('says when clips first play with our effects beside the original sound, and not when that moves along', () => {
+    const id = open();
+    const stop = ui.exact.watchExact();
+    const { toasts } = ui.toast.useToasts.getState();
     ui.actions.nudge(1);
+    expect(ui.toast.useToasts.getState().toasts).toEqual(toasts);
+    const louder = (gain: number) => studio().edit('Louder', (p) => ({ ...p, tracks: p.tracks.map((t) => (t.id === id ? { ...t, regions: t.regions.map((r, i) => (i ? r : { ...r, gain })) } : t)) }));
+    louder(2);
+    const shown = ui.toast.useToasts.getState().toasts.at(-1)!;
+    expect(shown.text).toBe('What you changed on Vocals plays with OpenLabanda\'s effects. The rest keeps BandLab\'s sound.');
+    expect(shown.actions!.map((a) => a.label)).toEqual(['Undo', 'Use them on the whole track']);
+    louder(3);
+    expect(ui.toast.useToasts.getState().toasts).toEqual(toasts);
+    studio().undo();
+    shown.actions![1]!.run();
+    expect(findTrack(studio().project, id)!.playback).toBe('editable');
+    stop();
+  });
+  it('says when an edit switches one, and can keep the original sound', () => {
+    const id = open();
+    const stop = ui.exact.watchExact();
+    studio().edit('Add effect', (p) => addEffect(p, id, { id: 'e', type: 'reverb', bypass: false, params: {} }));
     const [shown] = ui.toast.useToasts.getState().toasts;
     expect(shown!.text).toBe('Vocals now plays your clips with OpenLabanda\'s effects.');
     expect(shown!.actions!.map((a) => a.label)).toEqual(['Undo', 'Keep the original sound']);

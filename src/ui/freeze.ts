@@ -1,7 +1,8 @@
 /** Freezing a track: its sound is rendered once and played as a finished recording, until it is unfrozen or edited. */
 import { neededAssets } from '../engine/audio-store.ts';
+import { isWhole } from '../engine/kept.ts';
 import { projectEnd, renderProject } from '../engine/offline.ts';
-import { alone, findTrack, fingerprint, newId, thaw, thawed, updateTrack } from '../model/ops.ts';
+import { alone, findTrack, fingerprint, newId, thaw, updateTrack } from '../model/ops.ts';
 import type { Id, Track } from '../model/types.ts';
 import { edit, song } from './actions.ts';
 import { audio, toast } from './session.ts';
@@ -18,8 +19,11 @@ const QUIET = 3;
 /** -120 dB, so that nothing is missing from quiet tracks either. What stays below it at the end is left out. */
 const SILENT = 1e-6;
 
-/** Whether it plays the original app's own render, which costs as little as a frozen track. */
-export const playsRender = (t: Track): boolean => thawed(t).playback === 'exact';
+/** What freezing does to a track, or why it can't be frozen. */
+export const aboutFreezing = (t: Track): string => (
+  t.playback === 'editable' ? 'Saves computing power'
+    : isWhole(t) ? 'Not needed: BandLab\'s own sound already costs almost no computing power' : 'Switch it to Editable first, then all of it can be frozen'
+);
 /** Whether it has anything to freeze. */
 export const canFreeze = (t: Track): boolean => (
   t.playback === 'editable' && t.regions.some((r) => !r.muted && (r.type === 'audio' || r.notes.length > 0))
@@ -71,7 +75,7 @@ export async function freezeTrack(id: Id): Promise<void> {
     }
     const asset = await storeSound(newId(), track.name, sound);
     edit('Freeze track', (p) => updateTrack({ ...p, assets: { ...p.assets, [asset.id]: asset } }, id, (t) => (
-      { ...t, playback: 'exact', exact: { assetId: asset.id, before: t.exact?.assetId ?? null, of } }
+      { ...t, playback: 'exact', exact: { ...t.exact, assetId: asset.id, before: t.exact?.assetId ?? null, of } }
     )));
   } finally { freezing = false; }
 }

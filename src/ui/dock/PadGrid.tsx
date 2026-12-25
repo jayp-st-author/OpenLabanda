@@ -1,5 +1,6 @@
 /** Drum pads: press to play, they light up with the song. The sampler also chooses pads and takes dropped files here. */
 import { useEffect, useRef } from 'react';
+import { isWhole } from '../../engine/kept.ts';
 import type { Track } from '../../model/types.ts';
 import { thawed } from '../../model/ops.ts';
 import { noteName } from './music.ts';
@@ -13,7 +14,7 @@ export function PadGrid({ track, pads, selected, onSelect, onFile }: {
   const letGo = useRef(() => {});
   useEffect(() => () => letGo.current(), []);
   const light = (pitch: number) => flash(box.current?.querySelector(`[data-pad="${pitch}"]`));
-  usePlayedNotes(thawed(track).playback === 'editable' && !track.muted ? track.regions : [], light);
+  usePlayedNotes(!isWhole(thawed(track)) && !track.muted ? track.regions : [], light);
   return (
     <div ref={box} className="dock-pads" role="group" aria-label="Pads">
       {pads.map((p) => (

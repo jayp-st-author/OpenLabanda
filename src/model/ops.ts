@@ -77,8 +77,8 @@ export function thawed(t: Track): Track {
   if (!isFrozen(t)) return t;
   let out = thaws.get(t);
   if (!out) {
-    const { before } = t.exact!;
-    thaws.set(t, out = { ...t, playback: 'editable', exact: before ? { assetId: before } : null });
+    const { before, made } = t.exact!;
+    thaws.set(t, out = { ...t, playback: 'editable', exact: before ? { assetId: before, ...(made && { made }) } : null });
   }
   return out;
 }
@@ -93,13 +93,52 @@ export function thaw(p: Project, which: (t: Track) => boolean = () => true): Pro
   return { ...p, tracks, assets: Object.fromEntries(Object.entries(p.assets).filter(([id]) => !gone.has(id))) };
 }
 
-/** For changes to what a track is made of. They can't be heard in a finished render of it, so that steps aside. */
+/** Rough work of comparing clips, every repeat counted. */
+export const clipWork = (regions: readonly Region[]): number => regions.reduce((n, r) => (
+  n + (r.loopLength ? Math.ceil(r.duration / r.loopLength) : 1) * (4 + (r.type === 'midi' ? r.notes.length : r.pitchEdits?.length ?? 0))
+), 0);
+/** What a track remembers travels to others in one message, which has to stay below a megabyte, and is compared while clips are dragged. */
+export const MOST_MADE = 8000;
+/**
+ * Every render with the clips it was made from, so that it can go on beside edited ones. From the moment a song is
+ * opened, or undoing the first edit could forget them while someone else's edits stay.
+ */
+export function withOriginals(p: Project): Project {
+  const { untouched } = p.exactMix ?? {};
+  const tracks = p.tracks.map((t) => {
+    if (!t.exact || t.exact.made) return t;
+    const { exact } = t;
+    const render = exact.before === undefined ? exact.assetId : exact.before;
+    const old = render === null ? undefined : untouched?.tracks.find((x) => x.id === t.id && x.exact?.assetId === render);
+    const plays = t.playback === 'exact' && !isFrozen(t);
+    // Before renders knew their clips, a track could be edited and set back to Exact. It then plays all of the render, and the next edit makes it editable.
+    if (plays && old && JSON.stringify(old.regions) !== JSON.stringify(t.regions)) return t;
+    const was = plays ? t : old;
+    return was && clipWork(was.regions) < MOST_MADE ? { ...t, exact: { ...exact, made: { bpm: was === t ? p.bpm : untouched!.bpm, regions: was.regions } } } : t;
+  });
+  return tracks.every((t, i) => t === p.tracks[i]) ? p : { ...p, tracks };
+}
+/** Whether the original app's render still goes with the song's tempo. */
+export const fitsTempo = (t: Track, bpm: number): boolean => !t.exact?.made || t.exact.made.bpm === bpm;
+
+/** Switch between the original app's render and our own sound of a track. */
+export const setPlayback = (p: Project, id: Id, playback: Track['playback']): Project => (
+  updateTrack(p, id, (t) => (t.playback === playback || (playback === 'exact' && !(t.exact && fitsTempo(t, p.bpm))) ? t : { ...t, playback }))
+);
+
+/**
+ * For changes to what a track is made of. A finished render of it goes on beside changes to its regions, as far as
+ * it still fits, and steps aside for all others.
+ */
 export function editTrack(p: Project, id: Id, change: (t: Track) => Track): Project {
   let changed = false;
   const next = updateTrack(p, id, (t) => {
     const to = change(t);
     changed = to !== t;
-    return !changed || to.playback === 'editable' || isFrozen(to) ? to : { ...to, playback: 'editable' };
+    if (!changed || t.playback === 'editable' || to.playback === 'editable' || isFrozen(t)) return to;
+    const same = to.kind === t.kind && to.instrument === t.instrument && to.autoPitch === t.autoPitch && to.effects === t.effects
+      && to.fxMix === t.fxMix && to.automation === t.automation;
+    return same && t.exact?.made ? to : { ...to, playback: 'editable' };
   });
   return changed ? thaw(next, (t) => t.id === id) : next;
 }
@@ -158,6 +197,7 @@ export function renderToClips(p: Project, id: Id): Project {
   return updateTrack(p, id, (t) => {
     if (!t.exact) return t;
     const { assetId } = t.exact;
+    const { exact: render } = thawed(t);
     const ends = t.regions.map(regionEnd);
     const length = p.assets[assetId]?.duration ?? Math.max(0, ...ends);
     const starts = t.regions.map((r) => r.start).filter((s) => s > 0 && s < length);
@@ -167,7 +207,7 @@ export function renderToClips(p: Project, id: Id): Project {
       { ...newAudioRegion(assetId, s, cuts[i + 1]! - s, nameAt(s)), offset: s }
     ));
     const automation = Object.fromEntries(Object.entries(t.automation).filter(([k]) => !k.startsWith('fx:') && k !== 'fxMix'));
-    return { ...t, kind: 'audio', instrument: null, autoPitch: null, effects: [], fxMix: 1, automation, regions, playback: 'editable', exact: thawed(t).exact };
+    return { ...t, kind: 'audio', instrument: null, autoPitch: null, effects: [], fxMix: 1, automation, regions, playback: 'editable', exact: render && { assetId: render.assetId } };
   });
 }
 
@@ -427,7 +467,8 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
   };
 }
 
-const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns']);
+/** What a render was made from only counts through the clips there are now. */
+const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns', 'made']);
 /** Settings of effects and instruments always count, whatever they are called. */
 const describe = (part: unknown): string => JSON.stringify(part, (key, value: unknown) => (
   key === 'params' ? JSON.stringify(value) : SILENT.has(key) ? undefined : value

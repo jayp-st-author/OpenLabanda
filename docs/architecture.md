@@ -67,6 +67,22 @@ after an edit:  tracks -> mastering --(+)-> limiter -> master
 - `exactMix.untouched` holds the song as it was imported, so the rest can also be measured after an edit.
 - A rest only completes the mixer it was measured with. So it carries a version, `MIXER`. Whoever makes anything sound different raises that number, and songs imported before measure their rest again when they are opened.
 
+### An Exact track with edited clips
+
+`exact.made` holds the clips a render was made from. `src/engine/kept.ts` compares them with the clips there are now and cuts the timeline into pieces (`piecesOf`). Each piece plays the render in its place, the render moved by some seconds, our own sound, or nothing:
+
+- A change is ours from where it begins until our effects have rung out: 3 seconds, or 0.1 without effects or an instrument. If the track is silent then, it stays ours up to the next clip or note.
+- Cutting a clip changes nothing. Neither does moving it back.
+- A clip that was moved or copied takes its part of the render along, if that part has nothing else in it: no other clip, and a second of silence before it or the same neighbour as now. Automation of effects stays in its place in the song, so with that a moved clip is ours.
+- Pieces fade into each other over 10 ms, and the new one is complete where it begins. If the render has another sound right before that moment, the fade comes just after it. What still rings at the end of a piece goes on ringing (`tail`), until the render has something else there.
+- On tracks with notes, `src/engine/borrow.ts` looks up what is new in the rest of the render. Notes that begin together make a moment, and a moment fits where the same notes begin together, over the same held ones, and last long enough. Among the places that fit, it takes the row with the fewest jumps, the closest levels and the most similar sound before. Notes that only occur one by one in the render, but now begin together, play from two places at once. Only a moment that fits nowhere is ours.
+- Our instrument plays exactly the notes that are ours (`oursOfNote`), and what they leave ringing goes on for 3 seconds beside the render. It is never let in for the end of a note that BandLab's began: the render fades out there, and then there is silence.
+- How good that is was measured by hiding six stretches of 6 seconds in each of 18 real drum and instrument tracks and putting them together from the rest. 98 % of the time was found. It is off by 0.4 dB in loudness and 0.6 dB in tone on average, where our own instruments are off by 10 and 14 dB.
+- Our own chain runs all along and is only closed (`Strip.own`) while the render plays. So its effects are in full swing when a piece of ours begins.
+- A change to effects, tuning, instrument or their automation concerns everything, so it switches the whole track to `editable`, and so does a change of tempo.
+- At most `MOST_MADE` clips and notes are remembered in `made`, because it travels to others in one message and is compared at every step of a drag.
+- `made` is there from the moment a song is opened (`withOriginals`), not from the first edit. Otherwise undoing that edit could remove it while someone else's edits stay.
+
 The mastering itself is learned from the finished mix: gains and delays for 16 bands, by level (`learnMastering`). Its sums, and those that line the two mixes up, are done in the same workers, one part of the song each. They are always added up in the same order, so the result doesn't depend on how many workers there are.
 
 ### Renders in workers

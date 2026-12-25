@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addRegion, addTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, regionEnd,
+  addEffect, addRegion, addTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, regionEnd, withOriginals,
 } from '../src/model/ops.ts';
 import type { AudioRegion, Project } from '../src/model/types.ts';
 import {
@@ -217,12 +217,13 @@ describe('tracks', () => {
   });
   it('notices a track leaving Exact and can put its sound back', () => {
     const base = song();
-    const p: Project = {
+    const p = withOriginals({
       ...base, assets: { r: { id: 'r', name: 'r', kind: 'audio', ext: 'wav', duration: 8 } },
       tracks: base.tracks.map((t, i) => (i ? t : { ...t, playback: 'exact', exact: { assetId: 'r' } })),
-    };
+    });
     const id = p.tracks[0]!.id;
-    const after = addRegion(p, id, newAudioRegion('a', 5, 1, 'new'));
+    expect(switchedTracks(p, addRegion(p, id, newAudioRegion('a', 5, 1, 'new')))).toEqual([]);
+    const after = addEffect(p, id, { id: 'e', type: 'reverb', bypass: false, params: {} });
     expect(switchedTracks(p, after).map((t) => t.id)).toEqual([id]);
     expect(restoreTrack(after, p, id, 'exact').tracks[0]).toBe(p.tracks[0]);
     const kept = restoreTrack(after, p, id, 'clips').tracks[0]!;

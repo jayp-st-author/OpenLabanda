@@ -1,6 +1,6 @@
 /** Checks a project from outside before the rest of the app trusts it. */
-import { MIN_LOOP, TRACK_COLORS } from '../model/ops.ts';
-import { lane, type Id, type Project } from '../model/types.ts';
+import { clipWork, MIN_LOOP, MOST_MADE, TRACK_COLORS } from '../model/ops.ts';
+import { lane, type Id, type MadeFrom, type Project } from '../model/types.ts';
 
 type Check = (v: unknown, path: string) => void;
 
@@ -73,13 +73,19 @@ const lanes: Check = (v, path) => {
   }
 };
 
+const madeFrom = object({ bpm: between(1, 1000), regions: list(region) });
+const made: Check = (v, path) => {
+  madeFrom(v, path);
+  if (clipWork((v as MadeFrom).regions) >= MOST_MADE) fail(path);
+};
+
 const track = object({
   id: str, name: str, kind: oneOf('audio', 'instrument', 'drums'), volume, pan: num, muted: bool, solo: bool,
   groupId: orNull(str), regions: list(region), instrument: orNull(object({ id: str, params, pads: optional(list(pad)), importedName: optional(str) })),
   sparePatterns: optional(list(object({ name: str, duration: positive, notes }))),
   autoPitch: orNull(object({ bypass: bool, tonic: num, scale: list(num), strength: num, mix: num, importedName: optional(str) })),
   effects, fxMix: between(0, 1), sends: list(object({ busId: str, level: volume })), automation: lanes,
-  playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str, before: optional(orNull(str)), of: optional(str) })),
+  playback: oneOf('exact', 'editable'), exact: orNull(object({ assetId: str, before: optional(orNull(str)), of: optional(str), made: optional(made) })),
 });
 
 const project = object({

@@ -14,6 +14,7 @@
 import type { AutomationPoint, Bus, Mastering, MixRest, Project, Region, RestTrack, Track } from '../model/types.ts';
 import { lane } from '../model/types.ts';
 import { automationAt, digest, newMastering, regionEnd, straightPoints, thawed } from '../model/ops.ts';
+import { changes, isPieced, piecesOf } from './kept.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
 
 /**
@@ -37,7 +38,6 @@ export const side = (pan: number, c: 0 | 1): number => Math.SQRT2 * (c ? Math.si
 
 /** Everything between a track's clips and its fader, or nothing when they reach it unchanged. */
 function processing(t: Track, bpm: number): string {
-  if (t.playback === 'exact' && t.exact) return '';
   const pitch = t.autoPitch?.bypass ? null : t.autoPitch;
   const effects = t.effects.filter((e) => !e.bypass);
   if (t.kind === 'audio' && !pitch && !effects.length) return '';
@@ -77,37 +77,25 @@ function soundsOf(r: Region, after: string, rate: number): RestTrack['sounds'] {
 /** What a track sounds like, short enough to keep with the song. A frozen one sounds like what it was made from. */
 export function describeTrack(track: Track, { bpm, buses }: Pick<Project, 'bpm' | 'buses'>, rate: number): RestTrack {
   const t = thawed(track);
-  const after = processing(t, bpm) + sending(t, buses);
+  const sent = sending(t, buses);
+  const pieces = piecesOf(t).map((p) => ({ ...p, to: Math.min(p.to, FOREVER) }));
+  const ours = pieces.filter((p) => p.shift === null && p.gain !== 0);
+  const after = (ours.length ? processing(t, bpm) : '') + sent;
   return {
     id: t.id, volume: t.volume, pan: t.pan, volumes: t.automation[lane.volume] ?? [], pans: t.automation[lane.pan] ?? [],
-    ring: after ? RING : 0,
-    sounds: t.playback === 'exact' && t.exact
-      ? [{ from: 0, to: FOREVER, what: `${t.exact.assetId}@0*1${after}` }]
-      : t.regions.filter((r) => !r.muted).flatMap((r) => soundsOf(r, after, rate)),
+    // The pieces of an edited track last until our effects have rung out.
+    ring: (isPieced(t) ? sent : after) ? RING : 0,
+    sounds: [
+      ...pieces.flatMap(({ from, to, shift, gain = 1 }) => (shift === null ? [] : [{ from, to, what: `${t.exact!.assetId}@${Math.round(shift * rate)}*${gain}${sent}` }])),
+      ...(ours.length ? t.regions.filter((r) => !r.muted).flatMap((r) => soundsOf(r, after, rate)) : []).flatMap((s) => (
+        ours.map((p) => ({ ...s, from: Math.max(s.from, p.from), to: Math.min(s.to, p.to) })).filter((x) => x.to > x.from)
+      )),
+    ],
   };
 }
 
 const at = (points: AutomationPoint[], time: number, still: number): number => automationAt(points, time) ?? still;
 const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
-
-/** The stretches of time in which two tracks don't play the same. Where cuts are makes no difference. */
-function changes(was: RestTrack, now: RestTrack): { from: number; to: number }[] {
-  const edges = [[was, 1], [now, -1]].flatMap(([t, n]) => (t as RestTrack).sounds.flatMap((s) => [
-    { at: s.from, what: s.what, n: n as number }, { at: s.to, what: s.what, n: -(n as number) },
-  ])).sort((a, b) => a.at - b.at);
-  /** What only one of the two plays at the moment. */
-  const odd = new Map<string, number>();
-  const out: { from: number; to: number }[] = [];
-  edges.forEach(({ at: to, what, n }, i) => {
-    const from = edges[i - 1]?.at ?? to;
-    // Times are rounded a little differently before and after a cut.
-    if (odd.size && to - from > 1e-4) out.push({ from, to });
-    const count = (odd.get(what) ?? 0) + n;
-    if (count) odd.set(what, count);
-    else odd.delete(what);
-  });
-  return out;
-}
 
 /** How loud a track still is against what it was, where it still plays the same. Left and right. */
 function keptOf(was: RestTrack, now: RestTrack, blocks: number, seconds: number): Kept[number] {
@@ -120,7 +108,7 @@ function keptOf(was: RestTrack, now: RestTrack, blocks: number, seconds: number)
   };
   const steady = same(was.volumes, now.volumes) && same(was.pans, now.pans)
     && ((was.volume === now.volume && was.pan === now.pan) || (!was.volumes.length && !was.pans.length));
-  const changed = changes(was, now);
+  const changed = changes(was.sounds, now.sounds);
   const still = [ratio(0, 0), ratio(0, 1)] as const;
   if (!changed.length && steady) return [...still];
   const out = new Float32Array(blocks * 2);

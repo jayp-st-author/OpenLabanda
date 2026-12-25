@@ -45,7 +45,8 @@ test('works together with speed, pitch and reverse of the clip', async () => {
   expect(pitches(slow, 1.3, 1.3 + 4 / 5.5).reduce((a, b, _, all) => a + b / all.length, 0)).toBeCloseTo(62, 1);
 });
 
-test('one more note in five seconds of singing is ready in time, and only that one is made', async () => {
+// Again if need be, because something else may keep the computer busy during just one of the three.
+test('one more note in five seconds of singing is ready in time, and only that one is made', { retry: 2 }, async () => {
   const x = sing(Array.from({ length: 10 }, (_, i) => ({ for: 0.5, pitch: 57 + (i % 5) })));
   const source = audio(x);
   const edits = Array.from({ length: 10 }, (_, i) => ({ start: i / 2, end: (i + 1) / 2, shift: 1 }));

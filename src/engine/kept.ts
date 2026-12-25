@@ -1,0 +1,337 @@
+/**
+ * What an Exact track plays once its clips have been edited.
+ *
+ * The original app's own render of the track goes on wherever the clips are as they were, and moves along with a
+ * clip that is moved or copied. Changed notes are looked up elsewhere in it; see borrow.ts. Only where something is
+ * really different, our instrument and effects play, for as long as the change can be heard. `exact.made` has the
+ * clips the render was made from.
+ */
+import type { AudioRegion, AutomationPoint, MidiRegion, Region, Track } from '../model/types.ts';
+import { lane } from '../model/types.ts';
+import { clipWork, digest, isFrozen, MOST_MADE, regionEnd } from '../model/ops.ts';
+import { borrow, type Played } from './borrow.ts';
+import { envelope, regionNotes, repeats } from './regions.ts';
+
+/** A stretch of the timeline. The original render plays `shift` seconds later than it was made for; null is our own sound. */
+export interface Piece {
+  from: number;
+  to: number;
+  shift: number | null;
+  /** How much louder it plays, 1 if not given. Our own sound with 0 is silence. */
+  gain?: number;
+  /** Seconds in which the render fades out at the end, if not in FADE. */
+  fade?: number;
+  /** Seconds to let it ring out for after it. */
+  tail?: number;
+}
+
+/** Seconds from one kind of sound to the other. The change is complete where a piece begins. */
+export const FADE = 0.01;
+/** Seconds that effects and instruments may go on sounding after what set them off. */
+const RING = 3;
+/** The same for a track that is only tuned. */
+const SHORT = 0.1;
+/** With this much silence before it, a clip has little left in it of what rang before. */
+const QUIET = 1;
+/** How many seconds before and after a change to look for a better moment to switch. */
+const SEARCH = 5;
+/** Slack for positions that should be equal but went through different sums. */
+const NEAR = 1e-4;
+/** A drum hit has no length, but it does have a place. */
+const HIT = 0.02;
+/** Render and song have the same sample rate, and moving it by whole samples keeps every one of them. */
+const RATE = 44100;
+const whole = (seconds: number): number => Math.round(seconds * RATE) / RATE;
+
+const near = (a: number, b: number): boolean => Math.abs(a - b) < NEAR;
+
+/** A part of a clip that sounds the same as any other with the same `what`, counted from `anchor`. */
+interface Sound { from: number; to: number; what: string; anchor: number; /** Where its fade begins or ends. */ edge: number }
+
+const contentOf = (r: AudioRegion): string => {
+  const edits = r.pitchEdits?.length ? digest(JSON.stringify(r.pitchEdits)) : '';
+  return [r.assetId, r.gain, r.playbackRate, r.playbackRate !== 1 && r.preservePitch, r.pitchShift, r.reversed, edits].join();
+};
+/** Timeline position of the first moment of its content, which may lie outside the clip. */
+const anchorOf = (r: AudioRegion): number => r.start - r.offset / r.playbackRate;
+
+function audioSounds(r: AudioRegion): Sound[] {
+  const { start, fadeIn, fadeOut } = r;
+  const end = regionEnd(r);
+  const content = contentOf(r);
+  const parts = fadeIn + fadeOut > r.duration
+    ? [{ a: start, b: end, what: `${content}/${fadeIn}/${fadeOut}/${r.duration}`, edge: start }]
+    : [
+      { a: start, b: start + fadeIn, what: `${content}/${fadeIn}`, edge: start },
+      { a: start + fadeIn, b: end - fadeOut, what: content, edge: 0 },
+      { a: end - fadeOut, b: end, what: `${content}\\${fadeOut}`, edge: end },
+    ];
+  const out: Sound[] = [];
+  for (const repeat of repeats(r, start, end)) {
+    const anchor = repeat.start - r.offset / r.playbackRate;
+    for (const { a, b, what, edge } of parts) {
+      const from = Math.max(a, repeat.start), to = Math.min(b, repeat.end);
+      if (to > from) out.push({ from, to, what, anchor, edge });
+    }
+  }
+  return out;
+}
+
+type NoteSound = Sound & Played;
+const noted = { true: new WeakMap<Region, NoteSound[]>(), false: new WeakMap<Region, NoteSound[]>() };
+function noteSounds(r: MidiRegion, drums: boolean): NoteSound[] {
+  const known = noted[`${drums}`];
+  // While clips are dragged, the ones they are compared with stay the same.
+  let sounds = known.get(r);
+  if (!sounds) {
+    const level = envelope(r);
+    const end = regionEnd(r);
+    const begins: number[] = [];
+    known.set(r, sounds = regionNotes(r, { drums }, (begin) => begins.push(begin)).map((n, i) => {
+      const loud = n.velocity * (level?.(n.start) ?? 1);
+      return {
+        // How long a drum hit is written makes no difference.
+        from: n.start, to: Math.min(end, n.start + Math.max(HIT, drums ? 0 : n.duration)), pitch: n.pitch, level: loud, edge: 0,
+        // Cut in two, it is still the same note.
+        anchor: begins[i]!, what: `${n.pitch}:${loud.toFixed(4)}`,
+      };
+    }).filter((n) => n.level > 0));
+  }
+  return sounds;
+}
+
+type Span = { from: number; to: number };
+
+/** The stretches of time in which two lists of sounds don't play the same. Where cuts are makes no difference. */
+export function changes(was: readonly (Span & { what: string })[], now: readonly (Span & { what: string })[]): Span[] {
+  const edges = [...was.map((s) => [s, 1] as const), ...now.map((s) => [s, -1] as const)]
+    .flatMap(([s, n]) => [{ at: s.from, what: s.what, n: n as number }, { at: s.to, what: s.what, n: -n }]).sort((a, b) => a.at - b.at);
+  /** What only one of the two plays at the moment. */
+  const odd = new Map<string, number>();
+  const out: Span[] = [];
+  edges.forEach(({ at: to, what, n }, i) => {
+    const from = edges[i - 1]?.at ?? to;
+    // Times are rounded a little differently before and after a cut.
+    if (odd.size && to - from > NEAR) out.push({ from, to });
+    const count = (odd.get(what) ?? 0) + n;
+    if (count) odd.set(what, count);
+    else odd.delete(what);
+  });
+  return out;
+}
+
+/** Gives sounds that are the same one name, although their positions went through different sums. */
+function namer(): (s: Sound) => Sound {
+  const known = new Map<string, { anchor: number; edge: number; name: string }[]>();
+  let count = 0;
+  return (s) => {
+    const cell = Math.round(s.anchor * 1000);
+    for (const c of [cell, cell - 1, cell + 1]) {
+      const twin = known.get(`${s.what}@${c}`)?.find((k) => near(k.anchor, s.anchor) && near(k.edge, s.edge));
+      if (twin) return { ...s, what: twin.name };
+    }
+    const key = `${s.what}@${cell}`;
+    const name = String(count++);
+    known.set(key, [...known.get(key) ?? [], { anchor: s.anchor, edge: s.edge, name }]);
+    return { ...s, what: name };
+  };
+}
+
+/** In order, with those that are less than `gap` apart as one. */
+function join(spans: Span[], gap: number): Span[] {
+  const out: Span[] = [];
+  for (const { from, to } of spans.sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1);
+    if (last && from < last.to + gap) last.to = Math.max(last.to, to);
+    else out.push({ from, to });
+  }
+  return out;
+}
+const overlap = (a: Span, b: Span): boolean => a.from < b.to - NEAR && b.from < a.to - NEAR;
+const spanOf = (r: Region): Span => ({ from: r.start, to: regionEnd(r) });
+const byTime = (regions: readonly Region[]): Region[] => regions.filter((r) => !r.muted).sort((a, b) => a.start - b.start);
+
+/** How far `r` is from where `old`, which plays the same recording, has the same sound. Null when `old` doesn't have all of it. */
+function distance(r: AudioRegion, old: AudioRegion): number | null {
+  if (!near(r.loopLength, old.loopLength) || (r.loopLength && !near(r.offset, old.offset))) return null;
+  const d = r.loopLength ? r.start - old.start : anchorOf(r) - anchorOf(old);
+  const start = r.start - d, end = regionEnd(r) - d;
+  if (start < old.start - NEAR || end > regionEnd(old) + NEAR) return null;
+  // A fade that isn't in the render, or one in it that the clip no longer has.
+  const begins = r.fadeIn ? near(start, old.start) && near(r.fadeIn, old.fadeIn) : !old.fadeIn || start > old.start + old.fadeIn - NEAR;
+  const ends = r.fadeOut ? near(end, regionEnd(old)) && near(r.fadeOut, old.fadeOut) : !old.fadeOut || end < regionEnd(old) - old.fadeOut + NEAR;
+  return begins && ends ? d : null;
+}
+
+/** Recordings that can take the original sound with them, or go on with it although something before them changed. */
+function moves(was: AudioRegion[], now: AudioRegion[], changed: Span[], ring: number): (Span & { shift: number })[] {
+  const out: (Span & { shift: number })[] = [];
+  const kinds = new Map<string, AudioRegion[]>();
+  for (const r of was) kinds.set(contentOf(r), [...kinds.get(contentOf(r)) ?? [], r]);
+  let last: { to: number; d: number } | null = null;
+  /** End of all clips so far. They are in order, so only that and the next one can overlap. */
+  let busy = -Infinity;
+  now.forEach((r, i) => {
+    const before = last;
+    last = null;
+    const span = spanOf(r);
+    const alone = busy < span.from + NEAR && (now[i + 1]?.start ?? Infinity) > span.to - NEAR;
+    busy = Math.max(busy, span.to);
+    if (!alone || !changed.some((c) => overlap(c, span))) return;
+    const found = (kinds.get(contentOf(r)) ?? []).flatMap((old) => { const d = distance(r, old); return d === null ? [] : [{ old, d }]; });
+    for (const { old, d } of found.sort((a, b) => Math.abs(a.d) - Math.abs(b.d))) {
+      const there = { from: span.from - d, to: span.to - d };
+      if (was.some((x) => x !== old && overlap(spanOf(x), there))) continue;
+      // Up to where the render has something else, before and after.
+      const quietFrom = there.from > old.start + NEAR ? there.from : was.reduce((e, x) => (regionEnd(x) < there.from + NEAR ? Math.max(e, regionEnd(x)) : e), -Infinity);
+      const quietTo = there.to < regionEnd(old) - NEAR ? there.to : was.reduce((s, x) => (x.start > there.to - NEAR ? Math.min(s, x.start) : s), Infinity);
+      const follows = before && near(before.d, d) && near(before.to - d, quietFrom);
+      if (ring > SHORT && there.from - quietFrom < QUIET && !follows) continue;
+      const next = now[i + 1]?.start ?? Infinity;
+      out.push({ from: span.from, to: Math.min(next, span.to + Math.max(0, quietTo - there.to)), shift: whole(d) });
+      last = { to: span.to, d };
+      return;
+    }
+  });
+  return out;
+}
+
+/** The render fades in before a piece. Where it has another sound there, the piece begins a little later, after ours has. */
+function clean(pieces: Piece[], old: readonly Span[]): Piece[] {
+  return pieces.flatMap((p, i) => {
+    const { shift } = p;
+    const other = (x: Piece) => x.shift !== null && x.from > 0 && old.some((s) => overlap(s, { from: x.from - x.shift! - FADE, to: x.from - x.shift! }));
+    const next = pieces[i + 1];
+    const to = shift === null && next && other(next) ? p.to + FADE : p.to;
+    if (!other(p)) return [{ ...p, to }];
+    const from = p.from + (pieces[i - 1]?.shift === null ? FADE : 3 * FADE);
+    return [{ from: p.from, to: from, shift: null }, { from, to, shift }].slice(pieces[i - 1]?.shift === null ? 1 : 0);
+  });
+}
+
+/** Leaves out what is too short to fade in and out, and joins what goes on. */
+function tidy(pieces: Piece[]): Piece[] {
+  const out: Piece[] = [];
+  for (const p of pieces) {
+    const last = out.at(-1);
+    if (last && last.to - last.from < 2 * FADE) last.shift = p.shift;
+    if (last && (last.shift === p.shift || p.to - p.from < 2 * FADE)) last.to = p.to;
+    else out.push({ ...p });
+  }
+  return out;
+}
+
+function plan(t: Track): Piece[] {
+  const ours: Piece[] = [{ from: 0, to: Infinity, shift: null }];
+  if (t.playback !== 'exact' || !t.exact) return ours;
+  const original: Piece[] = [{ from: 0, to: Infinity, shift: 0 }];
+  const { made } = t.exact;
+  if (!made || isFrozen(t) || made.regions === t.regions) return original;
+  if (clipWork(t.regions) > 4 * MOST_MADE) return ours;
+
+  const drums = t.kind === 'drums';
+  const [was, now] = [byTime(made.regions), byTime(t.regions)];
+  const name = namer();
+  const notesOf = (regions: Region[]) => regions.flatMap((r) => (r.type === 'midi' ? noteSounds(r, drums) : [])).sort((a, b) => a.from - b.from);
+  const soundsOf = (regions: Region[]) => regions.flatMap((r) => (r.type === 'audio' ? audioSounds(r) : noteSounds(r, drums))).map(name);
+  const [old, mine] = [soundsOf(was), soundsOf(now)];
+  const spans = changes(old, mine);
+  if (!spans.length) return original;
+
+  const ring = t.kind !== 'audio' || t.effects.some((e) => !e.bypass) ? RING : SHORT;
+  const all = [...old, ...mine];
+  const starts = all.map((s) => s.from).sort((a, b) => a - b);
+  /** Another instrument shouldn't take over in the middle of a note, if there is a moment close by where none is held. */
+  const calm = (time: number, after: boolean): number => {
+    if (t.kind === 'audio') return time;
+    const near = starts.filter((s) => (after ? s >= time && s < time + SEARCH : s <= time + NEAR && s > time - SEARCH));
+    return (after ? near : near.reverse()).find((x) => !all.some((s) => s.from < x - NEAR && s.to > x + NEAR)) ?? time;
+  };
+  // What rings on goes with the sound before it, up to the track's next one.
+  const changed = join(join(spans, ring).map(({ from, to }) => (
+    { from: calm(from, false), to: Math.max(calm(to + ring, true), starts.find((s) => s > to - 1e-3) ?? Infinity) }
+  )), ring);
+
+  // Automation of effects stays where it is in the song, so a clip or note sounds different anywhere else.
+  const still = Object.entries(t.automation).some(([key, points]) => points.length && (key === lane.fxMix || key.startsWith('fx:')));
+  const audio = (regions: Region[]) => regions.filter((r) => r.type === 'audio');
+  const moved = still ? [] : moves(audio(was), audio(now), changed, ring);
+  const pieces: Piece[] = [];
+  let at = 0;
+  const go = (to: number, shift: number | null) => { if (to > at) pieces.push({ from: at, to: at = to, shift }); };
+  for (const c of changed) {
+    go(c.from, 0);
+    for (const m of moved) {
+      if (m.to <= at || m.from >= c.to) continue;
+      go(Math.min(c.to, m.from), null);
+      go(Math.min(c.to, m.to), m.shift);
+    }
+    go(c.to, null);
+  }
+  go(Infinity, 0);
+  if (t.kind !== 'audio' && !audio(was).length && !audio(now).length) return borrow(tidy(pieces), notesOf(now), notesOf(was), { drums, still, round: whole });
+  return tidy(clean(tidy(pieces), old)).map((p, i, all) => {
+    const next = all[i + 1];
+    if (p.shift === null || !next || next.shift === null) return p;
+    // Two places of the render meet, and our effects don't play. What still rings of the first fades until something else comes up there.
+    const end = p.to - p.shift;
+    const room = old.reduce((n, s) => (s.to > end + NEAR ? Math.min(n, s.from - end) : n), Infinity);
+    return room > FADE ? { ...p, tail: Math.min(ring, room) } : p;
+  });
+}
+
+const plans = new WeakMap<Track, Piece[]>();
+/** What plays when, from 0 to the end of time without a gap. */
+export function piecesOf(t: Track): Piece[] {
+  let known = plans.get(t);
+  if (!known) plans.set(t, known = plan(t));
+  return known;
+}
+
+/** Whether nothing but the render of the original app, or a frozen one, is heard. */
+export function isWhole(t: Track): boolean {
+  if (t.playback !== 'exact' || !t.exact) return false;
+  const [first, ...others] = piecesOf(t);
+  return !others.length && first!.shift === 0 && first!.gain === undefined;
+}
+/** The piece that plays a recording from the render, but for a fade where it begins, if there is one. */
+export const pieceOf = (t: Track, r: AudioRegion): Piece | undefined => (
+  piecesOf(t).find((p) => p.shift !== null && p.from < r.start + 3 * FADE + NEAR && p.to > regionEnd(r) - NEAR)
+);
+const oursOf = (t: Track): Piece[] => piecesOf(t).filter((p) => p.shift === null && p.gain !== 0);
+/** Whether a clip, or any of its notes, plays our own sound. */
+export function isOurs(t: Track, r: Region): boolean {
+  if (r.type === 'audio') return !pieceOf(t, r);
+  const ours = isWhole(t) ? [] : oursOf(t);
+  return ours.length > 0 && noteSounds(r, t.kind === 'drums').some((n) => ours.some((p) => n.from > p.from - NEAR && n.from < p.to - NEAR));
+}
+export const playsOurs = (t: Track): boolean => !isWhole(t) && t.regions.some((r) => !r.muted && isOurs(t, r));
+/** When our instrument holds a note of a track with pieces. The render plays it at all other times. */
+export function oursOfNote(t: Track, from: number, to: number): Span[] {
+  const ours = oursOf(t);
+  if (t.kind === 'drums') return ours.some((p) => from > p.from - HIT && from < p.to - NEAR) ? [{ from, to }] : [];
+  return ours.flatMap((p, i) => {
+    if (p.from > to - NEAR || p.to < from + NEAR) return [];
+    // One that is taken over begins where it always did, so that it is in full swing. Nobody hears that, unless ours still rings from before.
+    const before = ours[i - 1];
+    return [{ from: !before || endOf(before) <= from ? from : Math.max(from, p.from), to: Math.min(to, p.to) }];
+  });
+}
+/** Whether the render is heard in some places and the clips in others. */
+export const isPieced = (t: Track): boolean => t.playback === 'exact' && !!t.exact && !isWhole(t);
+
+/** How open our own sound of the track is, as a lane. */
+export function ownLevel(t: Track): AutomationPoint[] {
+  const open = join(oursOf(t).map((p) => ({ from: p.from, to: endOf(p) })), 2 * FADE);
+  return [...(open[0]?.from === 0 ? [] : [{ time: 0, value: 0 }]), ...open.flatMap(({ from, to }) => [
+    ...(from > 0 ? [{ time: Math.max(0, from - FADE), value: 0 }] : []), { time: from, value: 1 },
+    ...(Number.isFinite(to) ? [{ time: to - FADE, value: 1 }, { time: to, value: 0 }] : []),
+  ])];
+}
+
+/** When nothing of a piece is heard any more. */
+export const endOf = ({ to, tail = 0 }: Piece): number => to + tail;
+/** How loud a piece of the render is at a moment. */
+export const levelAt = ({ from, to, tail, gain = 1, fade = FADE }: Piece, time: number): number => gain * Math.max(0, Math.min(
+  1, from > 0 ? (time - from) / FADE + 1 : 1, tail ? (to + tail - time) / tail : Number.isFinite(to) ? (to - time) / fade : 1,
+));

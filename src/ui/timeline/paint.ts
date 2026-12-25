@@ -1,6 +1,7 @@
 /** Draws the clip area. Only what is on screen, straight from the song. */
 import type { AudioRegion, Id, MidiRegion, Project, Region } from '../../model/types.ts';
 import { automationAt, regionEnd, straightPoints } from '../../model/ops.ts';
+import { isOurs, isWhole, pieceOf } from '../../engine/kept.ts';
 import { originalId } from '../edits.ts';
 import { gridLines } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
@@ -76,7 +77,7 @@ export function paintTimeline(s: Scene): void {
     ctx.fillStyle = INK.line;
     ctx.fillRect(0, row.y + row.height - 1 - scrollY, width, 1);
     if (row.type === 'group') { if (row.group.collapsed) paintGroup(s, row); continue; }
-    if (!row.track.regions.length && row.track.playback === 'exact' && row.track.exact) paintRender(s, row);
+    if (!row.track.regions.length && isWhole(row.track)) paintRender(s, row);
     for (const r of row.track.regions) if (r.start < to && regionEnd(r) > from) paintClip(s, row, r);
     for (const take of s.live) if (take.trackId === row.track.id) paintLive(s, row, take);
     const info = s.lane(row);
@@ -125,7 +126,8 @@ function paintClip(s: Scene, row: TrackRow, r: Region): void {
   const quiet = r.muted;
   const color = quiet ? '#7a7067' : row.track.color;
   const selected = s.selected.has(r.id);
-  const exact = row.track.playback === 'exact' && !!row.track.exact;
+  const piece = r.type === 'audio' ? pieceOf(row.track, r) : undefined;
+  const exact = !isOurs(row.track, r);
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(left, top, w, h, Math.min(4, w / 2));
@@ -138,7 +140,7 @@ function paintClip(s: Scene, row: TrackRow, r: Region): void {
   const bodyTop = top + CLIP_HEADER + 2;
   const bodyHeight = h - CLIP_HEADER - 5;
   ctx.fillStyle = quiet ? mix(color, INK.bg, 0.3) : mix(color, INK.text, 0.18);
-  if (r.type === 'audio') paintWave(s, exact ? asRendered(r, row.track.exact!.assetId) : r, bodyTop, bodyHeight);
+  if (r.type === 'audio') paintWave(s, piece ? asRendered(r, row.track.exact!.assetId, piece.shift!) : r, bodyTop, bodyHeight);
   else paintNotes(s, r, bodyTop, bodyHeight);
 
   // Marks closer together than this are only a smear, and there could be millions.
@@ -213,9 +215,9 @@ function paintHeader({ ctx, takeLabel }: Scene, r: Region, left: number, right: 
 
 type Wave = Pick<AudioRegion, 'start' | 'duration' | 'offset' | 'loopLength' | 'gain' | 'fadeIn' | 'fadeOut' | 'playbackRate' | 'reversed' | 'assetId'>;
 
-/** In Exact a clip shows the part of the original render it covers, because that is what plays. */
-const asRendered = (r: Region, assetId: Id): Wave => ({
-  start: r.start, duration: r.duration, offset: r.start, loopLength: 0, gain: 1, fadeIn: 0, fadeOut: 0, playbackRate: 1, reversed: false, assetId,
+/** In Exact a clip shows the part of the original render it plays, which may have moved along with it. */
+const asRendered = (r: Region, assetId: Id, shift: number): Wave => ({
+  start: r.start, duration: r.duration, offset: r.start - shift, loopLength: 0, gain: 1, fadeIn: 0, fadeOut: 0, playbackRate: 1, reversed: false, assetId,
 });
 
 function paintWave({ ctx, pps, scrollX, width, peaks: find }: Scene, r: Wave, top: number, height: number): void {

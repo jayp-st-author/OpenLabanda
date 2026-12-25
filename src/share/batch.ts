@@ -1,4 +1,5 @@
 import type { MidiRegion, Project, Track } from '../model/types.ts';
+import { withOriginals } from '../model/ops.ts';
 import { safeColors, tooMuch, validateProject } from '../storage/validate.ts';
 import { applyOne, byTime, settle, type Change } from './changes.ts';
 import type { Batch } from './session.ts';
@@ -87,7 +88,7 @@ function wellFormed(c: unknown): c is Change {
 export function withinReach({ tracks, markers, assets, exactMix }: Pick<Project, 'tracks' | 'markers' | 'assets' | 'exactMix'>): boolean {
   const limit = 86_400;
   for (const t of tracks) {
-    for (const r of t.regions) {
+    for (const r of [...t.regions, ...t.exact?.made?.regions ?? []]) {
       if (r.start + r.duration > limit || Math.abs(r.offset) > limit || r.loopLength > limit || r.fadeIn > limit || r.fadeOut > limit) return false;
       if (r.type === 'audio' && r.playbackRate > 1_000) return false;
       if (r.type === 'midi' && r.notes.some((n, i) => Math.abs(n.start) > limit || n.duration > limit || (i && n.start < r.notes[i - 1]!.start))) return false;
@@ -103,7 +104,7 @@ export function withinReach({ tracks, markers, assets, exactMix }: Pick<Project,
 export function checkShared(song: unknown): Project {
   const p = validateProject(song);
   if (!withinReach(p)) throw new Error('This song is longer than a day, which is too long to work on together.');
-  return p;
+  return withOriginals(p);
 }
 
 /** Validate the result as a unit. Only skip regions already checked against this same asset list. */

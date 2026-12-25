@@ -6,7 +6,7 @@
  * What is personal stays out: `loop`. Sounds never leave the list of `assets`, because someone else may
  * have used one in the meantime.
  */
-import { findTrack, fingerprint, isFrozen, setTempo, soundSignature, thawed, usableMix } from '../model/ops.ts';
+import { findTrack, fingerprint, fitsTempo, isFrozen, setTempo, soundSignature, thawed, usableMix } from '../model/ops.ts';
 import { lane, type AutomationPoint, type Id, type Note, type Project, type Region, type Track } from '../model/types.ts';
 
 type Key = string | number;
@@ -244,6 +244,8 @@ export const apply = (project: Project, changes: readonly Change[]): Project => 
  */
 export function settle(p: Project, old: Project): Project {
   const tracks = p.tracks.map((t) => {
+    // One person chose Exact while another changed the tempo.
+    if (t.playback === 'exact' && !isFrozen(t) && !fitsTempo(t, p.bpm)) return { ...t, playback: 'editable' as const };
     if (t.exact?.before === undefined || old.tracks.includes(t)) return t;
     // Someone who only switched it to Editable didn't know it was frozen.
     return t.playback === 'exact' && t.exact.of === fingerprint(p, t) ? t : thawed({ ...t, playback: 'exact' });

@@ -6,6 +6,8 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Added
 
+- Changing a beat or a melody on a track that plays BandLab's own sound keeps that sound. Each changed note is taken from another place in BandLab's recording where the same one plays. Measured by hiding parts of 18 real drum and instrument tracks and putting them together from the rest: 98 % was found, off by 0.4 dB in loudness on average. OpenLabanda's own instruments are off by 10 dB.
+- Editing a clip on a track that plays BandLab's own sound no longer switches the whole track to OpenLabanda's effects. BandLab's sound goes on everywhere you didn't change anything, and moves along with clips you move or copy. Measured on a real song with 19 tracks: the seconds an edit doesn't touch differ from BandLab's mix by -61 dB at worst. Before, that was up to -3 dB.
 - The BandLab exporter includes sampler sounds and unused drum patterns. The drum editor lets you place a saved pattern without adding it to the song on import.
 - Original effect values and vocal tuning preset names stay in the project when the editor uses different settings.
 - A new name, OpenLabanda, with a new logo and lavender in place of amber. It was called OpenLab Studio. Songs, `.olab` files and presets from before open as always.
