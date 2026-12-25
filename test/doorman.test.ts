@@ -741,6 +741,372 @@ describe('sounds', () => {
   });
 });
 
+// --- Bands, profiles, publishing and copies ----------------------------------------------------
+
+const PICTURE = `data:image/jpeg;base64,${'A'.repeat(400)}`;
+const server = (s: Studio, values: Record<string, unknown>) => s.net('http://database.test/.json', { method: 'PATCH', headers: { authorization: 'Bearer owner' }, body: JSON.stringify(values) });
+/** Olga's band with Ed in it. Stan is only in the studio, and Lisa only in the song. */
+async function band(options?: Parameters<typeof studio>[0]) {
+  const s = await people(options);
+  const { ask } = s;
+  const { body: { band: id } } = await ask(olga, { do: 'bandNew', name: ' The  Band ', picture: PICTURE });
+  const join = async (who: Who) => {
+    const { body: { code } } = await ask(olga, { do: 'invite', band: id, mail: who.mail });
+    expect(await ask(who, { do: 'accept', code })).toEqual({ status: 200, body: { band: id } });
+  };
+  await join(ed);
+  return { ...s, band: id as string, join };
+}
+const may = async (s: Studio, who: Who, song: string) => (await s.ask(who, { do: 'title', song, title: 'x' })).status === 200;
+
+describe('bands', () => {
+  test('strangers, former members and members who aren\'t the owner are refused, and change nothing', async () => {
+    const s = await band();
+    const { ask, database, song, band: id, join } = s;
+    await join(stan);
+    await ask(olga, { do: 'invite', band: id });
+    const [invitation] = (await ask(olga, { do: 'sent', band: id })).body;
+    expect((await ask(olga, { do: 'bandOut', band: id, person: 'stan0' })).body).toEqual({ links: 1 });
+    await ask(stan, { do: 'who' });
+    const { body: { song: eds } } = await ask(ed, { do: 'create', title: 'Ed\'s' });
+    const { body: { song: stans } } = await ask(stan, { do: 'create', title: 'Stan\'s' });
+    const before = structuredClone(database.root);
+    const owners = [{ do: 'bandEdit', band: id, name: 'Mine' }, { do: 'bandEnd', band: id }, { do: 'invite', band: id, mail: 'x@example.test' }, { do: 'sent', band: id }, { do: 'bandOut', band: id, person: 'olga0' }];
+    for (const body of owners) {
+      expect(await ask(ed, body), body.do).toEqual({ status: 403, body: { error: 'Only the owner of the band can do this.' } });
+      for (const who of [stan, lisa, nina, mallory, { ...olga, verified: false }]) expect(await ask(who, body), `${who.uid} ${body.do}`).toEqual({ status: 403, body: { error: 'This band is private.' } });
+    }
+    expect((await ask(ed, { do: 'end', id: invitation.id })).status).toBe(404);
+    // Someone's own song into a band they aren't in, and a song that isn't theirs into one they are in.
+    expect((await ask(stan, { do: 'bandSong', band: id, song: stans })).body.error).toBe('This band is private.');
+    expect((await ask(ed, { do: 'bandSong', band: id, song })).body.error).toBe('Only the owner of the song can do this.');
+    for (const forged of [randomUUID(), stans, id]) expect((await ask(ed, { do: 'bandSong', band: id, song: forged })).body.error).toBe('This song is private.');
+    // Neither is a band a song, nor a song a band.
+    expect((await ask(olga, { do: 'title', song: id, title: 'x' })).status).toBe(403);
+    expect((await ask(ed, { do: 'bandSong', band: song, song: eds })).body.error).toBe('This band is private.');
+    for (const bad of ['../x', '', 7, null]) expect((await ask(olga, { do: 'bandEdit', band: bad, name: 'x' })).status).toBe(400);
+    expect((await ask(olga, { do: 'bandOut', band: id, person: 'olga0' })).status).toBe(409);
+    expect(database.root).toEqual(before);
+  });
+
+  test('its songs open for everyone in it, for new people too, and for nobody who is out', async () => {
+    const s = await band();
+    const { ask, database, song, band: id, join } = s;
+    // Lisa is in the song by name, only to listen.
+    await join(lisa);
+    expect((await ask(olga, { do: 'bandSong', band: id, song })).status).toBe(200);
+    expect(database.at(`members/${song}`)).toEqual({
+      olga0: { role: 'owner', name: 'Olga' }, ed0: { role: 'editor', name: 'Ed', own: 'editor', band: id }, lisa0: { role: 'editor', name: 'Lisa', own: 'listener', band: id },
+    });
+    await join(stan);
+    expect(database.at(`members/${song}/stan0`)).toEqual({ role: 'editor', name: 'Stan', band: id });
+    expect([await may(s, stan, song), await may(s, lisa, song), database.at(`mine/stan0/${song}`)]).toEqual([true, true, 'editor']);
+    // Who is in through the band can't be taken out of one song only.
+    expect((await ask(olga, { do: 'remove', song, person: 'stan0' })).status).toBe(409);
+    expect((await ask(stan, { do: 'remove', song, person: 'stan0' })).status).toBe(409);
+    expect((await ask(olga, { do: 'role', song, person: 'stan0', role: 'listener' })).status).toBe(409);
+
+    await ask(olga, { do: 'bandOut', band: id, person: 'stan0' });
+    expect([await may(s, stan, song), database.at(`members/${song}/stan0`), database.at(`mine/stan0/${song}`), database.at('mybands/stan0')]).toEqual([false, null, null, null]);
+    // Lisa leaves by herself, and is what she was before.
+    expect((await ask(lisa, { do: 'bandOut', band: id, person: 'lisa0' })).body).toEqual({});
+    expect([database.at(`members/${song}/lisa0`), database.at(`mine/lisa0/${song}`), await may(s, lisa, song)]).toEqual([{ role: 'listener', name: 'Lisa' }, 'listener', false]);
+
+    await join(stan);
+    await ask(olga, { do: 'bandSong', band: null, song });
+    expect(database.at(`members/${song}`)).toEqual({ olga0: { role: 'owner', name: 'Olga' }, ed0: { role: 'editor', name: 'Ed' }, lisa0: { role: 'listener', name: 'Lisa' } });
+    expect([await may(s, stan, song), await may(s, ed, song), database.at('bandsongs')]).toEqual([false, true, null]);
+  });
+
+  test('what is left behind by a request that broke off opens nothing', async () => {
+    const s = await band();
+    const { ask, database, song, band: id, join } = s;
+    await join(stan);
+    await ask(olga, { do: 'bandSong', band: id, song });
+    const row = database.at(`members/${song}/stan0`);
+    await server(s, { [`crew/${id}/stan0`]: null });
+    expect(await may(s, stan, song)).toBe(false);
+    await server(s, { [`crew/${id}/stan0`]: { role: 'member', name: 'Stan' }, [`songs/${song}/band`]: null, [`members/${song}/stan0`]: row });
+    expect(await may(s, stan, song)).toBe(false);
+    // Lisa's own way in counts even then.
+    await server(s, { [`members/${song}/lisa0`]: { role: 'editor', name: 'Lisa', own: 'listener', band: id } });
+    expect([(await ask(lisa, { do: 'title', song, title: 'x' })).body.error, (await ask(lisa, { do: 'link', song, asset: 'a' })).status]).toEqual(['You can only listen to this song.', 404]);
+  });
+
+  test('a song that comes in while someone joins or goes ends up right', async () => {
+    for (let i = 0; i < 5; i++) {
+      const s = await band();
+      const { ask, song, band: id, join, database } = s;
+      await Promise.all([ask(olga, { do: 'bandSong', band: id, song }), join(stan)]);
+      expect(await may(s, stan, song)).toBe(true);
+      await ask(olga, { do: 'bandSong', band: null, song });
+      await Promise.all([ask(olga, { do: 'bandSong', band: id, song }), ask(olga, { do: 'bandOut', band: id, person: 'stan0' })]);
+      expect([await may(s, stan, song), database.at(`crew/${id}/stan0`)]).toEqual([false, null]);
+    }
+  });
+
+  test('leaving takes one\'s own songs along, and deleting it gives every song back', async () => {
+    const s = await band();
+    const { ask, song, band: id, join, database } = s;
+    await join(stan);
+    const { body: { song: eds } } = await ask(ed, { do: 'create', title: 'Ed\'s' });
+    for (const [who, x] of [[olga, song], [ed, eds]] as const) expect((await ask(who, { do: 'bandSong', band: id, song: x })).status).toBe(200);
+    expect([await may(s, stan, eds), await may(s, olga, eds)]).toEqual([true, true]);
+    await ask(ed, { do: 'bandOut', band: id, person: 'ed0' });
+    expect([await may(s, stan, eds), await may(s, ed, eds), database.at(`songs/${eds}/band`)]).toEqual([false, true, null]);
+    await ask(olga, { do: 'invite', band: id, mail: 'late@example.test' });
+    expect((await ask(olga, { do: 'bandEnd', band: id })).status).toBe(200);
+    expect([await may(s, stan, song), await may(s, olga, song), await may(s, ed, song)]).toEqual([false, true, true]);
+    expect(JSON.stringify(database.root)).not.toContain(id);
+  });
+
+  test('links work once, names and pictures have limits, and only so many bands and people fit', async () => {
+    const s = await band();
+    const { ask, band: id, database } = s;
+    const { body: { code } } = await ask(olga, { do: 'invite', band: id });
+    expect((await ask(nina, { do: 'accept', code })).status).toBe(403);
+    expect((await Promise.all([ask(stan, { do: 'accept', code }), ask(lisa, { do: 'accept', code })])).map((x) => x.status).sort()).toEqual([200, 404]);
+    await ask(olga, { do: 'bandEdit', band: id, name: `New\n${'x'.repeat(100)}` });
+    expect(database.at(`bands/${id}`)).toMatchObject({ name: `New ${'x'.repeat(76)}`, owner: 'olga0', pictured: expect.any(Number) });
+    for (const picture of ['https://evil.test/a.jpg', 'data:image/svg+xml;base64,AAAA', `data:image/jpeg;base64,${'A'.repeat(60_001)}`, 7]) expect((await ask(olga, { do: 'bandEdit', band: id, picture })).status).toBe(400);
+    expect((await ask(olga, { do: 'bandNew', name: ' ' })).status).toBe(400);
+    await ask(olga, { do: 'bandEdit', band: id, picture: null });
+    expect([database.at(`pictures/${id}`), database.at(`bands/${id}/pictured`)]).toEqual([null, null]);
+    await server(s, Object.fromEntries(Array.from({ length: 18 }, () => [`mybands/olga0/${randomUUID()}`, 'owner'])));
+    expect((await Promise.all([1, 2, 3].map(() => ask(olga, { do: 'bandNew', name: 'x' })))).map((x) => x.status).sort()).toEqual([200, 409, 409]);
+    const crew = database.at(`crew/${id}`) as object;
+    await server(s, Object.fromEntries(Array.from({ length: 30 - Object.keys(crew).length }, (_, i) => [`crew/${id}/p${i}`, { role: 'member', name: 'P' }])));
+    const { body: { code: full } } = await ask(olga, { do: 'invite', band: id, mail: mallory.mail });
+    await ask(mallory, { do: 'who', name: 'Mallory' });
+    expect((await ask(mallory, { do: 'accept', code: full })).status).toBe(409);
+    expect(database.at(`crew/${id}/mallory0`)).toBeNull();
+    // A place gets free, and the same invitation still works.
+    await server(s, { [`crew/${id}/p0`]: null });
+    expect((await ask(mallory, { do: 'accept', code: full })).status).toBe(200);
+  });
+});
+
+describe('usernames and profiles', () => {
+  test('a username belongs to one person, also when two want it at once', async () => {
+    const s = await people();
+    const { ask, database } = s;
+    for (let i = 0; i < 5; i++) {
+      const got = await Promise.all([olga, ed, lisa].map((who) => ask(who, { do: 'describe', handle: `Same_${i}` })));
+      expect(got.map((x) => x.status).sort()).toEqual([200, 409, 409]);
+    }
+    await ask(olga, { do: 'describe', handle: 'olga' });
+    expect((await ask(ed, { do: 'describe', handle: 'OLGA' })).body.error).toBe('Someone else has this username. Choose another one.');
+    // The old one is free again.
+    await ask(olga, { do: 'describe', handle: 'olga_2' });
+    expect((await ask(ed, { do: 'describe', handle: 'olga' })).status).toBe(200);
+    // Going to and fro in two tabs leaves each person exactly the one they have.
+    await Promise.all(['one', 'two', 'one', 'two', 'one'].map((handle) => ask(ed, { do: 'describe', handle })));
+    const names = database.at('names') as Record<string, { id: string }>;
+    expect(Object.entries(names).filter(([, x]) => x.id === 'ed0').map(([x]) => x)).toEqual([database.at('people/ed0/handle')]);
+    for (const handle of ['a', 'x'.repeat(31), 'a b', 'a.b', 'a/b', 'ä12', '__proto__/x', '', null, 7]) expect((await ask(ed, { do: 'describe', handle })).status, String(handle)).toBe(400);
+  });
+
+  test('a profile shows no address, and only invited people see one', async () => {
+    const s = await people();
+    const { ask } = s;
+    await ask(ed, { do: 'describe', handle: 'ed', about: ` Drums\n\nand more${'x'.repeat(2000)}`, picture: PICTURE });
+    const { body } = await ask(stan, { do: 'profile', handle: 'ED' });
+    expect(body).toEqual({ id: 'ed0', name: 'Ed', handle: 'ed', about: expect.stringMatching(/^Drums\n\nand more/), picture: PICTURE, songs: [] });
+    expect(body.about).toHaveLength(1000);
+    expect(JSON.stringify(body)).not.toContain('@');
+    for (const who of [nina, mallory, { ...stan, verified: false }]) expect((await ask(who, { do: 'profile', handle: 'ed' })).status).toBe(403);
+    expect((await ask(null, { do: 'profile', handle: 'ed' })).status).toBe(401);
+    expect((await ask(stan, { do: 'profile', handle: 'nobody' })).status).toBe(404);
+    expect((await ask(nina, { do: 'describe', handle: 'nina' })).status).toBe(403);
+    expect((await ask(ed, { do: 'who' })).body.handle).toBe('ed');
+  });
+
+  test('an invitation to a username works for that person only, and shows the owner no address', async () => {
+    const s = await people();
+    const { ask, song, database } = s;
+    await ask(stan, { do: 'describe', handle: 'stan' });
+    expect((await ask(olga, { do: 'invite', song, role: 'editor', handle: 'nobody' })).status).toBe(404);
+    const { body: { code } } = await ask(olga, { do: 'invite', song, role: 'editor', handle: 'Stan' });
+    const { body: sent } = await ask(olga, { do: 'sent', song });
+    expect(sent).toMatchObject([{ mail: null, handle: 'stan' }]);
+    expect(JSON.stringify(sent)).not.toContain('example');
+    await ask(mallory, { do: 'who' });
+    for (const x of [{ code }, { id: sent[0].id }]) expect((await ask(lisa, { do: 'accept', ...x })).status).toBe(403);
+    expect((await ask(stan, { do: 'waiting' })).body).toMatchObject([{ song, sender: 'Olga' }]);
+    expect((await ask(stan, { do: 'accept', id: sent[0].id })).body).toEqual({ song });
+    // Removing someone ends what was sent to their name, too.
+    await ask(olga, { do: 'invite', song, role: 'editor', handle: 'stan' });
+    await ask(olga, { do: 'remove', song, person: 'stan0' });
+    expect([(await ask(stan, { do: 'waiting' })).body, database.at(`members/${song}/stan0`)]).toEqual([[], null]);
+  });
+});
+
+/** Olga's song has a saved state that plays `voice`, and `spare`, a take that nothing plays. */
+async function ready(options?: Parameters<typeof studio>[0]) {
+  const s = await people(options);
+  const { song } = s;
+  await send(s, ed, song, 'voice.1', bytes(100));
+  await send(s, ed, song, 'spare', bytes(200, 2));
+  const asset = (id: string, more = {}) => ({ id, name: id, kind: 'audio', ext: 'wav', ...more });
+  const project = { id: 'local', name: 'Ours', tracks: [{ regions: [{ type: 'audio', assetId: 'voice.1' }] }], assets: { 'voice.1': asset('voice.1', { cleaned: { assetId: 'spare', at: 0 } }), spare: asset('spare') } };
+  const save = (p: unknown, key: string = randomUUID()) => server(s, { [`saves/${song}/base`]: { key, number: 0 }, [`saves/${song}/list/${key}`]: { number: 0, by: 'olga0', at: 1 }, [`saves/${song}/songs/${key}`]: JSON.stringify(p) });
+  await save(project);
+  const mix = async (data: Uint8Array<ArrayBuffer>, who = olga, type = 'audio/mpeg') => {
+    const name = `published-mix-${sha(data).slice(0, 16)}`;
+    const { body } = await reserve(s, who, song, name, data, { type });
+    if (!body.ready) { await put(s, body.link, data); await s.ask(who, { do: 'finish', song, asset: name }); }
+    return name;
+  };
+  const publish = async (more: Record<string, unknown> = {}, data = bytes(50, 7)) => s.ask(olga, { do: 'publish', song, asset: await mix(data), seconds: 61.5, name: 'Ours', text: 'Listen', picture: PICTURE, copy: false, ...more });
+  return { ...s, project, save, mix, publish };
+}
+
+describe('publishing', () => {
+  test('nothing is out before its owner publishes it, and then only the mix is', async () => {
+    const s = await ready();
+    const { ask, song, database, publish, mix } = s;
+    const asset = await mix(bytes(50, 7));
+    const before = structuredClone(database.root);
+    for (const [who, error] of [[ed, 'Only the owner of the song can do this.'], [lisa, 'Only the owner of the song can do this.'], [stan, 'This song is private.'], [nina, 'This song is private.']] as const) {
+      expect((await ask(who, { do: 'publish', song, asset, seconds: 1, name: 'x' })).body.error).toBe(error);
+    }
+    expect((await ask(olga, { do: 'publish', song: randomUUID(), asset, seconds: 1, name: 'x' })).body.error).toBe('This song is private.');
+    for (const id of [song, randomUUID()]) for (const what of ['listen', 'play', 'copy', 'unpublish']) expect((await ask(stan, { do: what, id })).status, what).toBe(404);
+    for (const place of ['published', 'pictures', 'songs', 'files', 'sounds']) expect(database.at(place), place).toEqual(before[place] ?? null);
+
+    const { status, body: { id } } = await publish();
+    expect(status).toBe(200);
+    const { body } = await ask(stan, { do: 'listen', id });
+    expect(body).toEqual({ id, name: 'Ours', text: 'Listen', picture: PICTURE, seconds: 61.5, at: expect.any(Number), copy: false, mine: false, by: { name: 'Olga', handle: null }, people: ['Olga', 'Ed', 'Lisa'] });
+    const { body: got } = await ask(stan, { do: 'play', id });
+    expect(new Uint8Array(await (await s.net(got.links[0])).arrayBuffer())).toEqual(bytes(50, 7));
+    expect(got).toMatchObject({ bytes: 50, type: 'audio/mpeg', packed: false });
+    // The song itself stays as private as it was.
+    for (const what of [{ do: 'link', song, asset: 'voice.1' }, { do: 'link', song, asset }, { do: 'title', song, title: 'x' }]) expect((await ask(stan, what)).body.error).toBe('This song is private.');
+    // Without an account, an open link or a pass there is nothing to hear.
+    for (const what of ['listen', 'play', 'copy']) {
+      expect((await ask(null, { do: what, id })).status).toBe(401);
+      for (const who of [nina, { ...stan, verified: false }]) expect((await ask(who, { do: what, id })).status).toBe(403);
+    }
+    expect((await ask(ed, { do: 'who' })).body.name).toBe('Ed');
+    await ask(olga, { do: 'describe', handle: 'olga' });
+    expect((await ask(stan, { do: 'profile', handle: 'olga' })).body.songs).toEqual([{ id, name: 'Ours', at: expect.any(Number), seconds: 61.5, copy: false }]);
+  });
+
+  test('only a mix the owner sent can go out, and what is said about it has limits', async () => {
+    const s = await ready();
+    const { publish, mix } = s;
+    for (const more of [{ name: ' ' }, { seconds: 0 }, { seconds: '5' }, { seconds: 1e9 }, { picture: 'https://evil.test/x' }, { asset: 'voice.1' }, { asset: '../x' }]) expect((await publish(more)).status, JSON.stringify(more)).toBe(400);
+    expect((await publish({ asset: `published-mix-${'0'.repeat(16)}` })).status).toBe(409);
+    expect((await publish({ asset: await mix(bytes(9, 9), ed) })).status).toBe(409);
+    expect((await publish({ asset: await mix(bytes(8, 8), olga, 'text/html') })).status).toBe(400);
+    expect((await s.ask(olga, { do: 'publish', song: s.song, name: 'x' })).status).toBe(400);
+    const { body: { id } } = await publish({ text: `a\n${'x'.repeat(3000)}` });
+    expect((await s.ask(stan, { do: 'listen', id })).body.text).toHaveLength(1000);
+  });
+
+  test('a newer version keeps the link, taking it down ends it, and nothing of it stays stored', async () => {
+    const s = await ready();
+    const { ask, song, bucket, publish, database } = s;
+    const { body: { id } } = await publish({ copy: true });
+    expect(bucket.bytes).toBe(350);
+    s.clock.ahead = 2 * 3_600_000;
+    expect((await publish({ name: 'Ours, louder', copy: true }, bytes(60, 8))).body).toEqual({ id });
+    expect((await ask(stan, { do: 'listen', id })).body.name).toBe('Ours, louder');
+    // Only the words, with the mix as it is.
+    expect((await ask(olga, { do: 'publish', song, name: 'Quiet', copy: false })).body).toEqual({ id });
+    expect((await ask(stan, { do: 'listen', id })).body).toMatchObject({ name: 'Quiet', seconds: 61.5, picture: PICTURE, copy: false });
+    expect(database.at('masters')).toBeNull();
+    for (const who of [ed, stan]) expect((await ask(who, { do: 'unpublish', id })).status).toBe(404);
+    expect((await ask(olga, { do: 'unpublish', id })).status).toBe(200);
+    for (const what of ['listen', 'play', 'copy']) expect((await ask(stan, { do: what, id })).status).toBe(404);
+    expect([database.at('published'), database.at('pictures'), database.at(`songs/${song}/listen`)]).toEqual([null, null, null]);
+    s.clock.ahead += 3 * 3_600_000;
+    await send(s, olga, song, 'z', bytes(1));
+    expect([bucket.bytes, (await ask(olga, { do: 'room' })).body.used]).toEqual([301, 301]);
+    // Deleting the song takes it down as well.
+    const { body: { id: again } } = await publish({ copy: true });
+    await ask(olga, { do: 'delete', song });
+    expect((await ask(stan, { do: 'play', id: again })).status).toBe(404);
+    expect(['published', 'pictures', 'masters'].map((x) => database.at(x))).toEqual([null, null, null]);
+    s.clock.ahead += 3 * 3_600_000;
+    const { body: { song: next } } = await ask(olga, { do: 'create', title: 'Next' });
+    await send(s, olga, next, 'z', bytes(1));
+    expect(bucket.bytes).toBe(1);
+  });
+});
+
+describe('copies', () => {
+  test('without the permission the server refuses, and it can be taken back', async () => {
+    const s = await ready();
+    const { ask, song, publish, database } = s;
+    const { body: { id } } = await publish();
+    const no = { status: 403, body: { error: 'Whoever published this song doesn\'t allow copies of it.' } };
+    const songs = Object.keys(database.at('songs') as object).length;
+    expect(await ask(stan, { do: 'copy', id })).toEqual(no);
+    expect((await publish({ copy: 'yes' })).status).toBe(200);
+    expect(await ask(stan, { do: 'copy', id })).toEqual(no);
+    await ask(olga, { do: 'publish', song, name: 'Ours', copy: true });
+    expect((await ask(stan, { do: 'copy', id })).status).toBe(200);
+    await ask(olga, { do: 'publish', song, name: 'Ours', copy: false });
+    expect(await ask(stan, { do: 'copy', id })).toEqual(no);
+    expect(Object.keys(database.at('songs') as object)).toHaveLength(songs + 1);
+  });
+
+  test('a copy is a private song of its own, without what nobody hears, and lives on alone', async () => {
+    const s = await ready();
+    const { ask, song, bucket, publish, database, save, project } = s;
+    const { body: { id } } = await publish({ copy: true });
+    // What the owner does after publishing isn't in it.
+    await save({ ...project, name: 'Secret', notes: 'Not for others' });
+    const { body: { song: copy } } = await ask(stan, { do: 'copy', id });
+    const name = 'Copy of Ours by Olga';
+    expect(database.at(`songs/${copy}`)).toEqual({ title: name, owner: 'stan0', by: 'Stan', created: expect.any(Number), from: { name: 'Ours', by: 'Olga' } });
+    expect([database.at(`members/${copy}`), database.at(`mine/stan0/${copy}`), database.at(`edits/${copy}/last`)]).toEqual([{ stan0: { role: 'owner', name: 'Stan' } }, 'owner', 0]);
+    const { base, songs, list } = database.at(`saves/${copy}`) as { base: { key: string; number: number }; songs: Record<string, string>; list: object };
+    expect([base.number, Object.keys(list)]).toEqual([0, [base.key]]);
+    const doc = JSON.parse(songs[base.key]!);
+    expect(doc).toMatchObject({ name, tracks: project.tracks });
+    expect([doc.id === 'local', doc.notes, Object.keys(doc.assets), doc.assets['voice.1'].cleaned]).toEqual([false, undefined, ['voice.1'], undefined]);
+    expect(Object.keys(database.at(`sounds/${copy}`) as object)).toEqual(['voice,1']);
+    expect(bucket.bytes).toBe(350);
+    for (const who of [olga, ed]) expect((await ask(who, { do: 'title', song: copy, title: 'x' })).body.error).toBe('This song is private.');
+
+    s.clock.ahead = 2 * 3_600_000;
+    await ask(olga, { do: 'delete', song });
+    s.clock.ahead += 3 * 3_600_000;
+    await send(s, stan, copy, 'z', bytes(1));
+    const { status, body } = await ask(stan, { do: 'link', song: copy, asset: 'voice.1' });
+    expect([status, new Uint8Array(await (await s.net(body.links[0])).arrayBuffer())]).toEqual([200, bytes(100)]);
+    expect([bucket.bytes, (await ask(stan, { do: 'room' })).body.used]).toEqual([101, 101]);
+  });
+
+  test('a song with a sound that isn\'t online can\'t be offered for copies, and copies count as songs', async () => {
+    const s = await ready();
+    const { ask, publish, save, project, database } = s;
+    await save({ ...project, tracks: [{ regions: [{ type: 'audio', assetId: 'ghost' }] }], assets: { ghost: { id: 'ghost' } } });
+    expect((await publish({ copy: true })).status).toBe(409);
+    for (const bad of ['x', null, [], { tracks: 5 }]) { await save(bad); expect((await publish({ copy: true })).status, JSON.stringify(bad)).toBe(409); }
+    expect(database.at('published')).toBeNull();
+    await save(project);
+    const { body: { id } } = await publish({ copy: true });
+    await server(s, Object.fromEntries(Array.from({ length: 100 }, () => [`mine/stan0/${randomUUID()}`, 'owner'])));
+    expect((await ask(stan, { do: 'copy', id })).status).toBe(409);
+    expect(Object.keys(database.at('songs') as object)).toHaveLength(1);
+  });
+
+  test('taken down at the same moment, a copy is whole or isn\'t there', async () => {
+    for (let i = 0; i < 6; i++) {
+      const s = await ready();
+      const { ask, publish, database, song } = s;
+      const { body: { id } } = await publish({ copy: true });
+      const [{ status, body }] = await Promise.all([ask(stan, { do: 'copy', id }), (async () => { await new Promise((r) => { setTimeout(r, i); }); await ask(olga, { do: 'unpublish', id }); await ask(olga, { do: 'delete', song }); })()]);
+      if (status === 200) expect((await ask(stan, { do: 'link', song: body.song, asset: 'voice.1' })).status).toBe(200);
+      else expect([[403, 404, 409].includes(status), database.at('songs'), database.at('mine/stan0')]).toEqual([true, null, null]);
+    }
+  });
+});
+
 test('the stand-ins never let a request out', async () => {
   await expect(network({ database: async () => new Response(), bucket: async () => new Response() })('https://example.com')).rejects.toThrow('Nothing may go');
   expect(PROJECT).toMatch(/^demo-/);

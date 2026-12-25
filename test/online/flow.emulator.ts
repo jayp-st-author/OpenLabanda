@@ -291,7 +291,8 @@ test('a frozen render reaches the other side, and unfreezing releases it when no
   expect(shared(a).tracks[1]).toMatchObject({ playback: 'editable', exact: null });
   expect(shared(b)).toEqual(shared(a));
   await expect.poll(async () => a.run((x) => x.api.read(`sounds/${id}/frozen`)), wait).toBeNull();
-  expect(await (await fetch(`http://${DATABASE}/files/${there!.file}.json?ns=${PROJECT}-default-rtdb`, { headers: { authorization: 'Bearer owner' } })).json()).toMatchObject({ gone: true });
+  // The file goes a moment after the line about it.
+  await expect.poll(async () => (await fetch(`http://${DATABASE}/files/${there!.file}.json?ns=${PROJECT}-default-rtdb`, { headers: { authorization: 'Bearer owner' } })).json(), wait).toMatchObject({ gone: true });
 }, 60_000);
 
 test('an imported song shares its untouched tracks and rest, so both sides choose the same sound after an edit', async () => {

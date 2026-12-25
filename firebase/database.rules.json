@@ -4,17 +4,17 @@
     ".write": false,
     "songs": {
       "$song": {
-        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()"
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists())))"
       }
     },
     "members": {
       "$song": {
-        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()"
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists())))"
       }
     },
     "sounds": {
       "$song": {
-        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()"
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists())))"
       }
     },
     "mine": {
@@ -22,10 +22,37 @@
         ".read": "auth != null && auth.uid === $uid && auth.token.email_verified === true"
       }
     },
+    "mybands": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid && auth.token.email_verified === true"
+      }
+    },
+    "bands": {
+      "$band": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('crew/' + $band + '/' + auth.uid + '/role').exists()"
+      }
+    },
+    "crew": {
+      "$band": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('crew/' + $band + '/' + auth.uid + '/role').exists()"
+      }
+    },
+    "pictures": {
+      "$band": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('crew/' + $band + '/' + auth.uid + '/role').exists()"
+      }
+    },
+    "published": {
+      ".indexOn": [
+        "by"
+      ]
+    },
     "invites": {
       ".indexOn": [
         "song",
-        "mail"
+        "band",
+        "mail",
+        "person"
       ]
     },
     "files": {
@@ -35,16 +62,16 @@
     },
     "edits": {
       "$song": {
-        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()",
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists())))",
         "last": {
-          ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && data.isNumber() && newData.val() === data.val() + 1 && newData.parent().child('list/' + newData.val()).exists() && !data.parent().child('list/' + newData.val()).exists() && newData.parent().child('at').val() === now"
+          ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').val() === 'editor' || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists()))) && data.isNumber() && newData.val() === data.val() + 1 && newData.parent().child('list/' + newData.val()).exists() && !data.parent().child('list/' + newData.val()).exists() && newData.parent().child('at').val() === now"
         },
         "at": {
-          ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && newData.val() === now && newData.parent().child('last').val() === data.parent().child('last').val() + 1"
+          ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').val() === 'editor' || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists()))) && newData.val() === now && newData.parent().child('last').val() === data.parent().child('last').val() + 1"
         },
         "list": {
           "$number": {
-            ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && !data.exists() && newData.exists() && newData.parent().parent().child('last').val() === data.parent().parent().child('last').val() + 1 && $number === '' + newData.parent().parent().child('last').val()",
+            ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').val() === 'editor' || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists()))) && !data.exists() && newData.exists() && newData.parent().parent().child('last').val() === data.parent().parent().child('last').val() + 1 && $number === '' + newData.parent().parent().child('last').val()",
             ".validate": "newData.hasChildren(['client', 'n', 'by', 'changes']) && newData.child('client').val().matches(/^[0-9a-f-]{36}$/) && newData.parent().parent().child('clients/' + newData.child('client').val() + '/n').val() === newData.child('n').val() && newData.parent().parent().child('clients/' + newData.child('client').val() + '/uid').val() === auth.uid",
             "client": {
               ".validate": "newData.isString()"
@@ -65,7 +92,7 @@
         },
         "clients": {
           "$client": {
-            ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && newData.exists() && (!data.exists() || data.child('uid').val() === auth.uid) && newData.child('n').val() === (data.exists() ? data.child('n').val() + 1 : 1) && newData.parent().parent().child('last').val() === data.parent().parent().child('last').val() + 1 && newData.parent().parent().child('list/' + newData.parent().parent().child('last').val() + '/client').val() === $client",
+            ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').val() === 'editor' || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists()))) && newData.exists() && (!data.exists() || data.child('uid').val() === auth.uid) && newData.child('n').val() === (data.exists() ? data.child('n').val() + 1 : 1) && newData.parent().parent().child('last').val() === data.parent().parent().child('last').val() + 1 && newData.parent().parent().child('list/' + newData.parent().parent().child('last').val() + '/client').val() === $client",
             ".validate": "$client.matches(/^[0-9a-f-]{36}$/) && newData.hasChildren(['uid', 'n'])",
             "uid": {
               ".validate": "newData.val() === auth.uid"
@@ -82,7 +109,7 @@
     },
     "saves": {
       "$song": {
-        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()",
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists())))",
         "base": {
           ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').val() === 'owner' && newData.exists()",
           ".validate": "newData.hasChildren(['key', 'number']) && newData.child('key').val().matches(/^[0-9a-f-]{36}$/) && newData.parent().child('list/' + newData.child('key').val() + '/number').val() === newData.child('number').val() && !newData.parent().child('list/' + newData.child('key').val() + '/name').exists() && (!data.exists() || newData.child('number').val() >= data.child('number').val())",
@@ -98,7 +125,7 @@
         },
         "list": {
           "$key": {
-            ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && ((!data.exists() && newData.exists() && newData.parent().parent().child('songs/' + $key).exists()) || (root.child('members/' + $song + '/' + auth.uid + '/role').val() === 'owner' && !newData.exists() && !newData.parent().parent().child('songs/' + $key).exists() && newData.parent().parent().child('base/key').val() !== $key))",
+            ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').val() === 'editor' || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists()))) && ((!data.exists() && newData.exists() && newData.parent().parent().child('songs/' + $key).exists()) || (root.child('members/' + $song + '/' + auth.uid + '/role').val() === 'owner' && !newData.exists() && !newData.parent().parent().child('songs/' + $key).exists() && newData.parent().parent().child('base/key').val() !== $key))",
             ".validate": "$key.matches(/^[0-9a-f-]{36}$/) && newData.hasChildren(['number', 'by', 'at']) && (newData.child('name').exists() || root.child('members/' + $song + '/' + auth.uid + '/role').val() === 'owner')",
             "number": {
               ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0 && newData.val() <= root.child('edits/' + $song + '/last').val()"
@@ -119,7 +146,7 @@
         },
         "songs": {
           "$key": {
-            ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && ((!data.exists() && newData.exists() && !data.parent().parent().child('list/' + $key).exists() && newData.parent().parent().child('list/' + $key).exists()) || (root.child('members/' + $song + '/' + auth.uid + '/role').val() === 'owner' && !newData.exists() && !newData.parent().parent().child('list/' + $key).exists()))",
+            ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').val().matches(/^(owner|editor)$/) && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').val() === 'editor' || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists()))) && ((!data.exists() && newData.exists() && !data.parent().parent().child('list/' + $key).exists() && newData.parent().parent().child('list/' + $key).exists()) || (root.child('members/' + $song + '/' + auth.uid + '/role').val() === 'owner' && !newData.exists() && !newData.parent().parent().child('list/' + $key).exists()))",
             ".validate": "newData.isString() && newData.val().length <= 5000000"
           }
         }
@@ -127,12 +154,12 @@
     },
     "messages": {
       "$song": {
-        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()",
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists())))",
         ".indexOn": [
           "at"
         ],
         "$key": {
-          ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists() && !data.exists() && newData.exists()",
+          ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists()))) && !data.exists() && newData.exists()",
           ".validate": "$key.matches(/^[0-9a-f-]{36}$/) && newData.hasChildren(['by', 'name', 'text', 'at'])",
           "by": {
             ".validate": "newData.val() === auth.uid"
@@ -152,12 +179,39 @@
         }
       }
     },
+    "talk": {
+      "$band": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('crew/' + $band + '/' + auth.uid + '/role').exists()",
+        ".indexOn": [
+          "at"
+        ],
+        "$key": {
+          ".write": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('crew/' + $band + '/' + auth.uid + '/role').exists() && !data.exists() && newData.exists()",
+          ".validate": "$key.matches(/^[0-9a-f-]{36}$/) && newData.hasChildren(['by', 'name', 'text', 'at'])",
+          "by": {
+            ".validate": "newData.val() === auth.uid"
+          },
+          "name": {
+            ".validate": "newData.val() === root.child('crew/' + $band + '/' + auth.uid + '/name').val()"
+          },
+          "text": {
+            ".validate": "newData.isString() && newData.val().length <= 2000 && newData.val().matches(/[^ ]/)"
+          },
+          "at": {
+            ".validate": "newData.val() === now"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
     "here": {
       "$song": {
-        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()",
+        ".read": "auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists())))",
         "$uid": {
           "$tab": {
-            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && root.child('members/' + $song + '/' + auth.uid + '/role').exists()))",
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (auth != null && auth.token.email_verified === true && root.child('passes/' + auth.token.email.toLowerCase().replace('.', ',')).exists() && (root.child('members/' + $song + '/' + auth.uid + '/role').exists() && (!root.child('members/' + $song + '/' + auth.uid + '/band').exists() || root.child('members/' + $song + '/' + auth.uid + '/own').exists() || (root.child('songs/' + $song + '/band').val() === root.child('members/' + $song + '/' + auth.uid + '/band').val() && root.child('crew/' + root.child('members/' + $song + '/' + auth.uid + '/band').val() + '/' + auth.uid + '/role').exists())))))",
             ".validate": "$tab.matches(/^[a-d]$/) && newData.hasChildren(['who', 'at'])",
             "who": {
               ".validate": "newData.isString() && newData.val().length <= 500"
