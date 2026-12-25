@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Project } from '../src/model/types.ts';
-import { newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
+import { newAudioRegion, newProject, newTrack, soundSignature } from '../src/model/ops.ts';
 import { ProjectDb, songLock, type MyKit, type TakeInfo } from '../src/storage/db.ts';
 import { FakeDb, openFake } from './fake-db.ts';
 
@@ -342,4 +342,71 @@ test('a clock that is wrong once deletes nothing for good', async () => {
     expect(await opens(34.1)).toBe(0);
     expect(stored()).toEqual([]);
   } finally { clock.mockRestore(); }
+});
+
+describe('what the Library shows', () => {
+  const imported = (change: Partial<Project> = {}): Project => {
+    const t = { ...newTrack('audio', 'Voice', '#112233'), regions: [newAudioRegion('x', 0, 2, 'x'), newAudioRegion('x', 6, 2, 'x')] };
+    const p: Project = {
+      ...song('Import', 'x', 'mix'), tracks: [t], bpm: 90, key: 'Am', cover: 'data:image/png;base64,AA==',
+      origin: { app: 'bandlab', revisionId: 'r', importedAt: '2026-05-01T00:00:00Z', mixdownAssetId: 'mix', notes: [], modifiedAt: '2025-03-04T05:06:07Z', people: ['Anna', 'Ben'] },
+    };
+    return { ...p, exactMix: { assetId: 'mix', delay: 0, signature: soundSignature(p), masterVolume: 1 }, ...change };
+  };
+
+  test('comes with every save, and versions have none of it', async () => {
+    const p = imported();
+    await db.save(p, files('x', 'mix'));
+    await db.snapshot(p.id, 'One');
+    const [info] = await db.list();
+    expect(info!.about).toEqual({
+      length: 8, bpm: 90, key: 'Am', people: ['Anna', 'Ben'], isImport: true, cover: p.cover, cameAt: Date.parse('2025-03-04T05:06:07Z'), lines: [{ color: '#112233', clips: [[0, 25], [75, 100]] }],
+    });
+    expect([...fake.stores.get('info')!.values()].filter((i) => (i as { about?: object }).about)).toHaveLength(1);
+    // Something audible changed, so BandLab's date no longer counts.
+    await new Promise((r) => setTimeout(r, 5));
+    await db.save({ ...p, bpm: 91 });
+    const [later] = await db.list();
+    expect(later!.about!.cameAt).toBeUndefined();
+    expect([later!.createdAt, later!.savedAt > info!.savedAt]).toEqual([info!.createdAt, true]);
+  });
+
+  test('a picture is no change of the song', async () => {
+    const p = imported();
+    await db.save(p, files('x', 'mix'));
+    const [before] = await db.list();
+    await db.setCover(p.id, undefined);
+    const [after] = await db.list();
+    expect([after!.savedAt, after!.about!.cameAt, after!.about!.cover, 'cover' in await db.load(p.id)]).toEqual([before!.savedAt, before!.about!.cameAt, undefined, false]);
+    await db.setCover(p.id, 'data:image/png;base64,BB==');
+    expect([(await db.list())[0]!.about!.cover, (await db.load(p.id)).cover]).toEqual(['data:image/png;base64,BB==', 'data:image/png;base64,BB==']);
+  });
+
+  test('a picture given here stays when the song is made anew from what BandLab had', async () => {
+    const p = imported();
+    const made = async () => db.saveMade(p, (await db.original('r'))!);
+    await db.changeOriginal('r', () => ({ revisionId: 'r', title: 'x', revision: new Blob(['{}']), manifest: {}, files: {}, received: 'x', done: 'project', due: true, project: null, madeAt: null }));
+    await made();
+    await db.setCover(p.id, 'data:image/png;base64,BB==');
+    await made();
+    expect((await db.load(p.id)).cover).toBe('data:image/png;base64,BB==');
+  });
+
+  test('is filled in for old songs, one at a time, and they keep their date', async () => {
+    const [a, b, broken] = [imported(), song('B'), song('C')];
+    for (const p of [a, b, broken]) await db.save(p);
+    await db.snapshot(b.id, 'First');
+    const infos = fake.stores.get('info')! as Map<string, Record<string, unknown>>;
+    for (const [id, { about: _, createdAt: __, ...old }] of infos) infos.set(id, { ...old, savedAt: old.of ? 500 : Date.parse('2026-06-01') });
+    fake.stores.get('projects')!.set(broken.id, { name: 'C' });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let told = 0;
+    await db.fillAbout(() => { told++; });
+    const list = new Map((await db.list()).map((i) => [i.name, i]));
+    expect([told, list.size, new Set([...list.values()].map((i) => i.savedAt))]).toEqual([3, 3, new Set([Date.parse('2026-06-01')])]);
+    expect(list.get('Import')).toMatchObject({ createdAt: Date.parse('2026-05-01'), about: { length: 8, isImport: true } });
+    expect(list.get('B')).toMatchObject({ createdAt: 500, about: { length: 0, lines: [] } });
+    expect(list.get('C')!.about).toBeUndefined();
+    vi.mocked(console.error).mockRestore();
+  });
 });
