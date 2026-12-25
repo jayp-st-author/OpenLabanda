@@ -20,6 +20,8 @@ export interface Comparison {
 const MAX_OFFSET = 0.2;
 const BLOCK = 1 << 16;
 const WORST = 10;
+/** Two shifts match equally well when they are no further apart than this, which is what rounding and faint noise do. */
+const SAME_MATCH = 1e-5;
 /** Reported when there is nothing to measure, instead of infinity. */
 const FLOOR_DB = -200;
 const toDb = (power: number): number => (power > 0 ? Math.max(FLOOR_DB, 10 * Math.log10(power)) : FLOOR_DB);
@@ -37,11 +39,21 @@ export function matches(a: Float32Array[], b: Float32Array[], max: number): Floa
     Float64Array, Float64Array, Float64Array, Float64Array, Float64Array<ArrayBuffer>, Float64Array];
   // Each block of b meets a stretch of a that is `max` longer on both sides. Left and right travel as
   // the real and imaginary part, so one transform does both.
+  // Lows match almost as well a few frames off, so a loud bass that sounds different in one mix would pull the best
+  // shift aside. In the difference between neighbouring frames, highs decide. It is taken before the sound is cut into
+  // blocks, or their edges would count as highs.
   const hop = BLOCK - 2 * max;
   const fill = (out: Float64Array, data: Float32Array, from: number, count: number) => {
     out.fill(0);
-    out.set(data.subarray(from, from + count));
-    return data.subarray(from, from + count).some((v) => v !== 0);
+    let any = false;
+    // What comes before the first frame isn't known here, so that one says nothing.
+    for (let i = from || 1, end = Math.min(data.length, from + count); i < end; i++) {
+      const v = data[i]! - data[i - 1]!;
+      if (v === 0) continue;
+      out[i - from] = v;
+      any = true;
+    }
+    return any;
   };
   for (let at = 0; at < b[0]!.length; at += hop) {
     const [left, right] = [fill(br, b[0]!, at, hop), fill(bi, b[1]!, at, hop)];
@@ -55,14 +67,8 @@ export function matches(a: Float32Array[], b: Float32Array[], max: number): Floa
       si[k]! += ai[k]! * br[k]! - ar[k]! * bi[k]!;
     }
   }
-  // Lows match almost as well a few frames off, so a loud bass that sounds different in one mix would pull the best
-  // shift aside. Weighed as in the difference between neighbouring frames, highs decide.
   // The inverse transform is the forward one of the conjugate.
-  for (let k = 0; k < BLOCK; k++) {
-    const weight = Math.sin((Math.PI * k) / BLOCK) ** 2;
-    sr[k]! *= weight;
-    si[k]! *= -weight;
-  }
+  for (let k = 0; k < BLOCK; k++) si[k] = -si[k]!;
   fft(sr, si, cos, sin);
   return sr.slice(0, 2 * max + 1);
 }
@@ -71,10 +77,16 @@ export function matches(a: Float32Array[], b: Float32Array[], max: number): Floa
 async function findOffset(a: Float32Array[], b: Float32Array[], max: number, sums: InParts<Parameters<typeof matches>, Float64Array>): Promise<number> {
   const size = PART * (BLOCK - 2 * max);
   const all = new Float64Array(2 * max + 1);
-  const parts = await sums(Math.ceil(b[0]!.length / size), (part) => [stretch(a, part * size - max, (part + 1) * size + max), stretch(b, part * size, (part + 1) * size), max]);
+  // Not beyond the end of either: two mixes that stop in the middle of a sound do so at the same place, however much later one is.
+  const cut = (x: Float32Array[], from: number, to: number) => stretch(x, from, Math.max(from, Math.min(to, x[0]!.length)));
+  const parts = await sums(Math.ceil(b[0]!.length / size), (part) => [cut(a, part * size - max, (part + 1) * size + max), cut(b, part * size, (part + 1) * size), max]);
   for (const part of parts) for (let k = 0; k < all.length; k++) all[k]! += part[k]!;
   let best = max;
   for (let k = 0; k < all.length; k++) if (all[k]! > all[best]!) best = k;
+  // A steady tone matches as well a whole number of waves later. The nearest of such places is the likeliest.
+  const enough = all[best]! * (1 - SAME_MATCH);
+  const isPeak = (k: number) => all[k]! >= enough && all[k]! >= (all[k - 1] ?? 0) && all[k]! >= (all[k + 1] ?? 0);
+  for (let by = 0; by < Math.abs(best - max); by++) for (const k of [max - by, max + by]) if (isPeak(k)) return k - max;
   return best - max;
 }
 
