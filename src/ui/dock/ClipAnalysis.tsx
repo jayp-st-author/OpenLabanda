@@ -5,13 +5,13 @@ import { mapRegions } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import type { AudioRegion } from '../../model/types.ts';
 import { changeTempo, edit, endGesture } from '../actions.ts';
-import { clipSamples, NOTHING_FOUND, turnIntoNotes } from '../clip-work.ts';
+import { clipSamples, type NoteKind, turnIntoNotes } from '../clip-work.ts';
 import { Button, Switch } from '../controls.tsx';
 import { messageOf } from '../toast.ts';
 import { MAX_SPEED, MIN_SPEED, setSpeed } from './audioEdits.ts';
 import { keyName } from './music.ts';
 
-type Task = 'melody' | 'drums' | 'tempo' | 'key';
+type Task = NoteKind | 'tempo' | 'key';
 type Result = { key: string; confidence: number } | { bpm: number; confidence: number } | { message: string };
 
 export function ClipAnalysis({ clip }: { clip: AudioRegion }) {
@@ -19,6 +19,8 @@ export function ClipAnalysis({ clip }: { clip: AudioRegion }) {
   const [skipShort, setSkipShort] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState('');
+  /** 0..1 for work that knows how far it is. */
+  const [done, setDone] = useState<number>();
   const work = useRef<AbortController | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const reset = () => {
@@ -41,10 +43,13 @@ export function ClipAnalysis({ clip }: { clip: AudioRegion }) {
     const controller = work.current = new AbortController();
     const { signal } = controller;
     setBusy('Preparing the clip…');
+    setDone(undefined);
     try {
-      if (task === 'melody' || task === 'drums') {
+      if (task !== 'tempo' && task !== 'key') {
         const heard = () => setBusy(task === 'drums' ? 'Listening for drums…' : 'Listening for notes…');
-        if (!await turnIntoNotes(task, clip, signal, { minNote: skipShort ? 0.5 : undefined, heard })) setResult({ message: NOTHING_FOUND[task] });
+        const tell = (fraction: number) => { if (!signal.aborted) setDone(fraction); };
+        const found = await turnIntoNotes(task, clip, signal, { minNote: skipShort ? 0.5 : undefined, heard, tell });
+        if (typeof found === 'string') setResult({ message: found });
         return;
       }
       const { channels, sampleRate } = await clipSamples(clip, signal);
@@ -85,14 +90,18 @@ export function ClipAnalysis({ clip }: { clip: AudioRegion }) {
       if (e.key === 'Escape' && (busy || result)) { e.stopPropagation(); reset(); }
     }}>
       <div className="dock-wrap" hidden={!!busy || !!result}>
-        <Button title="For a single voice or instrument playing one note at a time" onClick={(e) => void run('melody', e.currentTarget)}>Turn into notes</Button>
-        <Switch label="Skip short notes" checked={skipShort} onChange={setSkipShort} />
-        <Button title="For a recording of drums or a beat" onClick={(e) => void run('drums', e.currentTarget)}>Turn into drums</Button>
+        <div className="dock-wrap" role="group" aria-label="Turn into notes">
+          <span aria-hidden="true">Turn into notes</span>
+          <Button title="For a single voice or instrument playing one note at a time" onClick={(e) => void run('melody', e.currentTarget)}>Melody</Button>
+          <Button title="For one instrument playing several notes at a time, such as a piano or a guitar" onClick={(e) => void run('chords', e.currentTarget)}>Chords</Button>
+          <Button title="For a recording of drums or a beat" onClick={(e) => void run('drums', e.currentTarget)}>Drums</Button>
+          <Switch label="Skip short notes" checked={skipShort} onChange={setSkipShort} />
+        </div>
         <Button onClick={(e) => void run('tempo', e.currentTarget)}>Find tempo</Button>
         <Button onClick={(e) => void run('key', e.currentTarget)}>Find key</Button>
       </div>
       {busy && <>
-        <progress aria-label={busy} /><span role="status">{busy}</span>
+        <progress aria-label={busy} value={done} /><span role="status">{busy}</span>
         <Button autoFocus onClick={reset}>Cancel</Button>
       </>}
       {result && <>

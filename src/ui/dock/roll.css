@@ -53,6 +53,7 @@
 .dock-audio { overflow: hidden auto; }
 .dock-analysis { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .dock-analysis [hidden] { display: none; }
+.dock-analysis .dock-wrap { align-items: center; }
 .dock-analysis .ctl-button { padding: 0 8px; }
 .dock-analysis .ctl-switch { margin-inline: 4px; }
 .dock-analysis progress { width: 80px; }
