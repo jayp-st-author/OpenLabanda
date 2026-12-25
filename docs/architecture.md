@@ -39,7 +39,7 @@ OpenLabanda.Studio is a static web app: audio is processed, stored and exported 
 
 ```
 editable:  regions / instrument -> auto pitch -> effects (fxMix wet/dry) --+
-exact:     the original app's render of the track -> effects added since --+-> mute/solo -> volume -> pan -> mastering -> master -+-> out
+exact:     the original app's render (-> guide) -> effects added since ----+-> mute/solo -> volume -> pan -> mastering -> master -+-> out
                                                                            \-> send level -> bus effects -> return ^         |
 finished:  the original app's mix of the whole song ---------------------------------------------------------------------------+
 ```
@@ -82,7 +82,7 @@ The mastering itself is learned from the finished mix: gains and delays for 16 b
 - How good that is was measured by hiding six stretches of 6 seconds in each of 18 real drum and instrument tracks and putting them together from the rest. 98 % of the time was found. It is off by 0.4 dB in loudness and 0.6 dB in tone on average, where our own instruments are off by 10 and 14 dB.
 - Our own chain runs all along and is only closed (`Strip.own`) while the render plays. So its effects are in full swing when a piece of ours begins.
 - A clip moved by less than 20 ms leaves no room to fade in and out, so the old sound just stops there. It would begin twice otherwise.
-- A change to the effects that are in the render, to tuning, instrument or their automation concerns everything, so it switches the whole track to `editable`.
+- A change to tuning, instrument or an effect that changes the pitch concerns everything, so it switches the whole track to `editable`. Other effects can be changed; see below.
 - A change of tempo moves all clips and notes, and each takes its part of the render along like any other that was moved (`exact.tempo`). Drums find 97 to 100 % of their hits that way, and faster melodies as much of their notes. At a slower tempo a note may end up to 0.15 seconds early (`EARLY`), because it can't last longer than it did. If more than a quarter of the notes aren't found, our instrument plays the whole track, or two instruments would take turns. Effects in time with the song, such as an echo in quarter notes, and automated ones only fit the tempo they were rendered at (`fitsTempo`), so those tracks become `editable` until the tempo fits again (`exact.left`). Back at the tempo of the import, every time in the song is what it was to the last digit (`settled`), so the finished mix fits again.
 - At most `MOST_MADE` clips and notes are remembered in `made`, because it travels to others in one message and is compared at every step of a drag.
 - `made` is there from the moment a song is opened (`withOriginals`), not from the first edit. Otherwise undoing that edit could remove it while someone else's edits stay.
@@ -92,7 +92,27 @@ The mastering itself is learned from the finished mix: gains and delays for 16 b
 `exact.fx` holds the effects that are in the render. What is turned on after the last of them plays on top of the render, and the track stays Exact (`layers` and `fits` in `src/model/ops.ts`). One wet/dry mix can't reach into the render, so with the mix anywhere but at 100 % that only works if the render has no effects of its own.
 
 - A `Strip` then has two chains: one for our own sound, up to where the render comes in, and one that both go through. Each delays the sound by its own latency, so automation in them is timed separately (`chains[].after`, `Lane.late`).
-- The track's part of the rest is added behind mastering and can't go through the new effects. It becomes louder or softer with how much of the render they leave: `src/engine/added.ts` plays the loudest 4 seconds of the render through them and projects the result onto the original. An effect that does nothing leaves the finished mix as it was, below -60 dB.
+- The track's part of the rest is added behind mastering and can't go through the new effects. It becomes louder or softer with how much of the render they leave: `src/engine/added.ts` plays the track by itself where 4 seconds of the render are loudest and projects the result onto the original. An effect that does nothing leaves the finished mix as it was, below -60 dB.
+
+### Changed effects of an Exact track
+
+`exact.was` holds how the effects were set when the render was made: all of them, with their wet/dry mix and automation. When the ones there are now differ from that in anything that can be heard, the track is guided (`isGuided`):
+
+```
+              +-> effects as they were -> match --then--+
+own dry sound +                                         +-> guide -> effects added since
+              +-> effects as they are --> match --now---+     ^
+                                                              render
+```
+
+- `src/engine/guide.ts` compares *then* and *now* in windows of 2,048 frames, 512 apart, for each side. The render is filtered by the difference in loudness at every frequency. Where nothing differs the gain is 1, and the render comes out as it went in.
+- A gain goes up to 4. What is still missing, such as the longer tail of a reverb, comes from *now* itself.
+- Both chains, the guide and the render have different delays. The strip starts the render later, and the guide holds back whatever is early by whole samples (`waits`).
+- Turning a knob only moves the effect in the *now* chain. The strip is built anew when a track begins or ends being guided, and when effects come, go, move or are turned on or off.
+- Both chains need the clips and the instrument, so a guided track counts as edited (`isPieced`), and its recordings are loaded. Until they are there, it plays the render without the change. Where one of its clips plays our own sound, that is *now*.
+- Effects that change the pitch (`TUNING`) are left out, because no filter turns one note into another. If they are set as before, the others can be changed.
+- `was` counts towards `MOST_MADE`. Songs that knew their effects before there was `was` only get it from the untouched song. If a track in one had been changed and set back to Exact, it doesn't get any: its changes weren't heard, and still aren't.
+- A gain leaves phases alone. So a change that takes away most of a reverb or an echo makes the render softer where they ring, but doesn't make it dry.
 
 ### Our own sound of an imported track
 
@@ -100,7 +120,7 @@ Where a track of an imported song plays our effects and instruments, an equalise
 
 - It takes the middle of all moments, not their mean, because one of the two ringing longer says nothing about loudness.
 - Two sounds can be too different for an equaliser. So it uses all, half or nothing of what was measured for the bands, whichever comes closest, and sets the loudness last.
-- On audio tracks it holds as long as the effects that are in the render come first. On others, it holds until another instrument is chosen (`matchOf`).
+- On audio tracks it holds as long as the effects that are in the render come first, and for guided ones. On others, it holds until another instrument is chosen (`matchOf`).
 - Files can't hold anything above full scale, so BandLab's render of a very loud track has its peaks cut off (`isCut`), while its mix has them whole. Such a track is compared with the render plus the track's part of the rest instead. That was the case for three of seven drum tracks, and made one of them 7 dB louder.
 - Over 47 tracks of five real songs, instruments are off by 2.1 dB in loudness on average instead of 7.5, drums by 4.0 instead of 8.8, and recordings with effects by 1.0 instead of 1.3. A song of 19 tracks with all its instruments and drums switched to ours is off by 0.7 dB on average, and by 4.1 instead of 8.1 dB in its worst second.
 

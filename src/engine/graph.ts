@@ -2,10 +2,11 @@
  * The mixer: one builder for listening and exporting. See "Signal path of a track" in docs/architecture.md.
  *
  *   clips + instrument -> auto pitch -> effects -+
- *   original render -----------------------------+-> gate (mute/solo) -> volume -> pan -> mastering -> master -+-> out
+ *   original render (-> guide) ------------------+-> gate (mute/solo) -> volume -> pan -> mastering -> master -+-> out
  *                                                                    \-> send -> bus effects -> return ^      |
  *   the original app's finished mix, heard instead of the tracks while nothing has changed ------------------+
  *
+ * Where effects in a render have been changed, the guide plays the difference they make on it; see guide.ts.
  * After a change, what that mix has besides our tracks (the rest, see rest.ts) joins them in the mastering step.
  */
 import type { EffectEnv, EffectNode } from '../effects/types.ts';
