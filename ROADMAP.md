@@ -23,9 +23,9 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 0 | 4 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 5 | 4 | 4 | 0 | 13 |
-| [Phones](#phones) | 3 | 0 | 3 | 0 | 6 |
+| [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 135 | 20 | 25 | 9 | 189 |
+| **All** | 133 | 22 | 25 | 9 | 189 |
 
 ## Milestones
 
@@ -276,8 +276,8 @@ Working on a song together is written on Firebase, Backblaze B2 and a small Verc
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| Listen, record and make small edits on a phone | ✅ | Tests; phone layout checked in browser, not yet on a real phone. |
-| The full editor on a phone | ✅ | Tests; phone layout checked in browser, not yet on a real phone. |
+| Listen, record and make small edits on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
+| The full editor on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
 | Automation on a phone | ✅ | Arm a track while playing, or tap the line to add points, drag to move and tap a point to see its value or delete it. Tests. |
 | Looper | ⬜ |  |
 | Performance effects for the looper: filter and gate pads, stutter, tape stop | ⬜ |  |
