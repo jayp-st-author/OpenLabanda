@@ -46,7 +46,8 @@ html[data-size='phone'] {
   .looper header .ctl-icon { order: -1; margin-left: auto; }
   .looper header h3 { order: -2; font: 300 20px/1.2 var(--display); }
   .looper header .ctl-select { order: -1; flex-basis: 40%; }
-  .looper header .ctl-fader { max-width: none; margin-left: 0; }
+  /* Half of its knob sticks out at the end: this puts the knob's edge in line with the pads. */
+  .looper header .ctl-fader { max-width: none; margin-left: 0; margin-right: 14px; }
   .looper-pads { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .looper-pad > button:first-child { height: 76px; }
   .looper-pad .ctl-icon { right: 0; bottom: 4px; }

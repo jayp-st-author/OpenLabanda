@@ -90,3 +90,12 @@ it('nothing that scrolls hides that there is more, except on phones', () => {
   expect(hidden(rulesOf('.a { scrollbar-width: none; } html[data-size=\'phone\'] .b { scrollbar-width: none; }'))).toEqual(['.a']);
   expect(hidden(every)).toEqual([]);
 });
+
+it('the knob of the Looper\'s volume ends in line with the pads on a phone', () => {
+  const phone = (file: string, element: string) => situations(rulesOf(read(file)), element).find((s) => s.page === 'html[data-size=\'phone\']')!.style;
+  const right = (padding: string) => parseFloat(padding.split(' ')[1]!);
+  const looper = rulesOf(read('looper/looper.css'));
+  const knob = parseFloat(phone('phone/phone.css', '.ctl-fader-thumb').width!);
+  const end = right(phone('looper/looper.css', '.looper header').padding!) + parseFloat(phone('looper/looper.css', '.looper header .ctl-fader')['margin-right']!) - knob / 2;
+  expect(end).toBe(right(situations(looper, '.looper-body')[0]!.style.padding!));
+});
