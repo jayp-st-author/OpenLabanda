@@ -5,6 +5,7 @@ import {
 } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { clips, edit, endGesture, gestureBase, selectedIds, song, soundLength } from '../actions.ts';
+import { setFade } from '../dock/audioEdits.ts';
 import { trimTogether } from '../edits.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { compOf, findComp, joinAt, moveJoin, setJoin } from '../takes.ts';
@@ -82,9 +83,9 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
   }
   switch (part) {
     case 'fadeIn':
-      return editing('Change fade', (p, to) => one(id, (r) => ({ ...r, fadeIn: clamp(seconds(to.x) - r.start, 0, r.duration - r.fadeOut) }))(p), from);
+      return editing('Change fade', (p, to) => one(id, (r) => setFade(r, 'in', seconds(to.x) - r.start))(p), from);
     case 'fadeOut':
-      return editing('Change fade', (p, to) => one(id, (r) => ({ ...r, fadeOut: clamp(regionEnd(r) - seconds(to.x), 0, r.duration - r.fadeIn) }))(p), from);
+      return editing('Change fade', (p, to) => one(id, (r) => setFade(r, 'out', regionEnd(r) - seconds(to.x)))(p), from);
     case 'loop':
       return editing('Loop clip', (p, to, k) => one(id, (r) => loopTo(r, at(to, k)))(p), from);
     case 'left':

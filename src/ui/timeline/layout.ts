@@ -1,5 +1,6 @@
 /** Where everything sits on the timeline, and what is under the pointer. Pixels, no drawing. */
 import type { Id, Project, Region, Track, TrackGroup } from '../../model/types.ts';
+import { slopeOf } from '../../engine/regions.ts';
 import { regionEnd } from '../../model/ops.ts';
 
 export const TRACK_HEIGHT = 72;
@@ -84,8 +85,8 @@ function fingerPart(r: Region, x: number, top: number, clipHeight: number, pps: 
   const width = right - left;
   if (x < left - FINGER || x > right + FINGER) return null;
   if (r.type === 'audio' && width > 120 && top < clipHeight * 0.45) {
-    if (Math.abs(x - left - Math.max(r.fadeIn * pps, 5)) <= FINGER) return 'fadeIn';
-    if (Math.abs(right - Math.max(r.fadeOut * pps, 5) - x) <= FINGER) return 'fadeOut';
+    if (Math.abs(x - left - Math.max(slopeOf(r, 'in').reach * pps, 5)) <= FINGER) return 'fadeIn';
+    if (Math.abs(right - Math.max(slopeOf(r, 'out').reach * pps, 5) - x) <= FINGER) return 'fadeOut';
   }
   const inside = Math.min(FINGER, width / 4);
   return x < left + inside ? 'left' : x > right - inside ? 'right' : 'body';
@@ -114,8 +115,8 @@ export function hitClip(rows: readonly Row[], x: number, y: number, pps: number,
     if (width > 40 && options.selected?.has(region.id)) {
       const fadeY = top >= CLIP_HEADER && top < CLIP_HEADER + 13;
       if (region.type === 'audio' && fadeY) {
-        if (Math.abs(x - left - Math.max(region.fadeIn * pps, 5)) <= 7) return hit('fadeIn');
-        if (Math.abs(right - Math.max(region.fadeOut * pps, 5) - x) <= 7) return hit('fadeOut');
+        if (Math.abs(x - left - Math.max(slopeOf(region, 'in').reach * pps, 5)) <= 7) return hit('fadeIn');
+        if (Math.abs(right - Math.max(slopeOf(region, 'out').reach * pps, 5) - x) <= 7) return hit('fadeOut');
       }
       if (x > right - 12 && top > row.clipHeight - 16) return hit('loop');
     }

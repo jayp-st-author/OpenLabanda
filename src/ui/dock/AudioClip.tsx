@@ -1,6 +1,7 @@
 /** Editing one audio clip: which part plays, its level, pitch, speed, direction and fades. */
 import type { AudioRegion, Track } from '../../model/types.ts';
 import { mapRegions, regionEnd } from '../../model/ops.ts';
+import { envelope, slopeOf } from '../../engine/regions.ts';
 import { useStudio } from '../../model/store.ts';
 import { reverseRegion, usedContent } from '../edits.ts';
 import { formatDb } from '../format.ts';
@@ -21,6 +22,9 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
   const sound = audio.clip(clip.assetId);
   const length = sound ? sound.length / sound.sampleRate : asset?.duration ?? usedContent(clip)[1];
   const [from, to] = usedContent(clip);
+  const [fadeIn, fadeOut] = [slopeOf(clip, 'in'), slopeOf(clip, 'out')];
+  // The picture has one round of a loop.
+  const shape = envelope({ ...clip, gain: 1, duration: clip.loopLength || clip.duration });
   const { semitones, cents } = splitPitch(clip.pitchShift);
   const open = usePitch((s) => s.open);
 
@@ -50,7 +54,8 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
         start={from} end={to} onCommit={endGesture}
         onEdge={(side, at) => change('Trim clip', (r) => setPart(r, side, at, length), 'trim')}
         fades={{
-          in: clip.fadeIn * clip.playbackRate, out: clip.fadeOut * clip.playbackRate,
+          in: { ...fadeIn, reach: fadeIn.reach * clip.playbackRate }, out: { ...fadeOut, reach: fadeOut.reach * clip.playbackRate },
+          level: (second) => shape?.(clip.start + (second - from) / clip.playbackRate) ?? 1,
           onFade: (side, seconds) => change('Change fade', (r) => setFade(r, side, seconds / r.playbackRate), 'fade'),
         }}
         playhead={() => heardAt(clip, transport.position())}
@@ -78,10 +83,10 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
           <Switch label="Loop" checked={clip.loopLength > 0} onChange={(on) => change(on ? 'Loop clip' : 'Stop looping clip', (r) => setLoop(r, on, next))} />
         </div>
         <NumberField
-          label="Fade in" value={clip.fadeIn} min={0} max={clip.duration} step={0.05} unit="s" onChange={(v) => { if (v !== clip.fadeIn) change('Change fade', (r) => setFade(r, 'in', v)); }}
+          label="Fade in" value={fadeIn.reach} min={0} max={clip.duration} step={0.05} unit="s" onChange={(v) => { if (v !== fadeIn.reach) change('Change fade', (r) => setFade(r, 'in', v)); }}
         />
         <NumberField
-          label="Fade out" value={clip.fadeOut} min={0} max={clip.duration} step={0.05} unit="s" onChange={(v) => { if (v !== clip.fadeOut) change('Change fade', (r) => setFade(r, 'out', v)); }}
+          label="Fade out" value={fadeOut.reach} min={0} max={clip.duration} step={0.05} unit="s" onChange={(v) => { if (v !== fadeOut.reach) change('Change fade', (r) => setFade(r, 'out', v)); }}
         />
         <div className="dock-row dock-push">
           <Button disabled={!peaks} title="Raise or lower the clip so its loudest moment is at 0 dB" onClick={normalise}>Normalise</Button>

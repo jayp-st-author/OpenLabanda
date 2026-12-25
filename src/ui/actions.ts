@@ -108,9 +108,6 @@ export function toggleClipMute(): void {
   change(on ? 'Mute clip' : 'Unmute clip', (r) => ({ ...r, muted: on }));
 }
 export const renameClip = (id: Id, name: string): void => edit('Rename clip', (p) => mapRegions(p, new Set([id]), (r) => ({ ...r, name })));
-export const setClipFades = (id: Id, fades: Pick<Region, 'fadeIn' | 'fadeOut'>): void => (
-  edit('Change fades', (p) => mapRegions(p, new Set([id]), (r) => ({ ...r, ...fades })))
-);
 
 const loadSounds = (regions: readonly Region[]) => (
   Promise.all(regions.map((r) => (r.type === 'audio' && !audio.has(r.assetId) ? audio.load(r.assetId) : null)))

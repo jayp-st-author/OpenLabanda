@@ -1,7 +1,7 @@
 /** Edits the interface needs on top of `model/ops.ts`. Pure: a song in, a new song out. */
 import type { Asset, AudioRegion, Id, Marker, Project, Region, Track, TrackGroup } from '../model/types.ts';
 import {
-  addRegion, clamp, editTrack, mapRegions, MIN_LENGTH, moveTrack, newId, regionEnd, renderToClips, trimEnd, trimStart, updateTrack,
+  addRegion, clamp, editTrack, mapRegions, MIN_LENGTH, moveTrack, newId, regionEnd, renderToClips, trimEnd, trimStart, updateTrack, withFades,
 } from '../model/ops.ts';
 
 // --- Clips ----------------------------------------------------------------------------------
@@ -18,7 +18,7 @@ export function usedContent(r: AudioRegion): [number, number] {
 export function reverseRegion(r: Region, contentLength: number): Region {
   if (r.type !== 'audio') return r;
   const [, to] = usedContent(r);
-  return { ...r, reversed: !r.reversed, offset: contentLength - to, fadeIn: r.fadeOut, fadeOut: r.fadeIn };
+  return withFades({ ...r, reversed: !r.reversed, offset: contentLength - to }, r.fadeOut, r.fadeIn, r.fadeOutCut, r.fadeInCut);
 }
 
 /** Trim an edge without running past the ends of the recording. Looped clips and notes have no such ends. */
