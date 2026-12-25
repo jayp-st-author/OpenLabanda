@@ -101,6 +101,7 @@ const project = object({
     preset: str, intensity: num, bypass: bool, input: optional(num), low: optional(num), mid: optional(num), high: optional(num),
     // The ceiling is before the master fader, so a mix made with that far down has a high one.
     learned: optional(orNull(object({ name: str, intensity: num, ceiling: between(0, 1e4), table: list(between(-8, 8)), delays: optional(list(between(-0.01, 0.01))) }))),
+    reference: optional(orNull(object({ name: str, curve: list(between(-6, 6)), gain: between(-12, 12), amount: between(0, 1) }))),
   })),
   exactMix: optional(orNull(object({
     assetId: str, delay: num, signature: str, masterVolume: volume,

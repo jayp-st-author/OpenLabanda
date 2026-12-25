@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Export and mastering upgrades: export one track directly from its menu or pick individual tracks in Export; export stems as WAV, MP3 or M4A; set mastering input level automatically to -18 LUFS; match mastering tone and loudness to a reference song file (storing only its curve and name); and batch master finished audio files into a single file or ZIP.
 - Imported clips with another speed or pitch now have BandLab's own waves, not only its loudness and tone. Measured on 11 clips without effects in three real songs: 94 to 100 % similar to BandLab's sound, where it was 0 to 15 % before. Clips you make in the studio stretch as before. Songs imported before this need a new import.
 - Sampler pads can repeat while they are held, play backwards and be normalised, and each can have an attack, release, tone and colour of its own. One sound across the keys can do the same. Pads from older songs sound exactly as before. Pads from BandLab keep their attack and release.
 - Sampler kits: save all pads with their sounds as a kit of your own for all your songs, or start from one of six starter kits, made from OpenLabanda.Studio's own drums and instruments.

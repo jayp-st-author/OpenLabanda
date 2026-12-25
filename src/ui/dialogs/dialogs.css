@@ -60,3 +60,8 @@
 .report-notes summary { cursor: pointer; font-weight: 600; }
 .report-notes > p { margin-top: 6px; }
 .report-notes svg { flex: none; margin-top: 2px; color: var(--dim); }
+.export-tracks { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow: auto; }
+.export-tracks label { display: flex; align-items: center; gap: 7px; }
+.master-files-list { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow: auto; list-style: none; padding: 0; margin: 0; }
+.master-files-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 6px; background: var(--bg); border-radius: 4px; }
+.master-files-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

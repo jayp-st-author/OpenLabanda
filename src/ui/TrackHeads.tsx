@@ -14,6 +14,7 @@ import { exportTrackMidi } from './clip-work.ts';
 import { colorItems } from './colors.ts';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
 import { InputDialog, openInputMenu } from './dialogs/InputDialog.tsx';
+import { ExportDialog } from './dialogs/ExportDialog.tsx';
 import { KeyboardDialog, openKeyboardMenu } from './dialogs/KeyboardDialog.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
@@ -98,6 +99,7 @@ export function trackMenu(t: Track): MenuItem[] {
     { label: 'Rename', icon: 'pencil', run: () => askText({ title: 'Rename track', label: 'Name', value: t.name, action: 'Rename', done: (name) => changeTrack('Rename track', t.id, { name }) }) },
     { label: 'Duplicate', icon: 'copy', shortcut: 'Shift+D', run: () => copyTrack(t.id) },
     { label: 'Delete', icon: 'trash', shortcut: 'Shift+Delete', run: () => deleteTrack(t.id) },
+    { label: 'Export this track', icon: 'send', disabled: !t.regions.length && !t.exact, run: () => showDialog(<ExportDialog trackId={t.id} />) },
     isFrozen(t) ? { label: 'Unfreeze', icon: 'snowflake', run: () => unfreezeTrack(t.id) } : {
       label: 'Freeze', icon: 'snowflake', about: aboutFreezing(t),
       disabled: !canFreeze(t), run: () => run(freezeTrack(t.id)),

@@ -20,12 +20,12 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Notes and drums](#notes-and-drums) | 23 | 1 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 11 | 2 | 6 | 4 | 23 |
 | [Effects](#effects) | 26 | 11 | 4 | 1 | 42 |
-| [Mixing and mastering](#mixing-and-mastering) | 7 | 3 | 4 | 0 | 14 |
-| [Exporting](#exporting) | 3 | 3 | 1 | 0 | 7 |
+| [Mixing and mastering](#mixing-and-mastering) | 10 | 0 | 4 | 0 | 14 |
+| [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 5 | 3 | 4 | 0 | 12 |
 | [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
 | [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 115 | 37 | 26 | 9 | 187 |
+| **All** | 120 | 32 | 26 | 9 | 187 |
 
 ## Milestones
 
@@ -231,9 +231,9 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Master a song with a preset | ✅ | Seven presets of our own. Tests; checked by hand. |
 | More mastering styles, and how strong they are ◆ | ✅ | Tests; checked by hand. |
 | Low, mid and high in the mastering ◆ | ✅ | Tests; checked by hand. |
-| Master a song to sound like another one ◆ | 🟡 | Only learns from the BandLab mix of a song you brought over. You can't choose another song. |
-| Input level before mastering, set by hand or by itself | 🟡 | Only by hand. |
-| Master finished files, several at once | 🟡 | Open one file as a song and master that. No list of files. |
+| Master a song to sound like another one ◆ | ✅ | Choose a reference audio file to measure a smoothed tone curve and loudness match (only the curve and name are kept), or keep BandLab's learned mastering. Tests. |
+| Input level before mastering, set by hand or by itself | ✅ | Manual input knob plus Auto button calibrated to -18 LUFS. Tests. |
+| Master finished files, several at once | ✅ | Master files dialog on the start screen and song menu processes one file at a time into one file or one ZIP. Tests. |
 | AutoMix ◆ | ⬜ | Planned. |
 | Split a song into voice, drums, bass and the rest | ⬜ | Planned. |
 | Split into seven parts, strings and backing vocals ◆ | ⬜ |  |
@@ -246,8 +246,8 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Mix as WAV | ✅ | 16, 24 or 32 bits, for the whole song or the loop. Tests; checked by hand. |
 | Mix as MP3 | ✅ | 128 to 320 kbps. Tests; checked by hand. |
 | Mix as M4A | 🟡 | Only in browsers that can make M4A. The others don't show it. Checked by hand in Chromium. |
-| Every track as its own file | 🟡 | WAV, together in a ZIP. No M4A. Checked by hand. |
-| One track by itself | 🟡 | Solo it and export the mix, or take it out of the ZIP. No button for it. |
+| Every track as its own file | ✅ | WAV, MP3 or M4A (when supported), all starting together at equal length, in a ZIP. Tests. |
+| One track by itself | ✅ | Choose Export this track in the track menu or tick one track in Export to get the file directly. Tests. |
 | One clip as sound or MIDI | ✅ | WAV or MIDI for one clip, ZIP for several. Tests; checked by hand. |
 | Video or picture of the song | ⬜ |  |
 

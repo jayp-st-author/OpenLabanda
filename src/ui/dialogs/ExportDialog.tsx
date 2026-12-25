@@ -13,16 +13,17 @@ const KINDS: { value: Kind | 'olab'; label: string; about: string }[] = [
   { value: 'wav', label: 'WAV', about: 'Full quality, for mastering and other studios.' },
   { value: 'mp3', label: 'MP3', about: 'Small, for sharing and listening.' },
   { value: 'm4a', label: 'M4A (AAC)', about: 'Small as well, and better than MP3 at the same size. For phones and Apple devices.' },
-  { value: 'stems', label: 'Stems', about: 'One WAV per track in a ZIP, all starting together.' },
+  { value: 'stems', label: 'Tracks', about: 'One file per chosen track, all starting together. One track comes as the file itself.' },
   { value: 'midi', label: 'MIDI', about: 'The notes of instrument and drum tracks.' },
   { value: 'olab', label: 'Project file', about: 'The whole song with every sound, to open here again or keep safe.' },
 ];
 
-export function ExportDialog() {
+export function ExportDialog({ trackId }: { trackId?: string }) {
   const project = song();
-  const [kind, setKind] = useState<Kind | 'olab'>('wav');
+  const [kind, setKind] = useState<Kind | 'olab'>(trackId ? 'stems' : 'wav');
   const [options, setOptions] = useState<Omit<ExportOptions, 'kind'>>(() => ({
     bits: usableMix(project) ? 32 : 24, kbps: 320, m4aKbps: 256, range: 'song', normalise: false, fader: 'post',
+    trackIds: trackId ? [trackId] : project.tracks.filter((t) => t.regions.length || t.exact).map((t) => t.id), trackFormat: 'wav',
   }));
   const [progress, setProgress] = useState<number | null>(null);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
@@ -38,6 +39,8 @@ export function ExportDialog() {
   const set = (change: Partial<typeof options>) => { setMessage(null); setOptions({ ...options, ...change }); };
   const { label, about } = KINDS.find((k) => k.value === kind)!;
   const mix = kind === 'wav' || kind === 'mp3' || kind === 'm4a';
+  const format = kind === 'stems' ? options.trackFormat! : kind;
+  const tracks = project.tracks.filter((t) => t.regions.length || t.exact);
 
   const start = async () => {
     setMessage(null);
@@ -49,8 +52,8 @@ export function ExportDialog() {
         await saveBundle();
         setMessage({ text: 'Exported.' });
       } else {
-        const { blob, ext, lowered = 1 } = await during(() => exportSong(song(), { ...options, kind }, control.signal, setProgress));
-        download(blob, fileName(kind === 'stems' ? `${project.name} stems` : project.name, ext));
+        const { blob, ext, name, lowered = 1 } = await during(() => exportSong(song(), { ...options, kind }, control.signal, setProgress));
+        download(blob, fileName(kind === 'stems' ? name ? `${project.name} ${name}` : `${project.name} tracks` : project.name, ext));
         setMessage({ text: lowered > 1.0005 ? `Exported, ${formatDb(lowered)} quieter than here so that no loud moment is cut off.` : 'Exported.' });
       }
     } catch (e) {
@@ -72,19 +75,25 @@ export function ExportDialog() {
         <p>{about}</p>
         {m4a?.length === 0 && <p className="dim">This browser can't make M4A files.</p>}
         <div className="form-row">
-          {(kind === 'wav' || kind === 'stems') && (
+          {kind === 'stems' && (
+            <Select
+              label="File format" value={options.trackFormat!} disabled={working} onChange={(trackFormat) => set({ trackFormat: trackFormat as 'wav' | 'mp3' | 'm4a' })}
+              options={[{ value: 'wav', label: 'WAV' }, { value: 'mp3', label: 'MP3' }, ...(m4a?.length ? [{ value: 'm4a', label: 'M4A (AAC)' }] : [])]}
+            />
+          )}
+          {format === 'wav' && (
             <Select
               label="Quality" value={String(options.bits)} disabled={working} onChange={(v) => set({ bits: Number(v) as 16 | 24 | 32 })}
               options={[{ value: '16', label: '16-bit' }, { value: '24', label: '24-bit' }, { value: '32', label: '32-bit float' }]}
             />
           )}
-          {kind === 'mp3' && (
+          {format === 'mp3' && (
             <Select
               label="Quality" value={String(options.kbps)} disabled={working} onChange={(v) => set({ kbps: Number(v) as 128 | 192 | 256 | 320 })}
               options={['320', '256', '192', '128'].map((value) => ({ value, label: `${value} kbps` }))}
             />
           )}
-          {kind === 'm4a' && (
+          {format === 'm4a' && (
             <Select
               label="Quality" value={String(options.m4aKbps)} disabled={working} onChange={(v) => set({ m4aKbps: Number(v) as M4aBitrate })}
               options={m4a!.map((n) => ({ value: String(n), label: `${n} kbps` }))}
@@ -103,6 +112,19 @@ export function ExportDialog() {
             />
           )}
         </div>
+        {kind === 'stems' && (
+          <fieldset className="export-tracks" disabled={working}>
+            <legend>Tracks to export</legend>
+            {tracks.map((t) => (
+              <label key={t.id}>
+                <input
+                  type="checkbox" checked={options.trackIds!.includes(t.id)}
+                  onChange={(e) => set({ trackIds: e.target.checked ? [...options.trackIds!, t.id] : options.trackIds!.filter((id) => id !== t.id) })}
+                />{t.name}
+              </label>
+            ))}
+          </fieldset>
+        )}
         {mix && <Switch label="Normalise, so the loudest moment reaches -1 dB" checked={options.normalise} disabled={working} onChange={(normalise) => set({ normalise })} />}
         {working && kind !== 'olab' && <Progress value={progress} label={`Exporting ${label}`} />}
         {working && kind === 'olab' && <p role="status">Gathering the sounds of the song.</p>}
@@ -110,7 +132,7 @@ export function ExportDialog() {
       </div>
       <div className="ctl-dialog-actions">
         {working && kind !== 'olab' ? <Button onClick={() => abort.current?.abort()}>Cancel</Button> : <Button onClick={close}>Close</Button>}
-        <Button primary icon="send" disabled={working} onClick={() => void start()}>Export {label}</Button>
+        <Button primary icon="send" disabled={working || kind === 'stems' && !options.trackIds?.length} onClick={() => void start()}>Export {label}</Button>
       </div>
     </Dialog>
   );

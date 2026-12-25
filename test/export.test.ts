@@ -3,6 +3,7 @@ import { encodeMp3 } from '../src/export/mp3.ts';
 import { exportMidi } from '../src/export/midi.ts';
 import { exportStems } from '../src/export/stems.ts';
 import { encodeWav } from '../src/export/wav.ts';
+import * as m4a from '../src/export/m4a.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { newMastering, soundSignature } from '../src/model/ops.ts';
 import type { Project } from '../src/model/types.ts';
@@ -66,7 +67,7 @@ describe('stems', () => {
     masterVolume: 0.7, buses: [{ id: 'r', name: 'R', returnLevel: 0.5, effects: [] }],
   };
   const stems = async (fader: 'pre' | 'post') => {
-    const zip = await openZip(await exportStems(p, sounds, { deps: standIns(), bits: 32, tail: 0, fader }));
+    const zip = await openZip((await exportStems(p, sounds, { deps: standIns(), bits: 32, tail: 0, fader })).blob);
     return { names: zip.names, audio: await Promise.all(zip.names.map(async (n) => decode(await zip.read(n)))) };
   };
 
@@ -89,10 +90,34 @@ describe('stems', () => {
     expect(told.length).toBe(1);
   });
 
+  test('one chosen track comes as its own file, from the start of the song', async () => {
+    const one = await exportStems(p, sounds, { deps: standIns(), bits: 32, tail: 0, fader: 'pre', trackIds: ['y'] });
+    expect(one).toMatchObject({ ext: 'wav', name: 'Bass' });
+    expect(one.blob.type).toBe('audio/wav');
+    const [left] = await decode(one.blob);
+    expect(left).toHaveLength(1.5 * SR);
+    expect(left!.subarray(0, SR / 2).every((v) => v === 0)).toBe(true);
+    const want = noise(SR, 3);
+    expect(left!.subarray(SR / 2).every((v, i) => v === want[i])).toBe(true);
+  });
+
+  test('chosen tracks use the mix\'s M4A encoder and all have the same length', async () => {
+    const lengths: number[] = [];
+    const encode = vi.spyOn(m4a, 'encodeM4a').mockImplementation(async (buffer) => {
+      lengths.push(buffer.length);
+      return encodeWav(buffer, 32);
+    });
+    const made = await exportStems(p, sounds, { deps: standIns(), bits: 32, tail: 0, format: 'm4a' });
+    expect(made.ext).toBe('zip');
+    expect(lengths).toEqual([1.5 * SR, 1.5 * SR]);
+    expect((await openZip(made.blob)).names).toEqual(['01 Lead_Vox_.m4a', '02 Bass.m4a']);
+    encode.mockRestore();
+  });
+
   test('they leave out mastering and the finished mix', async () => {
     const mastered = { ...p, mastering: newMastering('loud') };
     const imported = { ...mastered, exactMix: { assetId: 'b', delay: 0, masterVolume: 0.7, signature: soundSignature(mastered) } };
-    const files = async (song: Project) => new Uint8Array(await (await exportStems(song, sounds, { deps: standIns(), bits: 32, tail: 0 })).arrayBuffer());
+    const files = async (song: Project) => new Uint8Array(await (await exportStems(song, sounds, { deps: standIns(), bits: 32, tail: 0 })).blob.arrayBuffer());
     const [a, b] = await Promise.all([files(p), files(imported)]);
     // Two zips made at different moments may differ in their dates, so compare the sound.
     const inside = async (bytes: Uint8Array<ArrayBuffer>) => {

@@ -117,7 +117,7 @@ export interface Asset {
 }
 
 export interface Mastering {
-  /** Id in src/engine/mastering.ts, or `learned` for what the original app's mastering did to this song. */
+  /** Id in src/engine/mastering.ts, `learned` for an imported song's mix, or `reference` for another song's curve. */
   preset: string;
   /** 0..1 */
   intensity: number;
@@ -129,6 +129,18 @@ export interface Mastering {
   mid: number;
   high: number;
   learned?: LearnedMastering | null;
+  reference?: ReferenceMastering | null;
+}
+
+/** Smoothed tone curve and loudness offset measured from another song's file; the audio itself is never kept. */
+export interface ReferenceMastering {
+  name: string;
+  /** Broad-band tone curve in dB, clamped to -6..6. */
+  curve: number[];
+  /** Loudness offset in dB, clamped to -12..12. */
+  gain: number;
+  /** 0..1: how far to move towards the reference. */
+  amount: number;
 }
 
 /** Measured by comparing the original app's finished mix with ours before mastering. */
