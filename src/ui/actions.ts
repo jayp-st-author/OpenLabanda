@@ -126,14 +126,14 @@ export async function normaliseSelection(): Promise<void> {
   if (!chosen.length) return;
   await loadSounds(chosen);
   const gains = new Map(chosen.map((r) => {
-    const { channels, segments, sampleRate, length } = audio.clip(r.assetId)!;
+    const { channels, values, segments, sampleRate, length } = audio.clip(r.assetId)!;
     let [from, to] = usedContent(r).map((t) => t * sampleRate) as [number, number];
     if (r.reversed) [from, to] = [length - to, length - from];
     let peak = 0;
     for (const s of segments) {
       const a = Math.max(0, Math.floor(from) - s.at);
       const b = Math.min(s.frames, Math.ceil(to) - s.at);
-      for (const data of channels) for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(data[s.from + i]!));
+      for (const data of channels) for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(values ? values[data[s.from + i]! + 32768]! : data[s.from + i]!));
     }
     return [r.id, peak > 0 ? 1 / peak : r.gain] as const;
   }));

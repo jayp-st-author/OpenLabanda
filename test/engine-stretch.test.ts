@@ -20,7 +20,7 @@ const energy = (d: Float32Array, from: number, to: number) => d.subarray(Math.ro
 
 test.each([[2, 0], [0.5, 0], [1, 12], [1.25, -5]])('speed %d with %i semitones', async (rate, semitones) => {
   const out = await stretched(tone, whole(rate, semitones));
-  const d = out.channels[0]!;
+  const d = out.channels[0] as Float32Array;
   expect(out.length).toBe(Math.round(tone.length / rate));
   const k = SR / rate;
   expect(pitch(d, Math.round(0.65 * k), Math.round(0.85 * k)) / (440 * 2 ** (semitones / 12))).toBeCloseTo(1, 2);

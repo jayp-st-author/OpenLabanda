@@ -2,6 +2,7 @@
 import type { Asset, Id, Project, Track } from '../model/types.ts';
 import { addTrack, barLength, editTrack, findTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, setTempo, TRACK_COLORS } from '../model/ops.ts';
 import { effectForBandlab, resolveParams } from '../effects/registry.ts';
+import { inWords } from '../engine/memory.ts';
 import { finishImport } from '../import/finish.ts';
 import type { ImportDeps, OnProgress } from '../import/types.ts';
 import { type BandlabExport, importBandlab } from '../import/bandlab/import.ts';
@@ -80,10 +81,14 @@ async function openBundle(file: File): Promise<void> {
   if (taken) toast({ text: 'Opened as a new song. The one you already had is still on the start screen.' });
 }
 
+/** For an import that failed. Nothing is saved before it is done. */
+export const tooLarge = (error: unknown): never => {
+  throw inWords(error, 'There isn\'t enough free memory for this song, so it was not imported. Nothing was changed or saved.');
+};
+
 /** From a ZIP, or from what the exporter sent straight here. */
 async function openBandlab(source: File | BandlabExport, tell: OnProgress = (fraction, text) => busy(text, fraction), signal?: AbortSignal): Promise<void> {
-  const result = await importBandlab(source, importDeps, tell);
-  const project = await finishImport(result, tell);
+  const [result, project] = await importBandlab(source, importDeps, tell).then(async (r) => [r, await finishImport(r, tell)] as const).catch(tooLarge);
   signal?.throwIfAborted();
   await openProject(project, result.assets, result.audio);
 }

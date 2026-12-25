@@ -95,7 +95,10 @@ export function createSynth(ctx: BaseAudioContext, options: SynthOptions): Instr
     },
     sync(at, songTime) {
       // A little early: it is read once a block, and a note may begin in the middle of one.
-      param('song').setValueAtTime(songTime - at, Math.max(at - 0.01, ctx.currentTime));
+      const ahead = songTime - at, song = Math.fround(ahead), from = Math.max(at - 0.01, ctx.currentTime);
+      param('song').setValueAtTime(song, from);
+      // What a parameter's 24 bits leave out: after minutes in an open player that is more than a frame.
+      param('fine').setValueAtTime(ahead - song, from);
     },
     stopAll() {
       const now = ctx.currentTime;

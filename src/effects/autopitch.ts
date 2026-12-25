@@ -45,6 +45,7 @@ export function createAutoPitch(ctx: BaseAudioContext, settings: AutoPitch): Aut
         change(() => ({ ...now, [key]: key === 'bypass' ? Boolean(value) : value }), at);
       }
     },
+    sync: (at, songTime) => g.sync(at, songTime),
     cancel: (at) => g.cancel(at),
     dispose: () => g.dispose(),
   };

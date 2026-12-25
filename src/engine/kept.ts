@@ -10,7 +10,7 @@ import type { AudioRegion, AutomationPoint, Effect, MidiRegion, Region, Track } 
 import { effectById } from '../effects/registry.ts';
 import { addedTo, clipWork, digest, isFrozen, isGuided, isMoved, isOn, MOST_MADE, playsClips, regionEnd } from '../model/ops.ts';
 import { borrow, type Played } from './borrow.ts';
-import { envelope, regionNotes, repeats, silentAt, struckAt } from './regions.ts';
+import { envelope, frameAt, regionNotes, repeats, silentAt, struckAt } from './regions.ts';
 
 /** A stretch of the timeline. The original render plays `shift` seconds later than it was made for; null is our own sound. */
 export interface Piece {
@@ -47,7 +47,7 @@ const HIT = 0.02;
 const RATE = 44100;
 /** The part of its notes that a track may lack in the render at another tempo, before our instrument plays all of it. */
 const MOST_MISSING = 0.25;
-const whole = (seconds: number): number => Math.round(seconds * RATE) / RATE;
+const whole = (seconds: number): number => frameAt(seconds, RATE) / RATE;
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) < NEAR;
 

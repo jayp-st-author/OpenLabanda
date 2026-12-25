@@ -1,7 +1,7 @@
 /** Longer work on clips, done while the studio stays in use: noise removal, files, and sound into notes. */
 import { type BeatNote, findDrums, findNotes, soundsLikeDrums } from '../analysis/index.ts';
 import { renderProject } from '../engine/offline.ts';
-import { addRegionAudio, clipOf, needsStretch } from '../engine/regions.ts';
+import { addRegionAudio, clipOf, needsStretch, stored } from '../engine/regions.ts';
 import { spanOf, stretched } from '../engine/stretch.ts';
 import { bareSong, exportClips, zipClips } from '../export/clip.ts';
 import { exportMidi } from '../export/midi.ts';
@@ -236,7 +236,7 @@ export function guessDrums(clip: AudioRegion): boolean {
     const part = sound.segments.findLast((s) => s.at <= frame);
     return part ? part.from + Math.min(part.frames, frame - part.at) : 0;
   });
-  return soundsLikeDrums(sound.channels.map((c) => c.subarray(from, to)), sound.sampleRate);
+  return soundsLikeDrums(sound.channels.map((_, c) => stored(sound, c, from, to)), sound.sampleRate);
 }
 
 /** Listen to a clip and put the notes on a new track below it. False when there were none. `clip` must still be in the song. */

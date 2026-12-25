@@ -403,14 +403,14 @@ export function sliceRegion(r: Region, from: number, to: number): Region[] {
   const out: Region[] = [];
   const into = a - r.start;
   if (r.loopLength > 0) {
-    let repeat = Math.floor(into / r.loopLength + 1e-9);
+    let repeat = Math.floor((into + 1e-9) / r.loopLength);
     let phase = into - repeat * r.loopLength;
     if (phase < 1e-9) phase = 0;
     // Starting mid-repeat: that partial repeat becomes its own piece, the rest keeps looping.
     const partialEnd = phase ? Math.min(b, r.start + ++repeat * r.loopLength) : a;
     // However short they are, without them there would be a hole.
-    if (partialEnd - a > 1e-6) out.push(piece(a, partialEnd, r.offset + phase * rateOf(r), 0));
-    if (b - partialEnd > 1e-6) out.push(piece(partialEnd, b, r.offset, r.loopLength));
+    if (partialEnd - a > 1e-9) out.push(piece(a, partialEnd, r.offset + phase * rateOf(r), 0));
+    if (b - partialEnd > 1e-9) out.push(piece(partialEnd, b, r.offset, r.loopLength));
   } else {
     out.push(piece(a, b, r.offset + into * rateOf(r), 0));
   }

@@ -114,7 +114,10 @@ describe('processors on their own', () => {
       const run = (key: Float32Array[][]) => {
         const node = new Proc({ processorOptions: {} });
         const out = [new Float32Array(128), new Float32Array(128)];
-        for (let i = 0; i < 100; i++) node.process([[loud], ...key], [out], params);
+        for (let i = 0; i < 100; i++) {
+          Object.assign(globalThis, { currentFrame: i * 128 });
+          node.process([[loud], ...key], [out], params);
+        }
         return out[0]![127]!;
       };
       expect(run([[]]), id).toBeCloseTo(0.5, 5);

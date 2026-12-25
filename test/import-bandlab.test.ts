@@ -1,7 +1,7 @@
 import { beforeAll, expect, test } from 'vitest';
 import { effectForBandlab, resolveParams } from '../src/effects/registry.ts';
 import { matchImported } from '../src/instruments/registry.ts';
-import { addRegionAudio, needsStretch } from '../src/engine/regions.ts';
+import { addRegionAudio, frameAt, needsStretch } from '../src/engine/regions.ts';
 import { importBandlab } from '../src/import/bandlab/import.ts';
 import { finishImport } from '../src/import/finish.ts';
 import { parseRevision } from '../src/import/bandlab/parse.ts';
@@ -257,11 +257,13 @@ test('a clip lands on the sample where BandLab puts it, which rounds its start a
     const r = parse({
       tracks: [{ id: 't', type: 'voice', regions: [{ sampleId: 's', startPosition: start / 44100, endPosition: 9, sampleOffset: offset / 44100 }] }],
     }, files({ samples: { s: 'samples/s.wav' } })).tracks[0]!.regions[0]!;
-    return Math.round((r.start - r.offset) * 44100);
+    return frameAt(r.start - r.offset, 44100);
   };
   expect(place(1000.4, 99.6)).toBe(900);
   expect(place(1000.6, 99.4)).toBe(902);
   expect(place(1000.2, 100.1)).toBe(900);
+  // So close to halfway that our own rounding takes the next one.
+  expect(place(1000.49995, 0)).toBe(1000);
 });
 
 test('the offset of notes is timeline time, whatever the clip\'s speed', () => {

@@ -17,6 +17,7 @@ import { automationAt, clipWork, digest, isAudible, newMastering, regionEnd, str
 import { leftOf } from './added.ts';
 import { audioSounds, changes, isPieced, noteSounds, ringOf, stillOf } from './kept.ts';
 import { BANDS, type Kept, type Shares } from './mastering.ts';
+import { frameAt } from './regions.ts';
 
 /**
  * Raise this when anything of ours sounds different than before: the mixer, an effect, an instrument, tuning or
@@ -62,8 +63,7 @@ function sending(t: Track, buses: Bus[]): string {
 function soundsOf(r: Region, { kind, regions }: Track, after: string, rate: number): RestTrack['sounds'] {
   // This is kept with the song, so where there are too many, a clip counts as one.
   if (clipWork(regions) > MANY) return [{ from: r.start, to: regionEnd(r), what: digest(JSON.stringify({ ...r, id: '', name: '' })) + after }];
-  // Halfway between two samples, the last digits of a position differ before and after a cut.
-  const frame = (time: number) => Math.round(time * rate + 1e-3);
+  const frame = (time: number) => frameAt(time, rate);
   return (r.type === 'audio' ? audioSounds(r) : noteSounds(r, kind === 'drums')).map(({ from, to, what, anchor, edge }) => (
     { from, to, what: `${what}@${frame(anchor)}${frame(edge) ? `/${frame(edge)}` : ''}${after}` }
   ));
