@@ -168,15 +168,21 @@ export const xToFreq = (x: number): number => LOW * (HIGH / LOW) ** x;
 /** Steady output level for a steady input level, both in dBFS; null for effects without such a curve. */
 export function levelCurve(id: string, p: Params): ((level: number) => number) | null {
   const n = (key: string) => Number(p[key]);
-  /** The app's own gain computer with a 4 dB knee; formulas as in src/effects/dynamics.ts. */
-  const own = (thr: number, slope: number, makeup: number) => (x: number) => {
-    const over = x - thr;
-    const less = over * 2 >= 4 ? slope * over : over * 2 > -4 ? (slope * (over + 2) ** 2) / 8 : 0;
-    return x - less + makeup;
-  };
-  const gentle = (threshold: number, ratio: number, makeup: number) => (
-    own(-8 - 1.95 * Math.abs(threshold), 1 - 1 / (2 - 1 / ratio), 0.3 * Math.abs(threshold) + makeup)
+  // The formulas of src/effects/dynamics.ts and `ol-squeeze`; test/dock-curves.test.ts compares the two.
+  /** What is taken away from a level that is `over` dB above the threshold. */
+  const less = (over: number, slope: number, knee: number) => (
+    over * 2 >= knee ? slope * over : over * 2 > -knee ? (slope * (over + knee / 2) ** 2) / (2 * knee) : 0
   );
+  /** These two listen to their own output, so what they take away has to be found: halve the range until it fits. */
+  const gentle = (threshold: number, ratio: number, makeup: number) => (x: number) => {
+    const t = Math.abs(threshold);
+    let [low, high] = [0, 120];
+    for (let i = 0; i < 20; i++) {
+      const middle = (low + high) / 2;
+      if (less(x - middle + 2.3 + 2 * t, 1 - 1 / ratio, 27) > middle) low = middle; else high = middle;
+    }
+    return x - low + 0.3 * t + makeup;
+  };
   switch (id) {
     case 'compressor': {
       // The browser's compressor: the knee sits above the threshold, and part of the loss is made up automatically.
@@ -192,10 +198,7 @@ export function levelCurve(id: string, p: Params): ((level: number) => number) |
     }
     case 'smooth-compressor': return gentle(n('threshold'), n('ratio'), n('makeupGain'));
     case 'leveler': return gentle(n('threshold'), p.mode === 'limit' ? 10 : 4, n('makeupGain'));
-    case 'peak-compressor': {
-      const slope = 1 - 1 / ({ 4: 6, 8: 7.5, 12: 9, 20: 14 }[String(p.ratio)] ?? 6);
-      return own(-9.5 - n('gain'), slope, n('gain') + n('makeup'));
-    }
+    case 'peak-compressor': return (x) => x - less(x + 8 + n('gain'), 1 - 1 / Number(p.ratio), 0) + n('gain') + n('makeup') + 1.4;
     default: return null;
   }
 }
