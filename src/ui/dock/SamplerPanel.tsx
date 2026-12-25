@@ -18,6 +18,7 @@ import { PADS, changePad, clearPad, fillPad, padPart, setPad, setPadEdge, sliceP
 import { PadGrid } from './PadGrid.tsx';
 import { saveKit } from './samplerKits.ts';
 import { Params } from './Params.tsx';
+import { stopPreview } from './preview.ts';
 import { evenSlices, findHits } from './sound.ts';
 import { Choice, Pop, edit, endGesture } from './shared.tsx';
 import { Waveform } from './Waveform.tsx';
@@ -79,6 +80,7 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
   const copy = useRef<TakeCopy | null>(null);
   const begin = async () => {
     if (recorder.recording || useTransportState.getState().recording) { toast({ text: 'Stop recording the song first' }); return; }
+    stopPreview();
     take.current = 'opening';
     copy.current = null;
     opened.current = !recorder.isOpen;

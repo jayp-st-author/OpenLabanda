@@ -370,6 +370,16 @@ describe('transport', () => {
     start.mockRestore();
   });
 
+  test('starting playback stops a running preview', async () => {
+    await open(long);
+    const stop = vi.spyOn(AudioBufferSourceNode.prototype, 'stop');
+    player.preview(audio(new Float32Array(44100).fill(1)));
+    stop.mockClear();
+    await player.play(0);
+    expect(stop).toHaveBeenCalledTimes(1);
+    stop.mockRestore();
+  });
+
   test('the pitch wheel reaches the instrument of its track, and nothing else', async () => {
     const deps = await open(song(midiTrack('k', []), audioTrack('t', [])));
     player.bend('k', 1.5);

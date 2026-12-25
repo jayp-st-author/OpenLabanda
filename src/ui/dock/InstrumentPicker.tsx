@@ -69,8 +69,8 @@ export const InstrumentPicker = memo(function InstrumentPicker({ trackId, drums,
     const def = shown[i];
     if (!def) return;
     list.current?.querySelectorAll<HTMLElement>('[data-sound]')[i]?.focus();
-    if (def.id === 'sampler') return;
     clearTimeout(soon.current);
+    if (def.id === 'sampler') { stopPreview(); setPreviewing(null); return; }
     soon.current = setTimeout(() => void hear(def), SETTLE);
   };
   // The mouse leaves no button focused, so that Space plays the song. The list takes the arrow keys then.

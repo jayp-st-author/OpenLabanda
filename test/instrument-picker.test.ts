@@ -3,8 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { attribute, closeAll, fire, focused, press, refresh, show } from './dock-kit.ts';
 import { instruments } from '../src/instruments/registry.ts';
 
-const now = vi.hoisted(() => ({ heard: [] as string[] }));
-vi.mock('../src/ui/dock/preview.ts', () => ({ hearInstrument: async (d: { id: string }) => { now.heard.push(d.id); }, stopPreview() {} }));
+const now = vi.hoisted(() => ({ heard: [] as string[], stopped: 0 }));
+vi.mock('../src/ui/dock/preview.ts', () => ({ hearInstrument: async (d: { id: string }) => { now.heard.push(d.id); }, stopPreview() { now.stopped++; } }));
 const { db } = await import('../src/ui/session.ts');
 Object.assign(db, { kits: async () => [] });
 const { InstrumentPicker } = await import('../src/ui/dock/InstrumentPicker.tsx');
@@ -16,7 +16,7 @@ const rows = (ui: ReturnType<typeof show>) => ui.all('[data-sound]').map((el) =>
 const family = (ui: ReturnType<typeof show>, name: string) => ui.all('button').find((b) => 'aria-pressed' in b.fiber.props && b.fiber.props.children === name);
 const type = (ui: ReturnType<typeof show>, value: string) => fire(ui.get('Search instruments'), 'onChange', { target: { value } });
 
-beforeEach(() => { vi.useFakeTimers(); now.heard = []; localStorage.removeItem('openlab:sounds'); useShelf.setState({ favourites: [], recent: [] }); });
+beforeEach(() => { vi.useFakeTimers(); now.heard = []; now.stopped = 0; localStorage.removeItem('openlab:sounds'); useShelf.setState({ favourites: [], recent: [] }); });
 afterEach(() => { closeAll(); vi.useRealTimers(); });
 
 test('families show their own sounds, and the search looks at names, families and other words', () => {
@@ -73,4 +73,20 @@ test('favourites and the last used are kept in this browser', () => {
   expect(rows(ui)).toEqual(['choir', 'flute']);
   expect(parseShelf(localStorage.getItem('openlab:sounds'))).toEqual({ favourites: ['flute'], recent: ['choir', 'flute', 'studio-kit'] });
   for (const text of [null, 'x', '[]', '{"recent":"a","favourites":[1,"b"]}']) expect(parseShelf(text).recent).toEqual([]);
+});
+
+test('arrow-keying onto the sampler cancels the pending preview and stops what is playing', () => {
+  const ui = open(true);
+  const list = rows(ui);
+  const samplerAt = list.indexOf('sampler');
+  expect(samplerAt).toBeGreaterThan(0);
+  press(ui.get('Search instruments'), 'ArrowDown');
+  for (let i = 0; i < samplerAt - 1; i++) press(focused.el!, 'ArrowDown');
+  expect(focused.el!.dataset.sound).not.toBe('sampler');
+  const stoppedBefore = now.stopped;
+  press(focused.el!, 'ArrowDown');
+  expect(focused.el!.dataset.sound).toBe('sampler');
+  expect(now.stopped).toBeGreaterThan(stoppedBefore);
+  vi.advanceTimersByTime(400);
+  expect(now.heard).toEqual([]);
 });
