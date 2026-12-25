@@ -2,6 +2,7 @@
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { LIBRARY_READY } from '../src/ui/library.tsx';
 import { makeSong } from './fixtures/make-song.ts';
 import { studio, ui } from './ui-kit.ts';
 
@@ -90,6 +91,13 @@ describe('a song sent from BandLab\'s tab', () => {
     await ui.song.newSong();
     expect(app().notice).toBe('');
   });
+});
+
+it('says nothing about whole libraries yet', () => {
+  localStorage.setItem('openlab:library', '["made-up-1"]');
+  expect(LIBRARY_READY).toBe(false);
+  expect(renderToString(createElement(ui.start.StartScreen, { openFiles: () => {} }))).not.toMatch(/songs? (is|are) here/);
+  localStorage.removeItem('openlab:library');
 });
 
 describe('the "Send to OpenLabanda.Studio" bookmark', () => {

@@ -62,10 +62,10 @@ async function openExport(file: Blob, deps: ImportDeps): Promise<Source> {
 
 /**
  * Opens a ZIP made by the exporter, or what it sent straight here. Anything missing inside becomes a
- * note, not an error.
+ * note, not an error. `assetId` names the asset of a file that is stored already.
  */
 export async function importBandlab(
-  input: Blob | BandlabExport, deps: ImportDeps, onProgress: OnProgress = () => {},
+  input: Blob | BandlabExport, deps: ImportDeps, onProgress: OnProgress = () => {}, assetId?: (path: string) => Id | undefined,
 ): Promise<ImportResult> {
   onProgress(0, 'Opening the song');
   let source: Source;
@@ -115,7 +115,7 @@ export async function importBandlab(
     ...revision, id: revision.id || manifest.revisionId, name: revision.name || manifest.title,
   }, {
     samples: usable(samples), renders: usable(renders), mixdown: mixdown && blobs.has(mixdown) ? mixdown : null,
-  }, { ...deps, midi, durations });
+  }, { ...deps, midi, durations, assetId });
 
   const problems = Array.isArray(manifest.problems) ? manifest.problems.filter((p) => typeof p === 'string') : [];
   if (problems.length) {

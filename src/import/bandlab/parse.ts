@@ -18,6 +18,8 @@ export type ParseDeps = Pick<ImportDeps, 'effectForBandlab' | 'resolveParams' | 
   midi?: Map<string, MidiFile>;
   /** Seconds of audio, by path in the ZIP. */
   durations?: Map<string, number>;
+  /** The asset id of a file that is stored already. */
+  assetId?: (path: string) => Id | undefined;
 };
 
 type Json = Record<string, unknown>;
@@ -168,7 +170,7 @@ export function parseRevision(
   const assetFor = (path: string, name: string): Id => {
     const known = byPath.get(path);
     if (known) return known;
-    const id = newId();
+    const id = deps.assetId?.(path) ?? newId();
     const duration = deps.durations?.get(path);
     const ext = /\.([a-z\d]{1,8})$/i.exec(path)?.[1]?.toLowerCase() ?? 'wav';
     assets[id] = { id, name, kind: 'audio', ext, ...(duration ? { duration } : {}) };
