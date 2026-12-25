@@ -114,7 +114,7 @@ export function addClip(
   const count = Math.floor(Math.max(p0, last)) + 3 - base;
   if (base + count <= 0 || base >= clip.length) return;
   const mono = clip.channels.length === 1;
-  if (plain && !reversed && !level) {
+  if (plain && !reversed) {
     // By far the most common case, so without a copy.
     const [a, b] = [p0, p0 + hi - lo];
     const shift = lo - w.from - p0;
@@ -124,8 +124,15 @@ export function addClip(
       w.channels.forEach((out, c) => {
         const source = clip.channels[mono ? 0 : c]!;
         const { values } = clip;
-        if (values) for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += values[source[i + k]! + 32768]!;
-        else for (let i = from, k = s.from - s.at; i < to; i++) out[i + shift]! += source[i + k]!;
+        const k = s.from - s.at;
+        if (values) {
+          if (level) for (let i = from, first = lo - p0; i < to; i++) out[i + shift]! += values[source[i + k]! + 32768]! * level((i + first) / w.sampleRate);
+          else for (let i = from; i < to; i++) out[i + shift]! += values[source[i + k]! + 32768]!;
+        } else if (level) {
+          for (let i = from, first = lo - p0; i < to; i++) out[i + shift]! += source[i + k]! * level((i + first) / w.sampleRate);
+        } else {
+          for (let i = from; i < to; i++) out[i + shift]! += source[i + k]!;
+        }
       });
     }
     return;

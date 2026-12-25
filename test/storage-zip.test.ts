@@ -1,3 +1,4 @@
+import * as zlib from 'node:zlib';
 import { zipSync } from 'fflate';
 import { describe, expect, test } from 'vitest';
 import type { Project } from '../src/model/types.ts';
@@ -18,6 +19,14 @@ function watched(blob: Blob) {
 
 describe('zip', () => {
   test('checksum', () => expect(crc32(0, new TextEncoder().encode('123456789'))).toBe(0xcbf43926));
+  test('checksums of any length, from any place and in two parts are those of zlib', () => {
+    const data = bytes(1000, (i) => (i * i * 7919) >>> 3);
+    for (let n = 0; n < 100; n++) {
+      const part = data.subarray(n % 9, n % 9 + n);
+      expect(crc32(n * 7919, part)).toBe(zlib.crc32(part, n * 7919));
+    }
+    expect(crc32(crc32(0, data.subarray(0, 333)), data.subarray(333))).toBe(zlib.crc32(data));
+  });
 
   test.each([false, true])('round trip, large-file format: %s', async (zip64) => {
     const data = bytes(300_000);

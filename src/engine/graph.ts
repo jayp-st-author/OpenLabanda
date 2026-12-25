@@ -695,6 +695,28 @@ class BusStrip {
 
 const silence = (channels: number, frames: number) => Array.from({ length: channels }, () => new Float32Array(frames));
 
+/** Add `frames` of `data` to `out`, turned up twice and rounded after each time. */
+function addTurned(out: Float32Array, at: number, data: Float32Array, from: number, frames: number, first: number, second: number): void {
+  const { fround } = Math;
+  for (let i = 0; i < frames; i++) out[at + i]! += fround(fround(data[from + i]! * first) * second);
+}
+
+/** The same with a level or a pan that moves; `sideOf` turns a value of the pan into a level. */
+function addMoved(out: Float32Array, data: Float32Array, first: number, level: Float32Array | undefined, second: number, moved: Float32Array | undefined, sideOf: ((pan: number) => number) | null): void {
+  const { fround } = Math;
+  let [last, side] = [NaN, second];
+  for (let i = 0; i < data.length; i++) {
+    const v = data[i]!;
+    // Between clips there is nothing to turn up or down.
+    if (v === 0) continue;
+    if (moved && moved[i] !== last) {
+      last = moved[i]!;
+      side = sideOf ? sideOf(last) : last;
+    }
+    out[i]! += fround(fround(v * (level ? level[i]! : first)) * side);
+  }
+}
+
 export class Graph {
   readonly ctx: BaseAudioContext;
   readonly deps: GraphDeps;
@@ -816,7 +838,9 @@ export class Graph {
   private masterLevel = (): number => (this.options.includeMaster === false ? 1 : this.project.masterVolume);
   /** Some tracks of a render in parts. What needs the whole mix is left to the last pass. */
   private get isPart(): boolean { return !!this.options.part && 'only' in this.options.part; }
-  private mastering = (p: Project) => (this.options.includeMaster === false || this.isPart ? null : p.mastering ?? (this.rest ? UNMASTERED : null));
+  private mastering = (p: Project) => (this.options.includeMaster === false || this.isPart ? null : p.mastering ?? (this.rest || this.restComes(p) ? UNMASTERED : null));
+  /** The step that joins the rest delays the sound. While playing it is there from the start, or the song would jump when the rest arrives. */
+  private restComes = ({ exactMix }: Project): boolean => !this.options.render && !!exactMix?.untouched && exactMix.rest !== null;
 
   private findRest(): void {
     const { audio, options, project: { exactMix } } = this;
@@ -893,7 +917,8 @@ export class Graph {
   private reroute(now: number): void {
     const { mastering, gate } = this.route;
     this.route = this.openRoute(0);
-    const ready = now + (this.route.mastering?.latency ?? 0);
+    // On a busy computer a new mastering step begins a little later than it was asked to.
+    const ready = now + (this.route.mastering ? this.route.mastering.latency + LEAD : 0);
     const level = gate.gain.value;
     gate.gain.cancelScheduledValues(now);
     for (const [param, from, to] of [[gate.gain, level, 0], [this.route.gate.gain, 0, 1]] as const) {
@@ -1280,27 +1305,31 @@ export class Graph {
     for (const t of this.plain.toReversed()) {
       const send = openSends(t).find((s) => s.busId === busId);
       if (busId !== null && !send) continue;
+      const still = fround(t.volume);
+      const steadyOf = (c: number) => (send ? fround(send.level) : t.pan === 0 ? 1 : balance(t.pan)[c]!);
+      const [levels, moves] = [lanePoints(t, lane.volume), lanePoints(t, send ? lane.send(send.busId) : lane.pan)];
+      const render = isWhole(t) && !levels && !moves ? this.clip(t.exact!.assetId) : undefined;
+      if (render?.sampleRate === sampleRate) {
+        // Most of an imported song is this, so it is added without a copy, and without its silences.
+        const heard = render.segments.filter((s) => s.at < to && s.at + s.frames > from);
+        if (heard.length) sum ??= silence(2, frames);
+        for (const s of heard) {
+          const [first, end] = [Math.max(from, s.at), Math.min(to, s.at + s.frames)];
+          sum!.forEach((out, c) => addTurned(out, first - from, render.channels[c] ?? render.channels[0]!, first - s.at + s.from, end - first, still, steadyOf(c)));
+        }
+        continue;
+      }
       const sound = this.mix(t, from, to);
       if (!sound) continue;
       sum ??= silence(2, frames);
-      const values = (key: string) => {
-        const points = lanePoints(t, key);
-        return points && laneValues(points, from, frames, sampleRate);
-      };
-      const level = values(lane.volume);
-      const still = fround(t.volume);
+      const level = levels && laneValues(levels, from, frames, sampleRate);
       // The fader is followed by the balance, or by what goes to the bus.
-      const moved = values(send ? lane.send(send.busId) : lane.pan);
+      const moved = moves && laneValues(moves, from, frames, sampleRate);
       sum.forEach((out, c) => {
         const data = sound[c] ?? sound[0]!;
-        const steady = send ? fround(send.level) : t.pan === 0 ? 1 : balance(t.pan)[c]!;
-        if (!level && !moved) for (let i = 0; i < frames; i++) out[i]! += fround(fround(data[i]! * still) * steady);
-        else {
-          for (let i = 0; i < frames; i++) {
-            // Between clips there is nothing to turn up or down.
-            if (data[i] !== 0) out[i]! += fround(fround(data[i]! * (level ? level[i]! : still)) * (!moved ? steady : send ? moved[i]! : balance(moved[i]!)[c]!));
-          }
-        }
+        const steady = steadyOf(c);
+        if (!level && !moved) addTurned(out, 0, data, 0, frames, still, steady);
+        else addMoved(out, data, still, level, steady, moved, send ? null : (pan) => balance(pan)[c]!);
       });
     }
     return sum;

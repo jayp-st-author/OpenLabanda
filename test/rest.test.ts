@@ -146,6 +146,35 @@ describe.each([['with mastering', newMastering('punchy', 0.6)], ['without master
     graph.dispose();
   });
 
+  test('the rest that comes while an edited song plays fades in without a click', async () => {
+    const waiting = touched({ ...s.p, exactMix: { ...s.p.exactMix!, rest: undefined } });
+    const whole = touched(s.p);
+    /** As it comes out of the mixer: from the start like that, and from 2.5 s on like this. */
+    const heard = async (first: Project, then = first) => {
+      const ctx = new OfflineAudioContext(2, (SECONDS + 1) * SR, SR);
+      const graph = await createGraph(ctx, first, s.store);
+      graph.schedule(0, 0);
+      void ctx.suspend(2.5).then(() => { graph.update(then); return ctx.resume(); });
+      const out = await ctx.startRendering();
+      const { latency } = graph;
+      graph.dispose();
+      return { out, latency };
+    };
+    const [without, withRest, both] = [await heard(waiting), await heard(whole), await heard(waiting, whole)];
+    // Before, it is one; a moment after, it is the other, which is the finished mix.
+    expect(left(both.out, without.out, 0, 2.45)).toBeLessThan(-75);
+    expect(left(both.out, withRest.out, 3, SECONDS)).toBeLessThan(-75);
+    const late = Math.round(both.latency * SR);
+    expect(left(audio(...[0, 1].map((c) => both.out.getChannelData(c).slice(late, late + SECONDS * SR))), s.mix, 3, SECONDS - 0.1)).toBeLessThan(-75);
+    // In between, no sample is outside of the two, so nothing jumps, drops out or plays twice.
+    let off = 0;
+    for (const c of [0, 1]) {
+      const [a, b, x] = [without.out, withRest.out, both.out].map((o) => o.getChannelData(c)) as [Float32Array, Float32Array, Float32Array];
+      for (let i = Math.round(2.45 * SR); i < 3 * SR; i++) off = Math.max(off, Math.min(a[i]!, b[i]!) - x[i]!, x[i]! - Math.max(a[i]!, b[i]!));
+    }
+    expect(off).toBeLessThan(1e-3);
+  });
+
   test('with every track muted there is silence', async () => {
     const silent = s.p.tracks.reduce((p, t) => updateTrack(p, t.id, { muted: true }), s.p);
     const out = await s.play(silent, { end: SECONDS });

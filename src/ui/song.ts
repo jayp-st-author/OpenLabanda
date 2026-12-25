@@ -183,11 +183,9 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
   useStudio.getState().selectTrack(project.tracks[0]?.id ?? null);
   localStorage.setItem(LAST, project.id);
   lock(project.id);
-  if (sounds) {
-    useStudio.setState({ dirty: true });
-    await saveNow();
-  }
-  await syncPlayer();
+  if (sounds) useStudio.setState({ dirty: true });
+  // Side by side, because saving a big song takes seconds, and nothing that comes next needs it.
+  await Promise.all([sounds && saveNow(), syncPlayer()]);
 }
 
 export const newSong = (): Promise<void> => openProject(newProject(), new Map());

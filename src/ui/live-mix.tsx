@@ -24,13 +24,18 @@ export function heardMix(p: Project): HeardMix {
 /** `playedOver`: the player has switched to the live mix by itself, though the song hasn't changed. */
 export function about(mix: HeardMix, playedOver: boolean): string {
   if (mix === 'bandlab' && playedOver) return 'BandLab\'s mix can\'t contain the notes you play yourself, so you hear OpenLabanda.Studio\'s live mix for now. BandLab\'s mix comes back when you stop.';
-  const kept = restFits(useStudio.getState().project);
+  const { project } = useStudio.getState();
+  const kept = restFits(project);
+  const learning = isLearning(project);
   if (mix === 'bandlab') {
-    return `You hear BandLab's own finished mix. ${kept ? 'You can change anything: what a change doesn\'t touch keeps this sound.' : 'When you change how the song sounds, OpenLabanda.Studio\'s live mix takes over.'}`;
+    return `You hear BandLab's own finished mix. ${kept ? 'You can change anything: what a change doesn\'t touch keeps this sound.'
+      : learning ? 'OpenLabanda.Studio is still learning how to keep it after a change. If you change the sound before that is done, you hear our live mix for a moment, and then BandLab\'s sound comes back for everything you didn\'t change.'
+        : 'When you change how the song sounds, OpenLabanda.Studio\'s live mix takes over.'}`;
   }
   const changed = kept
     ? 'The song has changed. OpenLabanda.Studio plays what your changes touch, and everything else keeps BandLab\'s sound.'
-    : 'The song has changed, so you hear OpenLabanda.Studio\'s live mix.';
+    : learning ? 'The song has changed, so for a moment you hear OpenLabanda.Studio\'s live mix. As soon as it has learned BandLab\'s sound, everything you didn\'t change has that again.'
+      : 'The song has changed, so you hear OpenLabanda.Studio\'s live mix.';
   // A song that was closed in between has nothing left to undo.
   return useStudio.getState().past.some((step) => heardMix(step.project) === 'bandlab')
     ? `${changed} Undo your changes to go back to BandLab's mix.`
