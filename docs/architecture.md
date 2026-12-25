@@ -67,6 +67,16 @@ after an edit:  tracks -> mastering --(+)-> limiter -> master
 
 The mastering itself is learned from the finished mix: gains and delays for 16 bands, by level (`learnMastering`). Its sums, and those that line the two mixes up, are done in the same workers, one part of the song each. They are always added up in the same order, so the result doesn't depend on how many workers there are.
 
+### Renders in workers
+
+Browsers run all audio processors of a page on one thread, so `renderProject` gives heavy tracks to Web Workers. Workers have no Web Audio. `src/engine/soft` is as much of it as our mixer uses, put on `globalThis` under the usual names, so the graph, effects and instruments run unchanged.
+
+- Each heavy track is a job. Its sound comes back in pieces of five seconds, which are added to the plain tracks and passed on to one more worker for buses and mastering. If a worker fails, the browser renders alone.
+- Renders leave out buses that are turned all the way down. The project handed to a worker keeps them, because the rest is matched against every track's sends.
+- Feedback loops run in Chromium's order, not the specification's: what a loop reads from the node it is heard at is one block old.
+- Filters round every sample to 32 bits before they feed it back, as in Chromium. At 5 Hz that changes the level by 6 %. The library of the tests feeds back in 64 bits, so only comparisons with it turn the rounding off (`BiquadFilterNode.rounds`).
+- A node or option that `soft` lacks has to be added there first. `test/soft.test.ts` compares every effect except the compressor with the library.
+
 ## BandLab import
 
 Two ways in, one result:
