@@ -40,6 +40,7 @@ export class OfflineAudioContext {
   createStereoPanner(): StereoPannerNode { return new StereoPannerNode(this); }
   createDynamicsCompressor(): DynamicsCompressorNode { return new DynamicsCompressorNode(this); }
   createOscillator(): OscillatorNode { return new OscillatorNode(this); }
+  createConstantSource(): ConstantSourceNode { return new ConstantSourceNode(this); }
   createPeriodicWave(real: Float32Array, imag: Float32Array): PeriodicWave { return new PeriodicWave(real, imag); }
   createChannelSplitter(numberOfOutputs?: number): ChannelSplitterNode { return new ChannelSplitterNode(this, { numberOfOutputs }); }
   createChannelMerger(numberOfInputs?: number): ChannelMergerNode { return new ChannelMergerNode(this, { numberOfInputs }); }

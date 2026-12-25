@@ -56,6 +56,8 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Changed
 
+- Our effects sound closer to BandLab's when you switch an imported track to Editable. Compressors, levelers, the de-esser, gate, distortions, tape, delays, choruses and reverbs were measured against BandLab's own track files: on average the tone is off by 2.7 dB instead of 4.5, and the loudness by 0.7 dB instead of 2.1. Songs you made with these effects sound a little different as well.
+- The Natural and Modern Rap kinds of vocal tuning come over with what they add besides tuning, such as the low voice.
 - Exports with your own effects are about fifteen times as fast: a song of 4:18 with effects on many tracks took 82 seconds and now takes 5 to 6. The comparison in the import report gets faster too.
 - Mastering takes less of the processor while you play.
 - After an import, OpenLabanda learns in seconds how to keep BandLab's sound for your changes. A 4:16 song took 43 seconds and now takes 9, and the studio stays smooth meanwhile. Lining up the song and learning its mastering takes about half as long.
@@ -67,6 +69,8 @@ Everything added, changed or fixed in OpenLabanda, newest first. The format foll
 
 ### Fixed
 
+- Imported clips with changed speed or pitch start where BandLab puts them. They were up to 29 ms off when their track played as Editable.
+- Auto Wah and Auto Filter follow how loud you play correctly in the browser, and no longer drift at extreme settings.
 - OpenLabanda also learns BandLab's sound for your changes when you bring in a second song with another one open, or change something while the import report is open. It could wait forever.
 - Volume that moves from one point to the next follows the fader evenly, like in BandLab. Halfway through a fade to silence, imported songs were 6 dB too loud after an edit.
 - Songs imported earlier keep BandLab's sound when a new version of OpenLabanda sounds different: they learn it again when you open them.
