@@ -1,6 +1,6 @@
 import { defineWorklet } from '../engine/worklet.ts';
 import { audioParam, effect, glide, num, pick, type Graph } from './kit.ts';
-import { tuneFrames } from './processors.ts';
+import { AUTOPITCH_FRAMES, tuneFrames } from './processors.ts';
 import type { ParamDef } from './types.ts';
 import { noiseProcessor, noiseFrames } from './noise.ts';
 import { harmonyProcessor, vocoderProcessor } from './voices.ts';
@@ -53,7 +53,7 @@ const tuning = [...key, num('strength', 'Strength', 0, 1, 1), mix];
 export const vocalTune = effect({
   id: 'vocal-tune', name: 'Vocal Tune', category: 'pitch', bandlab: [],
   about: 'Pulls a solo voice to the closest note in the chosen scale.',
-  params: tuning, build: processor('ol-autopitch', tuning, undefined, tuneFrames),
+  params: tuning, build: processor('ol-autopitch', tuning, undefined, () => AUTOPITCH_FRAMES),
 });
 
 const voices = [

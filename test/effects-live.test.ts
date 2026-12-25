@@ -168,6 +168,70 @@ describe('auto pitch', () => {
     expect(Math.abs(cents(out![0]!, 293.66))).toBeLessThan(10);
   });
 
+  test('keeps a held note until the voice is well past the middle, as BandLab does', async () => {
+    // From A4 to 64 cents above it, where A sharp is already closer. At 75 cents it does move on.
+    const slide = (to: number) => {
+      let phase = 0;
+      return samples(1.6, (t) => {
+        phase += 440 * 2 ** ((to * Math.min(1, t / 0.6)) / 1200) / SR;
+        return 0.2 * (Math.sin(2 * Math.PI * phase) + Math.sin(4 * Math.PI * phase) / 2);
+      });
+    };
+    for (const [to, hz] of [[64, 440], [75, 466.16]] as const) {
+      const [out] = await render([slide(to)], (ctx) => createAutoPitch(ctx, { ...settings, scale: [...Array(12).keys()] }));
+      expect(Math.abs(cents(out![0]!, hz)), `${to} cents`).toBeLessThan(5);
+    }
+  });
+
+  test('sound comes out within a millisecond, so you can sing with it', async () => {
+    let latency = 1;
+    await render([voice(220, 0.1)], (ctx) => { const n = createAutoPitch(ctx, settings); latency = n.latency; return n; });
+    expect(latency).toBeLessThan(0.001);
+  });
+
+  test('finds a low voice at 48 kHz too', async () => {
+    // 40 cents above C2.
+    const rate = 48000, [low, sung] = [65.41, 66.94], ctx = new OfflineAudioContext(1, rate * 2, rate);
+    await prepareWorklets(ctx);
+    const buffer = new AudioBuffer({ length: rate * 2, sampleRate: rate });
+    buffer.copyToChannel(Float32Array.from({ length: rate * 2 }, (_, i) => 0.3 * Math.sin((2 * Math.PI * sung * i) / rate)), 0);
+    const src = new AudioBufferSourceNode(ctx, { buffer });
+    const tune = createAutoPitch(ctx, settings);
+    src.connect(tune.input);
+    tune.output.connect(ctx.destination);
+    src.start();
+    const y = (await ctx.startRendering()).getChannelData(0).slice(rate / 4);
+    const power = (hz: number) => bin(y, (hz * SR) / rate);
+    expect(power(low)).toBeGreaterThan(3 * power(sung));
+  });
+
+  test('a pause makes it forget: the sound after it is the same whatever was sung before', async () => {
+    const hiss = samples(1.4, () => 1e-5 * rand());
+    const [a, b] = [[190, 0.5], [287, 0.43]].map(([hz, end]) => samples(1.4, (t) => (t < end! ? 0.3 * Math.sin(2 * Math.PI * hz! * t) : t < 0.75 ? 0 : 0.3 * Math.sin(2 * Math.PI * 205 * (t - 0.75)))).map((v, i) => v + hiss[i]!));
+    const [[one], [two]] = await Promise.all([a!, b!].map(async (x) => (await render([x], (ctx) => createAutoPitch(ctx, settings)))[0]!)) as [Float32Array[], Float32Array[]];
+    expect(one!.findIndex((v, i) => i > SR * 0.74 && v !== two![i])).toBe(-1);
+  });
+
+  test('goes back to its place without a click in deep sound that has no pitch', async () => {
+    // 20 Hz moves by at most 0.0015 from one frame to the next. The jump is a good part of a wave of 170 Hz.
+    const x = samples(1.2, (t) => (t < 0.5 ? 0.3 * Math.sin(2 * Math.PI * 170 * t) : 0.5 * Math.sin(2 * Math.PI * 20 * t)));
+    const [out] = await render([x], (ctx) => createAutoPitch(ctx, settings)), y = out![0]!;
+    let step = 0;
+    for (let i = Math.round(0.56 * SR); i < SR; i++) step = Math.max(step, Math.abs(y[i]! - y[i - 1]!));
+    expect(step).toBeLessThan(0.005);
+  });
+
+  test('still tunes after jumping back in the song, at half strength too', async () => {
+    const [out] = await render([voice(226, 2)], (ctx) => {
+      const n = createAutoPitch(ctx, { ...settings, strength: 0.5 });
+      n.sync!(0, 10);
+      n.sync!(0.7, 0);
+      return n;
+    });
+    expect(bin(out![0]!.slice(SR), 220)).toBeGreaterThan(1000);
+    expect(Math.abs(cents(out![0]!, 220))).toBeLessThan(5);
+  });
+
   test('leaves noise alone, exactly, and reports its delay', async () => {
     const x = [samples(1, () => 0.3 * rand())];
     let latency = 0;
