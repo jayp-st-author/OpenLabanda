@@ -222,9 +222,8 @@ export const refresh = update;
 export const onWindow = (type: string) => { page.dispatchEvent(new Event(type)); update(); };
 
 const kept = new Map<string, string>();
-class SilentContext extends OfflineAudioContext { outputLatency = 0; baseLatency = 0; constructor() { super(2, 128, 44100); } }
 Object.assign(globalThis, {
-  window: globalThis, innerWidth: 1440, innerHeight: 900, Element: Stand, HTMLElement: Stand, AudioContext: SilentContext,
+  window: globalThis, innerWidth: 1440, innerHeight: 900, Element: Stand, HTMLElement: Stand,
   document: { get activeElement() { return focused.el; }, elementFromPoint: () => null, body: null, createElement: () => ({ getContext: () => null }), addEventListener() {}, removeEventListener() {} },
   addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page),
   requestAnimationFrame: () => 1, cancelAnimationFrame() {}, ResizeObserver: class { observe() {} disconnect() {} },

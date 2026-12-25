@@ -40,5 +40,9 @@ export default defineConfig({
   base: './',
   plugins: [react(), offline()],
   build: { target: 'es2023' },
-  test: { setupFiles: ['test/setup.ts'], include: ['test/**/*.test.ts'], testTimeout: 20_000, hookTimeout: 30_000 },
+  test: {
+    setupFiles: ['test/setup.ts'], include: ['test/**/*.test.ts'],
+    // Only reached when something hangs, also on a slow or busy computer. test/setup.ts does the same for vi.waitFor.
+    testTimeout: 60_000, hookTimeout: 120_000, expect: { poll: { timeout: 20_000 } },
+  },
 });

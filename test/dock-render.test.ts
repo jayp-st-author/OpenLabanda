@@ -10,9 +10,6 @@ import { instruments } from '../src/instruments/registry.ts';
 import { toEffect } from '../src/ui/dock/chain.ts';
 import { newPad } from '../src/ui/dock/padEdits.ts';
 
-// No sound card is needed or touched.
-const Real = globalThis.AudioContext;
-vi.stubGlobal('AudioContext', class extends Real { constructor(o?: AudioContextOptions) { super({ ...o, sinkId: { type: 'none' } } as AudioContextOptions); } });
 // Panels behind buttons are drawn open, so what is in them is checked too.
 vi.mock('../src/ui/dock/shared.tsx', async (load) => ({
   ...await load<object>(),
