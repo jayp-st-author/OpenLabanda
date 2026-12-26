@@ -4,7 +4,6 @@ import { isWhole } from './kept.ts';
 import type { Shares } from './mastering.ts';
 import { encodeWav, type WavBits } from '../export/wav.ts';
 import { mp3Trim } from '../export/mp3.ts';
-import { encodeWav } from '../export/wav.ts';
 import { readWav } from './files.ts';
 import { inWords, isNoMemory, needRoom } from './memory.ts';
 import { findPcm, listenFor, LONG_SILENCE } from './pcm.ts';
