@@ -22,7 +22,7 @@ export function isNoMemory(error: unknown): boolean {
 export const inWords = (error: unknown, what: string): unknown => (isNoMemory(error) ? new NoMemory(what, error) : error);
 
 /** Gives the memory back now, instead of when the browser gets to it. */
-const free = (all: ArrayBufferLike): void => { if (all.byteLength) (all as { transfer?(size: number): void }).transfer?.(0); };
+export const free = (all: ArrayBufferLike): void => { if (all.byteLength) (all as { transfer?(size: number): void }).transfer?.(0); };
 
 /** Throws a RangeError unless this much memory can still be had, and gives it back at once. */
 export const needRoom = (bytes: number): void => free(new ArrayBuffer(bytes));

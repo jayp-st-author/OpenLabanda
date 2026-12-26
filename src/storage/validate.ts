@@ -116,6 +116,7 @@ const project = object({
     rest: optional(orNull(object({
       assetId: str, mixer: optional(num), gain: between(0, 1e4), mastered: bool,
       tracks: list(object({ id: str, volume, pan: num, volumes: points, pans: points, ring: between(0, 60), sounds: list(object({ from: num, to: num, what: str })) })),
+      unlike: optional(list(object({ id: str, why: oneOf('cut', 'other') }))),
     }))),
   }))),
   tracks: list(track), groups: list(object({ id: str, name: str, collapsed: bool })),

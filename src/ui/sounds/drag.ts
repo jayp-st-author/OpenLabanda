@@ -1,8 +1,9 @@
-/** Dragging a sound out of the panel with the mouse: to the timeline, a pad of the sampler or a drum of a kit. */
+/** Dragging a sound out of the panel with the mouse: to the timeline, a pad of the sampler or the Looper, or a drum of a kit. */
 import type { DragEvent } from 'react';
 import type { Sound } from '../../sounds/types.ts';
 import type { DropPlace } from '../files.ts';
 import { currentTrack, song } from '../actions.ts';
+import { fitsPad, putOnPad } from '../looper/play.ts';
 import { toastError, useView } from '../session.ts';
 import { rowAt } from '../timeline/layout.ts';
 import { viewRows } from '../timeline/Timeline.tsx';
@@ -23,6 +24,8 @@ export function startDrag(e: DragEvent, sound: Sound): void {
 function spotAt(e: globalThis.DragEvent, sound: Sound, placeOf: PlaceOf): { drop(): Promise<unknown>; light?: Element; ghost?: Ghost } | null {
   const at = e.target instanceof Element ? e.target : null;
   if (!at) return null;
+  const slot = at.closest<HTMLElement>('[data-loop-pad]');
+  if (slot) return fitsPad(sound) ? { drop: async () => putOnPad(sound, Number(slot.dataset.loopPad)), light: slot } : null;
   if (sound.type !== 'loop') {
     const sampler = at.closest<HTMLElement>('.dock-sampler'), pad = sampler && at.closest<HTMLElement>('[data-pad]');
     if (pad) return { drop: () => soundToPad(sound, sampler.dataset.track!, Number(pad.dataset.pad)), light: pad };

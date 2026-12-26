@@ -80,9 +80,19 @@ A change to the tuning, to the instrument or to an effect that changes the pitch
 
 After an import, the report opens once: how close the song is to BandLab's mixdown, in words first ("Matches BandLab's mix") with the numbers under it, then notes grouped by track. It stays available from the song menu, with a Copy button. It also lists the tracks by how far our own sound is from BandLab's, the worst first, while close ones share one line.
 
+## Looper
+
+It takes the dock's place on a computer and fills the screen on a phone. Each pad shows its state with a word, an icon and its border; a bar shows how far into its round it is. While the song says another tempo than the one that plays, a line above the pads says so.
+
+Above the pads are the effects for playing live: two fields to touch, Filter and Gate, and two buttons to hold, Stutter and Tape stop. They work on all loops together and only while they are held; Hold keeps a field on. Lavender shows what is held, and the value stands above the field in one line, shorter where the panel is narrow; there the buttons go under the fields. The Effects button in the top row folds them away, which also lets go of what is held. They begin folded on a phone, and the choice is remembered. What is recorded gets the filter, the gate and the stutter as effects with automation. The tape stop is only heard live, and says "Not recorded" meanwhile; so does a stutter that was held already when the recording began, until it is pressed again. Escape, Stop all and closing the Looper let go of everything, Hold included.
+
+## Voice training
+
+One dialog, from the Library and from the song menu, with three tabs: Your range, Warm-ups and Breathing. The microphone is on only between Start and Stop, and goes off when a tab is left. The range is named by the voices it is "closest to", never judged. In Warm-ups the bars are the notes to sing and the lavender line is the voice. With reduced motion, Breathing counts instead of moving a circle.
+
 ## Library
 
-The home page, and where the logo leads from everywhere. At the left All songs, From BandLab, your bands (once working together is switched on) and Deleted songs; on phones these are a row above the list, without icons, and go on in a second line when there are many. Bring my BandLab songs is below them, and on phones at the top of From BandLab. Each song is one row: its picture, or its tracks drawn small when it has none, the name, and below it where it comes from, the people, the last change, length, tempo and key. A click opens it, the button on the picture plays it, and the three dots hold everything else. The song changed last comes first; one that came from BandLab keeps BandLab's date until you change it. No feed, no trends, nobody else's songs.
+The home page, and where the logo leads from everywhere. At the left All songs, From BandLab, your bands (once working together is switched on) and Deleted songs; on phones these are a row above the list, without icons, and go on in a second line when there are many. Bring my BandLab songs is below them, and on phones at the top of From BandLab. Voice training comes last. Each song is one row: its picture, or its tracks drawn small when it has none, the name, and below it where it comes from, the people, the last change, length, tempo and key. A click opens it, the button on the picture plays it, and the three dots hold everything else. The song changed last comes first; one that came from BandLab keeps BandLab's date until you change it. No feed, no trends, nobody else's songs.
 
 With no songs yet the page shows how to bring them over, in three steps, and says plainly that BandLab's free accounts lose Studio on January 22, 2027.
 

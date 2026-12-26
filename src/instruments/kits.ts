@@ -181,9 +181,9 @@ const machineHat = (hz: number, hp: number, decay: number, air = 0.4): Hit => ({
   peak: 0.34, pan: 0.2,
   layers: [{ src: 'metal', hz, gain: 1, decay, hp }, noise(air, decay * 0.8, { hp })],
 });
-const skinHat = (decay: number, seed: number): Hit => ({
+const skinHat = (decay: number, seed: number, hp = 7000): Hit => ({
   peak: 0.34, pan: 0.25,
-  layers: [modes(900, 0.6, decay * 1.3, cymbal(seed, 60, 14), { hp: 5000 }), noise(1, decay, { hp: 7000, hold: 0.015 }), noise(0.5, 0.012, { bp: 4500 })],
+  layers: [modes(900, 0.6, decay * 1.3, cymbal(seed, 60, 14), { hp: (hp * 5) / 7 }), noise(1, decay, { hp, hold: 0.015 }), noise(0.5, 0.012, { bp: 4500 })],
 });
 const hats = (make: (decay: number) => Hit, open: number, closed = 0.07): Record<number, Hit> =>
   ({ 42: make(closed), 44: { ...make(closed * 0.7), peak: 0.24 }, 46: make(open) });
@@ -224,14 +224,14 @@ interface Kit {
 const small = { 54: tambourine(), 56: cowbell(), 70: shaker(), 75: claves() };
 
 const list: Kit[] = [
-  { id: 'studio-kit', name: 'Studio Kit', hits: { ...small, 36: skinKick(58, 0.38, 0.35), 37: rim(1700), 38: skinSnare(190, 0.22, 0.8, 0.24), 39: clap(1300, 0.18), ...hats((d) => skinHat(d, 3), 0.7, 0.15), ...skinToms(88, 0.6), 49: crash(5, 2.6), 51: ride(6, 2.4) } },
-  { id: 'rock-kit', name: 'Rock Kit', finish: { drive: 0.2 }, hits: { ...small, 36: skinKick(52, 0.45, 0.7), 37: rim(1500), 38: skinSnare(165, 0.3, 1.1, 0.36), 39: clap(1200, 0.22), ...hats((d) => skinHat(d, 13), 0.9, 0.09), ...skinToms(74, 0.8), 49: crash(15, 3), 51: ride(16, 2.6) } },
+  { id: 'studio-kit', name: 'Studio Kit', hits: { ...small, 36: skinKick(58, 0.38, 0.35), 37: rim(1700), 38: skinSnare(150, 0.22, 0.8, 0.4), 39: clap(1300, 0.18), ...hats((d) => skinHat(d, 3, 2500), 0.7, 0.15), 44: { ...skinHat(0.45, 3, 4500), peak: 0.3 }, ...skinToms(88, 0.6), 49: crash(5, 2.6), 51: ride(6, 2.4) } },
+  { id: 'rock-kit', name: 'Rock Kit', finish: { drive: 0.2 }, hits: { ...small, 36: skinKick(52, 0.45, 0.7), 37: rim(1500), 38: skinSnare(165, 0.3, 1.1, 0.36), 39: clap(1200, 0.22), ...hats((d) => skinHat(d, 13), 0.9, 0.18), ...skinToms(74, 0.8), 49: crash(15, 3), 51: ride(16, 2.6) } },
   { id: 'boom-kit', name: 'Boom Kit', hits: { ...small, 36: kick(48, 110, 0.03, 1.4, 0.15), 37: rim(1750, 0.03), 38: snare(180, 0.9, 0.16, 0.6, 0.2, 2600), 39: clap(1050, 0.24), ...hats((d) => machineHat(310, 7500, d, 0.1), 0.75, 0.08), ...machineToms(82, 0.7), 49: machineCymbal(330, 1.8, 0.4, -0.3), 51: machineCymbal(420, 1.1, 0.28, 0.35), 56: { ...cowbell(540, 0.5), pan: 0 } } },
   { id: 'club-kit', name: 'Club Kit', hits: { ...small, 36: kick(51, 260, 0.022, 0.55, 0.4, 0.15, 0.03), 37: rim(1900, 0.035), 38: snare(195, 0.8, 0.13, 0.9, 0.24, 1900), 39: clap(1250, 0.26), ...hats((d) => machineHat(430, 8000, d, 0.9), 0.55), ...machineToms(95, 0.55, 0.1), 49: machineCymbal(390, 1.9, 0.45, -0.3), 51: machineCymbal(520, 1.3, 0.3, 0.35) } },
   { id: 'trap-kit', name: 'Trap Kit', hits: { ...small, 36: kick(44, 190, 0.028, 0.95, 0.5, 0.45), 37: rim(2100, 0.04), 38: snare(215, 0.7, 0.1, 1.1, 0.19, 3200), 39: clap(1600, 0.2), ...hats((d) => machineHat(480, 9000, d, 0.6), 0.5, 0.045), ...machineToms(70, 0.8, 0.3), 49: machineCymbal(450, 2.2, 0.42, -0.3), 51: machineCymbal(600, 1, 0.26, 0.35), 70: shaker(8500, 0.05, 0.012) } },
-  { id: 'dusty-kit', name: 'Dusty Kit', finish: { drive: 0.25, hold: 2, steps: 90, lp: 7500 }, hits: { ...small, 36: skinKick(57, 1, 0.1), 37: rim(1300, 0.06), 38: skinSnare(205, 0.18, 0.7, 0.28), 39: clap(1000, 0.16), ...hats((d) => skinHat(d, 23), 0.45, 0.08), ...skinToms(84, 1.2), 49: crash(25, 1.6), 51: ride(26, 1.5) } },
+  { id: 'dusty-kit', name: 'Dusty Kit', finish: { drive: 0.25, hold: 2, steps: 90, lp: 7500 }, hits: { ...small, 36: skinKick(48, 0.6, 0.3), 37: rim(1300, 0.06), 38: skinSnare(205, 0.18, 0.7, 0.28), 39: clap(1000, 0.16), ...hats((d) => ({ ...skinHat(d, 23), peak: 0.5 }), 0.45, 0.08), ...skinToms(70, 0.9), 49: crash(25, 1.6), 51: ride(26, 1.5) } },
   { id: 'warehouse-kit', name: 'Warehouse Kit', finish: { drive: 0.3 }, hits: { ...small, 36: kick(47, 340, 0.016, 0.5, 0.5, 0.7, 0.05), 37: rim(1400, 0.07), 38: snare(170, 0.6, 0.1, 1, 0.16, 2400), 39: clap(1450, 0.3), ...hats((d) => machineHat(520, 7000, d, 0.7), 0.4, 0.05), ...machineToms(65, 0.45, 0.5), 49: machineCymbal(300, 2.4, 0.42, -0.3), 51: machineCymbal(470, 0.9, 0.3, 0.35) } },
-  { id: 'house-kit', name: 'House Kit', hits: { ...small, 36: kick(48, 160, 0.02, 0.8, 0.15, 0.6, 0.12), 37: rim(1650, 0.045), 38: snare(205, 0.6, 0.11, 0.85, 0.2, 2200), 39: clap(1150, 0.32), ...hats((d) => machineHat(400, 7200, d, 1.2), 0.42, 0.06), ...machineToms(105, 0.4), 49: machineCymbal(360, 1.7, 0.42, -0.3), 51: machineCymbal(500, 1.2, 0.3, 0.35), 70: shaker(7500, 0.06, 0.025) } },
+  { id: 'house-kit', name: 'House Kit', hits: { ...small, 36: kick(48, 160, 0.01, 0.4, 0.05, 1, 0.12), 37: rim(1650, 0.045), 38: snare(205, 0.6, 0.11, 0.85, 0.2, 2200), 39: clap(1150, 0.32), ...hats((d) => machineHat(400, 7200, d, 1.2), 0.42, 0.06), ...machineToms(105, 0.4), 49: machineCymbal(360, 1.7, 0.42, -0.3), 51: machineCymbal(500, 1.2, 0.3, 0.35), 70: shaker(7500, 0.06, 0.025) } },
   {
     id: 'percussion-kit', name: 'Percussion Kit',
     names: { 36: 'Box Drum Low', 38: 'Box Drum Slap', 42: 'Short Shaker', 46: 'Long Shaker', 54: 'Tambourine', 56: 'Cowbell', 60: 'High Bongo', 61: 'Low Bongo', 62: 'Muted Conga', 63: 'Open Conga', 64: 'Low Conga', 67: 'High Agogo', 68: 'Low Agogo', 75: 'Claves', 76: 'Woodblock', 81: 'Triangle' },

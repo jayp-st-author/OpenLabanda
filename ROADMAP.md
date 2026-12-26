@@ -21,11 +21,11 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Instruments and sounds](#instruments-and-sounds) | 16 | 2 | 1 | 4 | 23 |
 | [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
-| [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
+| [Exporting](#exporting) | 5 | 2 | 0 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
-| [Phones](#phones) | 1 | 2 | 3 | 0 | 6 |
-| [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 146 | 20 | 14 | 9 | 189 |
+| [Phones](#phones) | 3 | 2 | 1 | 0 | 6 |
+| [Later](#later) | 1 | 1 | 3 | 1 | 6 |
+| **All** | 149 | 21 | 10 | 9 | 189 |
 
 ## Milestones
 
@@ -57,7 +57,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Notes and drum patterns come along | ✅ | Tests; checked by hand. |
 | Effects, sends, automation and instruments come along | 🟡 | Every BandLab effect we know of has a counterpart, but most sound similar, not the same. Instruments we don't have get the closest match. The import report names them. |
 | Sounds exactly as on BandLab until you change it | ✅ | Plays BandLab's finished mix, and BandLab's version of each track you leave alone. Tests; checked by hand, by recording what the studio plays. |
-| A report that compares the song with BandLab's mix | ✅ | Tests; checked by hand. |
+| A report that compares the song with BandLab's mix | ✅ | It also lists how close our own instruments and effects come to BandLab's, track by track. Tests; the report itself checked by hand. |
 | Start from BandLab's own downloads: separate tracks, MIDI and the mix | ✅ | You type in the tempo. Clips, effects and mixer settings aren't in those files. Tests. |
 | Import MP3, WAV, M4A, AAC and OGG | ✅ | Your browser has to know the format. Tests; WAV and M4A checked by hand. |
 | Import a video and use its sound | ✅ | The pictures are left out. Tests; checked by hand. |
@@ -236,7 +236,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Master a song to sound like another one ◆ | ✅ | Choose a reference audio file to measure a smoothed tone curve and loudness match (only the curve and name are kept), or keep BandLab's learned mastering. Tests. |
 | Input level before mastering, set by hand or by itself | ✅ | Manual input knob plus Auto button calibrated to -18 LUFS. Tests. |
 | Master finished files, several at once | ✅ | Master files dialog in the Library and song menu processes one file at a time into one file or one ZIP. Tests. |
-| AutoMix ◆ | 🟡 | One press sets level, side, EQ, compression and a little room for every track, in four styles, with Before and After and a way back. Tests; checked by hand. Nobody has judged it by ear on real songs yet. |
+| AutoMix ◆ | 🟡 | One press sets level, side, EQ, compression and a little room for every track, in four styles, with Before and After and a way back. It tells voices from drums by their sound: right for 138 of 138 real voices and 10 of 11 drum recordings. Tests; checked by hand. Nobody has judged it by ear on real songs yet. |
 | Split a song into voice, drums, bass and the rest | ⬜ | Planned. |
 | Split into seven parts, strings and backing vocals ◆ | ⬜ |  |
 | 360 Reality Audio | ⬜ |  |
@@ -251,7 +251,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Every track as its own file | ✅ | WAV, MP3 or M4A (when supported), all starting together at equal length, in a ZIP. Tests. |
 | One track by itself | ✅ | Choose Export this track in the track menu or tick one track in Export to get the file directly. Tests. |
 | One clip as sound or MIDI | ✅ | WAV or MIDI for one clip, ZIP for several. Tests; checked by hand. |
-| Video or picture of the song | ⬜ |  |
+| Video or picture of the song | 🟡 | An MP4 with the song's picture, title and a moving waveform, square, tall or wide. Only in browsers that can make H.264 and AAC; the others don't show it. Tests; checked by hand in Chromium. |
 
 ## Sharing and working together
 
@@ -280,8 +280,8 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Listen, record and make small edits on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
 | The full editor on a phone | 🟡 | Built, and checked in a browser at phone size. Nobody has tried it on a real phone yet. Tests. |
 | Automation on a phone | ✅ | Arm a track while playing, or tap the line to add points, drag to move and tap a point to see its value or delete it. Tests. |
-| Looper | ⬜ |  |
-| Performance effects for the looper: filter and gate pads, stutter, tape stop | ⬜ |  |
+| Looper | ✅ | On computers and phones. 16 pads: the 8 loops of a pack and 8 of your own. They start and stop on the bar, and what you play goes into the song as clips. Tests; tried by hand in the browser, nobody has judged it by ear yet. |
+| Performance effects for the looper: filter and gate pads, stutter, tape stop | ✅ | Two fields and three buttons over the pads, for mouse, finger and keyboard, with Hold. What you record gets them as effects with automation, except the tape stop. Tests; looked at in a browser. |
 | A safe sound mode for Android phones with trouble | ⬜ |  |
 
 ## Later
@@ -290,7 +290,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 |---|:-:|---|
 | Community presets and plugins | ⬜ | Planned after January 22, 2027. |
 | A practice tool that slows a song down to a standstill | 🟡 | Clips play from a quarter of the speed to four times it, in any key. No standstill, and no screen for practising. |
-| Voice training: your range, warm-ups and breathing | ⬜ |  |
+| Voice training: your range, warm-ups and breathing | ✅ | Finds your lowest and highest note, five warm-ups that stay inside them and show your voice beside the notes, and three breathing patterns. Tests; nobody has sung into it yet. |
 | Film yourself with your song | ⬜ |  |
 | Lyric videos | ⬜ |  |
 | Videos made by AI | ➖ | We don't make music, sounds or pictures with AI. |

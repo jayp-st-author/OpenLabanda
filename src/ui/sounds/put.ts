@@ -3,8 +3,8 @@ import type { Asset, Id, Project, Region, Track } from '../../model/types.ts';
 import { addRegion, barLength, editTrack, findTrack, newId, newMidiRegion, regionEnd, setTempo } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { defaultInstrumentParams, instrumentById } from '../../instruments/registry.ts';
-import { LOOP_VOLUME, loopLength, loopNotes, recordingClip, settingFor, singleNote } from '../../sounds/fit.ts';
-import type { Recording, Single, Sound } from '../../sounds/types.ts';
+import { LOOP_VOLUME, loopLength, loopNotes, recordingClip, settingFor, singleNote, wholeBeats } from '../../sounds/fit.ts';
+import type { Loop, Recording, Single, Sound } from '../../sounds/types.ts';
 import { createTrack, currentTrack, edit, inOneStep, song } from '../actions.ts';
 import { setSound } from '../dock/drumSounds.ts';
 import { fillPad, newPad } from '../dock/padEdits.ts';
@@ -24,6 +24,30 @@ export function clipFrom(sound: Sound, start: number, p: Project): Region {
   return newMidiRegion(start, instrumentById(sound.on)!.pads ? note.duration : barLength(p), [note], sound.name);
 }
 
+/** Seconds over which a recording that is cut off in the middle fades, so that it doesn't click. */
+export const CUT_FADE = 0.005;
+/** One round of a loop. A recording without a tempo gets whole bars. */
+export function roundFrom(sound: Loop | Recording, p: Project): Region {
+  const clip = clipFrom(sound, 0, p), bar = barLength(p);
+  if (clip.type === 'midi') return { ...clip, loopLength: clip.duration };
+  const length = sound.bpm ? wholeBeats(clip.duration, p.bpm) : Math.max(1, Math.ceil(clip.duration / bar - 1e-6)) * bar;
+  return { ...clip, duration: length, loopLength: length, fadeOut: CUT_FADE };
+}
+/** How loud a new track for it is. */
+export const volumeOf = (sound: Sound): number => (sound.type === 'loop' ? LOOP_VOLUME : 1);
+
+/** Rounds from `start` on as one clip. If the first had begun before, what is left of it is a clip by itself. */
+export function roundsOf(round: Region, { start, duration, into }: { start: number; duration: number; into: number }): Region[] {
+  const length = round.loopLength, left = length - into;
+  if (!into) return [{ ...round, id: newId(), start, duration, loopLength: duration > length + 1e-6 ? length : 0 }];
+  const goesOn = duration > left + 1e-6;
+  const rest: Region = {
+    ...round, id: newId(), start, duration: Math.min(duration, left), loopLength: 0, offset: into * (round.type === 'audio' ? round.playbackRate : 1),
+    fadeOut: goesOn ? 0 : round.fadeOut,
+  };
+  return goesOn ? [rest, ...roundsOf(round, { start: start + left, duration: duration - left, into: 0 })] : [rest];
+}
+
 const assetFor = ({ id, name, ext, seconds }: Recording): Asset => ({ id, name, kind: 'audio', ext, duration: seconds });
 /** The file goes to the song, which from then on doesn't need the one in the panel. Null when another song is open by then. */
 async function bring(sound: Recording): Promise<Asset | null> {
@@ -34,6 +58,17 @@ async function bring(sound: Recording): Promise<Asset | null> {
   return assetFor(sound);
 }
 const withAsset = (p: Project, asset: Asset | null): Project => (asset ? { ...p, assets: { ...p.assets, [asset.id]: asset } } : p);
+
+/** The song at another tempo and in another key, with everything in its bar. */
+const inSetting = (p: Project, { bpm, key }: Pick<Project, 'bpm' | 'key'>): Project => (
+  p.bpm === bpm && p.key === key ? p : { ...setTempo(p, bpm, useView.getState().stretchWithTempo), key }
+);
+/** A new track that plays clips of one sound. */
+function trackFor(sound: Sound, regions: Region[], label: string, made: Partial<Track> = {}): Id {
+  const def = sound.type === 'audio' ? null : instrumentById(sound.on)!;
+  const instrument = def && { id: def.id, params: defaultInstrumentParams(def) };
+  return createTrack(!def ? 'audio' : def.pads ? 'drums' : 'instrument', def?.name ?? sound.name, { regions, instrument, ...made }, label);
+}
 
 const plays = (t: Track, sound: Sound): boolean => (sound.type === 'audio' ? t.kind === 'audio' : t.kind !== 'audio' && instrumentOf(t).id === sound.on);
 /** Nothing on it that another instrument would change or lose. */
@@ -57,7 +92,7 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region 
   const { bpm, key } = useTransportState.getState().recording ? p : settingFor(sound, p);
   // Everything stays in its bar.
   const k = p.bpm / bpm, playhead = transport.position() * k;
-  const tuned = (x: Project): Project => (k === 1 && key === x.key ? x : { ...setTempo(x, bpm, useView.getState().stretchWithTempo), key });
+  const tuned = (x: Project): Project => inSetting(x, { bpm, key });
   const clip = clipFrom(sound, at * k, { ...p, bpm, key });
   const def = sound.type === 'audio' ? null : instrumentById(sound.on)!;
   const kind = !def ? 'audio' : def.pads ? 'drums' : 'instrument';
@@ -71,13 +106,36 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region 
     to = '';
     inOneStep(() => {
       edit(label, (x) => withAsset(tuned(x), asset));
-      to = createTrack(kind, def?.name ?? sound.name, { regions: [clip], instrument, ...(sound.type === 'loop' && { volume: LOOP_VOLUME }) }, label);
+      to = trackFor(sound, [clip], label, { volume: volumeOf(sound) });
     });
   }
   if (k !== 1) transport.seek(playhead);
   useStudio.getState().selectRegions([clip.id], to);
   usedSound(sound.id);
   return clip;
+}
+
+/** A loop that was played, the clips it made, and its file if it is a recording. */
+export interface Played { sound: Loop | Recording; clips: Region[]; file: Blob | null }
+/** Everything that was played together, each on a new track, as one step. The song gets the tempo and key it was played in, like from a first loop. `more` is what else each track gets. */
+export function addPlayed(all: readonly Played[], played: Pick<Project, 'bpm' | 'key'>, volume: number, more: () => Partial<Track>): void {
+  const p = song(), label = 'Record the Looper';
+  const hasKey = all.some(({ sound }) => sound.type === 'loop' && sound.key);
+  const setting = { bpm: played.bpm, key: p.key ?? (hasKey ? played.key : null) };
+  const playhead = transport.position() * p.bpm / setting.bpm;
+  inOneStep(() => {
+    edit(label, (x) => inSetting(x, setting));
+    for (const { sound, clips, file } of all) {
+      if (sound.type === 'audio') {
+        if (file && !song().assets[sound.id]) keepFile(sound.id, file);
+        edit(label, (x) => withAsset(x, assetFor(sound)));
+      }
+      trackFor(sound, clips, label, { volume: volumeOf(sound) * volume, ...more() });
+      usedSound(sound.id);
+    }
+  });
+  if (setting.bpm !== p.bpm) transport.seek(playhead);
+  useStudio.getState().selectRegions(all.flatMap(({ clips }) => clips.map((r) => r.id)));
 }
 
 /** Pads hold sound, so a note of an instrument is played into one, in the key of the song. Null when another song is open by then. */

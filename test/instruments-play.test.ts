@@ -44,6 +44,16 @@ test('a closed hat cuts an open one, and only then', async () => {
   for (const [open, choked] of drops) { expect(open).toBeGreaterThan(-60); expect(open - choked).toBeGreaterThan(25); }
 });
 
+test('a key let go, written down as the softest hit, lets a hat ring on', async () => {
+  for (const pitch of [44, 46]) {
+    const [alone, followed] = await Promise.all([false, true].map((soft) => render(get('studio-kit'), 0.4, (n) => {
+      n.play(pitch, 100 / 127, 0.05, 0.1);
+      if (soft) n.play(pitch, 1 / 127, 0.13, 0.1);
+    })));
+    expect(Math.abs(db(rms(cut(followed!, 0.15, 0.19)) / rms(cut(alone!, 0.15, 0.19))))).toBeLessThan(0.5);
+  }
+});
+
 test('notes a kit has no pad for play the nearest drum', async () => {
   const [a, b] = await Promise.all([35, 36].map((p) => render(get('club-kit'), 0.3, (n) => n.play(p, 0.8, 0.01, 0.1))));
   expect(a![0]).toEqual(b![0]);
@@ -81,6 +91,14 @@ test.each([['boom-bass', 36, 4, -36], ['synth-bass', 36, 8, -36], ['tine-piano',
   const s = await render(get(id), 1.2, (n) => n.play(pitch, 0.8, 0.01, 1.1));
   const hz = 440 * 2 ** ((pitch - 69) / 12) * harmonic;
   expect(db(probe(s[0], hz, 0.7 * RATE, 0.4 * RATE).level / rms(cut(s, 0.7, 1.1)))).toBeGreaterThan(least);
+});
+
+test.each([[38, 0.3], [48, 0.3], [60, 0.8]])('the electric piano keeps its own pitch under the overtones: note %i at %f', async (pitch, velocity) => {
+  const s = await render(get('tine-piano'), 1.6, (n) => n.play(pitch, velocity, 0.01, 1.5)), hz = 440 * 2 ** ((pitch - 69) / 12);
+  for (const at of [0.02, 0.2, 0.5, 1.2]) {
+    const [first, second] = [1, 2].map((h) => probe(s[0], hz * h, Math.round(at * RATE), Math.round((8 / hz) * RATE)).level);
+    expect(db(first! / second!)).toBeGreaterThan(-6);
+  }
 });
 
 // --- Sampler ---
@@ -367,7 +385,7 @@ test('ids are unique, defaults are in range and names are neutral', () => {
 test.each([
   ['Grand Piano', 'piano', 'grand-piano'], ['Deep 808', 'synth-bass', 'boom-bass'], ['Warm Strings', 'strings', 'warm-strings'],
   ['Trap Kit', 'drum-machine', 'trap-kit'], ['acoustic-nylon-guitar', 'guitars', 'nylon-guitar'], ['Electric Guitar Clean', 'guitars', 'clean-guitar'],
-  ['808 Kit', 'creators-kit', 'boom-kit'], ['Lo-Fi Drums', '', 'dusty-kit'], ['Synth Bass 1', 'bass', 'synth-bass'], ['Upright Bass', 'bass', 'upright-bass'],
+  ['808 Kit', 'creators-kit', 'boom-kit'], ['Atlanta Hip Hop', 'drum-machine', 'trap-kit'], ['Lo-Fi Drums', '', 'dusty-kit'], ['Synth Bass 1', 'bass', 'synth-bass'], ['Upright Bass', 'bass', 'upright-bass'],
   ['Church Organ', 'synth-keys', 'pipe-organ'], ['Supersaw', 'synth-leads', 'stacked-lead'], ['Steel Drums', '', 'steel-pan'], ['Electric Piano', 'piano', 'tine-piano'],
   ['Garage Kit', '', 'house-kit'], ['UK Garage Drums', '', 'house-kit'], ['Organic Pad', '', 'warm-pad'], ['Warm Tones Pad', '', 'warm-pad'],
   ['Growl Sax', '', 'reed-lead'], ['Growl Bass', '', 'detuned-bass'], ['Clav', '', 'funk-keys'], ['English Horn', '', 'clarinet'], ['Orchestral Harp', '', 'harp'], ['Finnish Kantele', 'strings', 'zither'],

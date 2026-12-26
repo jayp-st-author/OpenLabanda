@@ -117,6 +117,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
             <hr />
             {link({ view: 'deleted', name: 'Deleted songs', icon: <Icon name="trash" /> }, bin.songs.length)}
             {!phone && <button type="button" onClick={openBandlabDialog}><Icon name="bring" /><span>{BRING_SONGS}</span></button>}
+            <button type="button" aria-haspopup="dialog" onClick={() => run(import('../voice/VoiceDialog.tsx').then((v) => v.openVoice()))}><Icon name="mic" /><span>Voice training</span></button>
           </nav>
           <p className="dim">
             {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
