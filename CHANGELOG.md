@@ -12,6 +12,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Links to the studio show a picture and a description, and addresses that don't exist lead back to it.
 - A browser that is too old for the studio says so instead of showing an empty page.
 - If you already use Splice, the Sounds panel can show the sounds it keeps on your computer: under Your sounds, press Use your Splice sounds and choose the folder. Browse, search, hear and drag them like all others. Nothing in the folder is changed or uploaded. Chrome and Edge remember the folder; in Firefox and Safari you choose it on each visit. OpenLabanda.Studio isn't a partner of Splice and earns nothing from it.
+- Bring your whole BandLab Library over with two clicks: Bring my BandLab songs opens BandLab, and the bookmark there sends every song into the studio you already have open, where you can go on working. With the browser extension it is one click, the next time only what is new comes, and songs you deleted stay away.
+- Songs you bring over from BandLab also go online into your own account by themselves, one after the other, and only you can open them until you share one. These songs wait for the next day once everybody together has sent 9 GB; sharing a song yourself never waits. They fill at most 80 % of the shared space, so there is room to share new songs. A song you bring over on two computers is there once, and copies you made stay on your computer. You can pause it or turn it off in the Library. For songs that came over while you weren't signed in, it asks first. For people who were invited.
 - While you drag a file or a sound over the studio, the timeline shows which track it will land on, or that it gets a new one, and at which bar it will start.
 - Your own sounds can follow you to your other devices: turn on Keep my sounds online in Sounds, under Your sounds. Up to 500 MB a person. For people who were invited.
 - Practice, in the bottom bar and the song menu: play a part of the song slower (25 to 100 %) at the same pitch, round and round, a little faster each time if you like, and without the track you play yourself. Your song doesn't change.
@@ -108,6 +110,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 ### Changed
 
 - Without an account, your visit no longer has anything to do with Google. The part for signing in loads only when you open Sign in, Share, an invitation or a link to a published song, or when you are signed in.
+- Sounds take much less room, with every sample as it was: online half to two thirds of what imported songs took before, in this browser for recordings from microphones with 16 or 24 bits, and in project files of imported songs.
 - Track rows are easier to tell apart: a dark gap after each one, and a hint of the track's colour over the whole row, a little stronger on the chosen track. The grid ends at the last track.
 - Imported tracks that play with OpenLabanda.Studio's own sounds are closer to BandLab's. Measured on 53 tracks of six real songs: drums are off by 2.6 dB in loudness and 5.5 in tone, which was 5.6 and 8.4; instruments by 1.6 and 4.6, which was 1.8 and 5.0. For that, the Studio, Rock, Dusty and House kits, Tine Electric Piano, Zither, Boom Bass, Synth Bass and Pizzicato Strings changed, so your own songs with them sound a little different. BandLab's Atlanta kits now play with the Trap Kit, and rap tuning is closer. For the last two, import the song again.
 - Auto Wah sways as far as BandLab's, a quarter of before, and begins at the same point. Songs that use it sound different.
@@ -132,6 +135,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 - Escape in the middle of a drag leaves everything as it was, also what you could redo. That goes for clips, automation points, markers, the loop on the ruler and the order of tracks.
 - When someone else changes the tempo of a song you share, your playback loop stays on its bars.
+- Exported tracks that are louder than full level are no longer cut flat. All files of the export get quieter by the same amount, so they still add up to the mix, and Export says by how much. 32-bit WAV stays as it is.
+- MP3 files start and end exactly where the song does, so loops have no gap and an MP3 put back into a song sits in place. Before, the sound began 25 ms late and the file was 49 ms too long.
+- Ctrl+Y (Cmd+Y on a Mac) does an undone step again, like Ctrl+Shift+Z.
 - Sound files from your computer can be dropped on the lower pads of the Looper. They are kept under Your sounds, and several fill the next empty pads. Before, they went into the song.
 - A loop dragged from Sounds onto a pad of the sampler is played into that pad, in the key and tempo of the song. Before, the pad lit up and nothing happened.
 - Several files dropped on a pad of the sampler fill that pad and the ones after it, as one step. Before, only the first was used.

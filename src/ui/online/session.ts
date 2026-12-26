@@ -8,6 +8,7 @@ import { songs } from '../../online/songs.ts';
 import { closeSong } from '../song.ts';
 import { toastError } from '../toast.ts';
 import { keep } from './keep.ts';
+import { watchQueue } from './queue.ts';
 import { linkedPerson, openOnline, unlinkAll, watchRoom } from './room.ts';
 import { setMe, useOnline } from './state.ts';
 
@@ -36,6 +37,8 @@ export async function refreshMe(id: string, email: string, name?: string): Promi
   setMe({ id, email, ...await whoami(name) });
 }
 
+/** When that was last done, in ms. */
+let refreshed = 0;
 export async function refreshLists(): Promise<void> {
   const { me } = useOnline.getState();
   if (!me) return;
@@ -43,7 +46,8 @@ export async function refreshLists(): Promise<void> {
     if (me.invited) useOnline.setState({ songs: [], invites: await myInvites() });
     return;
   }
-  const [mine, invites, groups] = await Promise.all([songs(), myInvites(), bands()]);
+  const [mine, invites, groups] = await Promise.all([songs(useOnline.getState().songs ?? []), myInvites(), bands()]);
+  refreshed = Date.now();
   useOnline.setState({ songs: mine, invites, bands: groups });
 }
 export const refreshQuietly = (): void => { refreshLists().catch((e) => console.debug('Online:', e)); };
@@ -130,7 +134,7 @@ export function warmUp(): Promise<void> {
 export function watchOnline(): () => void {
   if (!onlineAvailable) return () => {};
   watchRoom();
-  const off: (() => void)[] = [];
+  const off = [watchQueue()];
   let stopped = false;
   let tries: ReturnType<typeof setTimeout> | undefined;
   let started = false;
@@ -164,7 +168,8 @@ export function watchOnline(): () => void {
   readAddress();
   // Signed in in another tab.
   const onStorage = () => { if (remembered()) start(true); };
-  const onFocus = () => { if (document.visibilityState === 'visible') refreshQuietly(); };
+  // With 500 songs that is a thousand small reads.
+  const onFocus = () => { if (document.visibilityState === 'visible' && Math.abs(Date.now() - refreshed) > 60_000) refreshQuietly(); };
   window.addEventListener('hashchange', readAddress);
   window.addEventListener('storage', onStorage);
   document.addEventListener('visibilitychange', onFocus);

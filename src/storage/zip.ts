@@ -1,6 +1,6 @@
 /**
  * ZIP files without loading them: the writer keeps blobs as they are, the reader fetches only the parts
- * it needs. Entries are written uncompressed, because audio hardly gets smaller. Handles ZIP64.
+ * it needs. Entries are written uncompressed unless asked otherwise. Handles ZIP64.
  */
 import { crc32 } from '../engine/crc.ts';
 import { checksum } from '../engine/files.ts';
@@ -11,6 +11,8 @@ export { crc32 };
 export interface ZipEntry {
   name: string;
   data: Blob | Uint8Array<ArrayBuffer> | string;
+  /** Compress it if that saves more than a tenth. */
+  smaller?: boolean;
 }
 
 export interface Zip {
@@ -37,6 +39,24 @@ function record(...fields: [2 | 4 | 8, number][]): Uint8Array<ArrayBuffer> {
   return new Uint8Array(view.buffer);
 }
 
+const toBlob = (data: ZipEntry['data']): Blob => (data instanceof Blob ? data : new Blob([data]));
+
+/** The entries that are worth compressing, four at a time: browsers do each on another core. */
+async function deflate(entries: ZipEntry[]): Promise<Map<ZipEntry, Blob>> {
+  const out = new Map<ZipEntry, Blob>();
+  const queue = globalThis.CompressionStream ? entries.filter((e) => e.smaller) : [];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let entry = queue.shift(); entry; entry = queue.shift()) {
+      const blob = toBlob(entry.data);
+      // Should it fail, the entry goes in as it is. Browsers that don't know the format throw right here.
+      let packed = blob;
+      try { packed = await new Response(blob.stream().pipeThrough(new CompressionStream('deflate-raw'))).blob(); } catch { /* As it is. */ }
+      if (packed.size < blob.size * 0.9) out.set(entry, packed);
+    }
+  }));
+  return out;
+}
+
 /** `zip64` forces the large-file format, which is otherwise used only where needed. */
 export async function writeZip(entries: ZipEntry[], { zip64 = false } = {}): Promise<Blob> {
   const now = new Date();
@@ -47,25 +67,28 @@ export async function writeZip(entries: ZipEntry[], { zip64 = false } = {}): Pro
   const seen = new Set<string>();
   let offset = 0;
   let directorySize = 0;
-  for (const { name, data } of entries) {
+  const deflated = await deflate(entries);
+  for (const each of entries) {
+    const { name, data } = each;
     if (seen.has(name)) throw new Error(`Two files are both called "${name}". Rename one of them.`);
     seen.add(name);
     const path = new TextEncoder().encode(name);
-    const blob = data instanceof Blob ? data : new Blob([data]);
+    const blob = toBlob(data);
+    const packed = deflated.get(each) ?? blob;
     const crc = await checksum(blob);
     const { size } = blob;
     const big = zip64 || size >= MAX32 || offset >= MAX32;
-    // UTF-8 names, stored.
+    // UTF-8 names, stored or deflated.
     const common: [2 | 4 | 8, number][] = [
-      [2, big ? 45 : 20], [2, 0x800], [2, 0], [2, time], [2, date], [4, crc], [4, big ? MAX32 : size], [4, big ? MAX32 : size], [2, path.length],
+      [2, big ? 45 : 20], [2, 0x800], [2, packed === blob ? 0 : 8], [2, time], [2, date], [4, crc], [4, big ? MAX32 : packed.size], [4, big ? MAX32 : size], [2, path.length],
     ];
     const local = record([4, 0x04034b50], ...common, [2, big ? 20 : 0]);
-    const localExtra = big ? record([2, 1], [2, 16], [8, size], [8, size]) : record();
-    const extra = big ? record([2, 1], [2, 24], [8, size], [8, size], [8, offset]) : record();
+    const localExtra = big ? record([2, 1], [2, 16], [8, size], [8, packed.size]) : record();
+    const extra = big ? record([2, 1], [2, 24], [8, size], [8, packed.size], [8, offset]) : record();
     const entry = record([4, 0x02014b50], [2, big ? 45 : 20], ...common, [2, extra.length], [2, 0], [2, 0], [2, 0], [4, 0], [4, big ? MAX32 : offset]);
-    parts.push(local, path, localExtra, blob);
+    parts.push(local, path, localExtra, packed);
     directory.push(entry, path, extra);
-    offset += local.length + path.length + localExtra.length + size;
+    offset += local.length + path.length + localExtra.length + packed.size;
     directorySize += entry.length + path.length + extra.length;
   }
   const count = entries.length;

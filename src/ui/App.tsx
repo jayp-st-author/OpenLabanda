@@ -13,7 +13,7 @@ import { openAddress, watchAddress } from './home/address.ts';
 import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
 import { type DropPlace, receiveSong, takeFiles } from './files.ts';
-import { LIBRARY_READY, LibraryScreen, receiveSongs } from './library.tsx';
+import { LIBRARY_READY, receiveSongs } from './library.tsx';
 import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
 import { watchRest } from './rest-watch.ts';
@@ -59,7 +59,7 @@ function keepFocus(e: MouseEvent): void {
 
 export function App() {
   const screen = useApp((s) => s.screen);
-  const receiving = useApp((s) => !!s.busy?.cancel || !!s.library);
+  const receiving = useApp((s) => !!s.busy?.cancel);
   const phone = useView((s) => s.size === 'phone');
   const mapping = useMapping((s) => s.on);
   const sounds = useSounds((s) => s.open);
@@ -129,7 +129,6 @@ export function App() {
         </div>
       ))}
       {dragging && <div className="app-drop">Drop to open</div>}
-      <LibraryScreen />
       <Busy />
       <Interrupted />
       <DialogHost />

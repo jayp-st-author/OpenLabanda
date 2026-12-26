@@ -22,3 +22,30 @@ test('never go out with the pass of another person', async () => {
   await ask('who');
   expect(sent).toEqual(['Bearer pass of b0', 'Bearer pass of b0']);
 });
+
+test('a sign-in that ran out isn\'t the same as a song that is private', async () => {
+  const { read } = await import('../src/online/client.ts');
+  auth.currentUser = user('b0');
+  for (const [status, error, as] of [[401, 'Permission denied', 403], [401, 'Auth token is expired', 401], [403, '', 403], [503, '', 503]] as const) {
+    vi.stubGlobal('fetch', async () => Response.json({ error }, { status }));
+    await expect(read('songs/x')).rejects.toMatchObject({ status: as });
+  }
+});
+
+test('a song that can\'t be read just now stays on the list as it was, and the others are new', async () => {
+  const { songs } = await import('../src/online/songs.ts');
+  auth.currentUser = user('b0');
+  let broken: RegExp = /songs\/b/;
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const at = String(url);
+    if (broken.test(at)) return Response.json({}, { status: 503 });
+    if (at.includes('/mine/')) return Response.json({ a: 'owner', b: 'owner', c: 'owner' });
+    return Response.json(at.includes('/edits/') ? 5 : { title: 'New name', by: 'B' });
+  });
+  const known = [{ id: 'b', name: 'Old name', owner: 'B', role: 'owner' as const, at: 9 }];
+  expect((await songs(known)).map((x) => [x.id, x.name])).toEqual([['b', 'Old name'], ['a', 'New name'], ['c', 'New name']]);
+  expect((await songs()).map((x) => x.id)).toEqual(['a', 'c']);
+  // Without any of them it isn't an empty list.
+  broken = /songs/;
+  await expect(songs()).rejects.toMatchObject({ status: 503 });
+});

@@ -37,21 +37,22 @@ interface Sound { file: string; bytes: number; ready: boolean; hold?: string; go
  */
 interface About { name: string; tags?: string[]; bpm?: number; key?: string; follows?: boolean; duration: number; ext: string; addedAt: number; changedAt: number; sent: number; gone?: undefined }
 type Own = About | { gone: true; changedAt: number };
-/** A stored file, in one or more parts. `in`: the songs, published songs and own sounds that use it. `gone`: nobody does, so it is on its way out. */
-interface Stored { key: string; by: string; bytes: number; sha: string; type: string; packed: boolean; song: string; asset: string; in?: Record<string, true>; ready?: boolean; gone?: boolean; versions?: string[] }
+/** A stored file, in one or more parts. `packed`: true for gzip, 'flac' for FLAC in the app's envelope. `in`: the songs, published songs and own sounds that use it. `gone`: nobody does, so it is on its way out. */
+interface Stored { key: string; by: string; bytes: number; sha: string; type: string; packed: boolean | 'flac'; song: string; asset: string; in?: Record<string, true>; ready?: boolean; gone?: boolean; versions?: string[] }
 /**
  * How full the bucket is. `used` counts what is settled. A file is in `open` as long as a link to send it may still work,
  * and until its objects are deleted when nobody wants it any more. It counts all that time, with every version that was
- * seen of it. `done`: it has arrived.
+ * seen of it. `done`: it has arrived. `day`: the bytes that everybody together asked room for on that day (UTC), also for
+ * files that never came.
  */
-interface Store { used?: number; open?: Record<string, { bytes: number; until: number; done?: boolean; gone?: boolean }> }
+interface Store { used?: number; day?: { on: string; bytes: number }; open?: Record<string, { bytes: number; until: number; done?: boolean; gone?: boolean }> }
 /**
  * `owner`: runs the studio. `since`: when they signed in. `gone`: they are deleting their account. `undo`: takes back what this
  * request made and what deleting the account might not find, should that have begun meanwhile.
  */
 interface Person { undo: (() => Promise<unknown>)[]; id: string; mail: string; key: string; verified: boolean; pass: boolean; admin: boolean; owner: boolean; since: number; gone?: boolean; name: string | null; handle?: string }
 interface Account { project_id: string; client_email: string; private_key: string }
-interface World { fetch: typeof fetch; now(): number; /** Bytes in one part of a file. */ part: number; /** Bytes in the whole bucket. */ total: number; /** Bytes of one person's own sounds. */ own: number }
+interface World { fetch: typeof fetch; now(): number; /** Bytes in one part of a file. */ part: number; /** Bytes in the whole bucket. */ total: number; /** Bytes that may be reserved in a day before queued ones wait. */ day: number; /** Bytes of one person's own sounds. */ own: number }
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -59,8 +60,12 @@ const DAY = 24 * 60 * MINUTE;
 const LINK = 10 * MINUTE;
 /** The store only looks at the time when an upload begins, so a slow one may arrive this long after its link ran out. */
 const LATE = 60 * MINUTE;
-/** The real stop is Backblaze's own cap at 10 GB. What a link used twice leaves behind has to fit in between. */
-const TOTAL = 9_500_000_000;
+/** In GB, unless STORE_GB says otherwise. The real stop is Backblaze's own cap at 10 GB. What a link used twice leaves behind has to fit in between. */
+const TOTAL = 9.5;
+/** In GB, unless DAY_GB says otherwise: songs that go online by themselves share this much a day, over everybody. */
+const DAILY = 9;
+/** How much of the whole they may fill. The rest is for sharing by hand, or one person's old library would take the room from everybody. */
+const SHARE = 0.8;
 /** Small, because that is what each use of a link can add. */
 const PART = 16_000_000;
 /** What one request does at most to clear up: so many versions looked at, so many deleted, and for so long. */
@@ -69,7 +74,8 @@ const CLEAR = 200;
 const SPAN = 3000;
 /** The app never sends a larger sound. */
 const LARGEST = 1_000_000_000;
-const SONGS = 100;
+const SONGS = 500;
+const BAND_SONGS = 100;
 /** Own sounds of one person: their bytes, and how many. As many deleted ones are remembered. */
 const OWN = 500_000_000;
 const OWN_SOUNDS = 500;
@@ -98,7 +104,9 @@ const SETTINGS = ['FIREBASE_SERVICE_ACCOUNT', 'FIREBASE_DATABASE_URL', 'B2_KEY_I
 /** Its text is for the person who asked. Any other error may hold a secret, so nobody gets to see it. */
 class Refusal extends Error {
   readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  /** What else the answer says. */
+  readonly more: Json;
+  constructor(status: number, message: string, more: Json = {}) { super(message); this.status = status; this.more = more; }
 }
 const PRIVATE = () => new Refusal(403, 'This song is private.');
 const CLOSED = () => new Refusal(403, 'This band is private.');
@@ -152,6 +160,9 @@ function aboutOf(ask: Json): Omit<About, 'changedAt' | 'sent'> {
     ...(ask.key === null ? {} : { key: text(ask.key, /^[A-G][#b]?m?$/, 'key') }), ...(ask.follows === false ? { follows: false } : {}),
   };
 }
+/** A setting in GB, as bytes. Missing, or nothing that makes sense, it is `usual`. The largest sound has to fit. */
+const gigabytes = (x: string | undefined, usual: number): number => { const n = Number(x?.trim() || usual); return Math.round((n >= 1 && n <= 1_000_000 ? n : usual) * 1e9); };
+const inGb = (bytes: number): string => `${Math.round(bytes / 1e8) / 10} GB`;
 /** Ten at a time. */
 async function each<T>(list: T[], work: (x: T) => Promise<unknown>): Promise<void> {
   for (let i = 0; i < list.length; i += 10) await Promise.all(list.slice(i, i + 10).map(work));
@@ -175,7 +186,9 @@ export function sign(method: string, address: URL, headers: Record<string, strin
 }
 
 export function doorman(env: Env, world: Partial<World> = {}): (request: Request) => Promise<Response> {
-  const { fetch: ask, now, part: PART_SIZE, total: ROOM, own: OWN_ROOM }: World = { fetch: (...a) => fetch(...a), now: Date.now, part: PART, total: TOTAL, own: OWN, ...world };
+  const { fetch: ask, now, part: PART_SIZE, total: ROOM, day: DAY_ROOM, own: OWN_ROOM }: World = {
+    fetch: (...a) => fetch(...a), now: Date.now, part: PART, total: gigabytes(env.STORE_GB, TOTAL), day: gigabytes(env.DAY_GB, DAILY), own: OWN, ...world,
+  };
   const setting = (name: string): string => {
     const value = env[name]?.trim();
     if (!value) throw new Refusal(500, `The online studio isn't set up yet: ${name} is missing.`);
@@ -426,7 +439,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     return list.slice(i);
   }
   const sizeIn = (list: Version[]) => list.reduce((sum, v) => sum + v.bytes, 0);
-  /** Deletes what is stored of a file, except for `keep`, and looks again. 0: nothing is left. Otherwise the bytes that still are, at least 1. */
+  /** Deletes what is stored of a file, except for `keep`, and looks again. `left` 0: nothing is. Otherwise the bytes that still are, at least 1. */
   async function clear(file: string, keep: string[]): Promise<number> {
     let left: Version[] = [];
     for (let round = 0; round < 2; round++) {
@@ -444,6 +457,12 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
   const whole = (file: string, bytes: number, list: Version[]) => Array.from({ length: partsOf(bytes) }, (_, i) => list.find((v) => v.key === `${file}/${i}` && v.bytes === sizeOf(bytes, i))?.id);
 
   const without = <T>(all: Record<string, T> | undefined, key: string): Record<string, T> => { const { [key]: _, ...rest } = all ?? {}; return rest; };
+  /** What was reserved today. No two servers' clocks are the same, so a day that has begun on one doesn't end again on the next. */
+  const dayOf = (s: Store | null): { on: string; bytes: number } => {
+    const on = new Date(now()).toISOString().slice(0, 10);
+    return s?.day && s.day.on >= on ? s.day : { on, bytes: 0 };
+  };
+  const nextDay = (on: string): number => Date.parse(on) + DAY;
   const taken = (s: Store | null) => (s?.used ?? 0) + Object.values(s?.open ?? {}).reduce((sum, x) => sum + x.bytes, 0);
 
   /** Nothing can arrive for this file any more. Settle it when it is whole; otherwise delete what there is of it. */
@@ -525,7 +544,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         if (open[file]) continue;
         if (gone) open[file] = { bytes, until: 0, gone }; else used += bytes;
       }
-      return used === (s?.used ?? 0) && Object.keys(open).length === Object.keys(s?.open ?? {}).length ? undefined : { used, open };
+      return used === (s?.used ?? 0) && Object.keys(open).length === Object.keys(s?.open ?? {}).length ? undefined : { ...s, used, open };
     });
   }
 
@@ -534,13 +553,25 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     const open = s?.open?.[file];
     return open && (open.bytes !== bytes || done) ? { ...s, open: { ...s!.open, [file]: { ...open, bytes, ...(done ? { done } : {}) } } } : undefined;
   });
-  async function hold(file: string, bytes: number, mine: boolean): Promise<void> {
-    const add = () => change<Store>('store', (s) => (taken(s) + bytes > ROOM ? undefined : { ...s, open: { ...s?.open, [file]: { bytes, until: now() + LINK } } }));
+  const QUEUE_ROOM = Math.floor(ROOM * SHARE);
+  /** `queued`: it goes online by itself, so it gets only a part of the room, and waits for tomorrow when everybody together has sent enough today. */
+  async function hold(file: string, bytes: number, mine: boolean, queued: boolean): Promise<void> {
+    let full = false;
+    const add = () => change<Store>('store', (s) => {
+      full = taken(s) + bytes > ROOM;
+      if (full || (queued && taken(s) + bytes > QUEUE_ROOM)) return undefined;
+      const day = dayOf(s);
+      if (queued && day.bytes + bytes > DAY_ROOM) throw new Refusal(429, `Everybody together sends at most ${inGb(DAY_ROOM)} a day by themselves. This goes on tomorrow.`, { again: nextDay(day.on) });
+      return { ...s, day: { ...day, bytes: day.bytes + bytes }, open: { ...s?.open, [file]: { bytes, until: now() + LINK } } };
+    });
     if (await add()) return;
     // Room is needed now, so this is the time to find some.
     await recount();
-    await sweep(200, true);
-    if (!await add()) throw new Refusal(507, mine ? 'The shared space is full (9.5 GB). Your sounds stay on this device, but new ones can\'t reach your other devices until there is room again.' : 'The shared space is full (9.5 GB). The song goes on working on this computer, but its new sounds can\'t reach the others until an old song is taken offline.');
+    // What broke off less than a day ago may still go on, and only makes way for whoever shares by hand.
+    await sweep(200, !queued);
+    if (await add()) return;
+    if (!full) throw new Refusal(507, `Songs that go online by themselves may fill ${inGb(QUEUE_ROOM)} of the shared space, and that is full. Yours stay on this computer, and sharing one by hand still works.`);
+    throw new Refusal(507, mine ? `The shared space is full (${inGb(ROOM)}). Your sounds stay on this device, but new ones can't reach your other devices until there is room again.` : `The shared space is full (${inGb(ROOM)}). The song goes on working on this computer, but its new sounds can't reach the others until an old song is taken offline.`);
   }
   /** So that the file stays as long as this song, or published song, does. False when it is on its way out. `coming`: also one that isn't all there. */
   const holds = (file: string, song: string, coming = false) => change<Stored>(`files/${file}`, (x) => (x && (x.ready || coming) && !x.gone ? { ...x, in: { ...x.in, [song]: true } } : undefined));
@@ -561,12 +592,12 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     }
     if (!Object.keys(over).length) return;
     await change<Store>('store', (s) => {
-      const next = { used: s?.used ?? 0, open: { ...s?.open } };
+      const next = { ...s, used: s?.used ?? 0, open: { ...s?.open } };
       for (const [file, bytes] of Object.entries(over)) {
         const open = next.open[file];
         if (!open) next.used -= bytes;
         // A link that still works could fill it again, so then it goes when the link has run out.
-        next.open[file] = { bytes: Math.max(bytes, open?.bytes ?? 0), until: open?.until ?? 0, gone: true };
+        next.open[file] = { ...open, bytes: Math.max(bytes, open?.bytes ?? 0), until: open?.until ?? 0, gone: true };
       }
       return next;
     });
@@ -638,7 +669,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
 
 
   /** A place on the list of one's songs, which only one request at a time can change. */
-  // ponytail: if this ends right after it, one of the hundred places stays taken.
+  // ponytail: if this ends right after it, one of the places stays taken.
   const placeFor = (me: Person, song: string) => change<Record<string, Role>>(`mine/${me.id}`, (all) => {
     if (Object.values(all ?? {}).filter((r) => r === 'owner').length >= SONGS) throw new Refusal(409, `You have ${SONGS} songs online, and that is the most. Take an old one offline first.`);
     return { ...all, [song]: 'owner' };
@@ -681,7 +712,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
   }
   const filesOf = (it: Published | null | undefined): string[] => (it ? [...new Set([it.file, ...Object.values(it.sounds ?? {}).map((x) => x.file)])] : []);
   /** Who worked on an imported song there, and what its import had to say, is nobody else's business. The app expects the other two. */
-  const unsigned = <T extends { origin?: object }>(p: T): T => (p.origin ? { ...p, origin: { ...p.origin, people: undefined, revisionId: '', notes: [] } } : p);
+  const unsigned = <T extends { origin?: object }>(p: T): T => (p.origin ? { ...p, origin: { ...p.origin, people: undefined, revisionId: '', song: undefined, notes: [] } } : p);
   /**
    * The song as it is saved now, with only what it plays: others get neither old takes nor their names. An imported one
    * also keeps `untouched`, the song as it came, because its sound is measured from that. The app says so before.
@@ -865,30 +896,52 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         if (!name) throw new Refusal(400, 'Type a name.');
         const to = name;
         await write({ [`people/${me.id}/name`]: to });
-        for (const song of Object.keys(await read<Json>(`mine/${me.id}`) ?? {})) await change<Member>(`members/${song}/${me.id}`, (m) => (m ? { ...m, name: to } : undefined));
+        await each(Object.keys(await read<Json>(`mine/${me.id}`) ?? {}), (song) => change<Member>(`members/${song}/${me.id}`, (m) => (m ? { ...m, name: to } : undefined)));
         for (const band of Object.keys(await read<Json>(`mybands/${me.id}`) ?? {})) await change<Mate>(`crew/${band}/${me.id}`, (m) => (m ? { ...m, name: to } : undefined));
       }
       return { verified: me.verified, invited, admin: me.admin, ...(me.owner ? { owner: true } : {}), name, ...(me.handle ? { handle: me.handle } : {}) };
     },
     async room(me) {
       needsPass(me);
-      return { used: taken(await read<Store>('store')), total: ROOM };
+      const s = await read<Store>('store');
+      const { on, bytes } = dayOf(s);
+      return { used: taken(s), total: ROOM, queued: QUEUE_ROOM, day: { used: bytes, total: DAY_ROOM, again: nextDay(on) } };
     },
 
+    /** With `key`, asking again with the same one gives the same song, for when the answer got lost or another device was first. `since`: when it was made then. */
     async create(me, ask) {
       needsPass(me);
       const name = needsName(me);
       await pair();
-      const song = randomUUID();
+      let song: string = randomUUID();
+      if (ask.key !== undefined) {
+        // Made from who asks too, so that nobody can choose an id that is someone else's.
+        const h = hash(`${me.id} ${text(ask.key, UUID, 'song')}`);
+        song = [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)].join('-');
+      }
       me.undo.push(() => deleteSong(me.id, song));
+      const about = { title: words(ask.title, 256) || 'Untitled song', owner: me.id, by: name };
+      const rest = { [`members/${song}/${me.id}`]: { role: 'owner', name }, [`edits/${song}`]: { last: 0, at: NOW } };
+      /** It is there already. Without its owner in it, whoever made it was cut off right after that. */
+      const known = async (there: Song) => {
+        if (there.gone) throw new Refusal(503, 'This song is just being taken offline. Try again in a moment.');
+        if (!await read(`members/${song}/${me.id}`)) await write(rest);
+        return { song, since: there.created };
+      };
+      const old = ask.key === undefined ? null : await read<Song>(`songs/${song}`);
+      if (old) return known(old);
       await placeFor(me, song);
       try {
-        await write({
-          [`songs/${song}`]: { title: words(ask.title, 256) || 'Untitled song', owner: me.id, by: name, created: NOW },
-          [`members/${song}/${me.id}`]: { role: 'owner', name }, [`edits/${song}`]: { last: 0, at: NOW },
-        });
+        if (ask.key === undefined) await write({ [`songs/${song}`]: { ...about, created: NOW }, ...rest });
+        else {
+          // Two devices can ask in the same moment, and only one of them may fill it.
+          const first: { there?: Song } = {};
+          const made = await change<Song>(`songs/${song}`, (s) => { first.there = s ?? undefined; return s ? undefined : { ...about, created: now() }; });
+          if (!made) return await known(first.there!);
+          await write(rest);
+        }
       } catch (e) {
-        await write({ [`mine/${me.id}/${song}`]: null });
+        if (!await read(`songs/${song}`)) await write({ [`mine/${me.id}/${song}`]: null });
         throw e;
       }
       return { song };
@@ -1113,7 +1166,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       try {
         // After the song itself: whoever joins now finds it here and may count on the rest.
         await change<Record<string, string>>(`bandsongs/${band}`, (all) => {
-          if (!all?.[song] && Object.keys(all ?? {}).length >= SONGS) throw new Refusal(409, `This band has ${SONGS} songs, and that is the most.`);
+          if (!all?.[song] && Object.keys(all ?? {}).length >= BAND_SONGS) throw new Refusal(409, `This band has ${BAND_SONGS} songs, and that is the most.`);
           return { ...all, [song]: me.id };
         });
         const [crew, there] = await Promise.all([read<Record<string, Mate>>(`crew/${band}`), bandAt(band)]);
@@ -1410,7 +1463,8 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const sha = text(ask.sha, HASH, 'sound');
       if (mixed && asset !== MIXED + sha.slice(0, 16)) throw new Refusal(400, 'This isn\'t a valid mix.');
       const type = text(ask.type, /^[\w/+.;= -]{0,100}$/, 'sound');
-      const packed = ask.packed === true;
+      const { packed } = ask;
+      if (typeof packed !== 'boolean' && packed !== 'flac') throw new Refusal(400, 'This isn\'t a valid sound.');
       const bytes = Number.isSafeInteger(ask.bytes) ? ask.bytes as number : 0;
       if (bytes < 1 || bytes > LARGEST) throw new Refusal(400, 'This sound is too large for the online studio.');
       if (mine) await pair();
@@ -1484,7 +1538,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         }
       }
       const file = randomUUID();
-      await hold(file, bytes, mine);
+      await hold(file, bytes, mine, ask.queued === true);
       const made: Stored = { key, by: me.id, bytes, sha, type, packed, song, asset, in: { [user]: true } };
       await write({ [`files/${file}`]: made });
       return await add(soundOf(file, false)) ? next(file, bytes, []) : again();
@@ -1575,7 +1629,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         if (!me.gone && what !== 'deleteAccount' && !READS.includes(what)) await undoLate(me);
       }
     } catch (e) {
-      if (e instanceof Refusal) return reply(e.status, { error: e.message });
+      if (e instanceof Refusal) return reply(e.status, { error: e.message, ...e.more });
       tell(what)(e);
       return reply(500, { error: 'Something went wrong in the online studio. Try again in a moment.' });
     }

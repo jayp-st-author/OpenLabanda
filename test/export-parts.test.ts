@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { encodeM4a, m4aBitrates } from '../src/export/m4a.ts';
-import { encodeMp3, join, split } from '../src/export/mp3.ts';
+import { encodeMp3, join, mp3Trim, split } from '../src/export/mp3.ts';
 import { encode, type Mp3Job } from '../src/export/mp3-core.ts';
 import { audio, noise, SR } from './engine-kit.ts';
 
@@ -68,7 +68,7 @@ it('an mp3 whose parts don\'t fit together is made in one piece, and its progres
   const parts = split(sound.length, 8).length;
   expect([parts > 1, made]).toEqual([true, parts + 1]);
   const whole = await encode({ channels: [sound.slice(), sound.slice()], sampleRate: SR, kbps, gain: 1 }, () => {});
-  expect(Buffer.from(await file.arrayBuffer()).equals(whole)).toBe(true);
+  expect(Buffer.from(await file.arrayBuffer()).subarray(-whole.length).equals(whole)).toBe(true);
   expect(told).toEqual([...told].sort((a, b) => a - b));
   expect(told.at(-1)).toBe(1);
 });
@@ -88,6 +88,35 @@ it('cancelling an mp3, or one part failing, ends every worker', async () => {
   made.at(-1)!.onerror!();
   await expect(other).rejects.toThrow('Making the MP3 failed');
   expect(running).toBe(0);
+});
+
+it.each([[320, SR, 2, 88_200], [128, SR, 1, 100_000], [192, 48000, 2, 96_001], [256, SR, 2, 1], [128, 32000, 2, 1152 * 9 + 623]])('an mp3 at %i kbps, %i Hz and %i channels is as long as its %i samples, and starts where they do', async (kbps, rate, count, length) => {
+  const hiss = noise(length, 4);
+  // Low enough for every bitrate.
+  let last = 0;
+  const sound = hiss.map((v) => (last = last * 0.9 + v * 0.1));
+  const buffer = { length, numberOfChannels: count, sampleRate: rate, getChannelData: () => sound } as unknown as AudioBuffer;
+  const file = await (await encodeMp3(buffer, kbps as 128)).arrayBuffer();
+  const frames = new DataView(file).getUint32(count === 1 ? 29 : 44);
+  const played = await new OfflineAudioContext(1, 1, rate).decodeAudioData(file.slice(0));
+  expect(played.length).toBe(length);
+  if (length > 5000) {
+    const heard = played.getChannelData(0);
+    const off = (by: number) => { let sum = 0; for (let i = 3000; i < 5000; i++) sum += (heard[i + by]! - sound[i]!) ** 2; return sum; };
+    const shifts = Array.from({ length: 4001 }, (_, i) => i - 2000);
+    expect(shifts.reduce((best, by) => (off(by) < off(best) ? by : best))).toBe(0);
+  }
+  // A browser may also play all of it, without the silent frame or with it, or leave out only the start.
+  const trim = mp3Trim(file)!;
+  const all = frames * 1152;
+  expect(trim(length, rate)).toEqual({ from: 0, length });
+  if (length > 5000) {
+    expect(trim(all, rate)).toEqual({ from: 1105, length });
+    expect(trim(all + 1152, rate)).toEqual({ from: 2257, length });
+    expect(trim(all - 1105, rate)).toEqual({ from: 0, length });
+    expect(trim(Math.round(all * 2), rate * 2)).toEqual({ from: 2210, length: length * 2 });
+  }
+  expect(mp3Trim(file.slice(300))).toBeNull();
 });
 
 /** Stands in for the browser's encoder: packs samples as they are, 1600 samples late like a real one, 1024 at a time. */

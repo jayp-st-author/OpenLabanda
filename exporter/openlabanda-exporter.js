@@ -19,6 +19,7 @@ const SIGN_IN_LIMIT = 20_000; // ms BandLab's page may take to make a call
 const PAUSE = 60_000; // ms to wait when BandLab says "too many requests" without saying how long
 const LONGEST_PAUSE = 300_000; // ms; when BandLab asks for more, the export stops
 const WAITS = [5, 10, 20, 40, 60, 120]; // seconds between tries while there is no connection, for a whole library
+const TAKEN = 'Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.';
 const ASLEEP = 90_000; // ms without a look at the clock. Browsers let timers in the background run once a minute
 
 /**
@@ -199,6 +200,36 @@ function createZip(write, at = 0) {
 }
 
 /**
+ * Asks the studio that opened this tab whether it waits for BandLab's songs. Nobody else can hear that or answer.
+ * @param {any} win @param {string} address @param {boolean} [isQuiet] whether nobody has pressed anything. After a change of
+ * page the studio may still be finishing a song, and a page that loads can wait for that. A person can't.
+ * @returns {Promise<{ deleted: string[] } | null>} the ids of songs that were deleted there, or null without an answer.
+ * Rejects when another tab of the studio is at it.
+ */
+function knock(win, address, isQuiet = false) {
+  const { opener } = win;
+  if (!opener) return Promise.resolve(null);
+  const { origin } = new URL(address);
+  let tries = isQuiet ? 40 : 3;
+  return new Promise((resolve, reject) => {
+    const over = (/** @type {{ deleted: string[] } | null} */ answer) => {
+      win.clearInterval(timer);
+      win.removeEventListener('message', hear);
+      resolve(answer);
+    };
+    const hear = (/** @type {any} */ { source, origin: from, data }) => {
+      if (source !== opener || from !== origin || data?.openlab !== 1) return;
+      if (data.type === 'taken') { reject(new Error(TAKEN)); over(null); }
+      if (data.type === 'go') over({ deleted: Array.isArray(data.deleted) ? data.deleted : [] });
+    };
+    const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello', quiet: isQuiet }, origin); else over(null); };
+    win.addEventListener('message', hear);
+    const timer = win.setInterval(hello, isQuiet ? 1000 : 400);
+    hello();
+  });
+}
+
+/**
  * Where an export goes. `total` is how many files to expect at most.
  * @typedef {{
  *   begin: (manifest: any, revision: any, total: number) => unknown,
@@ -208,7 +239,7 @@ function createZip(write, at = 0) {
  *
  * Many songs over one line. `library` answers with what is already there, `song` is the sink of one of them.
  * @typedef {{
- *   library: (songs: { revisionId: string, title: string }[]) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' }>, free: number | null }>,
+ *   library: (songs: { id?: string, revisionId: string, title: string }[], auto?: boolean) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' | 'deleted' }>, free: number | null }>,
  *   song: (revisionId: string, part: Part) => Sink,
  *   finish: (stopped: string | null, failed: Failed[]) => void,
  * }} LibrarySink
@@ -269,7 +300,7 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
     else if (data.type === 'have') answered('have', data);
     else if (data.type === 'saved') answered(`saved ${data.revisionId}`);
     else if (data.type === 'busy' && waiting) waiting.since = now();
-    else if (data.type === 'taken') fail('Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.');
+    else if (data.type === 'taken') fail(TAKEN);
     else if (data.type === 'full') fail('There is too little room left in this browser for more songs. Free up disk space, or delete songs you don\'t need for good in OpenLabanda.Studio.');
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.
@@ -294,7 +325,8 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
     closed.removeEventListener('abort', close);
   };
   const onAbort = () => {
-    post({ type: 'cancel' });
+    // With `why`, more may follow in this tab.
+    post({ type: 'cancel', ...(signal.reason?.why && { why: signal.reason.why }) });
     waiting?.reject(signal.reason);
     waiting = null;
   };
@@ -324,9 +356,9 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
       post({ type: 'end', problems, files });
       close();
     },
-    async library(songs) {
+    async library(songs, auto) {
       await start();
-      return ask('have', { type: 'library', songs: songs.map(({ revisionId, title }) => ({ revisionId, title })) });
+      return ask('have', { type: 'library', auto, songs: songs.map(({ id, revisionId, title }) => ({ id, revisionId, title })) });
     },
     song: (revisionId, part) => ({
       begin: (manifest, revision, total) => post({ type: 'begin', revisionId, part, manifest, revision, total }),
@@ -650,7 +682,7 @@ async function exportSong({
     format: 'openlab-bandlab-export', version: 2, exportedAt: new Date(now()).toISOString(), revisionId, title,
     // Of the people only their names.
     ...(song && { song: withoutSecrets({
-      modifiedOn: text(song.modifiedOn), author: { name: nameOf(song.author) }, collaborators: list(song.collaborators).map((p) => ({ name: nameOf(p) })),
+      id: song.id, modifiedOn: text(song.modifiedOn), author: { name: nameOf(song.author) }, collaborators: list(song.collaborators).map((p) => ({ name: nameOf(p) })),
     }) }),
   };
   await sink.begin({ ...about, files, problems }, withoutSecrets(revision), total - 1);
@@ -777,23 +809,24 @@ async function exportSong({
  *
  * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'song' | 'getHeaders'> & {
  *   getHeaders: (signal: AbortSignal, again: boolean, revisionId?: string) => Promise<Record<string, string>>,
- *   songs: Song[], sink: LibrarySink,
+ *   songs: Song[], sink: LibrarySink, auto?: boolean,
  *   onHave?: (have: Awaited<ReturnType<LibrarySink['library']>>) => void,
  *   onProgress?: (p: { fraction: number, song: string, text: string }) => void,
- * }} options `onHave` hears what is there already.
+ * }} options `onHave` hears what is there already. `auto` is true when nobody chose the songs, so that deleted ones stay away, and
+ * false when somebody did who could see which were deleted.
  * @returns {Promise<{ came: number, stopped: string | null, failed: Failed[] }>} `came` counts the songs
  * that are there now, `failed` says what is missing of which
  */
 async function exportLibrary({
-  songs, sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, pace = libraryPace(), ...options
+  songs, sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, pace = libraryPace(), auto = undefined, ...options
 }) {
   const clock = awake(options.now);
   const lost = await lookUp(songs, { ...options, signal, clock, pace, getHeaders, onProgress });
   // One without a version goes by its own id, so that both tabs can say what is wrong with it.
   const named = songs.map((song) => ({ ...song, revisionId: song.revisionId ?? song.id ?? '', reason: lost.get(song) }));
-  const there = await sink.library(named);
+  const there = await sink.library(named, auto);
   onHave(there);
-  const queue = named.map((song) => {
+  const queue = named.filter((song) => there.songs[song.revisionId]?.done !== 'deleted').map((song) => {
     const { files, done } = there.songs[song.revisionId] ?? { files: [], done: 'no' };
     return { ...song, done, have: new Map(files.map((path) => [path.replace(/\.\w+$/, ''), path])), isLost: !!song.reason };
   });
@@ -1007,25 +1040,48 @@ button.main { color: #171412; background: #b9a5f0; border-color: #b9a5f0; font-w
 .error { color: #b9a5f0; }
 @media (max-height: 700px) { section { padding: 14px 16px 6px; font-size: 14px; line-height: 1.4; } }`;
 
-/** @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...), timing and `getHeaders` */
+const ID = 'openlabanda-exporter';
+
+/**
+ * Opens the window. If the studio opened this tab and waits for the songs, they all go there without another press. On the
+ * page of one song it is that song that is meant.
+ * @param {any} win @param {any} [settings] replaces addresses (`openlab`, `base`, ...), timing and `getHeaders`
+ */
 function openPanel(win = globalThis, settings = {}) {
+  // From quiet.js: the extension runs this on every page, and nobody has pressed anything.
+  const isQuiet = win.openlabandaQuiet === true;
+  delete win.openlabandaQuiet;
+  if (win.location.hostname !== 'www.bandlab.com') return isQuiet ? undefined : win.alert('Open your project or your Library on www.bandlab.com first, then start the exporter there.');
+  const open = win.document.getElementById(ID);
+  // The studio would wait for a window that is busy, or that somebody is choosing songs in.
+  if (open && !open.quit) return isQuiet ? undefined : open.focus();
+  if (win.opener && !revisionIdFrom(win.location.href)) {
+    knock(win, settings.openlab ?? OPENLAB, isQuiet).then(
+      (asked) => { if (asked || !isQuiet) showPanel(win, settings, asked); },
+      (error) => { if (!isQuiet) win.alert(error.message); },
+    );
+  } else if (!isQuiet) showPanel(win, settings, null);
+}
+
+/** @param {any} win @param {any} settings @param {{ deleted: string[] } | null} asked the answer of the studio that waits for this tab */
+function showPanel(win, settings, asked) {
   const doc = win.document;
-  if (win.location.hostname !== 'www.bandlab.com') return win.alert('Open your project or your Library on www.bandlab.com first, then start the exporter there.');
-  const open = doc.getElementById('openlabanda-exporter');
-  if (open) return open.focus();
+  const open = doc.getElementById(ID);
+  if (open && !(asked && open.quit)) return open.focus();
+  open?.quit();
 
   const el = (/** @type {string} */ tag, /** @type {any} */ props = {}, /** @type {any[]} */ ...children) => {
     const node = Object.assign(doc.createElement(tag), props);
     node.append(...children);
     return node;
   };
-  const host = el('div', { id: 'openlabanda-exporter', tabIndex: -1 });
+  const host = el('div', { id: ID, tabIndex: -1 });
   const root = host.attachShadow({ mode: 'closed' });
   const sheet = new win.CSSStyleSheet();
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
 
-  const isLibrary = /^\/library(\/|$)/.test(win.location.pathname);
+  const isLibrary = !!asked || /^\/library(\/|$)/.test(win.location.pathname);
   const heading = el('h2', { id: 'title', tabIndex: -1, textContent: `Bring ${isLibrary ? 'your songs' : 'this song'} to OpenLabanda.Studio` });
   const link = el('input', { id: 'link', type: 'url' });
   const address = el('div', { hidden: !!revisionIdFrom(win.location.href) },
@@ -1048,9 +1104,10 @@ function openPanel(win = globalThis, settings = {}) {
   const problemList = el('ul', { hidden: true });
   const send = el('button', { type: 'button', className: 'main', textContent: isLibrary ? 'Bring songs over' : 'Export this song', disabled: isLibrary });
   const save = el('button', { type: 'button', hidden: isLibrary, textContent: 'Save as a file instead' });
+  const choose = el('button', { type: 'button', hidden: true, textContent: 'Choose songs instead' });
   const cancel = el('button', { type: 'button', textContent: 'Cancel' });
   // The buttons are always in sight. In a library only the list of songs scrolls, unless the window is too low even for that.
-  const panel = el('section', {}, el('div', { className: 'words' }, heading, intro, bar, status, detail, room, problemList), el('div', {}, send, save, cancel));
+  const panel = el('section', {}, el('div', { className: 'words' }, heading, intro, bar, status, detail, room, problemList), el('div', {}, send, save, choose, cancel));
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-labelledby', 'title');
   root.append(panel);
@@ -1067,12 +1124,19 @@ function openPanel(win = globalThis, settings = {}) {
   const warn = (/** @type {any} */ e) => e.preventDefault();
 
   const closed = new AbortController();
+  /** Ends the list: along with this window, or with what runs, unless songs are to be chosen from it. */
+  const cut = new AbortController();
+  /** Ends what runs, but the studio's tab keeps waiting for this one. */
+  const pause = (/** @type {'left' | 'choosing'} */ why) => running?.abort(Object.assign(new DOMException('Stopped.', 'AbortError'), { why }));
+  const onLeave = () => pause('left');
   const leave = () => {
     if (running) return running.abort();
     closed.abort();
+    cut.abort();
     host.remove();
   };
   cancel.addEventListener('click', leave);
+  choose.addEventListener('click', () => pause('choosing'));
   panel.addEventListener('keydown', (/** @type {any} */ e) => {
     e.stopPropagation(); // keep the page's shortcuts out of it
     if (e.key === 'Escape' && !running) leave();
@@ -1081,6 +1145,7 @@ function openPanel(win = globalThis, settings = {}) {
   const setBusy = (/** @type {boolean} */ busy) => {
     intro.hidden = send.hidden = busy;
     save.hidden = busy || isLibrary;
+    choose.hidden = true;
     bar.hidden = !busy;
     detail.hidden = !(busy && isLibrary);
     cancel.textContent = !busy ? 'Close' : isLibrary ? 'Stop' : 'Cancel';
@@ -1088,10 +1153,10 @@ function openPanel(win = globalThis, settings = {}) {
       problemList.hidden = true;
       problemList.replaceChildren();
       win.addEventListener('beforeunload', warn);
-      win.addEventListener('pagehide', leave);
+      win.addEventListener('pagehide', onLeave);
     } else {
       win.removeEventListener('beforeunload', warn);
-      win.removeEventListener('pagehide', leave);
+      win.removeEventListener('pagehide', onLeave);
     }
     cancel.focus();
   };
@@ -1233,23 +1298,44 @@ function openPanel(win = globalThis, settings = {}) {
 
   function addSong(/** @type {{ id: string, title: string, modifiedOn: string, isMine: boolean, others: string[] }} */ { id, title, modifiedOn, isMine, others }) {
     if (rows.has(id)) return;
-    const box = el('input', { type: 'checkbox', checked: true });
+    const isDeleted = !!asked?.deleted.includes(id);
+    const box = el('input', { type: 'checkbox', checked: !isDeleted });
     const note = el('b');
     const why = el('p', { hidden: true });
     const name = el('span', {}, el('span', { className: 'short', title, textContent: title }));
     const date = new Date(modifiedOn);
-    const dim = [Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { dateStyle: 'medium' }), others.length ? `with ${others.join(', ')}` : ''].filter(Boolean).join(' ');
+    const dim = [Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { dateStyle: 'medium' }), others.length ? `with ${others.join(', ')}` : '', isDeleted ? '(deleted in OpenLabanda.Studio)' : ''].filter(Boolean).join(' ');
     if (dim) name.append(el('small', { className: 'short', textContent: dim }));
     const row = el('li', {}, el('label', {}, box, name, note), why);
     rows.set(id, { song: { id, title }, isMine, isShared: others.length > 0, box, row, note, why });
     list.append(row);
   }
 
+  /** Only BandLab's page knows who is signed in, and it says so in the addresses it asks for. */
+  const findUser = () => userIdFrom(win.performance.getEntriesByType('resource').map((/** @type {any} */ { name }) => name));
+  /** Looks at the page once a second until somebody is signed in. It asks BandLab for nothing. @returns {Promise<string>} */
+  const waitForUser = () => new Promise((resolve) => {
+    let looks = 0;
+    const look = () => {
+      const userId = findUser();
+      if (userId) { stop(); resolve(userId); } else if (++looks === 10) {
+        show('BandLab doesn\'t seem to be signed in on this page. Sign in here, and your songs come over by themselves. If you are signed in, open your Library, reload the page and press the bookmark again.');
+      }
+    };
+    const timer = win.setInterval(look, 1000);
+    const stop = () => { win.clearInterval(timer); cut.signal.removeEventListener('abort', stop); };
+    cut.signal.addEventListener('abort', stop);
+    look();
+  });
+
+  /** Resolves with what went wrong, or ''. */
   async function readList() {
-    // Only BandLab's page knows who is signed in, and it says so in the addresses it asks for.
-    const userId = userIdFrom(win.performance.getEntriesByType('resource').map((/** @type {any} */ { name }) => name));
-    if (!userId) return show('BandLab\'s page doesn\'t say whose songs to list. Open your Library on BandLab, reload that page, then press the button again.', true);
+    if (asked) show('Looking for your songs');
+    const userId = findUser() ?? (asked && await waitForUser());
+    if (!userId) return 'BandLab\'s page doesn\'t say whose songs to list. Open your Library on BandLab, reload that page, then press the button again.';
     show('Reading the list of your songs');
+    // From here on, leaving the page would stop something.
+    if (running) win.addEventListener('beforeunload', warn);
     const timers = createTimers(win);
     find.addEventListener('input', refresh);
     whose.addEventListener('change', refresh);
@@ -1258,7 +1344,7 @@ function openPanel(win = globalThis, settings = {}) {
     let problem = '';
     try {
       for await (const songs of listSongs({
-        userId, signal: closed.signal, every: timers.every, pace, say: show, getHeaders: headersFor(timers.every, settings.now), ...settings,
+        userId, signal: cut.signal, every: timers.every, pace, say: show, getHeaders: headersFor(timers.every, settings.now), ...settings,
       })) {
         songs.forEach(addSong);
         find.hidden = rows.size <= 20;
@@ -1270,28 +1356,41 @@ function openPanel(win = globalThis, settings = {}) {
       problem = `The list of your songs could not be read${rows.size ? ' to its end' : ''}. ${/** @type {Error} */ (error).message}`;
     } finally { timers.end(); }
     // What is there can come over, also when the rest of the list is missing.
-    isListed = true;
+    isListed = !cut.signal.aborted;
     count();
+    return problem;
+  }
+  const NONE = 'There are no songs in your Library.';
+  const showList = (/** @type {string} */ problem) => {
     if (problem) show(problem, true);
     else if (rows.size) status.hidden = true;
-    else show('There are no songs in your Library.', true);
-  }
+    else show(NONE, true);
+  };
+  /** It goes on when songs are to be chosen from it. @type {Promise<string> | undefined} */
+  let listing;
 
-  async function runLibrary() {
+  /** The chosen songs. With `everything`, all of them as soon as they are listed, except those that were deleted in the studio. */
+  async function runLibrary(everything = false) {
     if (running) return;
-    const songs = chosen().map(({ song }) => song);
-    const openlab = settings.openlab ?? OPENLAB;
-    const tab = win.open(`${openlab}#receive-library`, '_blank');
-    if (!tab) return show('The browser blocked OpenLabanda.Studio\'s tab. Allow pop-ups for this page and try again.', true);
     const job = running = new AbortController();
     const { signal } = job;
+    const openlab = settings.openlab ?? OPENLAB;
+    host.quit = null;
+    const line = new AbortController();
+    // The studio's tab may have gone on to something else since. When another one is at it, a new tab says so.
+    if (asked && !everything && !await knock(win, openlab).catch(() => null)) asked = null;
+    const tab = asked ? win.opener : win.open(`${openlab}#receive-library`, '_blank');
+    if (!tab) {
+      running = null;
+      return show('The browser blocked OpenLabanda.Studio\'s tab. Allow pop-ups for this page and try again.', true);
+    }
     const timers = createTimers(win);
     for (const { why } of rows.values()) why.hidden = true;
     setBusy(true);
+    choose.hidden = !everything;
     bar.max = 1;
     bar.value = 0;
     detail.textContent = '';
-    show(songs.some((s) => !s.revisionId) ? 'Looking up your songs' : 'Waiting for OpenLabanda.Studio\'s tab');
     room.hidden = false;
     const kept = 'Everything that came over is kept.';
     room.textContent = `First every song comes over, then BandLab's sound of every track. Keep both tabs open. You can stop at any time. ${kept}`;
@@ -1300,12 +1399,28 @@ function openPanel(win = globalThis, settings = {}) {
     let isDone = false;
     let hasAnswered = false;
     try {
+      // Before the list, so that OpenLabanda.Studio hears that this tab is at work.
+      const sink = tabSink(win, tab, openlab, job, asked ? AbortSignal.any([closed.signal, line.signal]) : closed.signal, clock, timers.every);
+      if (everything) {
+        // Signing in may lead to another page.
+        win.removeEventListener('beforeunload', warn);
+        signal.addEventListener('abort', () => { if (signal.reason?.why !== 'choosing') cut.abort(); });
+        listing = readList();
+        const problem = await Promise.race([listing, new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); })]);
+        if (problem) throw new Error(problem);
+      }
+      let songs = chosen().map(({ song }) => song);
+      if (!songs.length) {
+        job.abort();
+        return show(rows.size ? 'There is nothing to bring over. The songs in your Library were deleted in OpenLabanda.Studio. You can choose them here.' : NONE, true);
+      }
+      show(songs.some((s) => !s.revisionId) ? 'Looking up your songs' : 'Waiting for OpenLabanda.Studio\'s tab');
       const { came, stopped, failed } = await exportLibrary({
-        songs, signal, every: timers.every, pace,
-        sink: tabSink(win, tab, openlab, job, closed.signal, clock, timers.every),
+        songs, signal, every: timers.every, pace, sink, auto: asked ? everything : undefined,
         getHeaders: headersFor(timers.every, clock),
         onHave: ({ songs: there, free }) => {
           hasAnswered = true;
+          songs = songs.filter(({ revisionId }) => there[revisionId ?? '']?.done !== 'deleted');
           for (const { song, note } of rows.values()) if (there[song.revisionId ?? '']?.done === 'all') note.textContent = 'Already there';
           count();
           const mb = songs.filter(({ revisionId }) => there[revisionId ?? '']?.done !== 'all').length * WHOLE;
@@ -1340,19 +1455,26 @@ function openPanel(win = globalThis, settings = {}) {
       const isCancelled = signal.aborted && name === 'AbortError';
       const isTab = signal.aborted && !isCancelled;
       job.abort(error);
-      show(`${isCancelled ? 'Stopped.' : message} ${kept} The button goes on from there.${
-        isTab && !hasAnswered ? ' If that tab shows its Library, it is an older version. Reload it first.' : ''}`, !isCancelled);
+      if (signal.reason?.why === 'choosing') status.hidden = isListed;
+      else show(`${isCancelled ? 'Stopped.' : message} ${kept} ${isListed || !cut.signal.aborted ? 'The button goes on from there.' : 'Close this and start the exporter again.'}${
+        isTab && !hasAnswered && !asked ? ' If that tab shows its Library, it is an older version. Reload it first.' : ''}`, !isCancelled);
     } finally {
       running = null;
       timers.end();
+      // Or it would tell the studio the next time that it was stopped.
+      line.abort();
+      // From now on another press may begin anew, but not while somebody chooses songs.
+      if (signal.reason?.why !== 'choosing') host.quit = leave;
       setBusy(false);
       // What it does was read before the first time, and the list needs the space.
       about.hidden = room.hidden = true;
-      if (isDone) intro.hidden = send.hidden = true;
+      if (isDone || (!isListed && cut.signal.aborted)) intro.hidden = send.hidden = true;
+      else if (!isListed) void listing?.then((problem) => { if (!running) showList(problem); });
     }
   }
 
-  if (isLibrary) void readList();
+  if (asked) void runLibrary(true);
+  else if (isLibrary) void readList().then(showList);
   send.addEventListener('click', () => (isLibrary ? runLibrary() : run(false)));
   save.addEventListener('click', () => run(true));
 }

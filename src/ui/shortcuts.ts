@@ -112,6 +112,7 @@ export const SHORTCUTS: Shortcut[] = [
 
   { keys: 'Ctrl+Z', label: 'Undo', group: 'Song', run: undo },
   { keys: 'Ctrl+Shift+Z', label: 'Redo', group: 'Song', run: redo },
+  { keys: 'Ctrl+Y', label: 'Redo, as in most Windows programs', group: 'Song', run: redo },
   { keys: 'Ctrl+S', label: 'Save, and keep a version', group: 'Song', run: () => run(saveVersion()) },
   { keys: 'Ctrl+Shift+S', label: 'Save a version with a name', group: 'Song', run: () => openers.nameVersion() },
   { keys: 'Ctrl+/', label: 'Show this list', group: 'Song', run: () => openers.shortcuts() },
@@ -123,7 +124,7 @@ const playsNotes = (code: string): boolean => (
   letterScale() ? /^(Key[A-Z]|Comma|Period)$/.test(code) : pianoStep(code) !== null || PIANO_EXTRAS.includes(code)
 );
 /** Keys that keep repeating while held. All others act once. */
-const REPEATS = /Arrow|Ctrl\+Z|Ctrl\+Shift\+Z|\+\+$|\+-$/;
+const REPEATS = /Arrow|Ctrl\+Z|Ctrl\+Shift\+Z|Ctrl\+Y|\+\+$|\+-$/;
 
 /**
  * Ctrl+S, also while typing. Everywhere in the app it belongs to us, or the browser would open its own save box, even

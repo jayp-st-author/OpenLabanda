@@ -11,6 +11,7 @@ import { refused } from './room.ts';
 async function keepCopy(mine: Project): Promise<Project> {
   const copy = { ...mine, id: crypto.randomUUID(), name: `${mine.name} (my version)` };
   await db.save(copy, unsavedSounds());
+  await db.belong([copy.id], '');
   return copy;
 }
 const open = (copy: Project) => { closeDialog(); openSaved(copy.id).catch(toastError); };

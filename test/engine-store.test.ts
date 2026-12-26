@@ -125,3 +125,26 @@ test('AAC padding is trimmed only where the decoder left it in', () => {
   expect(aacTrim(tag, 5000, SR)).toEqual({ from: 0, length: 5000 });
   expect(aacTrim(new Uint8Array(100), total, SR)).toEqual({ from: 0, length: total });
 });
+
+test('recordings are kept in as few bits as give back the very same samples, read either way', async () => {
+  const bits = (n: number) => (d: Float32Array<ArrayBuffer>) => d.map((v) => Math.floor(v * 2 ** (n - 1)) / 2 ** (n - 1) + 0);
+  const [l, r] = [gappy(1), gappy(2)];
+  // Where there is sound: long silences aren't kept, only that they are silent.
+  const but = (v: number) => bits(16)(l).map((x, i) => (i === 80_000 ? v : x));
+  const every = Float32Array.from({ length: 65536 }, (_, i) => (i - 32768) / 32768);
+  for (const [want, ...sides] of [
+    [16, bits(16)(l), bits(16)(r)], [16, bits(16)(l)], [16, every], [16, new Float32Array(100)], [24, bits(24)(l), bits(24)(r)], [24, bits(16)(l), bits(24)(r)], [24, but(2 ** -23)],
+    [32, l, r], [32, but(1)], [32, but(-1.1)], [32, but(-0)], [32, but(2 ** -24)], [32, bits(16)(l), r],
+  ] as [number, ...Float32Array<ArrayBuffer>[]][]) {
+    const store = new AudioStore(async (id) => files.get(id));
+    const buffer = audio(...sides);
+    const depth = await store.bitsFor(buffer);
+    expect(depth).toBe(want);
+    const files = new Map([['x', encodeWav(buffer, depth)]]);
+    await store.loadProject(withAssets(song(audioTrack('t', [], { playback: 'exact', exact: { assetId: 'x' } })), 'x'));
+    const other = new AudioStore(async (id) => files.get(id));
+    for (const got of [store.get('x')!, await other.load('x')]) {
+      sides.forEach((d, c) => expect(Buffer.from(samples(got, c).buffer).equals(Buffer.from(d.buffer)), `${want}`).toBe(true));
+    }
+  }
+});
