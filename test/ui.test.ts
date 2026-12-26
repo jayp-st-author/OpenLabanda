@@ -11,7 +11,7 @@ import { barStride, divisionSeconds, gridLines, scrollForZoom, tapTempo } from '
 import { matches, pianoStep, showKeys } from '../src/ui/keys.ts';
 import { arrange, NoteTaker, passesOf } from '../src/ui/passes.ts';
 import { fromPosition, readNumber, toPosition, valueFromText } from '../src/ui/range.ts';
-import { clipsInBox, GROUP_HEIGHT, hitClip, LANE_HEIGHT, layoutRows, TRACK_HEIGHT } from '../src/ui/timeline/layout.ts';
+import { clipsInBox, GAP, GROUP_HEIGHT, hitClip, LANE_HEIGHT, layoutRows, TRACK_HEIGHT } from '../src/ui/timeline/layout.ts';
 import { buildPeaks, levelFor, loudest, peakBetween } from '../src/ui/timeline/peaks.ts';
 
 const press = (key: string, mods = '', code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key) => ({
@@ -104,7 +104,7 @@ describe('timeline layout', () => {
     const grouped = groupTracks(p, [p.tracks[0]!.id, p.tracks[2]!.id], g);
     const rows = layoutRows(grouped, 1, true);
     expect(rows.map((r) => (r.type === 'group' ? 'group' : r.track.name))).toEqual(['group', 'Track 1', 'Track 3', 'Track 2']);
-    expect(rows[2]!.y).toBe(GROUP_HEIGHT + TRACK_HEIGHT + LANE_HEIGHT);
+    expect(rows[2]!.y).toBe(GROUP_HEIGHT + TRACK_HEIGHT + LANE_HEIGHT + 2 * GAP);
     expect(layoutRows({ ...grouped, groups: [{ ...g, collapsed: true }] }, 1, false)).toHaveLength(2);
   });
   it('tells edges, handles and bodies apart', () => {

@@ -13,7 +13,7 @@ const { BottomBar, DockFrame } = await import('../src/ui/DockFrame.tsx');
 const { Pop } = await import('../src/ui/dock/shared.tsx');
 const { TrackHeads } = await import('../src/ui/TrackHeads.tsx');
 const { foldedOf, useView } = await import('../src/ui/view.ts');
-const { FOLDED_HEIGHT } = await import('../src/ui/timeline/layout.ts');
+const { FOLDED_HEIGHT, GAP } = await import('../src/ui/timeline/layout.ts');
 const { viewRows } = await import('../src/ui/timeline/Timeline.tsx');
 const { clipColors } = await import('../src/ui/timeline/paint.ts');
 
@@ -54,7 +54,7 @@ it('folds a track to one line with a lower lane, remembers it, and changes nothi
   refresh();
   expect(ui.find('Volume of audio')).toBeUndefined();
   ui.get('Volume of drums');
-  expect(viewRows(studio().project, useView.getState()).map((r) => r.height)).toEqual([FOLDED_HEIGHT, 72]);
+  expect(viewRows(studio().project, useView.getState()).map((r) => r.height)).toEqual([FOLDED_HEIGHT + GAP, 72 + GAP]);
   expect(foldedOf('song')).toEqual(new Set(['audio']));
   expect(foldedOf('another')).toEqual(new Set());
   expect(studio().past).toEqual([]);

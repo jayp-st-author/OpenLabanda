@@ -1,7 +1,8 @@
 .heads { position: relative; overflow: hidden; background: var(--panel); border-right: 1px solid var(--line); }
 .heads-list { position: relative; }
 .heads-drop { position: absolute; left: 0; right: 0; height: 2px; background: var(--lamp); pointer-events: none; }
-.head { position: relative; display: grid; grid-template-columns: 10px 1fr; border-bottom: 1px solid var(--line); overflow: hidden; }
+/* The dark strip below is GAP in timeline/layout.ts. */
+.head { position: relative; display: grid; grid-template-columns: 10px 1fr; background: color-mix(in srgb, var(--track) 7%, var(--panel)); border-bottom: 5px solid #0d0b0a; overflow: hidden; }
 .head.selected { background: var(--raised); box-shadow: inset 4px 0 0 var(--track); }
 .head.in-group { padding-left: 10px; }
 .head-side { grid-row: 1 / span 3; padding-left: 4px; }

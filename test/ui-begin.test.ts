@@ -75,7 +75,7 @@ it('takes a file from the field under the last track', async () => {
   await expect.poll(() => opened).toEqual([file]);
   studio().edit('Add track', (p) => ({ ...p, tracks: [newTrack('audio', 'Voice')] }));
   refresh();
-  expect(top()).toBe(empty + 72);
+  expect(top()).toBe(empty + 77);
 });
 
 it('begins, opens and goes back to songs from the song menu', async () => {

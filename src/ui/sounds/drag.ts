@@ -5,7 +5,7 @@ import type { DropPlace } from '../files.ts';
 import { currentTrack, song } from '../actions.ts';
 import { fitsPad, putOnPad } from '../looper/play.ts';
 import { toastError, useView } from '../session.ts';
-import { rowAt } from '../timeline/layout.ts';
+import { GAP, rowAt } from '../timeline/layout.ts';
 import { viewRows } from '../timeline/Timeline.tsx';
 import { addSound, clipFrom, soundToDrum, soundToPad } from './put.ts';
 
@@ -42,7 +42,7 @@ function spotAt(e: globalThis.DragEvent, sound: Sound, placeOf: PlaceOf): { drop
   const left = Math.max(box.left, box.left + place.time * v.pps - v.scrollX);
   const right = Math.min(box.right, box.left + (place.time + clipFrom(sound, 0, p).duration) * v.pps - v.scrollX);
   const top = row ? Math.max(box.top, box.top + row.y - v.scrollY) : e.clientY - 24;
-  return { drop: () => addSound(sound, place), ghost: { left, width: Math.max(2, right - left), top, height: row ? Math.min(box.bottom, box.top + row.y + row.height - v.scrollY) - top : 48 } };
+  return { drop: () => addSound(sound, place), ghost: { left, width: Math.max(2, right - left), top, height: row ? Math.max(0, Math.min(box.bottom, box.top + row.y + row.height - GAP - v.scrollY) - top) : 48 } };
 }
 
 /** While the panel is there. `show` is given where the clip would come to lie. */

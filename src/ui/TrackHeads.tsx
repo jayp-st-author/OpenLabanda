@@ -227,7 +227,7 @@ const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }
       onContextMenu={(e) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, trackMenu(t), t.name); }}
     >
       <div className="head-side"><Grip id={t.id} dragging={dragging} /></div>
-      <div className="head-main" style={{ height: row.clipHeight - 1 }}>
+      <div className="head-main" style={{ height: row.clipHeight }}>
         <div className="head-row">
           <Icon name={KIND_ICON[t.kind]} className="head-kind" />
           <span className="head-number num" aria-hidden="true">{String(row.index + 1).padStart(2, '0')}</span>

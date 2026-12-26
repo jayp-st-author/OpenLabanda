@@ -96,7 +96,7 @@ html[data-size='phone'] {
   }
   /* 44 pixels high, reaching over the end of the lane above. */
   .lane-name::after { content: ''; position: absolute; inset: -13px 0 -1px; }
-  .lane-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lane-name > span { padding-block: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lane-name.selected > span { text-decoration: underline; text-decoration-color: var(--lamp); text-decoration-thickness: 2px; text-underline-offset: 4px; }
   .lane-name.muted > span { color: var(--dim); }
   .lane-name b { padding: 0 4px; border: 1px solid var(--dim); border-radius: 3px; color: var(--dim); font-size: 11px; line-height: 14px; }

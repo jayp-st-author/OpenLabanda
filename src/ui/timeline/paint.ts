@@ -7,7 +7,7 @@ import { originalId } from '../edits.ts';
 import { gridLines } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { toPosition } from '../range.ts';
-import { CLIP_HEADER, LANE_HEIGHT, type Row, TAKES_WIDTH, type TrackRow } from './layout.ts';
+import { CLIP_HEADER, GAP, LANE_HEIGHT, type Row, rowsHeight, TAKES_WIDTH, type TrackRow } from './layout.ts';
 import type { Comp } from '../takes.ts';
 import { levelFor, type Peaks, peakBetween } from './peaks.ts';
 
@@ -69,24 +69,35 @@ export function paintTimeline(s: Scene): void {
   ctx.fillStyle = INK.bg;
   ctx.fillRect(0, 0, width, height);
   const visible = s.rows.filter((r) => r.y + r.height > scrollY && r.y < scrollY + height);
-  for (const row of visible) {
-    if (row.type === 'group') { ctx.fillStyle = '#1c1815'; ctx.fillRect(0, row.y - scrollY, width, row.height); }
-    else if (row.track.id === s.trackId) { ctx.fillStyle = '#1e1a17'; ctx.fillRect(0, row.y - scrollY, width, row.clipHeight); }
+  // Every row lies on a hint of its track's colour. On phones that begins at the name, above the clips.
+  let top = 0;
+  for (const row of s.rows) {
+    const bottom = row.y + row.height;
+    if (bottom > scrollY && top < scrollY + height) {
+      ctx.fillStyle = row.type === 'group' ? '#1c1815' : row.track.id === s.trackId ? mix(row.track.color, '#2a2420', 0.9) : mix(row.track.color, '#1f1b18', 0.93);
+      ctx.fillRect(0, top - scrollY, width, bottom - top);
+    }
+    top = bottom;
   }
+  // Below the last track there is nothing to line up with.
+  const end = s.rows.length ? Math.min(height, rowsHeight(s.rows) - scrollY) : height;
   const from = scrollX / pps;
   const to = (scrollX + width) / pps;
   for (const line of gridLines(project, from, to, pps, s.snapSeconds)) {
     ctx.fillStyle = line.level === 'bar' ? INK.line : line.level === 'beat' ? '#2a2521' : '#221e1b';
-    ctx.fillRect(Math.round(line.time * pps - scrollX), 0, 1, height);
+    ctx.globalAlpha = line.level === 'bar' ? 1 : 0.6;
+    ctx.fillRect(Math.round(line.time * pps - scrollX), 0, 1, end);
   }
+  ctx.globalAlpha = 1;
   if (project.loop.enabled) {
     ctx.fillStyle = '#b9a5f00b';
     ctx.fillRect(project.loop.start * pps - scrollX, 0, (project.loop.end - project.loop.start) * pps, height);
   }
   for (const row of visible) {
-    ctx.fillStyle = INK.line;
-    ctx.fillRect(0, row.y + row.height - 1 - scrollY, width, 1);
-    if (row.type === 'group') { if (row.group.collapsed) paintGroup(s, row); continue; }
+    if (row.type === 'group' && row.group.collapsed) paintGroup(s, row);
+    ctx.fillStyle = '#0d0b0a';
+    ctx.fillRect(0, row.y + row.height - GAP - scrollY, width, GAP);
+    if (row.type === 'group') continue;
     if (!row.track.regions.length && isUncut(row.track)) paintRender(s, row);
     for (const r of row.track.regions) if (r.start < to && regionEnd(r) > from) paintClip(s, row, r);
     for (const take of s.live) if (take.trackId === row.track.id) paintLive(s, row, take);
@@ -106,7 +117,7 @@ export function paintTimeline(s: Scene): void {
 }
 
 function paintGroup({ ctx, scrollX, scrollY, pps, width }: Scene, row: Extract<Row, { type: 'group' }>): void {
-  const h = Math.max(2, (row.height - 8) / row.tracks.length);
+  const h = Math.max(2, (row.height - GAP - 8) / row.tracks.length);
   row.tracks.forEach((t, i) => {
     ctx.fillStyle = mix(t.color, INK.bg, 0.4);
     for (const r of t.regions) {

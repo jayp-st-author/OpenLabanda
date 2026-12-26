@@ -297,6 +297,23 @@ describe('a big song', () => {
     expect(names).toContain('c10.21');
     expect(each).toBeLessThan(16);
 
+    // Every row ends in a dark gap that no clip reaches, and the grid stops at the last one.
+    const two = { ...p, tracks: p.tracks.slice(0, 2) };
+    const rows = ui.layout.layoutRows(two, 1, false);
+    const rects: { color: string; y: number; w: number; h: number }[] = [];
+    const clips: number[] = [];
+    let color = '';
+    const noting = new Proxy({} as CanvasRenderingContext2D, {
+      get: (_, key) => (key === 'fillRect' ? (_x: number, y: number, w: number, h: number) => rects.push({ color, y, w, h })
+        : key === 'roundRect' ? (_x: number, y: number, _w: number, h: number) => clips.push(y + h) : key === 'measureText' ? () => ({ width: 10 }) : () => {}),
+      set: (_, key, value) => { if (key === 'fillStyle') color = value; return true; },
+    });
+    ui.paint.paintTimeline({ ...scene, ctx: noting, project: two, rows, scrollX: 0, scrollY: 0 });
+    const gaps = rects.filter((r) => r.color === '#0d0b0a').map((r) => [r.y, r.y + r.h]);
+    expect(gaps).toEqual(rows.map((r) => [r.y + r.height - ui.layout.GAP, r.y + r.height]));
+    expect(new Set(clips.map((bottom) => gaps.filter(([y]) => y! >= bottom).length))).toEqual(new Set([2, 1]));
+    expect(Math.max(...rects.filter((r) => r.w === 1).map((r) => r.y + r.h))).toBe(ui.layout.rowsHeight(rows));
+
     // Ninety thousand repeats in one clip are a smear anyway.
     const t = newTrack('instrument', 'Loop');
     t.regions = [{ ...newMidiRegion(0, 900, [{ start: 0, duration: 0.005, pitch: 60, velocity: 1 }]), loopLength: 0.01 }];
