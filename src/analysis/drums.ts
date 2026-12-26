@@ -258,30 +258,75 @@ function toNotes(found: Found[], secondsAt: (frame: number) => number): Note[] {
 }
 
 /**
- * A quick guess for the order of a menu: drums are noise in the highs that comes and goes, notes have overtones or go on.
- * ponytail: takes 150 short looks at the first 12 seconds; sharp s sounds in singing can pass for hats, a wrong guess only swaps two entries.
+ * A quick guess whether a recording is of drums alone. Every sudden sound in the highs is looked at again 70 ms later:
+ * a drum has faded by then and left no tone behind, while after an s or a plucked string a voice or a string goes on.
+ * ponytail: takes at most 24 half seconds, spread over what isn't silent; long 808 kicks with hardly a hat can pass for notes, and hard muted strings for drums.
  */
 export function soundsLikeDrums(channels: Float32Array[], rate: number): boolean {
-  const length = Math.min(channels[0]?.length ?? 0, rate * 12);
+  const length = channels[0]?.length ?? 0;
+  const at = (i: number) => { let v = 0; for (const c of channels) v += c[i] ?? 0; return v / channels.length; };
+  // Tenths of a second that sound, so that a quiet intro doesn't decide.
+  const block = Math.round(rate * 0.005), tenth = 20 * block;
+  const levels = Array.from({ length: Math.ceil(length / tenth) }, (_, t) => { let sum = 0; for (let i = 0; i < tenth; i += 16) sum += at(t * tenth + i) ** 2; return sum; });
+  const loudest = levels.reduce((a, b) => Math.max(a, b), 0);
+  if (loudest < 1e-6) return false;
+  const sounding = levels.flatMap((l, t) => (l > loudest * 1e-3 ? [t] : []));
+  const stretches: number[] = [];
+  for (let p = 0, step = Math.max(1, sounding.length / 24); p < sounding.length; p += step) if (sounding[Math.floor(p)]! >= (stretches.at(-1) ?? -5) + 5) stretches.push(sounding[Math.floor(p)]!);
+
+  // How loud the highs are every 5 ms, from 50 ms before each stretch to 50 ms after it.
+  const highs = stretches.map((t) => Float64Array.from({ length: 120 }, (_, b) => {
+    let sum = 0;
+    for (let i = t * tenth + (b - 10) * block, end = i + block, a = at(i - 2), m = at(i - 1); i < end; i++) { const v = at(i); sum += (v - 2 * m + a) ** 2; a = m; m = v; }
+    return sum;
+  }));
+  const floor = highs.reduce((top, h) => h.reduce((a, b) => Math.max(a, b), top), 0) * 5e-4;
+
   const size = powerOfTwo(rate * 0.02);
-  if (length < size) return false;
   const { cos, sin } = table(size);
   const window = hann(size);
-  const looks = Array.from({ length: 150 }, (_, p) => {
-    const from = Math.floor((p * (length - size)) / 150);
-    const re = new Float64Array(size), im = new Float64Array(size);
-    for (const c of channels) for (let i = 0; i < size; i++) re[i]! += (window[i]! * (c[from + i] ?? 0)) / channels.length;
+  /** Power from 300 to 5000 Hz and below 140 Hz, and how much of the first is one tone with its overtones, 0..1. */
+  const look = (from: number, listen: boolean): { power: number; low: number; tone: number } => {
+    const re = Float64Array.from(window, (w, i) => w * at(from + i)), im = new Float64Array(size);
     fft(re, im, cos, sin);
-    let high = 0, sum = 0, logs = 0, n = 0;
-    for (let k = 1; k < size / 2; k++) {
-      const hz = (k * rate) / size;
-      const power = re[k]! ** 2 + im[k]! ** 2 + 1e-12;
-      if (hz > 6000 && hz < 14000) high += power;
-      if (hz > 1500 && hz < 8000) { sum += power; logs += Math.log10(power); n++; }
+    const spectrum = new Float64Array(size);
+    let power = 1e-12, low = 0, tone = 0;
+    for (let k = 1; (k * rate) / size < 140; k++) low += re[k]! ** 2 + im[k]! ** 2;
+    for (let k = Math.ceil((300 * size) / rate); (k * rate) / size < 5000; k++) power += spectrum[k] = spectrum[size - k] = re[k]! ** 2 + im[k]! ** 2;
+    if (listen) {
+      // What repeats itself shows up again in the spectrum of the spectrum.
+      fft(spectrum, im.fill(0), cos, sin);
+      let dipped = false;
+      for (let lag = 1; lag < rate / 90; lag++) {
+        const same = spectrum[lag]! / (spectrum[0]! + 1e-12) / (1 - lag / size);
+        dipped ||= same < 0.2;
+        if (dipped && lag > rate / 1000) tone = Math.min(1, Math.max(tone, same));
+      }
     }
-    return { high, noise: (10 * logs) / n - dB(sum / n) };
-  }).sort((a, b) => b.high - a.high);
-  const brightest = looks.slice(0, 25);
-  // The noise of an empty recording is as even, but it doesn't come and go.
-  return dB(looks[7]!.high) - dB(looks[90]!.high) > 18 && brightest.reduce((sum, l) => sum + l.noise, 0) / 25 > -18;
+    return { power, low, tone };
+  };
+
+  const lows: number[] = [];
+  let score = 0;
+  let [near, all] = [0, 0];
+  highs.forEach((high, s) => {
+    const rise = Float64Array.from(high, (_, b) => (b < 3 ? 0 : dB((high[b]! + (high[b + 1] ?? 0)) / 2 + floor) - dB((high[b - 3]! + high[b - 2]!) / 2 + floor)));
+    let hit = -99;
+    for (let b = 10; b < 110; b++) {
+      if (rise[b]! >= 8 && rise.subarray(b - 6, b).every((r) => r < rise[b]!) && rise.subarray(b + 1, b + 7).every((r) => r <= rise[b]!)) {
+        hit = b;
+        const from = stretches[s]! * tenth + (b - 10) * block;
+        const now = look(from, false), later = look(from + 14 * block, true);
+        lows.push(dB(now.low) - dB(now.power));
+        score += Math.min(15, dB(now.power) - dB(later.power)) - 20 * later.tone;
+      }
+      all += high[b]!;
+      if (b < hit + 16) near += high[b]!;
+    }
+  });
+  // Hiss, breath and swells are highs without hits.
+  if (lows.length < 4 || near < all / 2) return false;
+  // Open hats ring like notes, but no voice has kicks under its highs. Measured on real songs without kicks: voices reach -5.8, drums start at -2.7.
+  const kicks = lows.sort((a, b) => a - b)[Math.floor(lows.length * 0.7)]! > 9;
+  return score / lows.length > (kicks ? -9 : -4.3);
 }

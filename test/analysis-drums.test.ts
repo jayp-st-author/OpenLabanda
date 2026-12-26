@@ -103,4 +103,32 @@ describe('drums in a recording', () => {
       expect(soundsLikeDrums(sound, RATE), def.id).toBe(false);
     });
   }, 60_000);
+
+  it('are not taken for them in plucked notes that start with noise, or in noise that swells', () => {
+    let seed = 1;
+    const noise = () => { seed = (Math.imul(seed, 1664525) + 1013904223) | 0; return seed / 2 ** 31; };
+    for (const [step, burst, ring] of [[0.125, 0.007, 0.13], [0.25, 0.003, 0.17], [0.5, 0.007, 0.27]] as const) {
+      const pluck = new Float32Array(8 * RATE);
+      for (let n = 0; n * step < 7.5; n++) {
+        const hz = 110 * 2 ** ([0, 3, 7, 10, 12, 7, 5, 3][n % 8]! / 12), from = Math.round(n * step * RATE);
+        for (let i = 0; i < RATE && from + i < pluck.length; i++) {
+          const t = i / RATE;
+          for (let h = 1; h < 12; h++) pluck[from + i]! += (0.2 / h) * Math.sin(2 * Math.PI * hz * h * t) * Math.exp((-t / ring) * (1 + 0.4 * h));
+          pluck[from + i]! += 0.3 * noise() * Math.exp(-t / burst);
+        }
+      }
+      expect(soundsLikeDrums([pluck], RATE), `a note every ${step} s`).toBe(false);
+    }
+    for (const seconds of [0.5, 1, 4]) {
+      const swell = Float32Array.from({ length: 8 * RATE }, (_, i) => 0.4 * noise() * 10 ** (-3 * (1 - Math.sin((Math.PI * i) / RATE / seconds) ** 2)));
+      expect(soundsLikeDrums([swell], RATE), `a swell of ${seconds} s`).toBe(false);
+    }
+  });
+
+  it('are heard behind a long quiet intro', async () => {
+    const beat = BEATS[0]!, notes = notesOf(beat);
+    const sound = await render(kits[0]!, secondsOf(beat), (node) => { for (const n of notes) node.play(n.pitch, n.velocity, n.start, n.duration); });
+    const late = sound.map((side) => { const out = new Float32Array(20 * RATE + side.length); out.set(side, 20 * RATE); return out; });
+    expect(soundsLikeDrums(late, RATE)).toBe(true);
+  });
 });
