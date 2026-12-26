@@ -10,7 +10,8 @@ it('says so when the browser can\'t make M4A files', async () => {
   const dialog = show(ExportDialog, {});
   expect(dialog.text()).not.toContain('This browser can\'t');
   await import('../src/export/m4a.ts');
-  await expect.poll(async () => { await settle(); return dialog.text(); }).toContain('This browser can\'t make M4A files.');
+  await import('../src/export/video.ts');
+  await expect.poll(async () => { await settle(); return dialog.text(); }).toContain('This browser can\'t make M4A files or videos.');
   expect(dialog.find('M4A (AAC)')).toBeUndefined();
 });
 
