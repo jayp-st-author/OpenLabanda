@@ -1,5 +1,5 @@
 import { stretch } from '../src/engine/pacer.ts';
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { compareMixes } from '../src/engine/compare.ts';
 import { audio, noise, SR } from './engine-kit.ts';
 
@@ -22,6 +22,31 @@ test.each([[4000, 0.5], [-8000, 2]])('finds an offset of %i samples and a gain o
   expect(c.gainDb).toBeCloseTo(db, 0);
   expect(c.loudnessDifferenceDb).toBeCloseTo(db, 0);
   expect(c.residualDb).toBeCloseTo(20 * Math.log10(Math.abs(gain - 1)), 0);
+});
+
+test('a loud bass that comes a little later in one mix does not pull everything else out of line', async () => {
+  const bass = (late: number) => l.map((v, i) => 0.1 * v + 0.8 * Math.sin((2 * Math.PI * 47 * (i - late)) / SR));
+  expect((await compareMixes(audio(bass(0)), audio(bass(100)))).offsetSeconds).toBe(0);
+});
+
+describe('sounds with nothing but lows line up', () => {
+  const tone = (hz: number) => (i: number) => 0.5 * Math.sin((2 * Math.PI * hz * i) / SR);
+  const kick = (i: number) => { const t = (i % (SR / 2)) / SR; return Math.exp(-9 * t) * Math.sin(2 * Math.PI * (50 * t + 4 * (1 - Math.exp(-30 * t)))); };
+  const sounds: [string, (i: number) => number][] = [
+    ...[30, 50, 100, 200].map((hz) => [`${hz} Hz`, tone(hz)] as [string, (i: number) => number]),
+    ['two bass notes', (i) => (tone(41.2)(i) + tone(61.7)(i)) / 2], ['a kick', kick],
+  ];
+  test.each(sounds.flatMap(([name, sound]) => [0, 44, -300].map((by) => [name, by, sound] as const)))('%s, %i samples later', async (name, by, sound) => {
+    const b = Float32Array.from({ length: 12 * SR }, (_, i) => sound(i));
+    const found = Math.round((await compareMixes(audio(shifted(b, by)), audio(b), undefined, { loudness: false })).offsetSeconds * SR);
+    // The earlier copy stops in the middle of a wave. That click alone may pull two notes one frame aside.
+    if (name === 'two bass notes') expect(Math.abs(found - by)).toBeLessThanOrEqual(1);
+    else expect(found).toBe(by);
+  });
+  test('of equally good places the nearest', async () => {
+    const [a, b] = [13, 12].map((seconds) => Float32Array.from({ length: seconds * SR }, (_, i) => tone(100)(i + (seconds > 12 ? 100 : 0))));
+    expect(Math.round((await compareMixes(audio(a!), audio(b!), undefined, { loudness: false })).offsetSeconds * SR)).toBe(341);
+  });
 });
 
 test('measures added noise and says where it is', async () => {

@@ -70,6 +70,14 @@ export interface MixRest {
   /** Whether it was measured behind a learned mastering, or without any. */
   mastered: boolean;
   tracks: RestTrack[];
+  /** Tracks whose own file doesn't have what the finished mix has of them, the one that matters most first. Absent when there are none, or when nobody looked yet. */
+  unlike?: UnlikeTrack[];
+}
+
+export interface UnlikeTrack {
+  id: Id;
+  /** `cut`: the peaks of its file are cut off at full scale. `other`: most of its waveform isn't in the mix. */
+  why: 'cut' | 'other';
 }
 
 /** What a track sounded like when the rest was measured. */

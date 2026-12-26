@@ -13,6 +13,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Looper: play the loops of a pack on pads that start and stop in time, add loops and recordings of your own, and record what you play as clips on tracks. Open it at the bottom of the studio, from New track or from a pack in Sounds. The computer's keys and MIDI pads play it too.
 - Download WAV and Download MP3 in a song's menu in the Library, without opening the song. The file is what Export gives in the studio, and it says so when BandLab's sound couldn't be kept.
 - The import report says for each track how close OpenLabanda.Studio's own instruments and effects come to BandLab's sound, in loudness and tone, the one furthest off first. The switch to Editable says so too when a track is far off.
+- The import report names tracks whose BandLab file isn't what BandLab's finished mix has, for example a drum file with its loudest moments cut off. As long as such a track is unchanged you still hear BandLab's sound.
 - The studio is arranged like BandLab's: two rows at the top, foldable tracks, a bar with every panel at the bottom, and a New track dialog.
 - AutoMix: one press balances all tracks, with level, side, EQ, compression and a little room. Four styles, an amount, Before and After at the same loudness, and Remove. Tracks that play BandLab's own sound keep it.
 - Vocal tuning has 24 characters, three ways of tuning, up to two harmonies and Find the key.
@@ -92,6 +93,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Changed
 
+- After an import, changes keep BandLab's sound sooner: 9 seconds after choosing the file instead of 12 for a song of 408 MB, and 6 instead of 9 for one with 19 tracks. Songs with many tracks take less memory meanwhile.
 - Vocal tuning works the way BandLab's does: it follows the voice from one wave to the next and changes the pitch once per wave. Measured on 14 tuned tracks of four real songs, up to 45 seconds of each: short pieces of the sound match BandLab's by 76.7 % on average instead of 73.3, and the tone is off by 3.07 dB instead of 3.15. On the three tracks with little or nothing besides tuning, the tone is off by 0.74 dB instead of 0.85. Over a whole song the waves still don't line up with BandLab's. Tuning now delays your voice by half a millisecond while you sing, not 22.
 - The Hybrid Reverb's Plate is quieter and narrower, its short tails no longer begin louder than long ones, and a little Spring Reverb is less than before. That is how BandLab's sound: measured on two voices with the Plate, loudness and tone were off by 2.5 and 3.3 dB on average and are now off by 1.0 and 2.2.
 - Boom Bass, Synth Bass, Detuned Bass, the Tine Electric Piano, Pizzicato Strings and the House, Dusty, Rock and Studio kits hold their notes and hits longer and keep more overtones. Songs that use them sound a little different. An imported kantele, psaltery or autoharp plays with the Zither. Measured on all 18 drum and instrument tracks of three imported songs against BandLab's sound: loudness is off by 3.7 dB on average, which was 4.7, and tone by 6.7, which was 9.9.
@@ -110,6 +112,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- The import report no longer lines the two mixes up wrongly when a loud bass sounds different in BandLab's mix.
 - When the browser can't open the storage, the Library says so, with a button to try again. Before, it looked empty, as if your songs were gone.
 - The list of your BandLab songs also has the songs of other people that you work on. Before, they were left out without a word: in one real Library 56 of 121 songs. If you already have the bookmark, take the new one from Bring my BandLab songs.
 - On a phone, the Library starts at the top however many songs there are. Before, the search and the links were out of reach once the list was longer than the screen.
