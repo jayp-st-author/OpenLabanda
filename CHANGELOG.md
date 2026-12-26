@@ -270,6 +270,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - The track you chose stays in view when the automation lanes open or close.
 - Songs that came over from BandLab with an early version of the bookmark are looked up only once more, and not each time you press it.
 - The studio keeps answering while a long song with many recorded tracks is exported. Before, it could stand still for seconds at a time, and Cancel with it.
+- Songs of more than about 10 minutes whose tracks send to two or more buses are exported on several cores of a computer too, where the export needs no more than about 3 GB: 15 minutes with three buses fit. Before, one core did it all.
 - A MIDI file with an impossible tempo gets the nearest one a song can have, from 1 to 1000 BPM, so the song can still be saved as a project file.
 - MIDI files with a great many notes of one pitch held at once open without a long wait.
 - Record goes to the track you have chosen, also when it recorded on another one before. A track you armed yourself stays the one it records on.
