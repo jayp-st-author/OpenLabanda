@@ -41,7 +41,7 @@ const attach = (signature: string, untouched: Project, rest: MixRest | null) => 
 /** `loaded` has the sounds of the song as it is now. Returns what adds the rest to a song, and the file with its sound. */
 async function restOf(project: Project, loaded: AudioStore, signal: AbortSignal, onProgress: (fraction: number) => void) {
   const { assetId, signature } = project.exactMix!;
-  const { exactMix: _, cover: __, ...plain } = project;
+  const { exactMix: _, cover: __, fadeOut: ___, ...plain } = project;
   const untouched = project.exactMix!.untouched ?? thaw(plain);
   let song = project;
   // Before anything else, because the next edit may let go of sounds.

@@ -139,6 +139,7 @@ export class Player {
       const plan = (p: Project | null) => p && JSON.stringify([p.loop.enabled && p.loop, p.bpm, p.timeSignature]);
       if (this.runs.length && plan(old) !== plan(project)) this.begin();
       else if (this.runs.length && latency !== this.graph.latency) this.clickAgain();
+      this.fade();
     } else await this.opening;
     // A quick series of edits only needs the last one loaded.
     if (this.project !== project) return;
@@ -180,6 +181,7 @@ export class Player {
     this.starting = false;
     this.from = Math.max(0, this.position);
     this.halt(this.ctx.currentTime);
+    this.graph?.holdFade();
     this.letMixReturn();
   }
 
@@ -243,6 +245,7 @@ export class Player {
       this.halt(now);
       // Also the run that was just being made.
       for (const run of [...this.graph!.runs]) run.stop(now);
+      this.graph!.holdFade();
       this.letMixReturn();
       this.onEnded?.();
       this.onError?.(inWords(e, 'There isn\'t enough free memory, so playback has stopped.') as Error);
@@ -276,15 +279,26 @@ export class Player {
     while (this.runs.length > 1 && this.runs[0]!.end + graph.latency + this.outputLatency < now - 0.1) this.runs.shift()!.finish();
     this.click(horizon);
     graph.restMeters();
+    this.fade();
 
     const { end } = graph;
     if (this.stopAtEnd && run.until === Infinity && this.from < end && this.position >= end) {
       this.halt(now);
+      graph.holdFade();
       this.from = end;
       this.letMixReturn();
       this.onEnded?.();
     }
   }
+
+  /** The end of the song fades out as in an export. Not while it loops, and not in a recording, which can go on past the end. */
+  private fade(): void {
+    const run = this.runs[0];
+    if (run) this.graph!.fadeSong(run, this.project!.loop.enabled || !this.stopAtEnd);
+  }
+
+  /** Where the song ends, as far as its sounds are loaded. */
+  get songEnd(): number { return this.graph?.songEnd ?? 0; }
 
   // --- Metronome ----------------------------------------------------------------------------
 
@@ -390,7 +404,13 @@ export class Player {
     void this.unlock();
     if (!this.graph?.noteOn(trackId, pitch, velocity)) return;
     clearTimeout(this.returning);
-    this.graph.hearTracks(true);
+    this.openForKeys();
+  }
+
+  private openForKeys(): void {
+    this.graph!.hearTracks(true);
+    // A song that stopped inside its fade-out has left it nearly closed.
+    if (!this.playing) this.graph!.holdFade(1);
   }
 
   /** Play a key at a context time for `duration` seconds. Returns what ends it sooner, or null when nothing plays it. */
@@ -398,7 +418,7 @@ export class Player {
     void this.unlock();
     const release = this.graph?.strips.get(trackId)?.keyDown(pitch, velocity, at, duration) ?? null;
     if (!release) return null;
-    this.graph!.hearTracks(true);
+    this.openForKeys();
     this.releasedAt = performance.now() + (at + duration - this.ctx.currentTime) * 1000;
     this.letMixReturn();
     return release;

@@ -11,7 +11,7 @@ import { useEscape } from '../escape.ts';
 import { loopAround, removeMarker, setLoopRange, updateMarker } from '../edits.ts';
 import { formatBars } from '../format.ts';
 import { barStride, divisionSeconds, gridLines, numbersBeats } from '../grid.ts';
-import { gridSeconds, transport, useView } from '../session.ts';
+import { gridSeconds, player, transport, useView } from '../session.ts';
 import { FONT, INK } from './paint.ts';
 import { useRedraw } from './redraw.ts';
 
@@ -55,6 +55,15 @@ export function paintRuler(ctx: CanvasRenderingContext2D, width: number, p: Proj
     ctx.fillRect(x, 26, w, 14);
     ctx.fillStyle = INK.bg;
     ctx.fillText(m.name, x + 5, 37);
+  }
+  if (p.fadeOut) {
+    // The song's fade-out, falling to where the song ends.
+    const end = player.songEnd;
+    ctx.strokeStyle = INK.text;
+    ctx.beginPath();
+    ctx.moveTo(Math.max(0, end - p.fadeOut) * pps - scrollX, 6);
+    ctx.lineTo(end * pps - scrollX, HEIGHT - 1);
+    ctx.stroke();
   }
   ctx.fillStyle = INK.line;
   ctx.fillRect(0, HEIGHT - 1, width, 1);

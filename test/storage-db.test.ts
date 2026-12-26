@@ -36,6 +36,15 @@ test('saves, lists, renames, loads', async () => {
   await expect(db.load('nope')).rejects.toThrow('no longer stored');
 });
 
+test('keeps the fade-out of a song, also in a copy, and adds none to others', async () => {
+  const [faded, plain] = [{ ...song('A'), fadeOut: 8 }, song('B')];
+  await db.save(faded);
+  await db.save(plain);
+  expect((await db.load(faded.id)).fadeOut).toBe(8);
+  expect((await db.load((await db.duplicate(faded.id)).id)).fadeOut).toBe(8);
+  expect(JSON.stringify(await db.load(plain.id))).toBe(JSON.stringify(plain));
+});
+
 test('copies share audio, which goes with the last user', async () => {
   const a = song('A', 'x', 'y');
   await db.save(a, files('x', 'y'));

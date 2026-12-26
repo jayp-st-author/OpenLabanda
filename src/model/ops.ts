@@ -21,6 +21,8 @@ export const TRACK_COLORS = [
 ] as const;
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+/** The longest fade-out of a whole song, in seconds. */
+export const MOST_FADE = 60;
 export const beatLength = (p: Project): number => 60 / p.bpm;
 /** Tempo counts quarter notes, so a bar of 6/8 lasts three beats. */
 export const barLength = (p: Project): number => (p.timeSignature[0] * 4 / p.timeSignature[1]) * beatLength(p);
@@ -312,7 +314,7 @@ export function beforeFader(t: Track): Track {
 
 /** Only this track, and only what reaches its fader. */
 export const alone = (p: Project, t: Track): Project => (
-  { ...p, tracks: [beforeFader(t)], groups: [], buses: [], exactMix: null, mastering: null, masterVolume: 1 }
+  { ...p, tracks: [beforeFader(t)], groups: [], buses: [], exactMix: null, mastering: null, masterVolume: 1, fadeOut: undefined }
 );
 /** Muted tracks are silent, soloed ones too. */
 export const isAudible = (p: Project, t: Track): boolean => !t.muted && (t.solo || !p.tracks.some((x) => x.solo));

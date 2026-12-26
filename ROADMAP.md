@@ -16,7 +16,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 |---|--:|--:|--:|--:|--:|
 | [Bringing your songs over](#bringing-your-songs-over) | 9 | 2 | 0 | 0 | 11 |
 | [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
-| [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
+| [Arranging](#arranging) | 28 | 1 | 0 | 0 | 29 |
 | [Notes and drums](#notes-and-drums) | 24 | 0 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 17 | 2 | 0 | 4 | 23 |
 | [Effects](#effects) | 37 | 2 | 0 | 3 | 42 |
@@ -25,7 +25,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 3 | 2 | 1 | 0 | 6 |
 | [Later](#later) | 1 | 1 | 2 | 2 | 6 |
-| **All** | 151 | 20 | 6 | 12 | 189 |
+| **All** | 152 | 20 | 6 | 12 | 190 |
 
 ## Milestones
 
@@ -95,6 +95,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Choose several clips at once | ✅ | Move, trim, merge and export them together, on a computer or with Choose several on a phone. Tests. |
 | Loop a clip | ✅ | Drag its corner on a computer, or use Loop in the Clip tab for sound, instrument and drum clips. Tests. |
 | Fade in and fade out | ✅ | Tests. |
+| Fade out the whole song | ✅ | Up to 20 seconds, set beside the mastering. Playback and exports of the song have it; tracks exported by themselves don't. Tests. |
 | Normalise a clip | ✅ | Tests; checked by hand. |
 | Reverse a clip | ✅ | Tests; checked by hand. |
 | Remove noise from one clip | ✅ | In three strengths, and back to the original. Tests; checked by hand. |

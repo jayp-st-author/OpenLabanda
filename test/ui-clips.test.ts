@@ -564,6 +564,16 @@ describe('the ruler', () => {
     expect(drawn(song([7, 8]), 300, 0, 620).texts.map((t) => t.text)).toEqual(['1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '2', '2.2']);
     expect(drawn(song([4, 4]), 40, 0, 500).texts.map((t) => t.text)).toEqual(['1', '2', '3', '4', '5', '6', '7']);
   });
+  it('shows the fade-out of the song as a line that falls to where the song ends', () => {
+    const line: number[][] = [];
+    const ctx = { measureText: () => ({ width: 6 }), fillText() {}, fillRect() {}, beginPath() {}, stroke() {}, moveTo: (...at: number[]) => line.push(at), lineTo: (...at: number[]) => line.push(at) };
+    ui.session.useView.setState({ pps: 10, scrollX: 50 });
+    const end = vi.spyOn(ui.session.player, 'songEnd', 'get').mockReturnValue(30);
+    const paint = (p: Project) => { line.length = 0; ui.ruler.paintRuler(ctx as unknown as CanvasRenderingContext2D, 500, p); return line.map(([x]) => x); };
+    expect(paint(song([4, 4]))).toEqual([]);
+    expect(paint({ ...song([4, 4]), fadeOut: 8 })).toEqual([170, 250]);
+    end.mockRestore();
+  });
   it('never lets numbers overlap, says the right bar, and draws no more than there is room for', () => {
     for (const meter of [[4, 4], [3, 4], [6, 8], [7, 8], [12, 8]] as [number, number][]) {
       const p = song(meter, 97);

@@ -24,9 +24,10 @@ const without = (p: Project, id: Id | null): Project => (
   id === null ? p : { ...p, tracks: p.tracks.map((t) => (t.id === id ? { ...t, muted: true, solo: false } : t)) }
 );
 
+/** Without the song's fade-out, like the playback loop. */
 export async function mixOf(project: Project, audio: AudioSource, { start, end }: Stretch, muted: Id | null, options: Pick<RenderOptions, 'signal' | 'onProgress'> = {}): Promise<Mix> {
   const from = Math.max(0, start - PAD);
-  return { sound: await renderProject(without(project, muted), audio, { start: from, end: end + PAD, tail: 0, ...options }), from };
+  return { sound: await renderProject({ ...without(project, muted), fadeOut: undefined }, audio, { start: from, end: end + PAD, tail: 0, ...options }), from };
 }
 
 export async function roundOf({ sound, from }: Mix, { start, end }: Stretch, speed: number): Promise<Round> {

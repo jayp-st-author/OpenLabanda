@@ -40,10 +40,10 @@ function player(): HTMLAudioElement {
 }
 
 const TYPES: Record<string, string> = { m4a: 'audio/mp4', mp3: 'audio/mpeg' };
-/** BandLab's finished mix as a file, if that is what the song sounds like. A master fader that was turned up needs a mix of our own. */
+/** BandLab's finished mix as a file, if that is what the song sounds like. A master fader that was turned up needs a mix of our own, and so does a fade-out. */
 async function finished(project: Project): Promise<{ file: Blob; volume: number } | null> {
   const mix = usableMix(project);
-  if (!mix || !(mix.masterVolume > 0) || project.masterVolume > mix.masterVolume) return null;
+  if (!mix || project.fadeOut || !(mix.masterVolume > 0) || project.masterVolume > mix.masterVolume) return null;
   const file = await db.asset(mix.assetId);
   const { ext = 'wav' } = project.assets[mix.assetId] ?? {};
   // Some browsers don't play a file that doesn't say what it is.

@@ -50,6 +50,8 @@ Sends are taken after the fader and before the balance, so a track that is turne
 
 An imported song plays the original app's finished mix (`exactMix`) until something audible changes, and again when that is undone. The tracks run along silently, so changing over takes 10 ms. A key played by hand also changes over to the tracks, until playback stops or starts anew. Exports follow the same rule; stems always come from the tracks and leave out mastering.
 
+The song's own fade-out (`fadeOut`) comes after all of that, also after the finished mix, over the last seconds before `songEnd`. A render gets it once it is done (`fadeSong` in `offline.ts`); while playing, `Graph.fadeSong` moves the last gain in the mixer along the same line. The playback loop and recordings go without it.
+
 ### What an edit leaves alone keeps the original sound
 
 No mixer repeats another one exactly, so changing over to the tracks would change the whole song a little. That is what the rest is for (`exactMix.rest`, `src/engine/rest.ts`):

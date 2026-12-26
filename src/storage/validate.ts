@@ -1,5 +1,5 @@
 /** Checks a project from outside before the rest of the app trusts it. */
-import { chainWork, clipWork, MIN_LOOP, MOST_MADE, TRACK_COLORS } from '../model/ops.ts';
+import { chainWork, clamp, clipWork, MIN_LOOP, MOST_FADE, MOST_MADE, TRACK_COLORS } from '../model/ops.ts';
 import { lane, type Id, type Project, type Track } from '../model/types.ts';
 
 type Check = (v: unknown, path: string) => void;
@@ -104,7 +104,7 @@ const track = object({
 });
 
 const project = object({
-  id: str, name: str, bpm: between(1, 1000), timeSignature: list(whole(1, 255)), key: orNull(str), masterVolume: volume,
+  id: str, name: str, bpm: between(1, 1000), timeSignature: list(whole(1, 255)), key: orNull(str), masterVolume: volume, fadeOut: optional(num),
   mastering: orNull(object({
     preset: str, intensity: num, bypass: bool, input: optional(num), low: optional(num), mid: optional(num), high: optional(num),
     // The ceiling is before the master fader, so a mix made with that far down has a high one.
@@ -155,6 +155,12 @@ export function safeColors(p: Project): Project {
   return tracks === p.tracks && groups === p.groups ? p : { ...p, tracks, groups };
 }
 
+/** A fade-out of the song that is too long or below zero becomes the nearest that isn't. */
+export function safeFade(p: Project): Project {
+  const fadeOut = clamp(p.fadeOut ?? 0, 0, MOST_FADE);
+  return p.fadeOut === undefined || p.fadeOut === fadeOut ? p : { ...p, fadeOut };
+}
+
 /** Far more than any song has, but few enough to draw and play. Repeats count, because each is drawn and played. */
 export function tooMuch(p: Project): boolean {
   let regions = 0;
@@ -173,7 +179,7 @@ export function tooMuch(p: Project): boolean {
   return p.tracks.length > 2000 || p.buses.length > 200 || regions > 100_000 || pieces > 2_000_000 || chains.some((n) => n > 200);
 }
 
-/** Returns the project, or throws a sentence saying what is wrong with it. Use what it returns: it may have mended colours. */
+/** Returns the project, or throws a sentence saying what is wrong with it. Use what it returns: it may have mended colours and the fade-out. */
 export function validateProject(value: unknown): Project {
   if (!isObject(value) || value.format !== 'openlab-project') throw new Error('This is not an OpenLabanda.Studio project.');
   if (typeof value.version === 'number' && value.version > 1) {
@@ -197,5 +203,5 @@ export function validateProject(value: unknown): Project {
     t.instrument?.pads?.forEach((x, n) => known(x.assetId, `tracks[${i}].instrument.pads[${n}]`));
   });
   if (new Set(p.tracks.map((t) => t.id)).size !== p.tracks.length) fail('tracks');
-  return safeColors(p);
+  return safeColors(safeFade(p));
 }
