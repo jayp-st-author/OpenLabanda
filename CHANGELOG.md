@@ -124,6 +124,13 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Record with no track chosen makes a track and records on it at once. Before, it only made the track.
+- Recording on an instrument track starts at once, also while the browser still asks whether it may use MIDI. A MIDI keyboard joins in when you allow it.
+- When you stop a loop recording in the middle of a round, that round only replaces what it went over, and the last whole take stays under the rest. Before, the clip could be mostly silence.
+- What you sing over empty bars in a loop recording stays on the timeline until a newer round goes over it. Takes that lie beyond your clips can be chosen from the take lanes and the clip's menu.
+- Choosing the input of one track no longer changes the input of the other tracks in the song.
+- With Loop off, dragging along the top of the ruler loops the bars you dragged over, instead of moving the old loop.
+- The count-in shows the beats that are left where the position is, on phones too, and screen readers hear "Counting in" on the Record button.
 - The studio no longer stops when a message appears in the moment a dialog closes, for example after Add preset. Your song was safe, but you had to reload.
 - On a very busy computer, a recording no longer loses its last few thousandths of a second.
 - A change you make in the moment before another song opens is saved too.

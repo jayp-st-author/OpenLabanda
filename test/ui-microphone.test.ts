@@ -163,3 +163,45 @@ it('has no undo or redo while recording', async () => {
   clock = 25;
   await ui.recording.toggleRecording();
 });
+
+it('records at once on a new track when none is chosen', async () => {
+  pretend();
+  studio().selectTrack(null);
+  await ui.recording.toggleRecording();
+  const made = studio().project.tracks.at(-1)!;
+  expect([recording(), studio().project.tracks.length, ui.recording.useInput.getState().armed]).toEqual([true, 4, [made.id]]);
+  clock = 15;
+  await ui.recording.toggleRecording();
+  expect(studio().project.tracks.at(-1)!.regions).toHaveLength(1);
+});
+
+it('records before the browser has allowed MIDI, which then joins in', async () => {
+  pretend();
+  const input = { id: 'keys', name: 'Keys', state: 'connected', onmidimessage: null as null | ((e: { data: number[] }) => void) };
+  let allow = () => {};
+  Object.assign(navigator, { requestMIDIAccess: () => new Promise((resolve) => { allow = () => resolve({ inputs: new Map([['keys', input]]) }); }) });
+  Object.assign(ui.session.player, { noteOn: () => {}, noteOff: () => {} });
+  try {
+    studio().selectTrack(track(2).id);
+    void ui.recording.toggleRecording();
+    await expect.poll(recording).toBe(true);
+    ui.session.noteOn(track(2).id, 60);
+    await expect.poll(() => { allow(); return !!input.onmidimessage; }).toBe(true);
+    input.onmidimessage!({ data: [0x90, 64, 100] });
+    clock = 15;
+    await ui.recording.toggleRecording();
+    const clip = track(2).regions.at(-1)!;
+    expect(clip.type === 'midi' && clip.notes.map((n) => n.pitch).sort()).toEqual([60, 64]);
+  } finally {
+    Reflect.deleteProperty(navigator, 'requestMIDIAccess');
+  }
+});
+
+it('leaves the channel of the other tracks alone when one gets another', async () => {
+  const { inputOf, setTrackInput } = await import('../src/ui/inputs.ts');
+  const shown = inputOf(track(0).id).channels;
+  await setTrackInput(track(1).id, { deviceId: '', channels: [3] });
+  expect([inputOf(track(0).id).channels, inputOf(track(1).id).channels]).toEqual([shown, [3]]);
+  // A new track begins with the one chosen last.
+  expect(inputOf(ui.actions.createTrack('audio')).channels).toEqual([3]);
+});

@@ -143,11 +143,13 @@ export function Ruler() {
     const { loop } = song();
     const touch = e.pointerType === 'touch';
     const near = (t: number) => Math.abs(t * pps - scrollX - x) < (touch ? 20 : 6);
-    const onLoop = y < LOOP_BAND || (touch && loop.enabled);
+    // A loop that is off is out of the way: a drag makes a new one.
+    const inBand = loop.enabled && y < LOOP_BAND;
+    const onLoop = inBand || (touch && loop.enabled);
     if (marker) drag.current = { ...base, kind: 'marker', marker };
     else if (onLoop && near(loop.end)) drag.current = { ...base, kind: 'loop', anchor: loop.start, label: 'Move loop end' };
     else if (onLoop && near(loop.start)) drag.current = { ...base, kind: 'loop', anchor: loop.end, label: 'Move loop start' };
-    else if (y < LOOP_BAND && time > loop.start && time < loop.end) drag.current = { ...base, kind: 'band', start: loop.start, end: loop.end };
+    else if (inBand && time > loop.start && time < loop.end) drag.current = { ...base, kind: 'band', start: loop.start, end: loop.end };
     else drag.current = { ...base, kind: 'range', anchor: at };
   };
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -155,7 +157,7 @@ export function Ruler() {
     const d = drag.current;
     if (!d) {
       const { loop } = song();
-      const edge = y < LOOP_BAND && [loop.start, loop.end].some((t) => Math.abs(t * pps - useView.getState().scrollX - x) < 6);
+      const edge = loop.enabled && y < LOOP_BAND && [loop.start, loop.end].some((t) => Math.abs(t * pps - useView.getState().scrollX - x) < 6);
       e.currentTarget.style.cursor = markerAt(x, y) ? 'grab' : edge ? 'ew-resize' : 'default';
       return;
     }

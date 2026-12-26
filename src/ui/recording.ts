@@ -8,8 +8,8 @@ import { createTrack, currentTrack, edit, song } from './actions.ts';
 import { askSure } from './dialogs/ask.tsx';
 import { newPad, setPad } from './dock/padEdits.ts';
 import { stopPreview } from './dock/preview.ts';
-import { familyOf, takeAssetId } from './edits.ts';
-import { plural } from './format.ts';
+import { allRegions, familyOf, takeAssetId } from './edits.ts';
+import { countLength, plural } from './format.ts';
 import { arm, armedTracks, closeInputs, inputLevel, openInput, recorder, recorders, setArmed, sourceOf, useInput } from './inputs.ts';
 import { useMetronome } from './metronome.ts';
 import { type Arrangement, arrange, NoteTaker, type Pass, passesOf } from './passes.ts';
@@ -38,6 +38,8 @@ interface Session {
   from: number;
   /** Context time at which the song reaches `from`, after the count-in. */
   began: number;
+  /** Beats of the count-in. */
+  count: number;
   loopStarts: Set<number>;
   /** What each recorder in use holds, as channels of its device. */
   channels: Map<Recorder, number[]>;
@@ -69,6 +71,15 @@ export function liveTakes(): LiveTake[] {
   return position > start ? now.parts.map(({ track, levels }) => ({ trackId: track.id, start, end: position, levels, step: STEP })) : [];
 }
 
+/** Beats left of the count-in: 1 is the last one, and 0 means that the song plays or nothing is being recorded. */
+export function beatsLeft(): number {
+  // Until the sounds are ready, the count is still to come.
+  if (!now?.began) return now?.count ?? 0;
+  // Counted when the clicks are heard. The first one comes a moment after the count begins.
+  const seconds = now.began + player.outputLatency - player.ctx.currentTime;
+  return clamp(Math.ceil(seconds / countLength(song()) - 1e-6), 0, now.count);
+}
+
 /** The armed tracks, or else the chosen one, or else a new one. Empty when their input can't be opened. */
 async function tracksToRecord(): Promise<Track[]> {
   // They may have been deleted since, or belong to a song that was open before.
@@ -78,7 +89,8 @@ async function tracksToRecord(): Promise<Track[]> {
     if (armed.some((t) => t.kind === 'audio')) await openInput();
     return armed;
   }
-  await arm(currentTrack() ?? findTrack(song(), createTrack('audio'))!);
+  const id = currentTrack()?.id ?? createTrack('audio');
+  await arm(findTrack(song(), id)!);
   return armedTracks();
 }
 
@@ -97,7 +109,8 @@ async function start(): Promise<void> {
   ));
   const channels: Session['channels'] = new Map();
   for (const { source } of parts) if (source) channels.set(source.recorder, [...new Set([...channels.get(source.recorder) ?? [], ...source.channels])]);
-  const session: Session = { parts, from, began: 0, loopStarts: new Set([song().loop.start]), channels, stop: () => {} };
+  const { countIn } = useMetronome.getState();
+  const session: Session = { parts, from, began: 0, count: countIn * song().timeSignature[0], loopStarts: new Set([song().loop.start]), channels, stop: () => {} };
   const loopEnd = () => song().loop.end;
   const offNotes = onLiveNote((n) => {
     // An arpeggio runs during the count-in too, and those steps aren't part of the song.
@@ -109,6 +122,7 @@ async function start(): Promise<void> {
   const offLoop = useStudio.subscribe((s) => { session.loopStarts.add(s.project.loop.start); });
   let last = -1;
   const offFrame = onFrame(() => {
+    if (useTransportState.getState().counting && !beatsLeft()) useTransportState.setState({ counting: false });
     const start = liveTakes()[0]?.start;
     const i = start === undefined ? -1 : Math.floor((transport.position() - start) / STEP);
     for (const { track, source, levels } of parts) {
@@ -119,10 +133,10 @@ async function start(): Promise<void> {
     }
     last = i;
   });
-  session.stop = () => { offNotes(); offLoop(); offFrame(); player.stopAtEnd = true; };
+  session.stop = () => { offNotes(); offLoop(); offFrame(); player.stopAtEnd = true; useTransportState.setState({ counting: false }); };
   now = session;
   player.stopAtEnd = false;
-  useTransportState.setState({ recording: true });
+  useTransportState.setState({ recording: true, counting: session.count > 0 });
   try {
     const { id: projectId, loop } = song();
     for (const part of parts) {
@@ -136,7 +150,7 @@ async function start(): Promise<void> {
       const own = parts.flatMap(({ source, copy }) => (source?.recorder === r ? [{ copy: copy!, at: source.channels.map((c) => list.indexOf(c)) }] : []));
       r.start((blocks) => { for (const { copy, at } of own) copy.write(blocks.map((b) => pickBlock(b, at))); }, list);
     }
-    await transport.play(from, useMetronome.getState().countIn);
+    await transport.play(from, countIn);
     const { currentTime } = player.ctx;
     session.began = currentTime + from - player.timeAt(currentTime);
     for (const { copy } of parts) copy?.note({ began: session.began });
@@ -222,7 +236,7 @@ interface Laid {
   trackId: Id;
   name: string;
   assets: Asset[];
-  /** `over` is the comp that the clip is a new take of. */
+  /** In the order they go on the track. `over` is the comp that the clip is a take of, which may begin with it. */
   clips: { region: AudioRegion; over: CompKey | null }[];
   /** What the message says about it. */
   takes: number;
@@ -288,16 +302,15 @@ async function place(arrangement: Arrangement, take: Take, { id, trackId, name, 
   if (takes.length) {
     const over = underneath(song(), trackId, start, start + length);
     out.over ||= over.length > 0;
-    for (const { comp, from, to } of over.length ? over : [{ comp: null, from: start, to: start + length }]) {
-      let newest: AudioRegion | null = null;
+    const sections: { comp: CompKey; from: number; to: number }[] = over.length ? over : [{ comp: { trackId, family: id, zero: start }, from: start, to: start + length }];
+    for (const { comp, from, to } of sections) {
       for (const [i, pass] of takes.entries()) {
-        // A round that was stopped halfway replaces only what it went over.
-        const [a, b] = comp ? [Math.max(from, pass.start), Math.min(to, pass.start + pass.length)] : [from, to];
+        // Each round replaces only what it went over, so that everywhere the newest one with sound is heard.
+        const [a, b] = [Math.max(from, pass.start), Math.min(to, pass.start + pass.length)];
         if (b - a < SHORTEST) continue;
-        const assetId = comp ? nextId(comp.family) : takeAssetId(id, i + 1);
-        newest = clip(assetId, a, b - a, await cut(assetId, `${name} take ${i + 1}`, pass, a, b, comp?.zero ?? from));
+        const assetId = over.length ? nextId(comp.family) : takeAssetId(id, i + 1);
+        out.clips.push({ region: clip(assetId, a, b - a, await cut(assetId, `${name} take ${i + 1}`, pass, a, b, comp.zero)), over: comp });
       }
-      if (newest) out.clips.push({ region: newest, over: comp });
     }
   }
   return out;
@@ -316,14 +329,16 @@ function commit(laid: readonly Laid[], notes: Unkept['notes'] = []): void {
       if (made) p = addTrack(p, track);
       p = { ...p, assets: { ...p.assets, ...Object.fromEntries(assets.map((a) => [a.id, a])) } };
       for (const { region, over } of clips) {
-        const comp = over && findComp(p, over);
+        const comp = over && findComp(p, { ...over, trackId: track.id });
         p = comp ? putTake(p, comp, region.assetId, region.start, region.start + region.duration, region) : addRegion(p, track.id, region);
       }
     });
     return notes.reduce((q: Project, { track, region }) => addRegion(q, track.id, region), p);
   });
   const first = targets[0]?.track ?? notes[0]?.track;
-  useStudio.getState().selectRegions([...laid.flatMap((x) => x.clips.map((c) => c.region.id)), ...notes.map((n) => n.region.id)], first?.id);
+  // A later round may have taken the whole place of an earlier one.
+  const there = new Set(allRegions(song()).map((r) => r.id));
+  useStudio.getState().selectRegions([...laid.flatMap((x) => x.clips.map((c) => c.region.id)), ...notes.map((n) => n.region.id)].filter((id) => there.has(id)), first?.id);
 
   const takes = Math.max(0, ...laid.map((x) => x.takes));
   const pieces = Math.max(0, ...laid.map((x) => x.pieces));

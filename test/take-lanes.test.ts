@@ -109,6 +109,14 @@ test.each([0, 1])('the take menu leaves moved notes behind; loop length %s', (lo
   expect(clips().map((r) => [r.assetId, r.pitchEdits])).toEqual([[TWO, undefined]]);
 });
 
+test('the take menu puts a take that lies beyond the clips where it was recorded', () => {
+  const { project } = studio();
+  studio().open({ ...project, assets: { ...project.assets, [ONE]: { ...project.assets[ONE]!, takeAt: 6 }, [TWO]: { ...project.assets[TWO]!, takeAt: 0 } } });
+  for (const item of takeMenu(clips()[0]!)) if (typeof item === 'object' && 'label' in item && item.label === 'Take 1') item.run?.();
+  expect(parts()).toEqual([[2, 0], [1, 6.01]]);
+  expect(studio().past.length).toBe(1);
+});
+
 test('the take menu of a clip moves and fades the join next to the playhead', () => {
   let position = 0;
   Object.defineProperty(player, 'position', { get: () => position, configurable: true });
