@@ -91,6 +91,8 @@ export interface Original {
   madeAt: number | null;
   /** When BandLab's list said that the song last changed, as it said it, when this version was found to be the newest. An older exporter doesn't tell. */
   modifiedOn?: string;
+  /** BandLab's id of its song, from the same look, when it came with an exporter that didn't say it. */
+  song?: Id;
   /** Who was signed in when it began to come over. */
   whose?: string;
 }
@@ -221,9 +223,9 @@ const madeInto = (take: Id, assets: Id[]): boolean => (
 );
 
 /** BandLab's id of an original's song in all its versions, if the exporter said which that is. */
-export const bandlabSong = ({ manifest }: Original): string | undefined => {
+export const bandlabSong = ({ manifest, song }: Original): string | undefined => {
   const id = (manifest.song as { id?: unknown } | undefined)?.id;
-  return typeof id === 'string' ? id : undefined;
+  return typeof id === 'string' ? id : song;
 };
 /** BandLab's ids of an original: its version, and its song. */
 const bandlabIds = (o: Original): string[] => [o.revisionId, bandlabSong(o) ?? []].flat();

@@ -315,7 +315,7 @@ function receive(
         looking: at < state.looking!.of ? { ...state.looking!, at } : null,
       });
       const modifiedOn = dates.get(id);
-      if (original && original.modifiedOn !== modifiedOn) await db.changeOriginal(revisionId, (now) => now && { ...now, modifiedOn });
+      if (original && (original.modifiedOn !== modifiedOn || !bandlabSong(original))) await db.changeOriginal(revisionId, (now) => now && { ...now, modifiedOn, song: id });
     }
 
     async function needRoom(bytes: number): Promise<void> {

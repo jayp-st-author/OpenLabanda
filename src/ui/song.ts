@@ -86,13 +86,17 @@ useStudio.subscribe((s, old) => {
   timer = window.setTimeout(() => void saveNow(), AUTOSAVE_MS);
 });
 
-/** Save until nothing is left to save. Never throws: a failure shows in the top bar and as a message. `leaving`: the page may be gone in a moment. */
-export function saveNow(leaving = false): Promise<void> {
+/** Milliseconds before a save that failed is tried again: once before anything is said, and from then on by itself. */
+const AGAIN = [1000, 30_000] as const;
+
+/** Save until nothing is left to save. Never throws: a failure shows in the top bar and as a message, unless `quiet`. `leaving`: the page may be gone in a moment. */
+export function saveNow(leaving = false, quiet = false): Promise<void> {
   clearTimeout(timer);
-  return saving ??= write(leaving).finally(() => { saving = null; });
+  return saving ??= write(leaving, quiet).finally(() => { saving = null; });
 }
 
-async function write(atOnce: boolean): Promise<void> {
+async function write(atOnce: boolean, quiet: boolean): Promise<void> {
+  let again = false;
   while (useApp.getState().screen === 'studio' && (useStudio.getState().dirty || unsavedSounds().size)) {
     // This tab may have slept while another one took the song. The browser says so before it answers this.
     if (!atOnce && held) await navigator.locks.request(`openlab-awake-${newId()}`, () => {}).catch(console.error);
@@ -118,8 +122,16 @@ async function write(atOnce: boolean): Promise<void> {
         void letGo(lock!);
         return;
       }
-      useApp.setState({ save: 'failed' });
       console.error(e);
+      if (!again) {
+        again = true;
+        await new Promise((resolve) => { setTimeout(resolve, AGAIN[0]); });
+        continue;
+      }
+      useApp.setState({ save: 'failed' });
+      clearTimeout(timer);
+      timer = window.setTimeout(() => void saveNow(false, true), AGAIN[1]);
+      if (quiet) return;
       const bin = await db.deleted().catch(() => null);
       savedAgain = toast({
         text: (e as Error).message, tone: 'error',
@@ -131,6 +143,7 @@ async function write(atOnce: boolean): Promise<void> {
       return;
     }
     savedAgain();
+    again = false;
     useApp.setState({ savedAt: Date.now() });
     soundsSaved(sounds);
     useStudio.getState().markSaved(project);

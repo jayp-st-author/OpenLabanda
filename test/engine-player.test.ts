@@ -38,7 +38,8 @@ describe('transport', () => {
     expect(player.position).toBe(5);
     await wait(300);
     expect(player.position).toBeGreaterThan(5.05);
-    // Unwatched, a meter goes, and it is back with the second look.
+    // Unwatched, a meter goes, and it is back with the second look, made from the same analysers.
+    const made = vi.spyOn(AudioContext.prototype, 'createAnalyser');
     let now = performance.now() + 5000;
     const seen = vi.spyOn(performance, 'now').mockImplementation(() => now);
     await wait(450);
@@ -46,6 +47,7 @@ describe('transport', () => {
     await vi.waitFor(() => { const { peak } = player.level('t'); now += 5000; expect(peak).toBe(0); }, { interval: 450, timeout: 8000 });
     seen.mockRestore();
     await vi.waitFor(() => expect(player.level('t').peak).toBe(0.5));
+    expect(made).not.toHaveBeenCalled();
     player.stop();
     const at = player.position;
     await wait(150);

@@ -1020,11 +1020,12 @@ test('songs that came over are known the next time, and those from before that w
   expect(second.site.calls).toHaveLength(1);
   await expectWhole(db);
 
-  for (const id of ['made-up-1', 'made-up-2']) await db.changeOriginal(id, (now) => ({ ...now!, modifiedOn: undefined }));
+  // As exporters from before left them, the second one without the song's id.
+  for (const id of ['made-up-1', 'made-up-2']) await db.changeOriginal(id, (now) => ({ ...now!, modifiedOn: undefined, ...(id === 'made-up-2' && { manifest: { ...now!.manifest, song: undefined } }) }));
   const older = press(3, { db });
   await older.sent;
   await older.received;
-  expect([older.lookUps(), older.data('begin').length, older.last().here]).toEqual([['song-made-up-1', 'song-made-up-2'], 0, 3]);
+  expect([older.lookUps(), older.data('begin').length, older.last().here]).toEqual([['song-made-up-2', 'song-made-up-1'], 0, 3]);
   const last = press(3, { db });
   await last.sent;
   await last.received;

@@ -264,6 +264,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - A drag on the timeline keeps edits that arrived while the pointer was down.
 - The page no longer stops for a second before a song plays in the Library, nor at the end of a WAV or track export. The files are the same.
 - Cancel really ends an export. Before, the work on a long song could go on in the background for minutes.
+- Opening one song after another no longer takes more and more of the computer's memory.
+- A save that fails is tried again by itself, first after a second, before any message, and then every half minute.
+- Songs that came over from BandLab with an early version of the bookmark are looked up only once more, and not each time you press it.
 - The studio keeps answering while a long song with many recorded tracks is exported. Before, it could stand still for seconds at a time, and Cancel with it.
 - A MIDI file with an impossible tempo gets the nearest one a song can have, from 1 to 1000 BPM, so the song can still be saved as a project file.
 - MIDI files with a great many notes of one pitch held at once open without a long wait.

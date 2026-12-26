@@ -200,6 +200,15 @@ describe('saving', () => {
     await expect.poll(() => ui.song.useApp.getState().save).toBe('saved');
     expect(studio().dirty).toBe(false);
 
+    // A save that fails once is tried again before anything is said.
+    disk.fails = 1;
+    const said = ui.toast.useToasts.getState().toasts.length;
+    ui.actions.createTrack('drums');
+    await ui.song.saveNow();
+    expect([ui.song.useApp.getState().save, disk.songs.get(id)!.tracks.length, ui.toast.useToasts.getState().toasts.length]).toEqual(['saved', 2, said]);
+    ui.actions.undo();
+    await ui.song.saveNow();
+
     disk.full = true;
     ui.actions.createTrack('audio');
     await ui.song.saveNow();

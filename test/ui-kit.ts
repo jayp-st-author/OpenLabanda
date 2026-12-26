@@ -38,7 +38,7 @@ beforeAll(async () => {
   ui = await load();
   Object.assign(ui.session.db, {
     save: async (p: Project, sounds: ReadonlyMap<string, Blob> = new Map()) => {
-      if (disk.full) throw new Error('There is no room left to save.');
+      if (disk.full || disk.fails-- > 0) throw new Error('There is no room left to save.');
       for (const [id, blob] of sounds) disk.sounds.set(id, blob);
       disk.songs.set(p.id, structuredClone(p));
     },
@@ -53,7 +53,7 @@ beforeAll(async () => {
   });
 });
 /** Stands in for the browser's storage, which has its own tests. */
-export const disk = { songs: new Map<string, Project>(), sounds: new Map<string, Blob>(), full: false };
+export const disk = { songs: new Map<string, Project>(), sounds: new Map<string, Blob>(), full: false, fails: 0 };
 
 export const tone = (seconds: number, level: number) => {
   const buffer = new AudioBuffer({ length: seconds * 44100, numberOfChannels: 1, sampleRate: 44100 });

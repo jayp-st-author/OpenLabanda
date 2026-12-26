@@ -172,20 +172,30 @@ const GONE = 100;
 /** Milliseconds after which a meter that nobody reads is taken out. */
 const UNWATCHED = 2000;
 
+/** Analysers nobody needs just now. Browsers keep half a megabyte for every one ever made until the context is closed, so they are used again. */
+const spareTaps = new WeakMap<BaseAudioContext, AnalyserNode[]>();
+const giveBack = (tap: AnalyserNode): void => {
+  const spare = spareTaps.get(tap.context);
+  if (spare) spare.push(tap); else spareTaps.set(tap.context, [tap]);
+};
+
 class Meter {
   private readonly split: ChannelSplitterNode | null = null;
   private readonly from: AudioNode[];
   private readonly taps: AnalyserNode[];
   private readonly data = new Float32Array(2048);
   private asked = performance.now();
+  /** Until then the analysers still have sound from where they were before. */
+  private readonly old: number;
 
   /** Reads one stereo node, or a node for each side. */
   constructor(...from: AudioNode[]) {
     this.from = from;
     const { context } = from[0]!;
     if (from.length === 1) from[0]!.connect(this.split = context.createChannelSplitter(2));
+    this.old = spareTaps.get(context)?.length ? context.currentTime + (this.data.length + 256) / context.sampleRate : -1;
     this.taps = [0, 1].map((c) => {
-      const tap = context.createAnalyser();
+      const tap = spareTaps.get(context)?.pop() ?? context.createAnalyser();
       tap.fftSize = this.data.length;
       if (this.split) this.split.connect(tap, c); else from[c]!.connect(tap);
       return tap;
@@ -197,12 +207,14 @@ class Meter {
   drop(): void {
     this.from.forEach((node, c) => node.disconnect(this.split ?? this.taps[c]!));
     this.split?.disconnect();
+    this.taps.forEach(giveBack);
   }
 
   /** The louder side of the last 46 ms. */
   read(): Level {
     this.asked = performance.now();
     const level = { peak: 0, rms: 0 };
+    if (this.taps[0]!.context.currentTime < this.old) return level;
     for (const tap of this.taps) {
       tap.getFloatTimeDomainData(this.data);
       let sum = 0;
@@ -235,7 +247,7 @@ class SpectrumTap {
     this.source = source;
     if (!source) return;
     if (!this.tap) {
-      this.tap = source.context.createAnalyser();
+      this.tap = spareTaps.get(source.context)?.pop() ?? source.context.createAnalyser();
       this.tap.fftSize = this.bins.length * 2;
       this.tap.smoothingTimeConstant = 0.8;
       this.tap.minDecibels = -90;
@@ -252,6 +264,7 @@ class SpectrumTap {
 
   drop(): void {
     if (this.source && this.tap) try { this.source.disconnect(this.tap); } catch {}
+    if (this.tap) giveBack(this.tap);
     this.source = null;
     this.tap = null;
   }
