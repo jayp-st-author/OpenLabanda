@@ -42,7 +42,7 @@ beforeEach(async () => {
     [`songs/${song}`]: { title: 'Ours', owner: 'olga0', by: 'Olga', created: 1 },
     [`members/${song}`]: { olga0: { role: 'owner', name: 'Olga' }, ed0: { role: 'editor', name: 'Ed' }, lisa0: { role: 'listener', name: 'Lisa' } },
     [`mine/ed0/${song}`]: 'editor', [`edits/${song}`]: { last: 0, at: 1 }, [`sounds/${song}/a`]: { file: 'f', bytes: 1, ready: true },
-    'invites/x': { song, mail: 'nina@example.test' }, 'published/p': { by: 'olga0', name: 'Out' }, 'pictures/p': 'data:', 'pictures/ed0': 'data:', 'masters/p': { k: '{}' }, 'names/ed': { id: 'ed0' }, 'bandsongs/b': { x: 'olga0' }, 'files/f': { key: 'k' }, store: { used: 1 }, bucket: 'its id', look: { at: 1 },
+    'invites/x': { song, mail: 'nina@example.test' }, 'published/p': { by: 'olga0', name: 'Out' }, 'pictures/p': 'data:', 'pictures/ed0': 'data:', 'masters/p': { k: '{}' }, 'names/ed': { id: 'ed0' }, 'bandsongs/b': { x: 'olga0' }, 'files/f': { key: 'k' }, store: { used: 1 }, bucket: 'its id', look: { at: 1 }, [`own/ed0/${randomUUID()}`]: { name: 'Rain', changedAt: 1 }, [`sounds/ed0/${randomUUID()}`]: { file: 'f', bytes: 1, ready: true },
   });
 });
 
@@ -56,7 +56,7 @@ const send = (b: Batch, more: Json = {}) => write(b.who === undefined ? ed : b.w
 
 test('members read their song and nothing else; nobody else reads anything', async () => {
   const places = [`songs/${song}`, `members/${song}`, `sounds/${song}`, `edits/${song}`, `saves/${song}`, `messages/${song}`, `here/${song}`];
-  const closed = ['', 'songs', 'members', 'edits', 'mine', 'passes', 'passes/ed@example,test', 'invites', 'invites/x', 'files', 'files/f', 'store', 'bucket', 'look', 'people', 'people/ed0', 'sounds', 'messages', 'here', 'saves', 'published', 'published/p', 'pictures', 'pictures/p', 'pictures/ed0', 'masters', 'masters/p', 'names', 'names/ed', 'bands', 'crew', 'talk', 'mybands', 'bandsongs', 'bandsongs/b'];
+  const closed = ['', 'songs', 'members', 'edits', 'mine', 'passes', 'passes/ed@example,test', 'invites', 'invites/x', 'files', 'files/f', 'store', 'bucket', 'look', 'people', 'people/ed0', 'sounds', 'messages', 'here', 'saves', 'published', 'published/p', 'pictures', 'pictures/p', 'pictures/ed0', 'masters', 'masters/p', 'names', 'names/ed', 'bands', 'crew', 'talk', 'mybands', 'bandsongs', 'bandsongs/b', 'own', 'own/ed0', 'sounds/ed0'];
   for (const who of [olga, ed, lisa]) for (const place of places) expect((await request(who, 'GET', place)).ok, `${who.uid} ${place}`).toBe(true);
   for (const [name, who] of outsiders) for (const place of places) expect((await request(who, 'GET', place)).ok, `${name}: ${place}`).toBe(false);
   for (const who of [olga, ed, stan, null]) for (const place of closed) expect((await request(who, 'GET', place)).ok, `${place}`).toBe(false);
@@ -69,7 +69,7 @@ test('nobody writes what only the doorman may, not even the owner', async () => 
   const values: Json = {
     'passes/nina@example,test': { at: 1 }, [`members/${song}/ed0/role`]: 'owner', [`members/${song}/nina0`]: { role: 'editor', name: 'Nina' }, [`members/${song}/lisa0`]: null, [`songs/${song}/owner`]: 'ed0', [`songs/${song}`]: null,
     [`songs/${randomUUID()}`]: { title: 'x', owner: 'ed0' }, [`mine/ed0/${song}`]: 'owner', [`sounds/${song}/b`]: { file: 'f', bytes: 1, ready: true }, [`sounds/${song}/a`]: null, 'files/f/gone': true, store: null, 'store/used': 0, bucket: 'other',
-    'invites/y': { song, role: 'owner' }, 'invites/x': null, 'people/ed0/name': 'Olga', 'people/ed0/handle': 'olga', 'names/ed': null, 'names/new': { id: 'ed0' }, 'published/p': null, 'published/q': { by: 'ed0' }, 'published/p/copy': true, 'pictures/p': null, 'pictures/ed0': 'x', 'masters/p/k': '[]',
+    'invites/y': { song, role: 'owner' }, 'invites/x': null, 'people/ed0/name': 'Olga', 'people/ed0/handle': 'olga', 'names/ed': null, 'names/new': { id: 'ed0' }, 'own/ed0/x': { name: 'Mine' }, 'sounds/ed0/x': { file: 'f' }, 'published/p': null, 'published/q': { by: 'ed0' }, 'published/p/copy': true, 'pictures/p': null, 'pictures/ed0': 'x', 'masters/p/k': '[]',
     [`songs/${song}/band`]: 'b', [`songs/${song}/listen`]: 'p', [`members/${song}/ed0/own`]: 'owner', [`members/${song}/stan0`]: { role: 'editor', name: 'Stan', band: 'b' }, 'bands/b': { name: 'Mine', owner: 'ed0' }, 'crew/b/ed0': { role: 'owner', name: 'Ed' }, 'mybands/ed0/b': 'owner', 'bandsongs/b': null, [`edits/${song}`]: null, [`edits/${song}/list`]: null, [`edits/${song}/clients`]: null, [`saves/${song}`]: null, [`messages/${song}`]: null,
     [`here/${song}`]: null, [`here/${song}/lisa0`]: null, 'something/else': 1, [`edits/${song}/more`]: 1,
   };

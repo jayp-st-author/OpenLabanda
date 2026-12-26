@@ -27,9 +27,15 @@ interface Mate { role: 'owner' | 'member'; name: string }
 interface Invite { song?: string; band?: string; title: string; role: Role; by: string; sender: string; mail?: string; person?: string; handle?: string; opens?: boolean; until: number }
 /** One finished mix that others may hear. With `copy`, `master` is the song as it was then and `sounds` all it plays. */
 interface Published { by: string; song: string; name: string; text?: string; people?: string[]; seconds: number; at: number; file: string; bytes: number; copy?: boolean; master?: string; sounds?: Record<string, { file: string; bytes: number }> }
-/** What a song knows of a sound. Its members may read this. */
+/** What a song knows of a sound. Its members may read this. Someone's own sounds stand under the person instead of a song, and nobody may read those. */
 interface Sound { file: string; bytes: number; ready: boolean }
-/** A stored file, in one or more parts. `in`: the songs and published songs that use it. `gone`: nobody does, so it is on its way out. */
+/**
+ * What someone wrote about a sound of their own. `gone`: deleted; this stays, so that their other devices delete it too.
+ * `changedAt` is the time on the device that changed it, but never later than here.
+ */
+interface About { name: string; tags?: string[]; bpm?: number; key?: string; follows?: boolean; duration: number; ext: string; addedAt: number; changedAt: number; gone?: undefined }
+type Own = About | { gone: true; changedAt: number };
+/** A stored file, in one or more parts. `in`: the songs, published songs and own sounds that use it. `gone`: nobody does, so it is on its way out. */
 interface Stored { key: string; by: string; bytes: number; sha: string; type: string; packed: boolean; song: string; asset: string; in?: Record<string, true>; ready?: boolean; gone?: boolean; versions?: string[] }
 /**
  * How full the bucket is. `used` counts what is settled. A file is in `open` as long as a link to send it may still work,
@@ -39,7 +45,7 @@ interface Stored { key: string; by: string; bytes: number; sha: string; type: st
 interface Store { used?: number; open?: Record<string, { bytes: number; until: number; done?: boolean; gone?: boolean }> }
 interface Person { id: string; mail: string; key: string; verified: boolean; pass: boolean; admin: boolean; name: string | null; handle?: string }
 interface Account { project_id: string; client_email: string; private_key: string }
-interface World { fetch: typeof fetch; now(): number; /** Bytes in one part of a file. */ part: number; /** Bytes in the whole bucket. */ total: number }
+interface World { fetch: typeof fetch; now(): number; /** Bytes in one part of a file. */ part: number; /** Bytes in the whole bucket. */ total: number; /** Bytes of one person's own sounds. */ own: number }
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -58,6 +64,9 @@ const SPAN = 3000;
 /** The app never sends a larger sound. */
 const LARGEST = 1_000_000_000;
 const SONGS = 100;
+/** Own sounds of one person: their bytes, and how many. As many deleted ones are remembered. */
+const OWN = 500_000_000;
+const OWN_SOUNDS = 500;
 const INVITES = 50;
 const BANDS = 20;
 const MATES = 30;
@@ -115,6 +124,21 @@ const handleOf = (x: unknown): string => {
 };
 /** What someone is in a song by name, whatever a band adds. */
 const named = (m: Member | null | undefined): Role | undefined => (m?.band ? m.own : m?.role);
+const time = (x: unknown): number => { if (!Number.isSafeInteger(x) || (x as number) <= 0) throw new Refusal(400, 'This isn\'t a valid time.'); return x as number; };
+/** What someone wrote about a sound of their own, checked. */
+function aboutOf(ask: Json): Omit<About, 'changedAt'> {
+  const { bpm, duration } = ask;
+  const name = words(ask.name, 256);
+  if (!name) throw new Refusal(400, 'Type a name for the sound.');
+  if (bpm !== null && !(typeof bpm === 'number' && bpm > 0 && bpm <= 1000)) throw new Refusal(400, 'This isn\'t a valid tempo.');
+  if (!(typeof duration === 'number' && duration > 0 && duration <= 86_400)) throw new Refusal(400, 'This sound has no length.');
+  if (!Array.isArray(ask.tags)) throw new Refusal(400, 'These aren\'t valid words.');
+  const tags = [...new Set(ask.tags.slice(0, 30).map((x) => words(x, 60)).filter(Boolean))];
+  return {
+    name, tags, duration, ext: text(ask.ext, /^[a-z0-9]{1,8}$/, 'sound'), addedAt: time(ask.addedAt), ...(bpm === null ? {} : { bpm }),
+    ...(ask.key === null ? {} : { key: text(ask.key, /^[A-G][#b]?m?$/, 'key') }), ...(ask.follows === false ? { follows: false } : {}),
+  };
+}
 /** Ten at a time. */
 async function each<T>(list: T[], work: (x: T) => Promise<unknown>): Promise<void> {
   for (let i = 0; i < list.length; i += 10) await Promise.all(list.slice(i, i + 10).map(work));
@@ -138,7 +162,7 @@ export function sign(method: string, address: URL, headers: Record<string, strin
 }
 
 export function doorman(env: Env, world: Partial<World> = {}): (request: Request) => Promise<Response> {
-  const { fetch: ask, now, part: PART_SIZE, total: ROOM }: World = { fetch: (...a) => fetch(...a), now: Date.now, part: PART, total: TOTAL, ...world };
+  const { fetch: ask, now, part: PART_SIZE, total: ROOM, own: OWN_ROOM }: World = { fetch: (...a) => fetch(...a), now: Date.now, part: PART, total: TOTAL, own: OWN, ...world };
   const setting = (name: string): string => {
     const value = env[name]?.trim();
     if (!value) throw new Refusal(500, `The online studio isn't set up yet: ${name} is missing.`);
@@ -487,13 +511,13 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     const open = s?.open?.[file];
     return open && (open.bytes !== bytes || done) ? { ...s, open: { ...s!.open, [file]: { ...open, bytes, ...(done ? { done } : {}) } } } : undefined;
   });
-  async function hold(file: string, bytes: number): Promise<void> {
+  async function hold(file: string, bytes: number, mine: boolean): Promise<void> {
     const add = () => change<Store>('store', (s) => (taken(s) + bytes > ROOM ? undefined : { ...s, open: { ...s?.open, [file]: { bytes, until: now() + LINK } } }));
     if (await add()) return;
     // Room is needed now, so this is the time to find some.
     await recount();
     await sweep(200, true);
-    if (!await add()) throw new Refusal(507, 'The shared space is full (9.5 GB). The song goes on working on this computer, but its new sounds can\'t reach the others until an old song is taken offline.');
+    if (!await add()) throw new Refusal(507, mine ? 'The shared space is full (9.5 GB). Your sounds stay on this device, but new ones can\'t reach your other devices until there is room again.' : 'The shared space is full (9.5 GB). The song goes on working on this computer, but its new sounds can\'t reach the others until an old song is taken offline.');
   }
   /** So that the file stays as long as this song, or published song, does. False when it is on its way out. */
   const holds = (file: string, song: string) => change<Stored>(`files/${file}`, (x) => (x?.ready && !x.gone ? { ...x, in: { ...x.in, [song]: true } } : undefined));
@@ -530,9 +554,37 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     await release([...new Set(files)].filter((x) => !left.has(x)), song);
   }
 
-  // --- What can be asked for -------------------------------------------------------------------
+  // --- Someone's own sounds --------------------------------------------------------------------
 
   const needsPass = (me: Person): void => { if (!me.pass) throw new Refusal(403, 'You aren\'t invited to the online studio yet.'); };
+  /**
+   * Where a sound stands that is sent or fetched: in a song or, with `mine`, among the own ones of whoever asks. `user`
+   * keeps its file. For own sounds that is each one by itself, so that the same file under two names stays for the other.
+   */
+  interface Place { mine: boolean; in: string; asset: string; path: string; user: string }
+  const ownPlace = (person: string, asset: string): Place => ({ mine: true, in: person, asset, path: `sounds/${person}/${asset}`, user: `${person} ${asset}` });
+  async function placeOf(me: Person, ask: Json, roles: Role[]): Promise<Place> {
+    if (ask.mine === true) { needsPass(me); return ownPlace(me.id, text(ask.asset, UUID, 'sound')); }
+    const song = await songOf(me, ask, roles);
+    const asset = keyOf(text(ask.asset, /^[\w.-]{1,256}$/, 'sound'));
+    return { mine: false, in: song, asset, path: `sounds/${song}/${asset}`, user: song };
+  }
+  /** The file goes first: if this breaks off, the line that is left says what still has to go. */
+  async function letGo({ path, user }: Place): Promise<void> {
+    const there = await read<Sound>(path);
+    if (!there) return;
+    await release([there.file], user);
+    await change<Sound>(path, (x) => (x?.file === there.file ? null : undefined));
+  }
+  /** The list with this sound in it, if it fits. */
+  function fitted(all: Record<string, Sound> | null, asset: string, sound: Sound): Record<string, Sound> {
+    const others = without(all ?? undefined, asset);
+    if (Object.values(others).reduce((sum, x) => sum + x.bytes, sound.bytes) > OWN_ROOM) throw new Refusal(507, `Your own sounds can take up to ${Math.round(OWN_ROOM / 1e6)} MB online, and there isn't enough left for this one. Delete some you don't need any more.`);
+    return { ...others, [asset]: sound };
+  }
+
+  // --- What can be asked for -------------------------------------------------------------------
+
   const needsName = (me: Person): string => { if (!me.name) throw new Refusal(409, 'Tell us your name first.'); return me.name; };
   const waiting = async (me: Person) => (await Promise.all([find<Invite>('invites', 'mail', me.mail), find<Invite>('invites', 'person', me.id)])).flat().filter(([, i]) => i.until > now());
   /** The invitations to a song or band that this person could still accept: those to them, to be written as taken back, and the number of links. */
@@ -1074,22 +1126,68 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       return { song };
     },
 
+    // --- Someone's own sounds
+
+    /** All of mine, and when which was deleted. Nobody else can ask for them. */
+    async own(me) {
+      needsPass(me);
+      // In this order: whatever has a file by now was written down before it.
+      const files = await read<Record<string, Sound>>(`sounds/${me.id}`) ?? {};
+      const all = await read<Record<string, Own>>(`own/${me.id}`) ?? {};
+      // Deleting it broke off.
+      await each(Object.keys(files).filter((x) => !all[x] || all[x].gone), async (x) => { await letGo(ownPlace(me.id, x)); delete files[x]; });
+      return {
+        sounds: Object.entries(all).flatMap(([id, x]) => (x.gone ? [] : [{ tags: [], bpm: null, key: null, ...x, id, ready: files[id]?.ready === true }])),
+        gone: Object.fromEntries(Object.entries(all).flatMap(([id, x]) => (x.gone ? [[id, x.changedAt]] : []))),
+        used: Object.values(files).reduce((sum, x) => sum + x.bytes, 0), total: OWN_ROOM,
+      };
+    },
+    /** What is written about one of mine, also before its file is sent. The last change wins, so an older one changes nothing. */
+    async ownKeep(me, ask) {
+      needsPass(me);
+      const id = text(ask.id, UUID, 'sound');
+      const about = aboutOf(ask);
+      const changedAt = Math.min(time(ask.changedAt), now());
+      const kept = await change<Record<string, Own>>(`own/${me.id}`, (all) => {
+        const old = all?.[id];
+        if (old && old.changedAt >= changedAt) return undefined;
+        const others = Object.entries(all ?? {}).filter(([x]) => x !== id);
+        const there = others.filter(([, x]) => !x.gone);
+        if ((!old || old.gone) && there.length >= OWN_SOUNDS) throw new Refusal(409, `You have ${OWN_SOUNDS} sounds online, and that is the most. Delete some you don't need any more.`);
+        const gone = others.filter(([, x]) => x.gone).sort(([, a], [, b]) => b.changedAt - a.changedAt).slice(0, OWN_SOUNDS);
+        return { ...Object.fromEntries([...there, ...gone]), [id]: { ...about, changedAt } };
+      });
+      return { kept, changedAt };
+    },
+    /** Deletes one of mine, unless it was changed since. Its file goes too if no song needs it. */
+    async ownEnd(me, ask) {
+      needsPass(me);
+      const id = text(ask.id, UUID, 'sound');
+      const changedAt = Math.min(time(ask.changedAt), now());
+      let gone = false;
+      await change<Own>(`own/${me.id}/${id}`, (x) => {
+        gone = !x || !!x.gone || x.changedAt <= changedAt;
+        return x && !x.gone && gone ? { gone: true, changedAt } : undefined;
+      });
+      if (gone) await letGo(ownPlace(me.id, id));
+      return { gone };
+    },
+
     /** Room for a sound, and a link to send its next part. Asking again with the same sound goes on where it stopped. */
     async reserve(me, ask) {
       // Publishing clears these away again, so nothing else may go by such a name.
       const mixed = String(ask.asset).startsWith(MIXED);
-      const song = await songOf(me, ask, mixed ? ['owner'] : ['owner', 'editor']);
-      const asset = keyOf(text(ask.asset, /^[\w.-]{1,256}$/, 'sound'));
+      const { mine, in: song, asset, path: place, user } = await placeOf(me, ask, mixed ? ['owner'] : ['owner', 'editor']);
       const sha = text(ask.sha, HASH, 'sound');
       if (mixed && asset !== MIXED + sha.slice(0, 16)) throw new Refusal(400, 'This isn\'t a valid mix.');
       const type = text(ask.type, /^[\w/+.;= -]{0,100}$/, 'sound');
       const packed = ask.packed === true;
       const bytes = Number.isSafeInteger(ask.bytes) ? ask.bytes as number : 0;
       if (bytes < 1 || bytes > LARGEST) throw new Refusal(400, 'This sound is too large for the online studio.');
+      if (mine) await pair();
       await sweep(3).catch(tell('reserve'));
       await strays().catch(tell('strays'));
 
-      const place = `sounds/${song}/${asset}`;
       const there = await read<Sound>(place);
       const old = there && await read<Stored>(`files/${there.file}`);
       if (there && old?.ready && !old.gone) {
@@ -1110,37 +1208,45 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
           await count(there.file, bytes + sizeIn(list.filter((v) => !parts.includes(v.id))));
           return next(there.file, bytes, parts);
         }
-        await release([there.file], song);
+        await release([there.file], user);
       }
 
-      const owner = (await songAt(song))?.owner;
-      if (!owner) throw PRIVATE();
+      /** Null once the song, or the own sound, is deleted. */
+      const ownerNow = async (): Promise<string | null> => { if (!mine) return (await songAt(song))?.owner ?? null; const x = await read<Own>(`own/${me.id}/${asset}`); return x && !x.gone ? me.id : null; };
+      const over = () => (mine ? new Refusal(404, 'This sound was deleted.') : PRIVATE());
+      const owner = await ownerNow();
+      if (!owner) throw over();
       const add = async (sound: Sound, more: Json = {}): Promise<void> => {
-        await write({ ...more, [place]: sound });
-        if (await songAt(song)) return;
-        // The song was deleted meanwhile, perhaps after its sounds were looked up.
-        await release([sound.file], song);
+        if (mine) {
+          if (Object.keys(more).length) await write(more);
+          // In one go with the limit, or two at once could both take the last room.
+          try { await change<Record<string, Sound>>(`sounds/${song}`, (all) => fitted(all, asset, sound)); } catch (e) { await release([sound.file], user); throw e; }
+        } else await write({ ...more, [place]: sound });
+        if (await ownerNow()) return;
+        // It was deleted meanwhile, perhaps after its files were looked up.
+        await release([sound.file], user);
         await write({ [place]: null });
-        throw PRIVATE();
+        throw over();
       };
+      // Before room is taken for it, which would only be free again an hour later.
+      if (mine) fitted(await read<Record<string, Sound>>(`sounds/${song}`), asset, { file: '', bytes, ready: false });
       // Only for whoever sent these bytes before: a fingerprint alone must not open a sound from a song someone isn't in.
       const key = `${owner} ${me.id} ${sha}`;
       for (const [file, it] of await find<Stored>('files', 'key', key)) {
-        if (it.ready && it.bytes === bytes && it.packed === packed && it.type === type && await holds(file, song)) {
+        if (it.ready && it.bytes === bytes && it.packed === packed && it.type === type && await holds(file, user)) {
           await add({ file, bytes, ready: true });
           return { ready: true };
         }
       }
       const file = randomUUID();
-      await hold(file, bytes);
-      const made: Stored = { key, by: me.id, bytes, sha, type, packed, song, asset, in: { [song]: true } };
+      await hold(file, bytes, mine);
+      const made: Stored = { key, by: me.id, bytes, sha, type, packed, song, asset, in: { [user]: true } };
       await add({ file, bytes, ready: false }, { [`files/${file}`]: made });
       return next(file, bytes, []);
     },
     /** All parts are sent. Only now others get to hear it. */
     async finish(me, ask) {
-      const song = await songOf(me, ask, ['owner', 'editor']);
-      const place = `sounds/${song}/${keyOf(text(ask.asset, /^[\w.-]{1,256}$/, 'sound'))}`;
+      const { path: place } = await placeOf(me, ask, ['owner', 'editor']);
       const there = await read<Sound>(place);
       const it = there && await read<Stored>(`files/${there.file}`);
       if (!it || it.gone || it.by !== me.id) throw new Refusal(404, 'This sound isn\'t being sent.');
@@ -1170,8 +1276,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     },
     /** Links to get a sound. They lead to exactly the versions that were there when it was finished. */
     async link(me, ask) {
-      const song = await songOf(me, ask, everyone);
-      const there = await read<Sound>(`sounds/${song}/${keyOf(text(ask.asset, /^[\w.-]{1,256}$/, 'sound'))}`);
+      const there = await read<Sound>((await placeOf(me, ask, everyone)).path);
       const it = there && await read<Stored>(`files/${there.file}`);
       if (!it?.ready || it.gone) throw new Refusal(404, 'This sound is unavailable or still on its way.');
       return linksTo(it, there!.file);
