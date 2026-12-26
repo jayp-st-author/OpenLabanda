@@ -106,14 +106,17 @@ async function learn({ exactMix }: Project, t: Track, audio: AudioStore, signal:
   }
 }
 
-/** Measures what the mix of a song that isn't open needs and nobody has measured yet. `sounds` has the song loaded. */
+/** What the mix of a song needs and nobody has measured yet. */
+const missingOf = (p: Project): Track[] => dueOf(p).filter((t) => {
+  const render = renderOf(t)!;
+  // Recordings without effects play without the equaliser.
+  return !matches.has(render) && (t.kind !== 'audio' || t.effects.some(isOn))
+    && p.tracks.some((x) => renderOf(x) === render && isAudible(p, x) && needsOurs(x) && isComparable(x, { instrument: instrumentOf(t), gains: [] }));
+});
+
+/** Measures that for a song that isn't open. `sounds` has the song loaded. */
 export async function learnMatches(p: Project, sounds: AudioStore, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<void> {
-  const due = dueOf(p).filter((t) => {
-    const render = renderOf(t)!;
-    // Recordings without effects play without the equaliser.
-    return !matches.has(render) && (t.kind !== 'audio' || t.effects.some(isOn))
-      && p.tracks.some((x) => renderOf(x) === render && isAudible(p, x) && needsOurs(x) && isComparable(x, { instrument: instrumentOf(t), gains: [] }));
-  });
+  const due = missingOf(p);
   for (const [i, t] of due.entries()) {
     onProgress(i / due.length);
     try {
@@ -140,6 +143,31 @@ async function measure(p: Project, t: Track, signal: AbortSignal): Promise<void>
   }
 }
 
+/** How many exports measure what they need themselves. The background rests meanwhile, because two at once take the memory of two. */
+const useAsked = create<{ count: number }>(() => ({ count: 0 }));
+/** What the background is measuring. */
+let current: Promise<void> = Promise.resolve();
+const openMissing = (p: Project): Track[] => missingOf(p).filter((t) => !useMeasured.getState().failed.has(renderOf(t)!));
+export const needsMatches = (p: Project): boolean => openMissing(p).length > 0;
+
+/** Resolves when all is measured that the mix of the open song needs, or can't be. */
+export async function matchesMeasured(p: Project, signal: AbortSignal, onTrack: (nr: number, count: number) => void): Promise<void> {
+  const due = openMissing(p);
+  if (!due.length) return;
+  const ask = (by: number) => useAsked.setState((s) => ({ count: s.count + by }));
+  ask(1);
+  try {
+    onTrack(1, due.length);
+    await current;
+    for (const [i, t] of due.entries()) {
+      signal.throwIfAborted();
+      onTrack(i + 1, due.length);
+      if (!matches.has(renderOf(t)!)) await measure(p, t, signal);
+    }
+    signal.throwIfAborted();
+  } finally { ask(-1); }
+}
+
 export function watchMatches(): () => void {
   let working: { song: Id; control: AbortController } | null = null;
   const look = () => {
@@ -148,11 +176,12 @@ export function watchMatches(): () => void {
       working?.control.abort();
       working = null;
     }
-    if (working || !project.exactMix?.untouched || isLearning(project) || useApp.getState().screen !== 'studio' || useTransportState.getState().loading) return;
+    if (working || useAsked.getState().count || !project.exactMix?.untouched || isLearning(project) || useApp.getState().screen !== 'studio' || useTransportState.getState().loading) return;
     const next = nextOf(project);
     if (!next) return;
     const mine = working = { song: project.id, control: new AbortController() };
-    void measure(project, next, mine.control.signal).finally(() => { if (working === mine) { working = null; look(); } });
+    current = measure(project, next, mine.control.signal);
+    void current.finally(() => { if (working === mine) { working = null; look(); } });
   };
   recall();
   look();
@@ -160,6 +189,7 @@ export function watchMatches(): () => void {
     useTransportState.subscribe((s, old) => { if (s.loading !== old.loading) look(); }),
     // Without the rest it goes on as well.
     useRestFailed.subscribe(look),
+    useAsked.subscribe(look),
     useStudio.subscribe((s, old) => { if (s.project.id !== old.project.id || s.project.exactMix !== old.project.exactMix) look(); }),
   ];
   return () => { offs.forEach((off) => off()); working?.control.abort(); working = null; };
