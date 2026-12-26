@@ -1,9 +1,9 @@
 /** The effects of the Looper that are played live: two fields to touch and two buttons to hold. */
 import { type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { filterAt, gateAt, NOTHING, type Point, RATES } from '../../engine/looper-effects.ts';
+import { filterAt, gateAt, type Point, RATES } from '../../engine/looper-effects.ts';
 import { clamp } from '../../model/ops.ts';
 import { formatPercent } from '../format.ts';
-import { hold, useHeld, usePads } from './play.ts';
+import { handsOff, hold, letGo, useHeld, useLocks, usePads } from './play.ts';
 
 interface Field {
   key: 'filter' | 'gate';
@@ -35,7 +35,7 @@ const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRigh
 
 function TouchField({ field: { key, name, start, step, edge, marks, words, short } }: { field: Field }) {
   const at = useHeld((s) => s[key]);
-  const [stays, setStays] = useState(false);
+  const stays = useLocks((s) => s[key]);
   const pad = useRef<HTMLDivElement>(null), lock = useRef<HTMLButtonElement>(null);
   /** The finger or mouse on it. */
   const touch = useRef<number | null>(null);
@@ -52,11 +52,10 @@ function TouchField({ field: { key, name, start, step, edge, marks, words, short
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const arrow = ARROWS[e.key];
-    if (!arrow && !(e.key === 'Escape' && (at || stays))) return;
+    if (!arrow) return;
     // The studio would move the playhead or the notes.
     e.preventDefault();
     e.stopPropagation();
-    if (!arrow) { setStays(false); set(null); return; }
     const from = at ?? start, [x, y] = arrow;
     set({ x: clamp(from.x + x * step, edge, 1 - edge), y: clamp(from.y + y * (e.shiftKey ? 0.02 : 0.1), 0, 1) });
   };
@@ -72,7 +71,7 @@ function TouchField({ field: { key, name, start, step, edge, marks, words, short
         <span><b>{name}</b><span className="looper-long">{says}</span><span className="looper-short" aria-hidden="true">{at ? short(at) : 'Off'}</span></span>
         <button
           ref={lock} type="button" className="looper-hold" aria-pressed={stays} aria-label={`Hold ${name}`}
-          onClick={() => { setStays(!stays); if (stays && touch.current === null) set(null); }}
+          onClick={() => { useLocks.setState({ [key]: !stays }); if (stays && touch.current === null) set(null); }}
         >Hold</button>
       </div>
       <div
@@ -80,7 +79,8 @@ function TouchField({ field: { key, name, start, step, edge, marks, words, short
         aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(shown.x * 100)} aria-valuetext={says}
         onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => { if (e.button || touch.current !== null) return; touch.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); follow(e); }}
-        onPointerMove={(e) => { if (touch.current === e.pointerId) follow(e); }}
+        // Once Escape has let go of it, the finger has to come again.
+        onPointerMove={(e) => { if (touch.current === e.pointerId && at) follow(e); }}
         onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       >
         <span className="looper-dot" style={{ left: `${shown.x * 100}%`, bottom: `${shown.y * 100}%` }} />
@@ -115,16 +115,19 @@ function HoldButton({ held, onHold, children }: { held: boolean; onHold(on: bool
 
 export function Effects() {
   const stutter = useHeld((s) => s.stutter), tape = useHeld((s) => s.tape);
-  const records = usePads((s) => s.recording !== 'off');
+  const records = usePads((s) => s.recording !== 'off'), leftOut = usePads((s) => s.stutterLeftOut);
   const [short, setShort] = useState(false);
   // Folded away, nobody could see what is still held, or let go of it.
-  useEffect(() => () => hold(NOTHING), []);
+  useEffect(() => {
+    window.addEventListener('blur', handsOff);
+    return () => { window.removeEventListener('blur', handsOff); letGo(); };
+  }, []);
   return (
     <div className="looper-effects" role="group" aria-label="Effects to play live">
       <TouchField field={FILTER} />
       <TouchField field={GATE} />
       <div className="looper-holds">
-        <HoldButton held={!!stutter} onHold={(on) => hold({ stutter: on ? (short ? 'sixteenthNote' : 'eighthNote') : null })}>Stutter</HoldButton>
+        <HoldButton held={!!stutter} onHold={(on) => hold({ stutter: on ? (short ? 'sixteenthNote' : 'eighthNote') : null })}>Stutter{leftOut && <small>Not recorded</small>}</HoldButton>
         <button type="button" className="looper-hold" aria-pressed={short} aria-label="Stutter in 1/16 instead of 1/8" onClick={() => setShort(!short)}>1/16</button>
         <HoldButton held={tape} onHold={(on) => hold({ tape: on })}>Tape stop{records && <small>Not recorded</small>}</HoldButton>
       </div>

@@ -131,6 +131,9 @@ export class LooperEffects {
     if (!('startRendering' in this.ctx)) setTimeout(() => { this.fork.disconnect(tape.delay); tape.gain.disconnect(); }, (at - this.ctx.currentTime) * 1000 + 200);
   }
 
+  /** From `at` on nothing comes out any more. */
+  end(at: number): void { fade(this.output.gain, 0, at); }
+
   dispose(): void {
     this.output.disconnect();
     this.chain.dispose();
@@ -144,11 +147,44 @@ export interface Change { time: number; held: Held }
 /** Seconds the whole chain takes to come in on a track, where automation would otherwise jump. */
 const COME_IN = 0.01;
 
+/** When a stutter ends that was held already at `from`. A clip that begins there has nothing before it to repeat, so until then it isn't recorded. */
+export function earlyStutterEnds(changes: readonly Change[], from: number): number {
+  const first = changes.findLastIndex((c) => c.time <= from);
+  return changes.find((c, i) => i >= first && !c.held.stutter)?.time ?? Infinity;
+}
+
+interface Step { time: number; held: Held; moves: Moves }
+/** Seconds between two points of a movement, and between two of its steps to another part, which take two points each: at most ten a second. */
+const APART = 0.1, TURN = 0.25;
+/** A hand that rested for longer than this jumps to the next point instead of gliding there. */
+const REST = 0.3;
+const pressed = (a: Held, b: Held): boolean => !a.filter !== !b.filter || !a.gate !== !b.gate || a.stutter !== b.stutter;
+/** Every press and release at its time, but only so many of the movements in between. */
+function sampled(steps: readonly Step[]): Step[] {
+  const kept: Step[] = [];
+  let turned = -Infinity, waiting: Step | null = null;
+  const turns = (s: Step): boolean => Object.keys(s.moves).join() !== Object.keys(kept.at(-1)!.moves).join();
+  const due = (s: Step): number => turned + TURN > kept.at(-1)!.time + APART || turns(s) ? turned + TURN : kept.at(-1)!.time + APART;
+  const keep = (s: Step): void => { if (turns(s)) turned = s.time; kept.push(s); };
+  for (const s of steps) {
+    // Where the hand was by then.
+    if (waiting && due(waiting) <= s.time) { keep({ ...waiting, time: due(waiting) }); waiting = null; }
+    if (!kept.length || pressed(kept.at(-1)!.held, s.held)) { kept.push(s); waiting = null; }
+    else if (due(s) <= s.time) { keep(s); waiting = null; }
+    else waiting = s;
+  }
+  return kept;
+}
+
 /** What was held between two moments as effects of a track, `shift` seconds later. Without any, nothing. */
 export function effectsPlayed(changes: readonly Change[], from: number, to: number, shift: number): Partial<Pick<Track, 'effects' | 'automation'>> {
   const before = changes.findLast((c) => c.time <= from);
-  const steps = [...(before ? [{ ...before, time: from }] : []), ...changes.filter((c) => c.time > from && c.time < to), { time: to, held: NOTHING }]
-    .map(({ time, held }) => ({ time: time + shift, moves: movesOf(held) }));
+  const early = earlyStutterEnds(changes, from);
+  const steps = sampled([...(before ? [{ ...before, time: from }] : []), ...changes.filter((c) => c.time > from && c.time < to), { time: to, held: NOTHING }]
+    .map(({ time, held: all }) => {
+      const held = time < early ? { ...all, stutter: null } : all;
+      return { time: time + shift, held, moves: movesOf(held) };
+    }));
   const effects: Effect[] = [], automation: Track['automation'] = {};
   for (const [part, { type, params }] of Object.entries(PARTS)) {
     const moved = steps.find((s) => s.moves[part])?.moves[part];
@@ -156,22 +192,42 @@ export function effectsPlayed(changes: readonly Change[], from: number, to: numb
     const id = newId();
     effects.push({ id, type, bypass: false, params: { ...params } });
     for (const key of Object.keys(moved)) {
-      automation[lane.effect(id, key)] = line(steps.map((s) => ({ time: s.time, value: s.moves[part]?.[key] ?? params[key] as number })), params[key] as number, 0);
+      automation[lane.effect(id, key)] = line(steps.map((s) => ({ time: s.time, value: s.moves[part]?.[key] ?? null })), params[key] as number, 0, NEAR[key]);
     }
   }
   if (!effects.length) return {};
-  automation[lane.fxMix] = line(steps.map((s) => ({ time: s.time, value: mixOf(s.moves) })), 0, COME_IN);
+  automation[lane.fxMix] = line(steps.map((s) => ({ time: s.time, value: mixOf(s.moves) || null })), 0, COME_IN);
   return { effects, automation };
 }
-/** Stays at each value until the next one, `slope` seconds in between. */
-function line(values: AutomationPoint[], rest: number, slope: number): AutomationPoint[] {
+/** What nobody hears, about 1 % of the way across a field. A frequency counts by how many times higher it is. */
+const NEAR: Record<string, (value: number) => number> = { frequency: (hz) => 0.05 * hz, q: () => 0.15 };
+/** Glides while a hand moves. Otherwise it stays at each value until the next one, `slope` seconds in between. Null is off, at `rest`. */
+function line(values: { time: number; value: number | null }[], rest: number, slope: number, near = (_: number) => 0.01): AutomationPoint[] {
   const points: AutomationPoint[] = [];
-  let last = rest;
+  let last: number | null = null, since = -Infinity;
   for (const { time, value } of values) {
-    if (value === last) continue;
     const at = Math.max(time, points.at(-1)?.time ?? -Infinity);
-    points.push({ time: at, value: last }, { time: at + slope, value });
+    if (value !== null && last !== null && (value === last || time - since < REST)) points.push({ time: at, value });
+    else if (value !== last) points.push({ time: at, value: last ?? rest }, { time: at + slope, value: value ?? rest });
     last = value;
+    since = time;
   }
-  return points;
+  return thinned(points, near);
+}
+/** Without the points that are `near` the line between those that stay. */
+function thinned(points: readonly AutomationPoint[], near: (value: number) => number): AutomationPoint[] {
+  const kept = points.slice(0, 1);
+  // How steep a line from the last one kept may be to pass all since then.
+  let low = -Infinity, high = Infinity;
+  for (const [i, p] of points.entries()) {
+    if (!i) continue;
+    const steep = (value: number): number => (value - kept.at(-1)!.value) / (p.time - kept.at(-1)!.time);
+    if (!(steep(p.value) >= low && steep(p.value) <= high)) {
+      kept.push(points[i - 1]!);
+      [low, high] = [-Infinity, Infinity];
+    }
+    low = Math.max(low, steep(p.value - near(p.value)));
+    high = Math.min(high, steep(p.value + near(p.value)));
+  }
+  return points.length > 1 ? [...kept, points.at(-1)!] : kept;
 }

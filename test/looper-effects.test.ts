@@ -5,7 +5,7 @@ import { brightness, cut, db, peak, RATE, rms, type Sound } from './instruments-
 import { type Change, effectsPlayed, filterAt, gateAt, type Held, LooperEffects, NOTHING, RATES } from '../src/engine/looper-effects.ts';
 import { renderProject } from '../src/engine/offline.ts';
 import { prepareWorklets } from '../src/engine/worklet.ts';
-import { newProject, newTrack } from '../src/model/ops.ts';
+import { automationAt, newProject, newTrack } from '../src/model/ops.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 
 vi.stubGlobal('indexedDB', openFake(new FakeDb()));
@@ -103,6 +103,12 @@ describe('live', () => {
     expect(db(peak(cut(out, 2.15, 3)))).toBeLessThan(-60);
     expect(peak(cut(apart(out, dry), 3.1, 5))).toBe(0);
   });
+  it('ends without a click, also in the middle of a stutter', async () => {
+    const { out } = await live(tone(100), [{ time: 1.003, held: held({ stutter: 'eighthNote' }) }], (fx) => { fx.end(4); fx.end(2.003); });
+    expect(corner(out)).toBeLessThan(corner(waves100()) + 0.01);
+    expect(peak(cut(out, 1.5, 2))).toBeGreaterThan(0.3);
+    expect(peak(cut(out, 2.1, 5))).toBe(0);
+  });
   it('none of them clicks, neither when it begins nor at the end', async () => {
     const plain = corner(waves100());
     const all: [string, Change[], ((fx: LooperEffects) => void)?][] = [
@@ -140,6 +146,43 @@ describe('recorded', () => {
     expect(effects!.map((e) => [e.type, e.params.period])).toEqual([['chopper', 'eighthNote']]);
     expect(automation![`fx:${effects![0]!.id}:depth`]).toEqual([{ time: 12, value: 0 }, { time: 12, value: 0.7 }, { time: 14, value: 0.7 }, { time: 14, value: 0 }]);
     expect(automation!.fxMix!.map((p) => p.value)).toEqual([0, 1, 1, 0]);
+  });
+  it('leaves out a stutter that is held already, until it is pressed again', () => {
+    const stutter = held({ stutter: 'eighthNote' }), before: Change[] = [{ time: 1, held: stutter }, { time: 3, held: { ...stutter, gate: { x: 0.3, y: 1 } } }];
+    expect(effectsPlayed(before, 2, 6, 0).effects!.map((e) => e.type)).toEqual(['chopper']);
+    const { effects, automation } = effectsPlayed([...before, { time: 4, held: NOTHING }, { time: 5, held: stutter }], 2, 6, 0);
+    expect(automation![`fx:${effects!.find((e) => e.type === 'gain')!.id}:gain`]!.map((p) => p.time)).toEqual([5, 5, 6, 6]);
+  });
+  it('writes few enough points for 45 minutes with eight tracks, and stays near what was played', () => {
+    const LONG = 45 * 60;
+    const path = (time: number): Held => held({
+      filter: { x: 0.25 + 0.2 * Math.sin(time), y: 0.5 + 0.4 * Math.sin(1.3 * time) }, gate: { x: 0.3, y: 0.5 + 0.4 * Math.cos(time) },
+    });
+    // The second one shakes over every border of the fields.
+    const shaken = (_: number, i: number): Held => held({ filter: { x: (i * 0.37) % 1, y: (i * 0.61) % 1 }, gate: { x: (i * 0.73) % 1, y: (i * 0.29) % 1 } });
+    for (const at of [path, shaken]) {
+      const changes: Change[] = Array.from({ length: LONG * 30 }, (_, i) => ({ time: i / 30, held: at(i / 30, i) }));
+      const { effects, automation } = effectsPlayed(changes, 0, LONG, 0), lanes = Object.values(automation!);
+      expect(8 * lanes.reduce((n, points) => n + points.length, 0)).toBeLessThan(2_000_000);
+      for (const points of lanes) {
+        // In any ten seconds, with a little for the ends.
+        for (let i = 104; i < points.length; i++) if (points[i]!.time - points[i - 104]!.time < 10) throw new Error(`Too many points at ${points[i]!.time} s.`);
+      }
+      if (at !== path) continue;
+      const line = (type: string, key: string) => automation![`fx:${effects!.find((e) => e.type === type)!.id}:${key}`]!;
+      const [frequency, depth] = [line('filter', 'frequency'), line('chopper', 'depth')];
+      for (let time = 1.01; time < 60; time += 0.37) {
+        const now = path(time);
+        expect(Math.abs(Math.log(automationAt(frequency, time)! / filterAt(now.filter!)!.frequency))).toBeLessThan(0.2);
+        expect(Math.abs(automationAt(depth, time)! - now.gate!.y)).toBeLessThan(0.04);
+      }
+    }
+  });
+  it('waits where the hand waited, and gets to where it ended', () => {
+    const y = (time: number, to: number): Change => ({ time, held: held({ gate: { x: 0.3, y: to } }) });
+    const { effects, automation } = effectsPlayed([y(0, 0.2), y(3, 0.4), y(3.03, 0.6), y(3.06, 0.9)], 0, 6, 0);
+    const depth = automation![`fx:${effects![0]!.id}:depth`]!;
+    expect([1, 2.99, 3.11, 5.9].map((time) => +automationAt(depth, time)!.toFixed(3))).toEqual([0.2, 0.2, 0.9, 0.9]);
   });
   it('sounds in the song as it did live', async () => {
     const { dry, out } = await live(noise, changes);

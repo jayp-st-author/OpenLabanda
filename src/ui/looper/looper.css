@@ -31,6 +31,8 @@ html:not([data-size='phone']) .studio > .looper { grid-row: 3; grid-column: 1; }
 .looper-hold small { display: block; color: var(--dim); font-size: 12px; font-weight: 400; }
 .looper-holds { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-content: end; }
 .looper-holds > :last-child { grid-column: 1 / -1; }
+/* Wide enough for "Not recorded", so that nothing moves when it comes. */
+.looper-holds > :first-child { min-width: 100px; }
 .looper-fold[aria-expanded='true'] { border-color: var(--dim); }
 /* By the panel's own width, as Sounds can stand beside it: the buttons go under the fields. */
 @container (width < 700px) {

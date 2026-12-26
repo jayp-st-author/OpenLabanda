@@ -1,5 +1,6 @@
 /** The Looper: a pack of loops on pads that start and stop in time, eight more for one's own choice, and recording what is played. */
 import { type CSSProperties, type KeyboardEvent, useEffect, useRef } from 'react';
+import { NOTHING } from '../../engine/looper-effects.ts';
 import type { PadState, StartOn } from '../../engine/looper.ts';
 import { TRACK_COLORS } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
@@ -14,7 +15,7 @@ import { startIfAllowed } from '../midi-input.ts';
 import { onFrame, useView } from '../session.ts';
 import { showSounds } from '../sounds/state.ts';
 import { Effects } from './Effects.tsx';
-import { choosePack, emptyPad, HALF, hands, leave, type Pad, pressPad, progressOf, type RecordState, recordOrStop, stopAll, usePads } from './play.ts';
+import { choosePack, emptyPad, HALF, hands, leave, letGo, type Pad, pressPad, progressOf, type RecordState, recordOrStop, stopAll, useHeld, useLocks, usePads } from './play.ts';
 import { closeLooper, setLooper, useLooper } from './state.ts';
 import './looper.css';
 
@@ -78,6 +79,13 @@ export default function LooperPanel() {
     if (usePads.getState().recording === 'stopping') back();
   };
   const onKeyDown = (e: KeyboardEvent) => {
+    // An open list has used the key for itself.
+    if (e.key === 'Escape' && !e.defaultPrevented && (useHeld.getState() !== NOTHING || Object.values(useLocks.getState()).some(Boolean))) {
+      e.preventDefault();
+      e.stopPropagation();
+      letGo();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isTyping(e.target)) return;
     const index = CODES.indexOf(e.code);
     if (index < 0) return;

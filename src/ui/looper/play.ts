@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import {
   changedFrom, type Clock, contextOf, heardBetween, intoRound, jump, lineAfter, moved, type PadState, press, type StartOn, stateOf, stopFrom, type Stretch, timeOf,
 } from '../../engine/looper.ts';
-import { type Change, effectsPlayed, type Held, LooperEffects, NOTHING } from '../../engine/looper-effects.ts';
+import { type Change, earlyStutterEnds, effectsPlayed, type Held, LooperEffects, NOTHING } from '../../engine/looper-effects.ts';
 import { inWords } from '../../engine/memory.ts';
 import { prepareWorklets } from '../../engine/worklet.ts';
 import { barLength, beatLength } from '../../model/ops.ts';
@@ -42,9 +42,11 @@ interface State {
   recording: RecordState;
   /** The tempo that is played, while the song says another one. */
   bpm: number | null;
+  /** The stutter that is held doesn't get into the recording. */
+  stutterLeftOut: boolean;
 }
 const padsOf = (packId: string): Pad[] => packs.find((p) => p.id === packId)!.sounds.slice(0, HALF).map((sound) => ({ id: `pack ${sound.id}`, sound: sound as Loop }));
-const atFirst = (): State => ({ packId: packs[0]!.id, pads: [...padsOf(packs[0]!.id), ...Array<null>(HALF).fill(null)], states: {}, recording: 'off', bpm: null });
+const atFirst = (): State => ({ packId: packs[0]!.id, pads: [...padsOf(packs[0]!.id), ...Array<null>(HALF).fill(null)], states: {}, recording: 'off', bpm: null, stutterLeftOut: false });
 export const usePads = create<State>(atFirst);
 
 /** What played before ends as if its pad had been pressed. */
@@ -101,6 +103,10 @@ let timer: ReturnType<typeof setInterval> | undefined;
 let out: GainNode | null = null;
 const level = (): number => useLooper.getState().volume * song().masterVolume;
 let effects: LooperEffects | null = null;
+function letRing(old: LooperEffects, seconds: number): void {
+  old.end(now() + seconds - 0.1);
+  ringing.push({ voice: old, until: now() + seconds });
+}
 /** Its own way to the speakers, so that nothing of it gets into the song or an export. */
 function output(): AudioNode {
   if (!out) {
@@ -109,7 +115,7 @@ function output(): AudioNode {
   }
   if (effects?.bpm !== heard.bpm) {
     // What still rings goes through the old ones.
-    if (effects) ringing.push({ voice: effects, until: now() + RING });
+    if (effects) letRing(effects, RING);
     effects = new LooperEffects(player.ctx, heard.bpm, useHeld.getState());
     effects.output.connect(out);
     if (clock) effects.sync(clock.at, clock.time);
@@ -251,6 +257,12 @@ function rest(): void {
   for (const id of [...voices.keys()]) if (!pending.has(id) && !stretches.some((s) => s.pad === id && s.to > t)) retire(id);
   ringing = ringing.filter(({ voice: v, until }) => { if (until > now()) return true; v.dispose(); return false; });
   if (clock || voices.size || ringing.length) return;
+  if (effects && useHeld.getState() === NOTHING) {
+    // Even silent they would go on using the processor. What was let go of just now still fades.
+    letRing(effects, 0.2);
+    effects = null;
+    return;
+  }
   clearInterval(timer);
   timer = undefined;
 }
@@ -261,8 +273,9 @@ function show(): void {
   const states = Object.fromEntries(ids.map((id) => [id, pending.has(id) ? 'waiting' : stateOf(stretches, id, t)]));
   const recording: RecordState = !rec ? 'off' : rec.from === null ? 'first pad' : t < rec.from ? 'waiting' : rec.to < Infinity ? 'stopping' : 'recording';
   const bpm = clock && heard.bpm !== song().bpm ? heard.bpm : null;
+  const stutterLeftOut = !!rec && !!useHeld.getState().stutter && earlyStutterEnds(changes, rec.from ?? Infinity) === Infinity;
   const old = usePads.getState();
-  if (recording !== old.recording || bpm !== old.bpm || ids.length !== Object.keys(old.states).length || ids.some((id) => states[id] !== old.states[id])) usePads.setState({ states, recording, bpm });
+  if (recording !== old.recording || bpm !== old.bpm || stutterLeftOut !== old.stutterLeftOut || ids.length !== Object.keys(old.states).length || ids.some((id) => states[id] !== old.states[id])) usePads.setState({ states, recording, bpm, stutterLeftOut });
 }
 
 /** 0 to 1: how far into its round a pad is. Null when it doesn't sound. Cheap enough for every frame. */
@@ -340,6 +353,7 @@ async function getReady({ id, sound }: Pad): Promise<boolean> {
 }
 
 export function stopAll(): void {
+  letGo();
   pending.clear();
   if (clock) plan(stopFrom(stretches, line()));
   else { rest(); show(); }
@@ -350,12 +364,29 @@ export function stopAll(): void {
 export const useHeld = create<Held>(() => NOTHING);
 /** Hold an effect, move it, or let go of it. */
 export function hold(change: Partial<Held>): void {
-  const was = useHeld.getState(), held = { ...was, ...change }, at = now();
-  useHeld.setState(held);
+  const was = useHeld.getState(), next = { ...was, ...change }, at = now();
+  const held = next.filter || next.gate || next.stutter || next.tape ? next : NOTHING;
+  // As it is, not a copy: `NOTHING` itself says that nothing is held.
+  useHeld.setState(held, true);
   effects?.change(held, at);
   if (held.tape && !was.tape) effects?.stop(at, bar() / 2);
   if (!held.tape && was.tape) effects?.start(clock ? contextOf(clock, line('beat')) : at);
-  if (rec) note(held);
+  // After a new tempo the one from before is still going round.
+  if (!held.stutter && was.stutter) for (const { voice: v } of ringing) if (v instanceof LooperEffects) v.end(at);
+  if (rec) { note(held); show(); }
+  if (effects && held === NOTHING) timer ??= setInterval(tick, TICK_MS);
+}
+/** Which fields stay as they are without a hand on them. */
+export const useLocks = create(() => ({ filter: false, gate: false }));
+/** Let go of everything, Hold included. */
+export function letGo(): void {
+  useLocks.setState({ filter: false, gate: false });
+  hold(NOTHING);
+}
+/** Let go of what only a hand holds. */
+export function handsOff(): void {
+  const { filter, gate } = useLocks.getState();
+  hold({ stutter: null, tape: false, ...(!filter && { filter: null }), ...(!gate && { gate: null }) });
 }
 
 // --- Recording ------------------------------------------------------------------------------
@@ -447,7 +478,7 @@ function silence(): void {
   pending.clear();
   const old = out, all = [...voices.values(), ...ringing.map((r) => r.voice), ...(effects ? [effects] : [])];
   out = effects = null;
-  useHeld.setState(NOTHING);
+  letGo();
   voices.clear();
   ringing = [];
   old?.gain.setTargetAtTime(0, now(), 0.01);
