@@ -14,7 +14,7 @@ import type { Id, Project, Track } from '../../model/types.ts';
 import { lane } from '../../model/types.ts';
 import { edit, song } from '../actions.ts';
 import { fromDb } from '../format.ts';
-import { audio, instead, syncPlayer, toast, useTransportState } from '../session.ts';
+import { audio, instead, syncPlayer, syncWhole, toast, useTransportState } from '../session.ts';
 // It decides what is played instead too, and has to be there first.
 import '../takes-view.ts';
 import { during, messageOf } from '../toast.ts';
@@ -152,7 +152,7 @@ export async function mix(): Promise<void> {
     while (!applyNow()) {
       useAutoMix.setState({ working: useAutoMix.getState().working ?? 0 });
       await during(async () => {
-        await syncPlayer();
+        await syncWhole();
         signal.throwIfAborted();
         await listen(removeMix(song()), audio.hold(), signal, (working) => { if (running === mine) useAutoMix.setState({ working }); });
       });
@@ -207,7 +207,7 @@ export async function hearBefore(): Promise<void> {
     const { signal } = mine;
     useAutoMix.setState({ matching: true });
     try {
-      await syncPlayer();
+      await syncWhole();
       signal.throwIfAborted();
       const made = await asLoud(removeMix(now), now, audio.hold(), signal);
       signal.throwIfAborted();

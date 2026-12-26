@@ -138,6 +138,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 ### Fixed
 
 - Track, bus and master names stay visible when the mixer controls need to scroll.
+- Export, AutoMix and the mastering's Auto work while Hear only take is on, and always use what you put together. Before, they said that some audio wasn't loaded.
+- Sound like another song is as loud as that song, also after you pressed Auto. Before, it could end up far too quiet.
 - A song that is open in one tab can be opened in another without losing work: it moves there with everything saved, and the first tab goes back to the Library and says so. While it is being recorded it stays where it is. If the first tab doesn't answer, the song opens as it was last saved, and what that tab hadn't saved yet is kept as a copy in the Library. Before, the tab you changed last replaced the work of the other. Songs that are online can still be open in several tabs.
 - Escape in the middle of a drag leaves everything as it was, also what you could redo. That goes for clips, automation points, markers, the loop on the ruler and the order of tracks.
 - When someone else changes the tempo of a song you share, your playback loop stays on its bars. So it does when you go back to a version with another tempo.

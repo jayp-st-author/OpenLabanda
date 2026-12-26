@@ -11,7 +11,7 @@ import { Button, Knob, Select, Switch, Tooltip } from './controls.tsx';
 import { Pop } from './dock/shared.tsx';
 import { chooseFiles } from './files.ts';
 import { formatDb, formatPercent, signed } from './format.ts';
-import { audio, syncPlayer, toast } from './session.ts';
+import { audio, syncWhole, toast } from './session.ts';
 import { messageOf } from './toast.ts';
 
 const OFF = 'off';
@@ -47,7 +47,7 @@ const change = (part: Partial<Mastering>): void => edit(
 
 /** Render the song before mastering so loudness and reference matching measure the raw mix. */
 async function renderDry(): Promise<AudioBuffer> {
-  await syncPlayer();
+  await syncWhole();
   const current = song();
   return renderProject({ ...current, mastering: null, exactMix: null }, audio, { includeMaster: false, tail: 0 });
 }
@@ -101,7 +101,8 @@ export function MasteringPanel() {
       if (!measured) { toast({ text: 'Need sound in both your song and the reference file to match them.' }); return; }
       edit('Match reference song', (p) => ({
         ...p,
-        mastering: { ...(p.mastering ?? newMastering('reference')), preset: 'reference', bypass: false, reference: measured },
+        // Measured without an input level, so that has no part in it.
+        mastering: { ...(p.mastering ?? newMastering('reference')), preset: 'reference', input: 1, bypass: false, reference: measured },
       }));
       toast({ text: `Matched to ${file.name}.` });
     } catch (e) {
