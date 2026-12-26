@@ -26,6 +26,16 @@ export const beatLength = (p: Project): number => 60 / p.bpm;
 export const barLength = (p: Project): number => (p.timeSignature[0] * 4 / p.timeSignature[1]) * beatLength(p);
 export const regionEnd = (r: Region): number => r.start + r.duration;
 const rateOf = (r: Region): number => (r.type === 'audio' ? r.playbackRate : 1);
+/** How far into a repeat a clip begins. Two people can change this and the length of the loop at once, so it may need to be brought back into one. */
+export const phaseOf = (r: Pick<Region, 'loopLength' | 'loopPhase'>): number => (r.loopLength > 0 ? (r.loopPhase ?? 0) % r.loopLength : 0);
+/** Where the first repeat begins, which may be before the clip. */
+export const loopStart = (r: Region): number => r.start - phaseOf(r);
+/** A region with another loop. How far into it the clip begins is only written down where there is something. */
+export function withLoop<R extends Region>(r: R, loopLength: number, phase = 0): R {
+  const { loopPhase: _, ...rest } = r;
+  const into = loopLength > 0 ? phase - Math.floor((phase + 1e-9) / loopLength) * loopLength : 0;
+  return { ...rest, loopLength, ...(into > 1e-9 && { loopPhase: into }) } as R;
+}
 
 export function newProject(name = 'Untitled song'): Project {
   return {
@@ -405,10 +415,11 @@ export function stretchStart(r: AudioRegion): StretchStart | null {
   // ponytail: clips longer than that fall back to the other engine, up to 0.05 s off. Make them in parts if songs need it.
   if (!s || !r.preservePitch || ((r.loopLength > 0 || s.offset < 0) && s.into + r.duration > LONGEST_FILLED)) return null;
   const passed = s.loopLength > 0 ? s.into - Math.floor(s.into / s.loopLength + 1e-6) * s.loopLength : s.into;
-  const fits = Math.abs(s.offset + passed * r.playbackRate - r.offset) < 1e-6
-    && (r.loopLength ? Math.abs(r.loopLength - s.loopLength) < 1e-9 && Math.abs(passed) < 1e-6 : !s.loopLength || passed + r.duration < s.loopLength + 1e-6);
+  const phase = phaseOf(r);
+  const fits = Math.abs(s.offset + (passed - phase) * r.playbackRate - r.offset) < 1e-6
+    && (r.loopLength ? Math.abs(r.loopLength - s.loopLength) < 1e-9 && Math.abs(passed - phase) < 1e-6 : !s.loopLength || passed + r.duration < s.loopLength + 1e-6);
   // Anything else was changed since, and the original app would begin anew too.
-  return fits ? s : { start: r.start, offset: r.offset, loopLength: r.loopLength, into: 0 };
+  return fits ? s : { start: loopStart(r), offset: r.offset, loopLength: r.loopLength, into: phase };
 }
 
 /** The part of a region between two timeline positions, sounding exactly as it did inside the whole. */
@@ -417,29 +428,20 @@ export function sliceRegion(r: Region, from: number, to: number): Region[] {
   const b = Math.min(to, regionEnd(r));
   if (b - a < MIN_LENGTH) return [];
   const begin = r.type === 'audio' && (stretchStart(r) ?? r.stretch);
-  const piece = (start: number, end: number, offset: number, loopLength: number): Region => {
-    const [inCut, outCut] = [(r.fadeInCut ?? 0) + start - r.start, (r.fadeOutCut ?? 0) + regionEnd(r) - end];
+  const piece = (offset: number, loopLength: number, phase = 0): Region => {
+    const [inCut, outCut] = [(r.fadeInCut ?? 0) + a - r.start, (r.fadeOutCut ?? 0) + regionEnd(r) - b];
     // A note that is held across the cut keeps the loudness it began with, so notes need a fade-in that is over, too.
     const fadeIn = r.type === 'audio' && inCut > r.fadeIn - 1e-9 ? 0 : r.fadeIn;
     const fadeOut = outCut > r.fadeOut - 1e-9 ? 0 : r.fadeOut;
-    const stretch = begin && { stretch: { ...begin, into: begin.into + start - r.start } };
-    return withFades({ ...r, ...stretch, id: newId(), start, duration: end - start, offset, loopLength }, fadeIn, fadeOut, inCut, outCut);
+    const stretch = begin && { stretch: { ...begin, into: begin.into + a - r.start } };
+    return withFades(withLoop({ ...r, ...stretch, id: newId(), start: a, duration: b - a, offset }, loopLength, phase), fadeIn, fadeOut, inCut, outCut);
   };
-  const out: Region[] = [];
   const into = a - r.start;
-  if (r.loopLength > 0) {
-    let repeat = Math.floor((into + 1e-9) / r.loopLength);
-    let phase = into - repeat * r.loopLength;
-    if (phase < 1e-9) phase = 0;
-    // Starting mid-repeat: that partial repeat becomes its own piece, the rest keeps looping.
-    const partialEnd = phase ? Math.min(b, r.start + ++repeat * r.loopLength) : a;
-    // However short they are, without them there would be a hole.
-    if (partialEnd - a > 1e-9) out.push(piece(a, partialEnd, r.offset + phase * rateOf(r), 0));
-    if (b - partialEnd > 1e-9) out.push(piece(partialEnd, b, r.offset, r.loopLength));
-  } else {
-    out.push(piece(a, b, r.offset + into * rateOf(r), 0));
-  }
-  return out;
+  if (!(r.loopLength > 0)) return [piece(r.offset + into * rateOf(r), 0)];
+  const passed = phaseOf(r) + into;
+  const phase = passed - Math.floor((passed + 1e-9) / r.loopLength) * r.loopLength;
+  // What begins and ends within one repeat plays only once.
+  return [phase > 1e-9 && phase + b - a < r.loopLength + 1e-9 ? piece(r.offset + phase * rateOf(r), 0) : piece(r.offset, r.loopLength, phase)];
 }
 
 export function splitRegions(p: Project, ids: ReadonlySet<Id>, at: number): Project {
@@ -492,11 +494,13 @@ export function trimStart(r: Region, to: number): Region {
   const start = clamp(to, 0, end - MIN_LENGTH);
   if (Math.abs(start - r.start) < 1e-9) return r;
   const { fadeInCut = 0, fadeOutCut = 0 } = r;
-  const offset = r.offset + (start - r.start) * rateOf(r);
   const duration = end - start;
-  // A looped region begins its first repeat at the new edge.
+  const by = start - r.start;
+  // A looped region begins further into a repeat, or earlier in it, and goes on stretching from where it did.
+  const begin = r.type === 'audio' && r.loopLength > 0 && r.stretch && (stretchStart(r) ?? r.stretch);
+  const stretch = begin && begin.into + by >= 0 && { stretch: { ...begin, into: begin.into + by } };
   return withFades(
-    { ...r, start, duration, offset: r.loopLength ? r.offset : offset },
+    r.loopLength ? withLoop({ ...r, ...stretch, start, duration }, r.loopLength, phaseOf(r) + by) : { ...r, start, duration, offset: r.offset + by * rateOf(r) },
     fadeInCut >= r.fadeIn ? 0 : trimmed(r.fadeIn, 0, r.duration, duration), trimmed(r.fadeOut, fadeOutCut, r.duration, duration), 0, fadeOutCut,
   );
 }
@@ -512,7 +516,9 @@ export function trimEnd(r: Region, to: number): Region {
 export function loopTo(r: Region, to: number): Region {
   const loopLength = loopOf(r.loopLength || r.duration);
   const duration = Math.max(MIN_LENGTH, to - r.start);
-  return { ...r, duration, loopLength: duration > loopLength + 1e-9 ? loopLength : 0 };
+  const phase = phaseOf(r);
+  if (phase + duration > loopLength + 1e-9) return withLoop({ ...r, duration }, loopLength, phase);
+  return withLoop({ ...r, duration, offset: r.offset + phase * rateOf(r) }, 0);
 }
 
 /** Change length by changing speed. */
@@ -520,13 +526,14 @@ export function stretchTo(r: Region, duration: number): Region {
   const length = Math.max(MIN_LENGTH, duration);
   const k = length / r.duration;
   const common = {
-    duration: length, loopLength: loopOf(r.loopLength * k), fadeIn: r.fadeIn * k, fadeOut: r.fadeOut * k,
+    duration: length, fadeIn: r.fadeIn * k, fadeOut: r.fadeOut * k,
     ...(r.fadeInCut && { fadeInCut: r.fadeInCut * k }), ...(r.fadeOutCut && { fadeOutCut: r.fadeOutCut * k }),
   };
-  if (r.type === 'midi') return { ...r, ...common, offset: r.offset * k, notes: scaleNotes(r.notes, k) };
-  const rate = r.playbackRate / k;
+  const looped = withLoop(r, loopOf(r.loopLength * k), phaseOf(r) * k);
+  if (looped.type === 'midi') return { ...looped, ...common, offset: r.offset * k, notes: scaleNotes(looped.notes, k) };
+  const rate = looped.playbackRate / k;
   // Back at its own speed, a recording plays as it is, not stretched by next to nothing.
-  return { ...r, ...common, playbackRate: Math.abs(rate - 1) < 1e-9 ? 1 : rate };
+  return { ...looped, ...common, playbackRate: Math.abs(rate - 1) < 1e-9 ? 1 : rate };
 }
 
 // --- Notes ----------------------------------------------------------------------------------
@@ -639,7 +646,7 @@ export function automationAt(points: readonly AutomationPoint[], time: number): 
 // --- Song -----------------------------------------------------------------------------------
 
 /** With every number that is `old`'s but for its last digits replaced by it. */
-function settled<T>(now: T, old: unknown): T {
+export function settled<T>(now: T, old: unknown): T {
   if (typeof now === 'number') return typeof old === 'number' && Math.abs(now - old) < 1e-6 ? old as T : now;
   if (typeof now !== 'object' || now === null || typeof old !== 'object' || old === null) return now;
   const from = old as Record<string, unknown>;
@@ -663,17 +670,23 @@ export const inTempo = (t: Track, r: AudioRegion): boolean => !!r.inTempo || (r.
 /** Whether there are clips that a new tempo leaves at their own speed, other than those of an original render. */
 export const hasOwnSpeed = (p: Project): boolean => p.tracks.some((t) => !hasRender(thawed(t)) && t.regions.some((r) => r.type === 'audio' && !inTempo(t, r)));
 
+/** The playback loop on the same bars at another tempo. */
+export const loopAt = ({ loop, bpm }: Project, to: number): Project['loop'] => (
+  bpm === to ? loop : { ...loop, start: loop.start * (bpm / to), end: loop.end * (bpm / to) }
+);
+
 /**
  * Change the tempo and keep everything on its beat. Notes and loops follow. Other audio keeps its speed unless
- * `stretchAudio` is set. Tracks whose finished render doesn't fit are editable for as long as that is so.
+ * `stretchAudio` is set; 'own' leaves out the tracks of an original render, as `hasOwnSpeed` does. Tracks whose finished render doesn't fit are editable for as long as that is so.
  */
-export function setTempo(p: Project, bpm: number, stretchAudio = false): Project {
+export function setTempo(p: Project, bpm: number, stretchAudio: boolean | 'own' = false): Project {
   const k = p.bpm / bpm;
   if (k === 1) return p;
   p = thaw(p);
+  const stretches = (t: Track) => stretchAudio === true || (stretchAudio === 'own' && !hasRender(t));
   const scaleRegion = (t: Track, r: Region): Region => {
     const moved = { ...r, start: r.start * k };
-    return r.type === 'midi' || stretchAudio || inTempo(t, r) ? stretchTo(moved, r.duration * k) : moved;
+    return r.type === 'midi' || stretches(t) || inTempo(t, r) ? stretchTo(moved, r.duration * k) : moved;
   };
   // Back at the tempo a song was imported at, its times are what they were to the last digit, and its finished mix fits again.
   const { untouched } = p.exactMix ?? {};
@@ -682,11 +695,11 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
   return {
     ...p,
     bpm,
-    loop: { ...p.loop, start: p.loop.start * k, end: p.loop.end * k },
+    loop: loopAt(p, bpm),
     markers: p.markers.map((m) => ({ ...m, time: m.time * k })),
     tracks: p.tracks.map((t) => atTempo({
       ...t,
-      ...playbackAt(t, bpm, stretchAudio),
+      ...playbackAt(t, bpm, stretches(t)),
       regions: t.regions.map((r) => settled(scaleRegion(t, r), old.get(t.id)?.regions.find((x) => x.id === r.id))),
       ...(t.sparePatterns && { sparePatterns: t.sparePatterns.map((r) => ({ ...r, duration: r.duration * k, notes: scaleNotes(r.notes, k) })) }),
       automation: Object.fromEntries(Object.entries(t.automation).map(([key, pts]) => [key, settled(pts.map((pt) => ({ ...pt, time: pt.time * k })), lanesOf(t)[key])])),

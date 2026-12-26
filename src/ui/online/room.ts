@@ -1,6 +1,6 @@
 /** The open song while it is also online: edits, sounds, messages and people going to and fro. */
 import { hashed, songHash } from '../../import/bandlab/song.ts';
-import { isAsImported, newId } from '../../model/ops.ts';
+import { isAsImported, loopAt, newId } from '../../model/ops.ts';
 import type { Id, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { type Message, post } from '../../online/chat.ts';
@@ -98,7 +98,7 @@ async function takeOver(id: Id): Promise<{ state: Kept; place: Place } | null> {
     place.free();
   }
   const { place, state } = from;
-  if (!place) return { place: await ownPlace(), state: fresh(state.project, state.number, { ...state.project, loop: state.shown.loop }) };
+  if (!place) return { place: await ownPlace(), state: fresh(state.project, state.number, { ...state.project, loop: loopAt(state.shown, state.project.bpm) }) };
   return { place, state: unsent(state) ? state : fresh(state.project, state.number, state.shown) };
 }
 
@@ -689,7 +689,7 @@ export async function saveForCopies(): Promise<void> {
 /** An older state becomes a new edit, for everyone. */
 function goBack(old: Project): void {
   void keepVersion('Before going back').catch(quietly);
-  edit('Go back to a version', (p) => ({ ...old, id: p.id, loop: p.loop, assets: { ...old.assets, ...p.assets } }));
+  edit('Go back to a version', (p) => ({ ...old, id: p.id, loop: loopAt(p, old.bpm), assets: { ...old.assets, ...p.assets } }));
   toast({ text: 'The song is back at that version, for everyone. Undo takes this back.' });
 }
 export const goBackOnline = async (id: string): Promise<void> => { if (now) goBack(await version(now.link.song, id)); };

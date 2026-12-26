@@ -12,7 +12,7 @@ import { matches, pianoStep, showKeys } from '../src/ui/keys.ts';
 import { arrange, NoteTaker, passesOf } from '../src/ui/passes.ts';
 import { fromPosition, readNumber, toPosition, valueFromText } from '../src/ui/range.ts';
 import { clipsInBox, GAP, GROUP_HEIGHT, hitClip, LANE_HEIGHT, layoutRows, TRACK_HEIGHT } from '../src/ui/timeline/layout.ts';
-import { buildPeaks, levelFor, loudest, peakBetween } from '../src/ui/timeline/peaks.ts';
+import { buildPeaks, levelFor, peakBetween } from '../src/ui/timeline/peaks.ts';
 
 const press = (key: string, mods = '', code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key) => ({
   key, code, ctrlKey: mods.includes('c'), metaKey: mods.includes('m'), shiftKey: mods.includes('s'), altKey: mods.includes('a'),
@@ -147,7 +147,6 @@ describe('peaks', () => {
     }
     expect(peakBetween(peaks, peaks.levels[0]!, 10, 11)).toEqual([0, 0]);
     expect(peakBetween(peaks, peaks.levels[0]!, 500, 501)).toEqual([0, 0]);
-    expect(loudest(peaks)).toBeCloseTo(0.9);
   });
   it('picks a level no coarser than a pixel', () => {
     expect(levelFor(peaks, 300).size).toBe(256);

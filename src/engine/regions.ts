@@ -6,7 +6,7 @@
  * doing it here gives the same samples everywhere, live and in an export.
  */
 import type { AudioRegion, AutomationPoint, Id, MidiRegion, Note, PitchEdit, Region } from '../model/types.ts';
-import { clamp, regionEnd, stretchStart } from '../model/ops.ts';
+import { clamp, loopStart, regionEnd, stretchStart } from '../model/ops.ts';
 import type { Shares } from './mastering.ts';
 
 /** Audio with long silences left out. Everything outside the segments is silent. */
@@ -196,18 +196,20 @@ export const stretchRate = (r: AudioRegion): number => (r.preservePitch ? r.play
 export const isHeard = (e: PitchEdit): boolean => e.shift !== 0 || !!e.drift;
 export const needsStretch = (r: AudioRegion): boolean => stretchRate(r) !== 1 || r.pitchShift !== 0 || !!r.pitchEdits?.some(isHeard);
 
-/** The parts of a region: one, or one for each repeat. */
-export function* repeats(r: AudioRegion | MidiRegion, from: number, to: number): Generator<{ start: number; end: number }> {
+/** The parts of a region: one, or one for each repeat. `zero` is where the repeat begins, for the first one maybe before the region. */
+export function* repeats(r: AudioRegion | MidiRegion, from: number, to: number): Generator<{ zero: number; start: number; end: number }> {
   const end = regionEnd(r);
   // Repeats too short to be heard would never finish.
   if (!(r.loopLength > 1e-3)) {
-    yield { start: r.start, end };
+    yield { zero: r.start, start: r.start, end };
     return;
   }
-  for (let k = Math.max(0, Math.floor((from - r.start) / r.loopLength) - 1); ; k++) {
-    const start = r.start + k * r.loopLength;
+  const first = loopStart(r);
+  for (let k = Math.max(0, Math.floor((from - first) / r.loopLength) - 1); ; k++) {
+    const zero = first + k * r.loopLength;
+    const start = Math.max(r.start, zero);
     if (start >= Math.min(end, to)) return;
-    yield { start, end: Math.min(end, start + r.loopLength) };
+    yield { zero, start, end: Math.min(end, zero + r.loopLength) };
   }
 }
 
@@ -220,9 +222,9 @@ export function addRegionAudio(w: Window, r: AudioRegion, clip: Clip): void {
     addClip(w, clip, frameAt(r.start, sr), frameAt(regionEnd(r), sr), r.start - (stretchStart(r)?.into ?? 0), 1, false, level);
     return;
   }
-  for (const { start, end } of repeats(r, w.from / sr, until + 1 / sr)) {
+  for (const { zero, start, end } of repeats(r, w.from / sr, until + 1 / sr)) {
     // The offset counts seconds of the original content, which plays `playbackRate` times as fast.
-    const origin = start - r.offset / r.playbackRate;
+    const origin = zero - r.offset / r.playbackRate;
     addClip(w, clip, frameAt(start, sr), frameAt(end, sr), origin, r.playbackRate / stretchRate(r), r.reversed, level);
   }
 }
@@ -246,7 +248,7 @@ export function regionNotes(
   const edge = chase ? from - EPS : from;
   for (const part of repeats(r, from, to)) {
     if (part.end <= from) continue;
-    const zero = part.start - r.offset;
+    const zero = part.zero - r.offset;
     let i = 0;
     if (!chase && part.start < from) {
       // Nothing before the window matters, so skip to it.

@@ -467,6 +467,16 @@ it('a song comes back with its newest name: from the Library, or as it was befor
   await db.rename(project.id, 'Newest name');
   expect((await sharing.load(project.id))!.name).toBe('Newest name');
   await keep.remove(project.id);
+
+  // Another tab has it, with a tempo that wasn't sent. This one begins at the server's tempo, with the loop on the same bars.
+  const slot = crypto.randomUUID();
+  const faster = { ...project, bpm: 240, loop: { start: 1, end: 2, enabled: true } };
+  await keep.put(link, slot, { project, number: 1, shown: faster, client: 'c', n: 0, sent: null, rounded: true });
+  let free = () => {};
+  await new Promise<void>((held) => { void navigator.locks.request(`openlab-online-${slot}`, () => new Promise<void>((done) => { free = done; held(); })); });
+  expect(await sharing.load(project.id)).toMatchObject({ bpm: 120, loop: { start: 2, end: 4, enabled: true } });
+  free();
+  await keep.remove(project.id);
 });
 
 it('keeps what a listener recorded in a song of their own, and says so', async () => {

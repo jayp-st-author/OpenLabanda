@@ -33,7 +33,7 @@ test('a clip that begins before the song keeps its place', () => {
   const [r] = one({ regions: [clip({ startPosition: -0.5, sampleOffset: 0.2 })] }).t.regions;
   expect(r).toMatchObject({ start: 0, duration: 2, offset: expect.closeTo(0.7, 9) });
   // A repeat that was under way ends where it would have.
-  expect(one({ regions: [clip({ startPosition: -0.5, loopLength: 0.8 })] }).t.regions).toMatchObject([{ start: 0, duration: expect.closeTo(0.3, 9), offset: 0.5, loopLength: 0 }, { start: expect.closeTo(0.3, 9), offset: 0, loopLength: 0.8 }]);
+  expect(one({ regions: [clip({ startPosition: -0.5, loopLength: 0.8 })] }).t.regions).toMatchObject([{ start: 0, duration: 2, offset: 0, loopLength: 0.8, loopPhase: 0.5 }]);
 });
 
 test('clips without a length are counted, and one without an end lasts as long as its sound', () => {

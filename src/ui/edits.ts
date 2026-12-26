@@ -1,7 +1,7 @@
 /** Edits the interface needs on top of `model/ops.ts`. Pure: a song in, a new song out. */
 import type { Asset, AudioRegion, Id, Marker, Project, Region, Track, TrackGroup } from '../model/types.ts';
 import {
-  addRegion, clamp, editTrack, mapRegions, MIN_LENGTH, moveTrack, newId, regionEnd, renderToClips, trimEnd, trimStart, updateTrack, withFades,
+  addRegion, clamp, editTrack, mapRegions, MIN_LENGTH, moveTrack, newId, phaseOf, regionEnd, renderToClips, trimEnd, trimStart, updateTrack, withFades, withLoop,
 } from '../model/ops.ts';
 
 // --- Clips ----------------------------------------------------------------------------------
@@ -14,11 +14,24 @@ export function usedContent(r: AudioRegion): [number, number] {
   return [r.offset, r.offset + (r.loopLength || r.duration) * r.playbackRate];
 }
 
-/** Turn a clip's sound around in place, so the same stretch of sound is heard backwards. */
+/** The stretches of its sound that are heard, in seconds of a sound of this length: less than `usedContent` when a clip is shorter than its repeat. */
+export function heardContent(r: AudioRegion, contentLength: number): [number, number][] {
+  const phase = phaseOf(r), end = phase + r.duration;
+  const parts = !r.loopLength || end < r.loopLength + 1e-9 ? [[phase, end]]
+    : r.duration >= r.loopLength ? [[0, r.loopLength]] : [[phase, r.loopLength], [0, end - r.loopLength]];
+  return parts.map((part) => {
+    const [a, b] = part.map((t) => r.offset + t * r.playbackRate) as [number, number];
+    return r.reversed ? [contentLength - b, contentLength - a] : [a, b];
+  });
+}
+
+/** Turn a clip's sound around in place, so the same stretch of sound is heard backwards. In a loop, each repeat is turned where it is. */
 export function reverseRegion(r: Region, contentLength: number): Region {
   if (r.type !== 'audio') return r;
   const [, to] = usedContent(r);
-  return withFades({ ...r, reversed: !r.reversed, offset: contentLength - to }, r.fadeOut, r.fadeIn, r.fadeOutCut, r.fadeInCut);
+  const phase = phaseOf(r), after = r.loopLength - phase - r.duration;
+  const looped = withLoop(r, r.loopLength, after > 0 ? after : phase);
+  return withFades({ ...looped, reversed: !r.reversed, offset: contentLength - to }, r.fadeOut, r.fadeIn, r.fadeOutCut, r.fadeInCut);
 }
 
 /** Trim an edge without running past the ends of the recording. Looped clips and notes have no such ends. At least `least` seconds stay, or what there was. */

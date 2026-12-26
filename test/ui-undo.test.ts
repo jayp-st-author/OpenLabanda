@@ -2,7 +2,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { findTrack, loopTo, mapRegions, setAutomation } from '../src/model/ops.ts';
+import { findTrack, loopTo, mapRegions, newAudioRegion, setAutomation, updateTrack } from '../src/model/ops.ts';
+import { apply, diff } from '../src/share/changes.ts';
 import { MenuHost } from '../src/ui/controls.tsx';
 import { none, studio, ui } from './ui-kit.ts';
 
@@ -153,12 +154,11 @@ it('offers once to stretch recordings to a new tempo, as part of the same step',
   expect(studio().project).toBe(start);
 });
 
-it('a slice inside a repeat chooses all that is right of it', () => {
+it('a slice inside a repeat makes two clips', () => {
   const [id] = track(0).regions.map((r) => r.id);
   ui.actions.edit('Loop', (p) => mapRegions(p, new Set([id!]), (r) => loopTo(r, 20)));
   ui.actions.splitAt(5, new Set([id!]));
-  const right = track(0).regions.filter((r) => studio().selection.regionIds.has(r.id));
-  expect(right.map((r) => [r.start, r.duration])).toEqual([[5, 1], [6, 14]]);
+  expect(track(0).regions.filter((r) => r.start < 20 && r.loopLength).map((r) => [r.start, r.duration, r.loopPhase])).toEqual([[0, 5, undefined], [5, 15, 1]]);
 });
 
 it('keys do nothing behind the screen that says what is being read', () => {
@@ -194,4 +194,47 @@ it('a drag leaves a clip at least a step of the grid long, or a sixteenth withou
   ui.session.useView.setState({ tool: 'select' });
   ui.actions.edit('Trim', (p) => mapRegions(p, new Set([r!.id]), (c) => ({ ...c, duration: 0.05 })));
   expect(after('right', -900)).toEqual([0, 0.05]);
+});
+
+it('stretching recordings to a new tempo leaves a track with its original render alone, for others too', () => {
+  const { id } = track(1);
+  // Its clips are recordings as well, and the render goes with every tempo.
+  ui.actions.edit('Import', (p) => updateTrack(p, id, (t) => {
+    const regions = [newAudioRegion('tone', 2, 2, 'Riff')];
+    return { ...t, regions, playback: 'exact', exact: { assetId: 'tone', made: { bpm: p.bpm, regions } } };
+  }));
+  ui.actions.changeTempo(60);
+  const before = studio().project;
+  const left = track(1);
+  expect(left.playback).toBe('exact');
+  toasts()[0]!.actions![0]!.run();
+  expect(track(0).regions[0]!.duration).toBe(4);
+  expect(track(1)).toEqual(left);
+  expect(apply(before, diff(before, studio().project)).tracks).toEqual(studio().project.tracks);
+  const start = studio().past.at(-1)!.project;
+  expect(apply(start, diff(start, studio().project)).tracks).toEqual(studio().project.tracks);
+});
+
+it('no key reaches a button under the screen that says what is being read, but its own Cancel works', () => {
+  const send = (key: string, on: string, type = 'keydown', more = {}) => {
+    const seen = { prevented: false, stopped: false };
+    ui.shortcuts.coverKey({
+      type, key, ctrlKey: false, metaKey: false, altKey: false, ...more, target: { closest: (s: string) => (s.includes(on) ? {} : null) },
+      preventDefault() { seen.prevented = true; }, stopPropagation() { seen.stopped = true; },
+    } as unknown as KeyboardEvent);
+    return [seen.prevented, seen.stopped];
+  };
+  expect(send(' ', '.studio')).toEqual([false, false]);
+  ui.song.useApp.setState({ busy: { text: 'Reading a.wav', fraction: 0 } });
+  try {
+    for (const key of [' ', 'Enter']) {
+      expect(send(key, '.studio')).toEqual([true, true]);
+      expect(send(key, '.studio', 'keydown', { ctrlKey: true })).toEqual([true, true]);
+      expect(send(key, '.app-busy')).toEqual([false, false]);
+    }
+    // Firefox presses on letting go; a note that is held must still hear that.
+    expect(send(' ', '.studio', 'keyup')).toEqual([true, false]);
+    // On to Cancel, and loading the page again.
+    expect([send('Tab', '.studio'), send('F5', '.studio')]).toEqual([[false, false], [false, true]]);
+  } finally { ui.song.useApp.setState({ busy: null }); }
 });

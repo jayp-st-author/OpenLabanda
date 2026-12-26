@@ -27,6 +27,7 @@ OpenLabanda.Studio is a static web app: audio is processed, stored and exported 
 - **TypeScript, React 19, Vite, zustand.** New dependencies need a reason a few lines of code can't answer.
 - **Imports carry the `.ts`/`.tsx` extension.** Named exports only. Two spaces, single quotes, semicolons.
 - **Units** are defined once, at the top of `src/model/types.ts`: seconds, linear gain, pan -1..1.
+- **A loop can begin inside a repeat.** `loopLength` is one repeat in timeline seconds, and the optional `loopPhase` is how much of the first one lies before the clip. It is only written where it isn't 0; `phaseOf`, `loopStart` and `withLoop` in `src/model/ops.ts` read and write it.
 - **The project is immutable data.** Edits return a new project and share what didn't change, so undo is a list of references.
 - **One audio graph for listening and exporting.** The same builder runs on a live `AudioContext` and an `OfflineAudioContext`, so an export is what you heard.
 - **The context runs at 44.1 kHz.** BandLab's renders are 44.1 kHz; matching it means imported audio is never resampled.

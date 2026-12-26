@@ -10,10 +10,11 @@ import { renderProject } from '../engine/offline.ts';
 import { regionNotes } from '../engine/regions.ts';
 import { defaultInstrumentParams, fallbackInstrument } from '../instruments/registry.ts';
 import {
-  allRegions, addMarker, type Clipboard, copyRegions, dropEmptyGroups, groupTracks, loopAround, pasteRegions, replaceRegions, reverseRegion,
-  trackOf, trimTogether, usedContent,
+  allRegions, addMarker, type Clipboard, copyRegions, dropEmptyGroups, groupTracks, heardContent, loopAround, pasteRegions, replaceRegions, reverseRegion,
+  trackOf, trimTogether,
 } from './edits.ts';
 import { plural } from './format.ts';
+import { contentOrigin } from './dock/noteEdits.ts';
 import { divisionSeconds } from './grid.ts';
 import { lanesOf } from './lanes.ts';
 import { audio, gridSeconds, toast, toastError, transport, useTransportState, useView } from './session.ts';
@@ -57,11 +58,7 @@ export function splitAt(time: number, ids: ReadonlySet<Id> = selectedIds()): voi
   const pool = ids.size ? allRegions(song()).filter((r) => ids.has(r.id)) : currentTrack()?.regions ?? [];
   const hit = new Set(pool.filter(under).map((r) => r.id));
   if (!hit.size) { toast({ text: 'Move the playhead over a clip to split it.' }); return; }
-  const before = new Set(allRegions(song()).map((r) => r.id));
   edit(clips(hit.size, 'Split'), (p) => splitRegions(p, hit, time));
-  // Cut inside a repeat, what is right of it is two clips: the rest of that repeat, and the loop. They stay together.
-  const right = allRegions(song()).filter((r) => !before.has(r.id));
-  if (right.length > hit.size) studio().selectRegions(right.map((r) => r.id));
 }
 
 export function deleteSelection(): void {
@@ -143,24 +140,24 @@ export async function reverseSelection(): Promise<void> {
   change('Reverse clip', (r) => (r.type === 'audio' ? reverseRegion(r, audio.clip(r.assetId)!.length / audio.clip(r.assetId)!.sampleRate) : r));
 }
 
-/** Raise or lower each clip so that its loudest moment just reaches 0 dB. */
-export async function normaliseSelection(): Promise<void> {
-  const chosen = selectedRegions().filter((r) => r.type === 'audio');
-  if (!chosen.length) return;
+/** Raise or lower each clip so that the loudest moment that is heard of it just reaches 0 dB. */
+export async function normaliseClips(chosen: readonly Region[]): Promise<void> {
   await loadSounds(chosen);
-  const gains = new Map(chosen.map((r) => {
+  const gains = new Map(chosen.flatMap((r) => {
+    if (r.type !== 'audio') return [];
     const { channels, values, segments, sampleRate, length } = audio.clip(r.assetId)!;
-    let [from, to] = usedContent(r).map((t) => t * sampleRate) as [number, number];
-    if (r.reversed) [from, to] = [length - to, length - from];
     let peak = 0;
-    for (const s of segments) {
-      const a = Math.max(0, Math.floor(from) - s.at);
-      const b = Math.min(s.frames, Math.ceil(to) - s.at);
-      for (const data of channels) for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(values ? values[data[s.from + i]! + 32768]! : data[s.from + i]!));
+    for (const [from, to] of heardContent(r, length / sampleRate)) {
+      for (const s of segments) {
+        const a = Math.max(0, Math.floor(from * sampleRate + 1e-6) - s.at);
+        const b = Math.min(s.frames, Math.ceil(to * sampleRate - 1e-6) - s.at);
+        for (const data of channels) for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(values ? values[data[s.from + i]! + 32768]! : data[s.from + i]!));
+      }
     }
-    return [r.id, peak > 0 ? 1 / peak : r.gain] as const;
+    return peak > 0 ? [[r.id, 1 / peak] as const] : [];
   }));
-  change('Normalise clip', (r) => ({ ...r, gain: gains.get(r.id) ?? r.gain }));
+  if (gains.size) edit('Normalise clip', (p) => mapRegions(p, new Set(gains.keys()), (r) => ({ ...r, gain: gains.get(r.id)! })));
+  else if (chosen.some((r) => r.type === 'audio')) toast({ text: 'This part of the clip is silent, so there is nothing to normalise' });
 }
 
 /** Join the chosen clips of each track into one. Sound is rendered to a new recording; notes are gathered. */
@@ -216,7 +213,7 @@ export function quantizeSelection(): void {
   // The grid belongs to the song, so count from where the clip's content sits on the timeline.
   change('Quantize notes', (r) => {
     if (r.type !== 'midi') return r;
-    const shift = r.start - r.offset;
+    const shift = contentOrigin(r);
     const notes = quantize(r.notes.map((n) => ({ ...n, start: n.start + shift })), grid);
     return { ...r, notes: notes.map((n) => ({ ...n, start: n.start - shift })) };
   });
@@ -407,7 +404,7 @@ export function changeTempo(bpm: number): void {
       if (song() !== after) return;
       // Goes on with the step of the new tempo.
       useStudio.setState({ mergeKey: 'tempo' });
-      edit('Change tempo', () => setTempo(gestureBase('tempo'), bpm, true), 'tempo');
+      edit('Change tempo', () => setTempo(gestureBase('tempo'), bpm, 'own'), 'tempo');
       endGesture();
     } }] });
     const off = useStudio.subscribe((s) => { if (s.project !== after) { off(); dismiss(); } });

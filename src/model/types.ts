@@ -295,6 +295,8 @@ interface RegionBase {
   offset: number;
   /** Timeline length of one repeat; 0 means the region does not loop. */
   loopLength: number;
+  /** Timeline seconds of the first repeat that lie before the clip begins, 0 if not given. More than one repeat counts as the rest. */
+  loopPhase?: number;
   gain: number;
   /** Seconds of the whole fades, which may reach beyond the clip: a cut inside one leaves its slope as it is. */
   fadeIn: number;

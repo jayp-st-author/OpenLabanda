@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { sungIn, type Sung } from '../../analysis/index.ts';
 import { isHeard } from '../../engine/regions.ts';
 import { editedNote } from '../../engine/stretch-notes.ts';
-import { barLength, clamp, mapRegions, regionEnd, snap } from '../../model/ops.ts';
+import { barLength, clamp, loopStart, mapRegions, regionEnd, snap } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import type { AudioRegion, PitchEdit, Track } from '../../model/types.ts';
 import { Button, IconButton, Switch } from '../controls.tsx';
@@ -124,7 +124,7 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
 
   const blocks = useMemo(() => {
     if (!sung) return [];
-    const [a, b] = [soundAt(clip, clip.start, length), soundAt(clip, clip.start, length) + (clip.reversed ? -1 : 1) * (clip.loopLength || clip.duration) * clip.playbackRate];
+    const [a, b] = usedContent(clip).map((t) => (clip.reversed ? length - t : t)) as [number, number];
     const [from, to] = [Math.min(a, b), Math.max(a, b)];
     return blocksOf(sung, clip.pitchEdits).filter((x) => x.end > from + 1e-6 && x.start < to - 1e-6);
   }, [sung, clip, length]);
@@ -180,7 +180,8 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
   // --- The picture --------------------------------------------------------------------------
 
   const bar = barLength(project);
-  const from = Math.floor(clip.start / bar + 1e-6) * bar;
+  const first = loopStart(clip);
+  const from = Math.floor(first / bar + 1e-6) * bar;
   const scene = (): Scene => ({
     project, clip: { ...clip, type: 'midi', notes: [] }, color: track.color, chosen: new Set(), rows: ROWS, rowHeight: roll.rowHeight, pps: roll.pps, from,
     scrollX: scroller.current?.scrollLeft ?? 0, scrollY: scroller.current?.scrollTop ?? 0, ...size,
@@ -221,13 +222,13 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
       }
       ctx.globalAlpha = 1;
     }
-    const rounds = clip.loopLength > 0 ? Math.ceil(clip.duration / clip.loopLength - 1e-6) : 1;
+    const rounds = clip.loopLength > 0 ? Math.ceil((regionEnd(clip) - first) / clip.loopLength - 1e-6) : 1;
     for (let k = 0; k < rounds; k++) {
       const by = k * clip.loopLength * s.pps;
-      if (timeToX(s, clip.start) + by > size.width) break;
+      if (timeToX(s, first) + by > size.width) break;
       ctx.save();
       ctx.beginPath();
-      if (rounds > 1) ctx.rect(timeToX(s, clip.start) + by, RULER, Math.min(clip.loopLength, clip.duration - k * clip.loopLength) * s.pps, size.height);
+      if (rounds > 1) ctx.rect(timeToX(s, first) + by, RULER, Math.min(clip.loopLength, regionEnd(clip) - first - k * clip.loopLength) * s.pps, size.height);
       else ctx.rect(0, RULER, size.width, size.height);
       ctx.clip();
       for (const b of shown) drawBlock(ctx, s, b, by, k > 0);
@@ -377,7 +378,7 @@ export function PitchBlocks({ track, clip, switcher }: { track: Track; clip: Aud
     const slack = touch ? 22 : Math.max(5, s.rowHeight / 2);
     // Repeats answer for the first round.
     const time = xToTime(s, x);
-    const from = clip.loopLength > 0 && time >= clip.start + clip.loopLength && time < regionEnd(clip) ? timeToX(s, songAt(clip, soundAt(clip, time, length), length)) : x;
+    const from = clip.loopLength > 0 && time >= first + clip.loopLength && time < regionEnd(clip) ? timeToX(s, songAt(clip, soundAt(clip, time, length), length)) : x;
     const off = (b: Block) => Math.abs(pitchY(s, at(b)) - y);
     return shown.filter((b) => { const [x0, x1] = edges(s, b); return from >= x0 && from <= x1 && off(b) <= slack; }).sort((a, b) => off(a) - off(b))[0];
   };

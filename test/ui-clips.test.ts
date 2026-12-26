@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { addRegion, addTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, regionEnd } from '../src/model/ops.ts';
+import { addRegion, addTrack, mapRegions, newAudioRegion, newId, newMidiRegion, newProject, newTrack, regionEnd } from '../src/model/ops.ts';
 import type { AudioRegion, Project } from '../src/model/types.ts';
 import { readMidi } from '../src/midi/file.ts';
 import { openZip } from '../src/storage/zip.ts';
@@ -9,7 +9,7 @@ import type { MenuItem } from '../src/ui/controls.tsx';
 import { originalOf, takeAssetId, takesOf } from '../src/ui/edits.ts';
 import { countLength } from '../src/ui/format.ts';
 import { chooseTake, compsOn, joinsOf, moveJoin } from '../src/ui/takes.ts';
-import { disk, none, studio, ui } from './ui-kit.ts';
+import { disk, none, studio, tone, ui } from './ui-kit.ts';
 
 type Item = Extract<MenuItem, { label: string }>;
 const work = () => import('../src/ui/clip-work.ts');
@@ -580,3 +580,17 @@ describe('the ruler', () => {
   });
 });
 
+it('normalises by what is heard of a loop, not by the rest of its repeat', async () => {
+  const sound = tone(4, 0.25);
+  sound.getChannelData(0)[2 * 44100] = 1;
+  ui.session.audio.put('tone', sound);
+  const { id } = studio().project.tracks[0]!.regions[0]!;
+  const now = () => studio().project.tracks[0]!.regions[0]!;
+  const loop = (duration: number) => studio().edit('Loop', (p) => mapRegions(p, new Set([id]), (r) => ({ ...r, duration, loopLength: 3 })));
+  loop(1);
+  await ui.actions.normaliseClips([now()]);
+  expect(now().gain).toBeCloseTo(4, 2);
+  loop(3);
+  await ui.actions.normaliseClips([now()]);
+  expect(now().gain).toBeCloseTo(1, 6);
+});

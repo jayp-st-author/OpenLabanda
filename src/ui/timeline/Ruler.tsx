@@ -7,6 +7,7 @@ import { useStudio } from '../../model/store.ts';
 import { createMarker, edit, endGesture, selectedIds, song } from '../actions.ts';
 import { askText } from '../dialogs/ask.tsx';
 import { type MenuItem, openMenu } from '../controls.tsx';
+import { useEscape } from '../escape.ts';
 import { loopAround, removeMarker, setLoopRange, updateMarker } from '../edits.ts';
 import { formatBars } from '../format.ts';
 import { barStride, divisionSeconds, gridLines, numbersBeats } from '../grid.ts';
@@ -119,6 +120,12 @@ export function Ruler() {
   const drag = useRef<Drag | null>(null);
   /** The menu key was pressed, and not the right mouse button. */
   const byKey = useRef(false);
+  useEscape(() => {
+    const d = drag.current;
+    drag.current = null;
+    if (d) useStudio.getState().cancelGesture(d.key);
+    return !!d;
+  });
   useRedraw(canvas, (ctx, width, height) => {
     // Phones make it taller, for the finger; what it shows stays at the bottom.
     ctx.fillStyle = '#211d1a';

@@ -1,6 +1,6 @@
 /** Draws the clip area. Only what is on screen, straight from the song. */
 import type { AudioRegion, Id, MidiRegion, Project, Region } from '../../model/types.ts';
-import { automationAt, regionEnd, straightPoints } from '../../model/ops.ts';
+import { automationAt, loopStart, phaseOf, regionEnd, straightPoints } from '../../model/ops.ts';
 import { isOurs, isUncut, pieceOf } from '../../engine/kept.ts';
 import { envelope, type Faded, slopeOf } from '../../engine/regions.ts';
 import { originalId } from '../edits.ts';
@@ -166,7 +166,7 @@ function paintClip(s: Scene, row: TrackRow, r: Region): void {
   // Marks closer together than this are only a smear, and there could be millions.
   if (r.loopLength * pps >= 4) {
     ctx.fillStyle = INK.bg;
-    for (let t = r.start + r.loopLength; t < regionEnd(r) - 1e-6; t += r.loopLength) {
+    for (let t = loopStart(r) + r.loopLength; t < regionEnd(r) - 1e-6; t += r.loopLength) {
       const x = Math.round(t * pps - scrollX);
       if (x < 0) { t += Math.floor(-x / pps / r.loopLength) * r.loopLength; continue; }
       if (x > width) break;
@@ -233,7 +233,7 @@ function paintHeader({ ctx, takeLabel }: Scene, r: Region, left: number, right: 
   ctx.restore();
 }
 
-type Wave = Faded & Pick<AudioRegion, 'offset' | 'loopLength' | 'playbackRate' | 'reversed' | 'assetId'>;
+type Wave = Faded & Pick<AudioRegion, 'offset' | 'loopLength' | 'loopPhase' | 'playbackRate' | 'reversed' | 'assetId'>;
 
 /** In Exact a clip shows the part of the original render it plays, which may have moved along with it. */
 const asRendered = (r: Region, assetId: Id, shift: number): Wave => ({
@@ -251,10 +251,11 @@ function paintWave({ ctx, pps, scrollX, width, peaks: find }: Scene, r: Wave, to
   const length = peaks.length / peaks.sampleRate;
   const step = r.playbackRate / pps;
   const loud = envelope(r);
+  const phase = phaseOf(r);
   ctx.beginPath();
   for (let x = x0; x < x1; x++) {
     const t = Math.max(0, (scrollX + x) / pps - r.start);
-    const content = r.offset + (r.loopLength > 0 ? t % r.loopLength : t) * r.playbackRate;
+    const content = r.offset + (r.loopLength > 0 ? (phase + t) % r.loopLength : t) * r.playbackRate;
     const [lo, hi] = r.reversed ? peakBetween(peaks, level, length - content - step, length - content) : peakBetween(peaks, level, content, content + step);
     const g = loud?.(r.start + t) ?? 1;
     const a = Math.min(1, hi * g) * half;
@@ -273,16 +274,18 @@ function paintNotes({ ctx, pps, scrollX, width }: Scene, r: MidiRegion, top: num
   const pad = Math.max(0, 12 - (hi - lo)) / 2;
   const line = height / (hi - lo + pad * 2 + 1);
   const repeat = r.loopLength || r.duration;
-  const first = Math.max(0, Math.floor((scrollX / pps - r.start) / repeat));
+  const begin = loopStart(r);
+  const first = Math.max(0, Math.floor((scrollX / pps - begin) / repeat));
   // Repeats narrower than a pixel or two: some of them look the same as all.
   const step = Math.max(1, Math.ceil(2 / (repeat * pps)));
-  for (let k = first; k * repeat < r.duration; k += step) {
-    const partStart = r.start + k * repeat;
+  for (let k = first; begin + k * repeat < regionEnd(r); k += step) {
+    const zero = begin + k * repeat;
+    const partStart = Math.max(r.start, zero);
     if (partStart * pps - scrollX > width) break;
-    const partEnd = Math.min(regionEnd(r), partStart + repeat);
+    const partEnd = Math.min(regionEnd(r), zero + repeat);
     for (const n of r.notes) {
-      const a = Math.max(partStart, partStart + n.start - r.offset);
-      const b = Math.min(partEnd, partStart + n.start - r.offset + n.duration);
+      const a = Math.max(partStart, zero + n.start - r.offset);
+      const b = Math.min(partEnd, zero + n.start - r.offset + n.duration);
       const x = a * pps - scrollX;
       if (a >= partEnd || b < partStart || x > width) continue;
       ctx.fillRect(x, top + (hi + pad - n.pitch) * line, Math.max(2, (b - a) * pps - 1), Math.max(1.5, line - 0.5));

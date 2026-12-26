@@ -73,9 +73,3 @@ export function peakBetween(peaks: Peaks, level: PeakLevel, from: number, to: nu
   const a = Math.floor(from * k);
   return rangeOf(level.points, a, Math.max(a + 1, Math.floor(to * k)));
 }
-
-/** Highest absolute value between two times, for normalising. */
-export function loudest(peaks: Peaks, from = 0, to = Infinity): number {
-  const [lo, hi] = peakBetween(peaks, peaks.levels[0]!, from, Math.min(to, peaks.length / peaks.sampleRate + 1));
-  return Math.max(-lo, hi);
-}

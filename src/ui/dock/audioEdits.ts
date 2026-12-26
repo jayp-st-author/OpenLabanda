@@ -2,7 +2,7 @@
 import { middlePitch, type Sung } from '../../analysis/index.ts';
 import type { AudioRegion, PitchEdit, Region } from '../../model/types.ts';
 import { slopeOf } from '../../engine/regions.ts';
-import { clamp, MIN_LOOP, regionEnd, stretchTo, withFades } from '../../model/ops.ts';
+import { clamp, loopStart, MIN_LOOP, phaseOf, regionEnd, stretchTo, trimStart, withFades, withLoop } from '../../model/ops.ts';
 import { reverseRegion, trimWithin } from '../edits.ts';
 import { inScale } from './music.ts';
 import type { ScaleLock } from './noteEdits.ts';
@@ -21,9 +21,14 @@ export function resetClip(r: AudioRegion, contentLength: number): AudioRegion {
   return withFades({ ...setSpeed(forward, 1), pitchShift: 0, preservePitch: true, gain: 1 }, 0, 0);
 }
 
-/** Loop on: the clip repeats what it holds and grows to twice its length, or up to the next clip. Loop off: one round is left. */
+/** Loop on: the clip repeats what it holds and grows to twice its length, or up to the next clip. Loop off: one round is left, or the longest part of one, where it is. */
 export function setLoop<R extends Region>(r: R, on: boolean, limit = Infinity): R {
-  if (!on || r.duration < MIN_LOOP) return { ...r, duration: Math.min(r.duration, r.loopLength || r.duration), loopLength: 0 };
+  if (!on || r.duration < MIN_LOOP) {
+    const rate = r.type === 'audio' ? r.playbackRate : 1;
+    const phase = phaseOf(r), first = Math.min(r.duration, (r.loopLength || r.duration) - phase), second = Math.min(r.duration - first, r.loopLength);
+    if (phase && second > first) return withLoop({ ...trimStart(r, r.start + first), duration: second } as R, 0);
+    return withLoop({ ...r, duration: first, ...(phase && { offset: r.offset + phase * rate }) }, 0);
+  }
   const end = Math.max(regionEnd(r), Math.min(regionEnd(r) + r.duration, limit));
   return { ...r, loopLength: r.duration, duration: end - r.start };
 }
@@ -39,7 +44,7 @@ export function setPart(r: AudioRegion, edge: 'start' | 'end', to: number, conte
   if (r.loopLength > 0) {
     const from = edge === 'start' ? Math.max(0, to) : r.offset;
     const end = edge === 'end' ? Math.min(contentLength, to) : r.offset + r.loopLength * r.playbackRate;
-    return end - from < Math.max(0.02, MIN_LOOP * r.playbackRate) ? r : { ...r, offset: from, loopLength: (end - from) / r.playbackRate };
+    return end - from < Math.max(0.02, MIN_LOOP * r.playbackRate) ? r : withLoop({ ...r, offset: from }, (end - from) / r.playbackRate, phaseOf(r));
   }
   return trimWithin(r, edge === 'start' ? 'left' : 'right', r.start + (to - r.offset) / r.playbackRate, contentLength) as AudioRegion;
 }
@@ -48,7 +53,7 @@ export function setPart(r: AudioRegion, edge: 'start' | 'end', to: number, conte
 export function heardAt(r: AudioRegion, time: number): number | null {
   const into = time - r.start;
   if (into < 0 || into >= r.duration) return null;
-  return r.offset + (r.loopLength > 0 ? into % r.loopLength : into) * r.playbackRate;
+  return r.offset + (r.loopLength > 0 ? (phaseOf(r) + into) % r.loopLength : into) * r.playbackRate;
 }
 
 /** Pitch in semitones as whole steps and cents, and back. */
@@ -135,11 +140,11 @@ export const clipPitch = (r: AudioRegion): number => r.pitchShift + (r.preserveP
 
 /** Second of the sound played forwards at a timeline position, also beyond the edges of the clip; repeats show the first round. */
 export function soundAt(r: AudioRegion, time: number, contentLength: number): number {
-  const into = time - r.start;
+  const into = time - loopStart(r);
   const at = r.offset + (r.loopLength > 0 && into >= r.loopLength ? into % r.loopLength : into) * r.playbackRate;
   return r.reversed ? contentLength - at : at;
 }
 /** And back: where on the timeline the first round plays it. */
 export const songAt = (r: AudioRegion, sound: number, contentLength: number): number => (
-  r.start + ((r.reversed ? contentLength - sound : sound) - r.offset) / r.playbackRate
+  loopStart(r) + ((r.reversed ? contentLength - sound : sound) - r.offset) / r.playbackRate
 );

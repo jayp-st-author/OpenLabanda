@@ -133,23 +133,26 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Escape in the middle of a drag leaves everything as it was, also what you could redo. That goes for clips, automation points, markers, the loop on the ruler and the order of tracks.
+- When someone else changes the tempo of a song you share, your playback loop stays on its bars. So it does when you go back to a version with another tempo.
+- Recording over a looped recording silences the loop there, and it goes on in its rhythm after it. Before, you heard both.
+- Normalise only listens to the part of a loop that its clip plays.
 - Exported tracks that are louder than full level are no longer cut flat. All files of the export get quieter by the same amount, so they still add up to the mix, and Export says by how much. 32-bit WAV stays as it is.
 - MP3 files start and end exactly where the song does, so loops have no gap and an MP3 put back into a song sits in place. Before, the sound began 25 ms late and the file was 49 ms too long.
 - Ctrl+Y (Cmd+Y on a Mac) does an undone step again, like Ctrl+Shift+Z.
-- Escape in the middle of a drag leaves everything as it was, also what you could redo.
 - Sound files from your computer can be dropped on the lower pads of the Looper. They are kept under Your sounds, and several fill the next empty pads. Before, they went into the song.
 - A loop dragged from Sounds onto a pad of the sampler is played into that pad, in the key and tempo of the song. Before, the pad lit up and nothing happened.
 - Several files dropped on a pad of the sampler fill that pad and the ones after it, as one step. Before, only the first was used.
 - When the tempo changes, the playhead and the part of the song you see stay on their bars, also while the song plays.
 - Loops stay joined when you change the tempo. Recordings keep their speed as before, and a message now offers to stretch them too.
-- After a slice in the middle of a looped clip, everything right of the cut is chosen together, so you can move or delete it in one go.
+- Trimming or pulling out the start of a looped clip keeps its rhythm where it was, and a slice in the middle of a repeat makes two clips instead of three.
 - What you drop into the song is chosen and scrolled into view. Before, it could land below or beside what you saw.
 - When a dragged sound would land beside what you see, its label stays at that edge.
 - Dragging the edge of a clip no longer leaves a sliver too short to see. The shortest is one snap step, or a sixteenth with snap off.
 - Copies of a song are numbered, so you can tell them apart.
 - When you drop several files, those that aren't sound or MIDI are named in the message too. Before, they were left out without a word.
 - A sound dropped on the ruler begins at that bar, and one dropped on the head of a track goes onto that track.
-- Keys no longer change the song while a screen such as Reading files covers it.
+- Keys no longer change the song or press a button while a screen such as Reading files covers it.
 - While you drag a sound, the label also says when it would begin between two beats.
 - A MIDI file that brings its tempo to an empty song begins at the bar you dropped it on.
 - Beats can be made on a phone: the drum machine scrolls with a finger and its steps are big enough to hit. Drag along a row to draw, up or down to scroll, and with two fingers or on the drums' names to go sideways. Longer patterns show one bar at a time.
