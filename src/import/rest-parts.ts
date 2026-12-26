@@ -4,7 +4,9 @@
  */
 import { matches } from '../engine/compare.ts';
 import { fft, twiddles } from '../engine/fft.ts';
+import { free as letGo } from '../engine/memory.ts';
 import { BANDS, binBands, learnPart, masterSpectrum, plan } from '../engine/mastering.ts';
+import { addVoices, joinPieces, type Piece } from '../engine/plain.ts';
 import { laneValues } from '../engine/regions.ts';
 import { side } from '../engine/rest.ts';
 import { encodeWav } from '../export/wav.ts';
@@ -25,9 +27,14 @@ export const STRIDE = BANDS * 2;
 /** One side for mono, or left and right. Shorter than its part where the sound ends. */
 export type Sound = Float32Array<ArrayBuffer>[];
 
+/** All sounds and tables in what a worker is given, or answers. */
+export const soundsIn = (x: unknown): Exclude<ArrayBufferView<ArrayBuffer>, DataView>[] => (
+  ArrayBuffer.isView(x) ? [x as Float32Array<ArrayBuffer>] : x && typeof x === 'object' ? Object.values(x).flatMap(soundsIn) : []
+);
+
 /** Give the memory of used sounds back at once. Left to the browser, that of all workers adds up to more than everything else. */
-export function free(used: unknown[]): void {
-  for (const x of used) if (x instanceof Float32Array) (x.buffer as { transfer?(size: number): void }).transfer?.(0);
+export function free(used: ArrayBufferView[]): void {
+  for (const x of used) letGo(x.buffer);
 }
 
 /** Both sides from a frame on, faded by the window. False when there is only silence. */
@@ -153,6 +160,7 @@ export function createParts(sampleRate: number, masterVolume: number, learned: M
   const finished = new Map<number, ({ re: Float32Array; im: Float32Array } | null)[]>();
   const left = new Map<number, Sound>();
   return {
+    add: addVoices,
     offsets: matches,
     learn: learnPart,
     mix(part: number, sound: Sound): void {
@@ -209,25 +217,27 @@ export function createParts(sampleRate: number, masterVolume: number, learned: M
     },
     /**
      * How loud a track is by itself in each block, and in the checked ones how much of that is in the finished mix.
-     * With a `fader`, the sound hasn't been through it yet.
+     * With a `fader`, the sound hasn't been through it yet. Whole numbers play as `values` say.
      */
-    track(part: number, alone: Sound, fader?: Fader) {
+    track(part: number, pieces: Piece[], frames: number, fader?: Fader, values?: Float32Array) {
+      const alone = joinPieces(pieces, frames, values);
       const sound = fader ? faded(alone, part * PART * BLOCK, fader, sampleRate) : alone;
       const level = new Float32Array(PART * STRIDE);
       const [power, both] = [new Float64Array((PART / CHECK) * STRIDE), new Float64Array((PART / CHECK) * STRIDE)];
-      const values = new Float64Array(STRIDE);
+      const sums = new Float64Array(STRIDE);
       for (let block = 0; block < PART; block++) {
         if (!read(sound, block, a)) continue;
-        common(a, a, values);
-        level.set(values, block * STRIDE);
+        common(a, a, sums);
+        level.set(sums, block * STRIDE);
         const theirs = block % CHECK ? null : finished.get(part)![block / CHECK];
         if (!theirs) continue;
-        power.set(values, (block / CHECK) * STRIDE);
+        power.set(sums, (block / CHECK) * STRIDE);
         b.re.set(theirs.re);
         b.im.set(theirs.im);
-        common(a, b, values);
-        both.set(values, (block / CHECK) * STRIDE);
+        common(a, b, sums);
+        both.set(sums, (block / CHECK) * STRIDE);
       }
+      free([...alone, ...sound]);
       return { level, power, both };
     },
   };

@@ -2,6 +2,7 @@
 import { Worker as Thread } from 'node:worker_threads';
 import { afterEach, expect, test, vi } from 'vitest';
 import { finishImport } from '../src/import/finish.ts';
+import { endResting } from '../src/import/lanes.ts';
 import { measureRest } from '../src/import/rest.ts';
 import type { ImportResult } from '../src/import/types.ts';
 import { AudioStore } from '../src/engine/audio-store.ts';
@@ -79,7 +80,7 @@ class Threads {
   terminate() { void this.thread.terminate(); }
 }
 const useThreads = () => { vi.stubGlobal('Worker', Threads); vi.stubGlobal('navigator', { hardwareConcurrency: 3 }); };
-afterEach(() => { vi.unstubAllGlobals(); threads = []; });
+afterEach(() => { endResting(); vi.unstubAllGlobals(); threads = []; });
 
 test.each([['mastered', true], ['not mastered', false]])('a song that is %s', async (_, mastered) => {
   const { project, store, mix } = await imported(mastered);
@@ -113,6 +114,10 @@ test('the import learns the same in threads, on the page, and when the threads f
   const same = async () => { const p = await finishImport(before); expect([p.mastering!.learned, p.exactMix!.delay]).toEqual([project.mastering!.learned, delay]); };
   await same();
   expect(threads).toHaveLength(2);
+  // The same two go on with what comes next.
+  await same();
+  expect(threads).toHaveLength(2);
+  endResting();
   const complain = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.stubGlobal('Worker', class extends Threads { constructor() { super(new URL('./nothing-here.ts', import.meta.url)); } });
   await same();
@@ -125,6 +130,7 @@ test('stops at once, also in its threads, and says when one of them fails', asyn
   useThreads();
   const control = new AbortController();
   await expect(measureRest(project, store, mix, { signal: control.signal, onProgress: () => control.abort(new Error('Enough.')) })).rejects.toThrow('Enough.');
+  endResting();
   vi.stubGlobal('Worker', class extends Threads { constructor() { super(new URL('./nothing-here.ts', import.meta.url)); } });
   await expect(measureRest(project, store, mix)).rejects.toThrow('in the background failed');
 }, 60_000);

@@ -5,8 +5,10 @@ import { createGraph, isPlain, openSends, type GraphDeps } from '../engine/graph
 import type { Shares } from '../engine/mastering.ts';
 import { renderProject } from '../engine/offline.ts';
 import { pacer } from '../engine/pacer.ts';
+import type { Piece } from '../engine/plain.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { addShares, describeTrack, MIXER } from '../engine/rest.ts';
+import { withoutOff } from './dry.ts';
 import { dryMixes } from './finish.ts';
 import { type Lane, openLanes } from './lanes.ts';
 import { BLOCK, CHECK, type Fader, PART, type Sound, STRIDE } from './rest-parts.ts';
@@ -130,14 +132,15 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
     };
 
     const measured = new Map<Track, { level: Float32Array; power: Float64Array; both: Float64Array }>();
-    const measure = async (t: Track, sound: (from: number, to: number) => Sound | null, fader?: Fader) => {
+    const measure = async (t: Track, sound: (from: number, to: number) => Piece[], fader?: Fader, values?: Float32Array) => {
       await begun;
       const size = parts * PART * STRIDE;
       const all = { level: new Float32Array(size), power: new Float64Array(size / CHECK), both: new Float64Array(size / CHECK) };
       await each(async (part, from, to, lane) => {
-        const alone = sound(from, Math.min(to, length));
-        if (!alone) return;
-        const x = await lane('track', part, alone, fader);
+        const end = Math.min(to, length);
+        const pieces = sound(from, end);
+        if (!pieces.length) return;
+        const x = await lane('track', part, pieces, end - from, fader, values?.slice());
         all.level.set(x.level, part * PART * STRIDE);
         all.power.set(x.power, (part * PART * STRIDE) / CHECK);
         all.both.set(x.both, (part * PART * STRIDE) / CHECK);
@@ -145,26 +148,32 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
       measured.set(t, all);
     };
     // Recordings that only go through their fader need no render. The mixer still finds and stretches what they play.
-    const isDirect = (t: Track) => isPlain(t) && !openSends(t).some((s) => project.buses.some((b) => b.id === s.busId));
+    const isDirect = (t: Track) => isPlain(withoutOff(t)) && !openSends(t).some((s) => project.buses.some((b) => b.id === s.busId));
+    const phone = navigator.maxTouchPoints > 0;
+    /** Two tracks at once, so that no worker waits for the last one to finish a track. */
+    const twice = (work: () => Promise<void>) => Promise.all(Array.from({ length: phone ? 1 : 2 }, work));
+    const plain = heard.filter(isDirect);
     const direct = (async () => {
       const ctx = new OfflineAudioContext(2, 128, sampleRate);
-      for (const t of heard.filter(isDirect)) {
-        const graph = await createGraph(ctx, { ...project, tracks: [t], buses: [], exactMix: null }, audio, { deps, includeMaster: false, render: true });
-        const { volume, pan, volumes, pans } = describeTrack(t, project, sampleRate);
-        await measure(t, (from, to) => graph.mix(t, from, to), { volume, pan, volumes, pans });
-        graph.dispose();
-        if (graph.starved.size) throw new Error(`Some audio of "${t.name}" isn't loaded.`);
-      }
+      await twice(async () => {
+        for (let t = plain.shift(); t; t = plain.shift()) {
+          const bare = withoutOff(t);
+          const graph = await createGraph(ctx, { ...project, tracks: [bare], buses: [], exactMix: null }, audio, { deps, includeMaster: false, render: true });
+          const { volume, pan, volumes, pans } = describeTrack(t, project, sampleRate);
+          await measure(t, (from, to) => graph.pieces(bare, from, to, true), { volume, pan, volumes, pans }, graph.values);
+          graph.dispose();
+          if (graph.starved.size) throw new Error(`Some audio of "${t.name}" isn't loaded.`);
+        }
+      });
     })();
     // Never more than two at once, because each render takes as much memory as two finished mixes.
-    const phone = navigator.maxTouchPoints > 0;
     const others = heard.filter((t) => !isDirect(t));
-    const renders = () => Promise.all(Array.from({ length: phone ? 1 : 2 }, async () => {
+    const renders = () => twice(async () => {
       for (let t = others.shift(); t; t = others.shift()) {
         const alone = sidesOf(await renderProject(project, audio, { ...only, end: length / sampleRate, onlyTracks: [t.id] }));
-        await measure(t, (from, to) => cut(alone, from, to));
+        await measure(t, (from, to) => [{ at: 0, channels: cut(alone, from, to) }]);
       }
-    }));
+    });
     // On a phone, and when our own mix takes a render as well, they wait until that mix is gone.
     const early = untouched && dryMixes.has(untouched) && !phone ? renders() : null;
     // Waited for below. Until then, a failure in here is no accident nobody knows of.
