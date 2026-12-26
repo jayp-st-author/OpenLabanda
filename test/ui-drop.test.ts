@@ -2,11 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeAll, refresh, show } from './dock-kit.ts';
 import { FakeDb, openFake } from './fake-db.ts';
-import { addTrack, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
+import { addTrack, newAudioRegion, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
 import type { Project, Track } from '../src/model/types.ts';
 import { exportMidi } from '../src/export/midi.ts';
 import { encodeWav } from '../src/export/wav.ts';
+import { writeBundle } from '../src/storage/bundle.ts';
 
 vi.stubGlobal('indexedDB', openFake(new FakeDb()));
 const { DropPreview, dropPlace, filesOver, ghostsOf, preview, useDrop } = await import('../src/ui/DropPreview.tsx');
@@ -14,8 +15,8 @@ const { startDrag, watchDrops } = await import('../src/ui/sounds/drag.ts');
 const { addSound } = await import('../src/ui/sounds/put.ts');
 const { droppedFiles, takeFiles } = await import('../src/ui/files.ts');
 const { useToasts } = await import('../src/ui/toast.ts');
-const { useApp } = await import('../src/ui/song.ts');
-const { transport, useTransportState, useView } = await import('../src/ui/session.ts');
+const { saveNow, useApp } = await import('../src/ui/song.ts');
+const { db, transport, useTransportState, useView } = await import('../src/ui/session.ts');
 const { GAP, LANE_HEIGHT } = await import('../src/ui/timeline/layout.ts');
 const { ours } = await import('../src/sounds/catalogue.ts');
 
@@ -262,4 +263,15 @@ describe('A dropped folder', () => {
     await expect(droppedFiles(dropped(all), true)).rejects.toThrow('101 files');
     expect(await droppedFiles(dropped(all))).toHaveLength(101);
   });
+});
+
+it('a project file never replaces a sound that other songs in this browser use', async () => {
+  const asset = { id: 'verse', name: 'verse', kind: 'audio' as const, ext: 'wav', duration: 1 };
+  const using = (name: string) => ({ ...addTrack(newProject(name), { ...newTrack('audio', name, '#123456'), regions: [newAudioRegion('verse', 0, 1, name)] }), assets: { verse: asset } });
+  await db.save(using('Mine'), new Map([['verse', wav('mine.wav')]]));
+  const other = using('Theirs');
+  await drop([new File([await writeBundle(other, async () => new Blob(['something else']))], 'theirs.olab')]);
+  expect(song().name).toBe('Theirs');
+  await saveNow();
+  expect((await db.asset('verse'))!.size).toBe(wav('mine.wav').size);
 });

@@ -136,6 +136,9 @@ export async function takeFiles(files: File[], askStems: (files: File[]) => void
 async function openBundle(file: File): Promise<void> {
   busy('Opening the song');
   const { project, assets } = await readBundle(file);
+  // All songs share the sounds in this browser. One that is here already stays as it is, whatever a file from somebody
+  // else has under its name.
+  for (const id of assets.keys()) if (await db.asset(id)) assets.delete(id);
   // Opening an older file of a song that is also here must not replace the newer one.
   const taken = [...await db.list(), ...(await db.deleted()).songs].some((s) => s.id === project.id);
   await openProject(taken ? { ...project, id: newId() } : project, assets);

@@ -89,3 +89,8 @@ it('offers the preset at startup and on hash changes without replacing the song'
     expect(useApp.getState().screen).toBe('studio');
   } finally { unwatch(); }
 });
+
+it('takes no more effects from a preset than a song may have in one chain', () => {
+  const many = { ...preset, effects: Array.from({ length: 5000 }, () => preset.effects[0]!) };
+  expect(parsePresets(writePresets([many]))[0]!.effects).toHaveLength(200);
+});

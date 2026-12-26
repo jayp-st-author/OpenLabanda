@@ -22,7 +22,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
           <Button large onClick={() => location.reload()}>Reload</Button>
         </div>
         {note && <p role="status">{note}</p>}
-        <p className="dim">What went wrong: {error.message}</p>
+        <p className="dim">What went wrong: {messageOf(error)}</p>
       </main>
     );
   }

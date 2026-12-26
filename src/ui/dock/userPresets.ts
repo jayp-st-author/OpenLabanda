@@ -26,7 +26,8 @@ export function parsePresets(text: string): UserPreset[] {
   return list.flatMap((x): UserPreset[] => {
     if (!isRecord(x) || typeof x.name !== 'string' || !x.name.trim() || !Array.isArray(x.effects)) return [];
     const mix = Number(x.fxMix ?? 1);
-    const effects = x.effects.map(readItem).filter((e) => e !== null);
+    // As many as a song may have in one chain, see `tooMuch` in validate.ts.
+    const effects = x.effects.slice(0, 200).map(readItem).filter((e) => e !== null);
     return [{ name: x.name.trim().slice(0, 80), fxMix: Number.isFinite(mix) ? clamp(mix, 0, 1) : 1, effects }];
   });
 }

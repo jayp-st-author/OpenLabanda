@@ -50,5 +50,11 @@ export async function inBackground<T>(text: string, work: (signal: AbortSignal, 
   } finally { dismiss(); }
 }
 
-export const messageOf = (error: unknown): string => (error instanceof Error && error.message ? error.message : 'Something went wrong. Try again.');
+/** How Chrome, Firefox and Safari say that a part of the studio couldn't be fetched. */
+const NOT_FETCHED = /dynamically imported module|Importing a module script failed/i;
+export const messageOf = (error: unknown): string => {
+  const said = error instanceof Error && error.message;
+  if (!said) return 'Something went wrong. Try again.';
+  return NOT_FETCHED.test(said) ? 'This part of the studio couldn\'t be loaded. Check your internet connection, then reload the page.' : said;
+};
 export const toastError = (error: unknown): void => { console.error(error); toast({ text: messageOf(error), tone: 'error' }); };

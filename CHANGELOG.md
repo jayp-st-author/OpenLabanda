@@ -147,6 +147,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Opening a project file from somebody else never changes a sound that your own songs use.
+- When a part of the studio can't be loaded, the message says what to do about it.
 - Screen readers hear which effects are on a track or bus in the mixer, and the open song's name as the page's heading. The note names on the piano keys are easier to read.
 - Track, bus and master names stay visible when the mixer controls need to scroll.
 - Export, AutoMix and the mastering's Auto work while Hear only take is on, and always use what you put together. Before, they said that some audio wasn't loaded.
