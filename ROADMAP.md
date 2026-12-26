@@ -19,13 +19,13 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 24 | 0 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 17 | 2 | 0 | 4 | 23 |
-| [Effects](#effects) | 37 | 2 | 2 | 1 | 42 |
+| [Effects](#effects) | 37 | 2 | 0 | 3 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 2 | 0 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 3 | 2 | 1 | 0 | 6 |
-| [Later](#later) | 1 | 1 | 3 | 1 | 6 |
-| **All** | 151 | 20 | 9 | 9 | 189 |
+| [Later](#later) | 1 | 1 | 2 | 2 | 6 |
+| **All** | 151 | 20 | 6 | 12 | 189 |
 
 ## Milestones
 
@@ -210,8 +210,8 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Guitar and bass amps with speaker cabinets | ✅ | Eight guitar and bass amp characters in one effect with matched or chosen cabinets, plus standalone amp heads and cabinets. Tests. |
 | Presets for voice, guitar and bass | ✅ | 63 for voice, 25 for guitar and 15 for bass, in groups with a search. Tests. |
 | Save your own presets and share them | ✅ | As a file or as a link. Whoever opens the link is asked whether to add the preset. Tests. |
-| Describe a sound and get a preset ◆ | ⬜ |  |
-| Improve your effects with AI ◆ | ⬜ |  |
+| Describe a sound and get a preset ◆ | ➖ | Not planned. There are 140 presets with a search, and you can save and share your own. |
+| Improve your effects with AI ◆ | ➖ | Not planned. AutoMix sets level, EQ and compression for you. |
 | 24 named vocal tuning effects ◆ | ✅ | 24 characters of our own, in four groups, and three ways of tuning. Tests. |
 | Tune a voice to a key and scale, also while you record | ✅ | The key can be found from a clip. Tests; controls checked by hand. |
 | Choose the notes to tune to ◆ | ✅ | Tests; controls checked by hand. |
@@ -291,7 +291,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Community presets and plugins | ⬜ | Planned after January 22, 2027. |
 | A practice tool that slows a song down to a standstill | 🟡 | Practice plays up to a minute of the song round and round at 25 to 100 % of its speed, a little faster each time if you like, and without the track you play yourself. No standstill, and at 25 % long notes flutter. Tests; tried by hand in the browser, nobody has judged it by ear yet. |
 | Voice training: your range, warm-ups and breathing | ✅ | Finds your lowest and highest note, five warm-ups that stay inside them and show your voice beside the notes, and three breathing patterns. Tests; nobody has sung into it yet. |
-| Film yourself with your song | ⬜ |  |
+| Film yourself with your song | ➖ | Not planned. Export makes a video with the song's picture instead. |
 | Lyric videos | ⬜ |  |
 | Videos made by AI | ➖ | We don't make music, sounds or pictures with AI. |
 
