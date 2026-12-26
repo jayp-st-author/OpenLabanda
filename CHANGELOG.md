@@ -95,6 +95,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Changed
 
+- Imported tracks that play with OpenLabanda.Studio's own sounds are closer to BandLab's. Measured on 53 tracks of six real songs: drums are off by 2.6 dB in loudness and 5.5 in tone, which was 5.6 and 8.4; instruments by 1.6 and 4.6, which was 1.8 and 5.0. For that, the Studio, Rock, Dusty and House kits, Tine Electric Piano, Zither, Boom Bass, Synth Bass and Pizzicato Strings changed, so your own songs with them sound a little different. BandLab's Atlanta kits now play with the Trap Kit, and rap tuning is closer. For the last two, import the song again.
+- Auto Wah sways as far as BandLab's, a quarter of before, and begins at the same point. Songs that use it sound different.
 - After an import, changes keep BandLab's sound sooner: 9 seconds after choosing the file instead of 12 for a song of 408 MB, and 6 instead of 9 for one with 19 tracks. Songs with many tracks take less memory meanwhile.
 - Vocal tuning works the way BandLab's does: it follows the voice from one wave to the next and changes the pitch once per wave. Measured on 14 tuned tracks of four real songs, up to 45 seconds of each: short pieces of the sound match BandLab's by 76.7 % on average instead of 73.3, and the tone is off by 3.07 dB instead of 3.15. On the three tracks with little or nothing besides tuning, the tone is off by 0.74 dB instead of 0.85. Over a whole song the waves still don't line up with BandLab's. Tuning now delays your voice by half a millisecond while you sing, not 22.
 - The Hybrid Reverb's Plate is quieter and narrower, its short tails no longer begin louder than long ones, and a little Spring Reverb is less than before. That is how BandLab's sound: measured on two voices with the Plate, loudness and tone were off by 2.5 and 3.3 dB on average and are now off by 1.0 and 2.2.
@@ -114,6 +116,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- AutoMix no longer takes a voice for drums when the track's name doesn't say what it is. In real songs that happened to 71 of 138 recordings of voices, now to none, and 10 of 11 drum recordings are recognised, which was 1.
+- Turning a recording into drums tells closed hats, open hats and snares apart better, and a hat keeps ringing when a song has a silent hit after it.
 - M4A files keep their first 10 milliseconds. A song that began right on a beat lost the start of that beat.
 - Export waits until imported tracks you changed are matched to BandLab's sound. An export right after opening a song could sound slightly different before.
 - The import report no longer lines the two mixes up wrongly when a loud bass sounds different in BandLab's mix.

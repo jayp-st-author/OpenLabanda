@@ -236,7 +236,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Master a song to sound like another one ◆ | ✅ | Choose a reference audio file to measure a smoothed tone curve and loudness match (only the curve and name are kept), or keep BandLab's learned mastering. Tests. |
 | Input level before mastering, set by hand or by itself | ✅ | Manual input knob plus Auto button calibrated to -18 LUFS. Tests. |
 | Master finished files, several at once | ✅ | Master files dialog in the Library and song menu processes one file at a time into one file or one ZIP. Tests. |
-| AutoMix ◆ | 🟡 | One press sets level, side, EQ, compression and a little room for every track, in four styles, with Before and After and a way back. Tests; checked by hand. Nobody has judged it by ear on real songs yet. |
+| AutoMix ◆ | 🟡 | One press sets level, side, EQ, compression and a little room for every track, in four styles, with Before and After and a way back. It tells voices from drums by their sound: right for 138 of 138 real voices and 10 of 11 drum recordings. Tests; checked by hand. Nobody has judged it by ear on real songs yet. |
 | Split a song into voice, drums, bass and the rest | ⬜ | Planned. |
 | Split into seven parts, strings and backing vocals ◆ | ⬜ |  |
 | 360 Reality Audio | ⬜ |  |
