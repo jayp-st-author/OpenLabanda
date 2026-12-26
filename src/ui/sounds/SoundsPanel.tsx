@@ -15,6 +15,7 @@ import { db, toast, toastError, useView } from '../session.ts';
 import { type Ghost, type PlaceOf, watchDrops } from './drag.ts';
 import { stopListening } from './listen.ts';
 import { addFiles, chooseSounds, readMine, useMine } from './mine.ts';
+import { MyOnline } from './MyOnline.tsx';
 import { SoundList } from './SoundList.tsx';
 import {
   addCollection, closeSounds, type Collection, deleteCollection, renameCollection, setListening, setSoundsWidth, setVolume, useSounds, WIDTH,
@@ -32,7 +33,7 @@ const EMPTY: Record<View, string> = {
   Beats: '', Packs: '', Loops: '', 'Single sounds': '',
   Favourites: 'Sounds you give a heart are here.',
   Collections: 'This collection is empty. Add sounds with the three dots beside them.',
-  'Your sounds': 'Add sound files of your own. They stay in this browser, for all your songs.',
+  'Your sounds': 'Add sound files of your own. They are kept in this browser, for all your songs.',
   'Recently used': 'Sounds you put into a song are here, the last one first.',
 };
 
@@ -154,6 +155,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
           <div className="sounds-head">
             <Button icon="folder" onClick={() => { chooseSounds().catch(toastError); }}>Add your sounds</Button>
             {stored.length > 0 && <p className="dim">{plural(stored.length, 'sound')} in this browser, {formatSize(stored.reduce((sum, s) => sum + s.file.size, 0))}.</p>}
+            <MyOnline />
           </div>
         )}
         {view === 'Collections' && !collection && (

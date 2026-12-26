@@ -56,6 +56,19 @@ beforeEach(() => {
 });
 afterEach(() => { closeAll(); vi.clearAllMocks(); vi.useRealTimers(); });
 
+it('another account ends what goes on for the one before at once, also while nobody can say who it is', async () => {
+  const { watchPerson } = await import('../src/online/auth.ts');
+  const { watchOnline } = await import('../src/ui/online/session.ts');
+  let tell = (_: { uid: string; email: string }): void => {};
+  vi.mocked(watchPerson).mockImplementationOnce(async (change) => { tell = change as typeof tell; return () => {}; });
+  answers.of = { who: new TypeError('Failed to fetch') };
+  const off = watchOnline();
+  await settle();
+  tell({ uid: 'b0', email: 'ben@example.test' });
+  await vi.waitFor(() => expect(useOnline.getState().me).toBeNull());
+  off();
+});
+
 it('signs in, and says in plain words why it didn\'t work', async () => {
   auth.signIn.mockRejectedValueOnce(new Error('Firebase: Error (auth/invalid-credential).'));
   const s = show(SignInDialog, {});

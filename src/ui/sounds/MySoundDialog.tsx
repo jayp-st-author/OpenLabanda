@@ -1,6 +1,6 @@
 /** What the user says about a sound of their own. */
 import { useState } from 'react';
-import type { MySound } from '../../storage/db.ts';
+import type { AboutSound } from '../../online/mine.ts';
 import { TEMPO } from '../../sounds/search.ts';
 import { Button, Dialog, Select, Switch } from '../controls.tsx';
 import { closeDialog } from '../dialogs/ask.tsx';
@@ -8,7 +8,7 @@ import { keyOptions } from '../dock/music.ts';
 import { toastError } from '../session.ts';
 import { changeSound } from './mine.ts';
 
-export function MySoundDialog({ sound }: { sound: MySound }) {
+export function MySoundDialog({ sound }: { sound: AboutSound }) {
   const [name, setName] = useState(sound.name);
   const [tags, setTags] = useState(sound.tags.join(', '));
   const [tempo, setTempo] = useState(sound.bpm ? String(sound.bpm) : '');

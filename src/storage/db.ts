@@ -114,6 +114,10 @@ export interface MySound {
   ext: string;
   /** Milliseconds since 1970. */
   addedAt: number;
+  /** When something of the above was changed last. Absent: not since it was added. */
+  changedAt?: number;
+  /** Whose it is online: the account it came from or was sent to. Absent: never sent. */
+  account?: string;
   file: Blob;
 }
 
@@ -611,17 +615,30 @@ export class ProjectDb {
     return all.sort((a, b) => b.addedAt - a.addedAt);
   }
 
+  /**
+   * Change it as it is stored at this moment, so that nothing another tab or a comparison did in between is lost. `to`
+   * gives the new one, null to delete it, or undefined to leave it. Tells whether something was changed.
+   */
+  async changeSound(id: Id, to: (now: MySound | undefined) => MySound | null | undefined): Promise<boolean> {
+    this.askToStay();
+    let next: MySound | null | undefined;
+    await this.transact('readwrite', async (s) => {
+      next = to(await result(s('sounds').get(id)) as MySound | undefined);
+      if (next) s('sounds').put(next, id); else if (next === null) s('sounds').delete(id);
+    }, SOUNDS).catch((e: Error) => {
+      if (!isFull(e)) throw e;
+      throw new Error(`There is no room left for “${next?.name}”, so it was not saved. Your songs and your other sounds are as they were. Delete sounds or songs you don't need, then add it again.`, { cause: e.cause });
+    });
+    return next !== undefined;
+  }
+
   /** Add it, or change what is written about it. */
   async saveSound(sound: MySound): Promise<void> {
-    this.askToStay();
-    await this.transact('readwrite', async (s) => { s('sounds').put(sound, sound.id); }, SOUNDS).catch((e: Error) => {
-      if (!isFull(e)) throw e;
-      throw new Error(`There is no room left for “${sound.name}”, so it was not saved. Your songs and your other sounds are as they were. Delete sounds or songs you don't need, then add it again.`, { cause: e.cause });
-    });
+    await this.changeSound(sound.id, () => sound);
   }
 
   /** Songs that use it have a copy of their own. */
-  deleteSound = (id: Id): Promise<void> => this.transact('readwrite', async (s) => { s('sounds').delete(id); }, SOUNDS);
+  async deleteSound(id: Id): Promise<void> { await this.changeSound(id, () => null); }
 
   // --- Recordings that aren't safe yet --------------------------------------------------------
 

@@ -1,6 +1,6 @@
 # Online songs
 
-Two or more people can work on the same song at the same time: they see each other's edits, selections and playheads, chat beside the song, and go on without a connection. People can also form bands that share songs, put a finished mix on their profile, and let others open their own copy of it. Everything online is optional. Without the settings below the studio shows no online control and never loads the code for it.
+Two or more people can work on the same song at the same time: they see each other's edits, selections and playheads, chat beside the song, and go on without a connection. People can also form bands that share songs, put a finished mix on their profile, and let others open their own copy of it. Their own sound files can follow them to their other devices. Everything online is optional. Without the settings below the studio shows no online control and never loads the code for it.
 
 Three services do the work, each on its free plan:
 
@@ -80,7 +80,7 @@ In the examples the studio is at `https://example.github.io/studio/`. Its *origi
    | `OWNER_EMAIL` | Your own address, with which you will sign in. It makes you the first admin | **keep private** |
    | `ALLOWED_ORIGINS` | The origin of the studio, here `https://example.github.io`. More than one: with a comma between them | no |
 
-   Bands, profiles, published songs and copies need no further value here, and nothing more at Backblaze.
+   Bands, profiles, published songs, copies and own sounds need no further value here, and nothing more at Backblaze.
 
 4. Press **Deploy**. When you change a value later, press **Redeploy** too, or nothing happens.
 5. Open the project's address with `/api` at the end, such as `https://example-doorman.vercel.app/api`. It should say `{"doorman":"here","missing":[]}`. Names in `missing` still need a value. This address is the *doorman address*.
@@ -166,6 +166,11 @@ Everything is refused unless it is listed here. Everyone in the list has a verif
 - A copy is made from the song as it was when it was last published with copies allowed, not from the song as it is now. It is a private song of whoever opened it, and says whose it was. It stays when the original is taken down or deleted.
 - A copy of a song from BandLab doesn't say who worked on it there, nor what the import had to report. It does hold the song as it was when it came over, with takes that were removed since, because its sound depends on that. The Publish window says so.
 
+**Own sounds**
+
+- What someone keeps online under **Your sounds** is only for them, on every device where they sign in. Nobody else can see that it is there: not the people in their songs, and not an admin in the studio. Whoever runs the studio can get at it in the Firebase console and at Backblaze.
+- When a sound of theirs is in a shared song, the people in that song get it with the song, as always.
+
 The browser writes edits, messages, presence and versions straight into the database, where the rules check each one. All else goes through the doorman, the only one who can write these places:
 
 | Place | What is in it | Who reads it |
@@ -180,6 +185,8 @@ The browser writes edits, messages, presence and versions straight into the data
 | `bands/<band>`, `crew/<band>/<person>`, `pictures/<band>` | name and owner, who is in it, its picture | people in the band |
 | `talk/<band>` | the band's chat | people in the band |
 | `mybands/<person>/<band>` | role, for the list of one's bands | that person |
+| `sounds/<person>/<sound>` | the same for someone's own sounds, as if the person were a song | only the doorman |
+| `own/<person>/<sound>` | name, words, tempo, key, length and last change of an own sound, or when it was deleted | only the doorman |
 | `bandsongs`, `names`, `published`, `masters` | songs of each band, whose username is whose, published songs, and the song text that copies are made from | only the doorman |
 | `passes`, `people`, `invites`, `files`, `store`, `look`, `bucket` | who is let in, names and addresses, invitations, stored files, how full it is, how far the search for leftovers is, which bucket belongs to it | only the doorman |
 
@@ -201,6 +208,10 @@ The browser writes edits, messages, presence and versions straight into the data
 - **Usernames** are taken in one step that only one person can win, also when two ask in the same moment.
 - **Published mixes** go up like any sound. The doorman takes only an MP3 or M4A file that the owner sent themselves. Names that begin with `published-mix-` are kept for these: only the owner can send a sound under one, and it has to match what is in the file. The whole file is fetched when someone presses **Play**, once, so seeking and playing again cost nothing more until the page is closed.
 - **Copies** store no sound a second time. Each file knows which songs and published songs need it, and goes only when none does.
+- **Own sounds** (`src/ui/sounds/sync.ts`). **Keep my sounds online** is off until someone turns it on, for each account and each device by itself, because it sends their files. The app then compares its list with the doorman's when **Your sounds** opens, when the connection comes back while it is open, and after a change. Nothing asks in between. New sounds go up, the small ones first. Those from other devices show up in the list, and each file is fetched when it is first used. The last change of a sound wins, and deleting it is a change too, so it is deleted on the other devices the next time they look. Songs keep what they use. When the switch is turned off, what is online stays there.
+- **Several accounts in one browser** see the same list under **Your sounds**. Each stored sound remembers the account it came from or was first sent to, and never goes up under another one. Sounds that were never sent go to whoever turns the switch on first. Someone who deletes a sound of another account deletes it from this browser only.
+- **When several devices change the same own sound at once,** the doorman replaces or takes away only exactly what it saw before. Each time a sound is put online it keeps its file under a new name, so a deletion that is still tidying up can't take the file from a sound that came back meanwhile.
+- The app asks the doorman for this list and never reads it from the database, so own sounds needed no new rules. A file that a song and an own sound share is stored once, if the same person sent it and owns the song. It goes when neither needs it.
 - **Leftovers.** Backblaze keeps every version of a file. The doorman counts all versions it finds when a sound is finished, and clears away the extra ones, a few with each new sound that anyone sends. In the same way it looks through the bucket, page by page. There it deletes objects older than a day that no file in the database belongs to, and versions of finished sounds that are older than an hour and aren't the ones the database names.
 - **Which bucket belongs to which database.** With the wrong database, every sound would look like a leftover. So before the first song, while the bucket is empty and the database knows no files, the doorman makes up an id. It writes it into the database under `bucket`, and leaves an empty object `studio/<id>` in the bucket. It looks for leftovers only while both are there and equal. If not, Vercel's log says so, and all else goes on.
 - A link can't be made to work only once: Backblaze's [Put Object](https://www.backblaze.com/apidocs/s3-put-object) doesn't list `If-None-Match` among the headers it takes. That is why parts are small and the caps matter.
@@ -211,6 +222,8 @@ The browser writes edits, messages, presence and versions straight into the data
 | --- | --- |
 | Sounds of everybody together | 9.5 GB (9,500,000,000 bytes), so that leftovers fit below Backblaze's 10 GB. Then the app says so, and songs go on without sending new sounds |
 | One sound | 1 GB |
+| Own sounds | 500 MB and 500 sounds a person (`OWN` and `OWN_SOUNDS` in the doorman). They count towards the 9.5 GB like every sound. A file that a song has too counts once there, but also towards the 500 MB. When 500 is reached, those whose file never came make room, a day after sending them was last begun |
+| Deleted own sounds that are remembered | The newest 500 a person. A device that wasn't used for longer than that sends an older one again |
 | Songs | 100 a person |
 | Invitations without an answer | 50 a song or band |
 | Bands | 20 that one person owns, 30 people and 100 songs in each |
@@ -272,12 +285,13 @@ There is no screen yet for these two. Both are done in the [Firebase console](ht
 
 **Deleting an account:**
 
-1. Ask the person to open the studio, delete each of their own bands and leave the others, press **Stop sharing** for each of their own songs and **Leave song** for all others. This deletes the sounds and what they published too. If that worked for every song, go on with step 4.
+1. Ask the person to open the studio, delete each of their own bands and leave the others, press **Stop sharing** for each of their own songs and **Leave song** for all others. This deletes the sounds and what they published too. Then they delete what is in **Your sounds** while **Keep my sounds online** is on. If all of that worked, go on with step 4.
 2. Otherwise find their number in **Authentication → Users**, under **User UID**, and look at `mine/<their number>`. For each song that says `owner`, make yourself the owner: write your own number at `songs/<song>/owner`, add `members/<song>/<your number>` with `role: "owner"` and `name`, add `mine/<your number>/<song>` with the value `"owner"`, and delete `members/<song>/<their number>`. If the song has a `listen`, write your number at `published/<that id>/by` too. Then press **Stop sharing** in the studio, or keep the song. Never delete a song in the console: its sounds would stay and go on counting.
 3. For each song that says anything else, delete `members/<song>/<their number>`. Then look at `mybands/<their number>`. In a band that says `member`, delete `crew/<band>/<their number>`. For one that says `owner`, write your own number at `bands/<band>/owner`, add `crew/<band>/<your number>` with `role: "owner"` and `name`, add `mybands/<your number>/<band>` with the value `"owner"`, and delete `crew/<band>/<their number>`. Then delete the band in the studio, or keep it.
-4. Take back the pass as above. If `people/<their number>` has a `handle`, delete the entry with that name under `names`. Then delete `mine/<their number>`, `mybands/<their number>`, `pictures/<their number>` and `people/<their number>`.
-5. In **Authentication → Users** delete the account. Do this last.
-6. Messages they wrote stay in the songs of others, with their name. To remove those too, delete the entries under `messages/<song>` and `talk/<band>` whose `by` is their number.
+4. If there is still something under `sounds/<their number>`, look up each `file` it names under `files`. In its `in`, delete the entry that begins with their number. If nothing else was in there, write `gone: true` beside it instead: then the doorman deletes the file when room is needed. Afterwards delete `sounds/<their number>` and `own/<their number>`.
+5. Take back the pass as above. If `people/<their number>` has a `handle`, delete the entry with that name under `names`. Then delete `mine/<their number>`, `mybands/<their number>`, `pictures/<their number>` and `people/<their number>`.
+6. In **Authentication → Users** delete the account. Do this last.
+7. Messages they wrote stay in the songs of others, with their name. To remove those too, delete the entries under `messages/<song>` and `talk/<band>` whose `by` is their number.
 
 ## Tests
 
