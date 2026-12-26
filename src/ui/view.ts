@@ -113,6 +113,13 @@ export function keepBars(k: number): void {
   useView.setState({ pps, scrollX: v.scrollX * k * pps / v.pps });
 }
 
+/** The browser scrolls a hidden overflow by itself to show what gets the focus. The timeline has to go along. */
+export function scrollAlong(e: { currentTarget: HTMLElement }): void {
+  const by = e.currentTarget.scrollTop;
+  if (!by) return;
+  e.currentTarget.scrollTop = 0;
+  useView.setState((v) => ({ scrollY: v.scrollY + by }));
+}
 export function setNudge(ms: number): void {
   const nudge = clamp(ms, 1, 500);
   useView.setState({ nudge });

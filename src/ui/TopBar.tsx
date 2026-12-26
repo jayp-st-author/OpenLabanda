@@ -30,7 +30,7 @@ import { hasNewText, toggleNotes, useNotes } from './notes.ts';
 import { MasteringSwitch } from './Mastering.tsx';
 import { openNewTrack } from './NewTrack.tsx';
 import { AccountButton, ChatButton, Faces, hiddenItems, ShareButton, useLine } from './online/Account.tsx';
-import { toggleRecording } from './recording.ts';
+import { beatsLeft, toggleRecording } from './recording.ts';
 import { isLearning, useRestFailed, useRestProgress } from './rest-watch.ts';
 import { db, onFrame, player, transport, useTransportState, useView } from './session.ts';
 import { playOrStop, toStart } from './shortcuts.ts';
@@ -167,6 +167,9 @@ function Position() {
     const at = transport.position();
     const texts = [formatBars(at, song()), formatTime(at)];
     if (as === 'time') texts.reverse();
+    // The place stands still during a count-in, so its beats are shown there.
+    const left = beatsLeft();
+    if (left) texts[0] = `${left}`;
     if (main.current!.textContent !== texts[0]) main.current!.textContent = texts[0]!;
     if (second.current!.textContent !== texts[1]) second.current!.textContent = texts[1]!;
   }), [as]);
@@ -190,7 +193,7 @@ function Transport({ phone }: { phone?: boolean }) {
       {phone && start}
       <IconButton data-midi="play" icon={playing ? 'stop' : 'play'} label={playing ? 'Stop' : 'Play'} shortcut="Space" className={`bar-play${playing ? ' on' : ''}`} onClick={playOrStop} />
       {!phone && start}
-      <IconButton data-midi="record" icon="record" rec on={recording || !!padTake} label={padTake ? 'Finish pad recording' : recording ? 'Stop recording' : 'Record'} shortcut="R" className="bar-record" onClick={() => run(toggleRecording())} />
+      <IconButton data-midi="record" icon="record" rec on={recording || !!padTake} label={padTake ? 'Finish pad recording' : recording ? (state.counting ? 'Counting in' : 'Stop recording') : 'Record'} shortcut="R" className="bar-record" onClick={() => run(toggleRecording())} />
       <IconButton data-midi="loop" icon="loop" on={loop} label={loop ? 'Loop off' : 'Loop on'} shortcut="C" onClick={toggleLoop} />
     </div>
   );

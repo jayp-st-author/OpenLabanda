@@ -7,6 +7,7 @@ import { inputLevel } from '../inputs.ts';
 import { openNewTrack } from '../NewTrack.tsx';
 import { useInput } from '../recording.ts';
 import { showDock, useView } from '../session.ts';
+import { scrollAlong } from '../view.ts';
 import { NAME_HEIGHT, rowsHeight, type TrackRow } from '../timeline/layout.ts';
 import { useRows } from '../timeline/Timeline.tsx';
 import { chooseTrack, GroupHead } from '../TrackHeads.tsx';
@@ -34,7 +35,7 @@ export function Lanes() {
   const rows = useRows();
   const scrollY = useView((s) => s.scrollY);
   return (
-    <div className="lanes" role="region" aria-label="Tracks">
+    <div className="lanes" onScroll={scrollAlong} role="region" aria-label="Tracks">
       <div style={{ transform: `translateY(${-scrollY}px)` }}>
         {rows.map((row) => (row.type === 'track' ? <LaneName key={row.track.id} row={row} /> : (
           <div key={row.group.id} className="lane-group" style={{ top: row.y }}><GroupHead row={row} /></div>

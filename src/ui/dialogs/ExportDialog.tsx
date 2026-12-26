@@ -67,10 +67,11 @@ export function ExportDialog({ trackId }: { trackId?: string }) {
       setWaiting(undefined);
     }
   };
-  const close = () => { abort.current?.abort(); closeDialog(); };
+  // Also when the song is left with the browser's Back.
+  useEffect(() => () => abort.current?.abort(), []);
   const working = progress !== null;
   return (
-    <Dialog title="Export" onClose={close}>
+    <Dialog title="Export" onClose={closeDialog}>
       <div className="form">
         <div className="choices" role="radiogroup" aria-label="What to export">
           {KINDS.filter((k) => (k.value === 'm4a' ? m4a?.length : k.value !== 'video' || video)).map((k) => (
@@ -146,7 +147,7 @@ export function ExportDialog({ trackId }: { trackId?: string }) {
         {message && <p className={message.bad ? 'form-error' : 'form-ok'} role={message.bad ? 'alert' : 'status'}>{message.text}</p>}
       </div>
       <div className="ctl-dialog-actions">
-        {working && kind !== 'olab' ? <Button onClick={() => abort.current?.abort()}>Cancel</Button> : <Button onClick={close}>Close</Button>}
+        {working && kind !== 'olab' ? <Button onClick={() => abort.current?.abort()}>Cancel</Button> : <Button onClick={closeDialog}>Close</Button>}
         <Button primary icon="send" disabled={working || kind === 'stems' && !options.trackIds?.length} onClick={() => void start()}>Export {label}</Button>
       </div>
     </Dialog>

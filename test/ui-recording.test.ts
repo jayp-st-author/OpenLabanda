@@ -56,6 +56,9 @@ const clicksOf = (id: string) => clicksIn(id).map((c) => +(c + studio().project.
 /** Where on the timeline a clip plays clicks. */
 const heard = (r: AudioRegion) => clicksIn(r.assetId).map((t) => r.start + t - r.offset).filter((t) => t >= r.start && t < r.start + r.duration).map((t) => +t.toFixed(3));
 
+/** Where on the timeline it is, up to the middle of its joins. */
+const spanOf = (r: AudioRegion) => [r.start + r.fadeIn / 2, r.start + r.duration - r.fadeOut / 2].map((t) => +t.toFixed(3));
+
 it('puts what was played where it was played', async () => {
   const [r] = await record([0.5], 3);
   expect(r).toMatchObject({ start: 0 });
@@ -90,11 +93,36 @@ it('follows a loop that is moved while recording, and keeps the way there', asyn
     loop: { start: 0, end: 2 }, jumps: [[3, 1], [5, 1]],
     during: () => studio().edit('Move loop', (p) => ({ ...p, loop: { start: 1, end: 3, enabled: true } })),
   });
-  expect(regions.map((r) => [r.start, r.duration])).toEqual([[0, 1], [1, 2]]);
+  // The last round was stopped halfway, so the one before it goes on from there.
+  expect(regions.map(spanOf)).toEqual([[0, 1], [1, 2], [2, 3]]);
   expect(heard(regions[0]!)).toEqual([0.5]);
   expect(takesOf(studio().project, regions[1]!).map((t) => clicksOf(t.assetId))).toEqual([[], [0.5], []]);
 });
+it('leaves the last whole take under a round that was stopped early', async () => {
+  const steps = studio().past.length;
+  const regions = await record([0.5, 1.5, 2.2], 3, { loop: { start: 0, end: 2 }, jumps: [[2, 0]] });
+  regions.sort((a, b) => a.start - b.start);
+  expect(regions.map(spanOf)).toEqual([[0, 1], [1, 2]]);
+  expect(regions.map(heard)).toEqual([[0.2], [1.5]]);
+  expect(takesOf(studio().project, regions[0]!).map((t) => clicksOf(t.assetId))).toEqual([[0.5, 1.5], [0.2]]);
+  expect(studio().selection.regionIds).toEqual(new Set(regions.map((r) => r.id)));
+  // Setting the loop was a step of its own.
+  expect(studio().past.length).toBe(steps + 2);
+});
+it('makes no clip of silence when no round was whole', async () => {
+  const regions = await record([0.5, 2.2], 3, { from: 2, loop: { start: 0, end: 4 }, jumps: [[2, 0]] });
+  regions.sort((a, b) => a.start - b.start);
+  expect(regions.map((r) => [spanOf(r), heard(r)])).toEqual([[[0, 1], [0.2]], [[2, 4], [2.5]]]);
+});
 describe('over an earlier recording', () => {
+  it('keeps what a round had over the empty bars after it', async () => {
+    const [first] = await record([0.5], 2);
+    const regions = await record([0.5, 2.2], 3, { from: 4, loop: { start: 0, end: 6 }, jumps: [[2, 0]] });
+    regions.sort((a, b) => a.start - b.start);
+    expect(regions.map(spanOf)).toEqual([[0, 1], [1, 2], [4, 6]]);
+    expect(regions.map(heard)).toEqual([[0.2], [], [4.5]]);
+    expect(regions[1]!.assetId).toBe(first!.assetId);
+  });
   it('becomes a new take of it, heard where it was recorded', async () => {
     const [first] = await record([0.5], 3);
     const steps = studio().past.length;
@@ -118,12 +146,12 @@ describe('over an earlier recording', () => {
     expect(heard(over)).toEqual([1.5]);
   });
   // Two whole rounds, and one that was stopped halfway.
-  it.each([[4, 5], [3, 4]])('meets it without a click after %s seconds over the loop from 3 to 5', async (seconds, end) => {
+  it.each([[4, [3, 5]], [3, [3, 4, 5]]])('meets it without a click after %s seconds over the loop from 3 to 5', async (seconds, joins) => {
     const [first] = await record([], 8, { level: 0.8 });
     const regions = [...await record([], seconds, { level: 0.8, from: 3, loop: { start: 3, end: 5 }, jumps: [[2, 3]] })].sort((a, b) => a.start - b.start);
-    expect(regions.map((r) => r.assetId === first!.assetId)).toEqual([true, false, true]);
+    expect(regions.map((r) => r.assetId === first!.assetId)).toEqual([true, ...joins.slice(1).map(() => false), true]);
     expect(regions.every((r) => r.offset >= 0)).toBe(true);
-    expect(regions.slice(1).map((r) => +(r.start + r.fadeIn / 2).toFixed(3))).toEqual([3, end]);
+    expect(regions.slice(1).map((r) => +(r.start + r.fadeIn / 2).toFixed(3))).toEqual(joins);
     const { project } = studio();
     const out = await renderProject({ ...project, tracks: [project.tracks[1]!] }, ui.session.audio, { start: 2, end: 6, tail: 0, includeMaster: false });
     const [quietest, loudest] = [...out.getChannelData(0)].reduce(([lo, hi], v) => [Math.min(lo!, v), Math.max(hi!, v)], [1, 0]);

@@ -24,6 +24,9 @@ Object.assign(globalThis, { location: { origin: '', pathname: '/studio/', search
 const settings = vi.hoisted(() => ({ online: true }));
 vi.mock('../src/online/config.ts', async (real) => ({ ...await real<object>(), get onlineAvailable() { return settings.online; } }));
 
+vi.mock('../src/ui/dialogs/ask.tsx', async (real) => ({ ...await real<object>(), closeDialog: vi.fn() }));
+
+const { closeDialog } = await import('../src/ui/dialogs/ask.tsx');
 const { db, player } = await import('../src/ui/session.ts');
 const { closeSong, newSong, openSaved, useApp } = await import('../src/ui/song.ts');
 const { useStudio } = await import('../src/model/store.ts');
@@ -81,6 +84,16 @@ it('opening adds an entry, closing goes back, and Back and Forward do the same',
   await openSaved('a');
   await quiet();
   expect(now()).toEqual(['a', '#song/a', '']);
+});
+
+it('Back takes an open dialog away together with its song', async () => {
+  await openSaved('a');
+  await quiet();
+  vi.mocked(closeDialog).mockClear();
+  tab.back();
+  await quiet();
+  expect(now()[0]).toBeNull();
+  expect(closeDialog).toHaveBeenCalled();
 });
 
 it('Back does not leave a song that can\'t be saved', async () => {

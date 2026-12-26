@@ -43,7 +43,7 @@ import { TakeHeads } from './timeline/TakeLanes.tsx';
 import { useRows } from './timeline/Timeline.tsx';
 import { showLooper } from './looper/state.ts';
 import { showSounds } from './sounds/state.ts';
-import { toggleFold } from './view.ts';
+import { scrollAlong, toggleFold } from './view.ts';
 import './heads.css';
 
 export const KIND_ICON: Record<TrackKind, IconName> = { audio: 'mic', instrument: 'keys', drums: 'drums' };
@@ -341,7 +341,7 @@ export function TrackHeads() {
   }, []);
   const dragging = useRef<Dragging>({ place, show: setDrop }).current;
   return (
-    <div className="heads" ref={list} role="region" aria-label="Tracks">
+    <div className="heads" ref={list} onScroll={scrollAlong} role="region" aria-label="Tracks">
       <div className="heads-list" style={{ transform: `translateY(${-scrollY}px)` }}>
         {rows.map((row) => (row.type === 'group' ? <GroupHead key={row.group.id} row={row} /> : <TrackHead key={row.track.id} row={row} dragging={dragging} />))}
         <Others heads />

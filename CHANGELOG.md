@@ -140,6 +140,16 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Keys no longer change the song while a screen such as Reading files covers it.
 - While you drag a sound, the label also says when it would begin between two beats.
 - A MIDI file that brings its tempo to an empty song begins at the bar you dropped it on.
+- Writing fader, pan, send and effect moves as automation while the song plays keeps the whole move. Only its last point stayed before. The fader follows your hand, and what was there before the move stays as it was.
+- The browser's Back takes an open dialog, such as Export, away together with the song.
+- Going through the tracks with the Tab key moves the timeline along. The names could slide away from their clips before.
+- Record with no track chosen makes a track and records on it at once. Before, it only made the track.
+- Recording on an instrument track starts at once, also while the browser still asks whether it may use MIDI. A MIDI keyboard joins in when you allow it.
+- When you stop a loop recording in the middle of a round, that round only replaces what it went over, and the last whole take stays under the rest. Before, the clip could be mostly silence.
+- What you sing over empty bars in a loop recording stays on the timeline until a newer round goes over it. Takes that lie beyond your clips can be chosen from the take lanes and the clip's menu.
+- Choosing the input of one track no longer changes the input of the other tracks in the song.
+- With Loop off, dragging along the top of the ruler loops the bars you dragged over, instead of moving the old loop.
+- The count-in shows the beats that are left where the position is, on phones too, and screen readers hear "Counting in" on the Record button.
 - The studio no longer stops when a message appears in the moment a dialog closes, for example after Add preset. Your song was safe, but you had to reload.
 - On a very busy computer, a recording no longer loses its last few thousandths of a second.
 - A change you make in the moment before another song opens is saved too.

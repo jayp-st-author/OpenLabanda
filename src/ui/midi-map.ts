@@ -152,7 +152,7 @@ function trackControl(p: Project, t: Track, what: string, n: string): Control | 
   if (!bus) return { ...FADER, id, value: now(points, t.volume), set: (v) => setVolume(t.id, v) };
   const merge = `send ${t.id} ${bus.id}`;
   return { ...FADER, id, value: now(points, t.sends.find((s) => s.busId === bus.id)?.level ?? 0), set: (level) => {
-    if (writeAutomation(t.id, key, level, merge)) return;
+    writeAutomation(t.id, key, level, merge);
     edit('Change send', (x) => updateTrack(x, t.id, (y) => ({ ...y, sends: [...y.sends.filter((s) => s.busId !== bus.id), ...(level > 0 ? [{ busId: bus.id, level }] : [])] })), merge);
   } };
 }

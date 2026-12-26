@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { onlineAvailable } from '../../online/config.ts';
 import type { Id } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
+import { closeDialog } from '../dialogs/ask.tsx';
 import { offerPresetLink } from '../dock/PresetLinkDialog.tsx';
 import { PRESET_HASH } from '../dock/presetLink.ts';
 import { db, toast, toastError } from '../session.ts';
@@ -95,6 +96,8 @@ async function follow(): Promise<void> {
     if (isForeign()) continue;
     if (!at) useBand.setState({ id: askedBand() });
     if (at === openSong()) continue;
+    // An open dialog belongs to the screen that goes away.
+    closeDialog();
     // Only until it is open or closed: its sounds may take a while, and somebody may go back before they are here.
     const there = new Promise<void>((resolve) => { wake = resolve; });
     await Promise.race([(at ? openAsked(at) : closeSong()).catch(toastError), there]);

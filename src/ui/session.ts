@@ -21,6 +21,8 @@ interface Transport {
   playing: boolean;
   /** From Record until the clips are on their tracks. */
   recording: boolean;
+  /** The count-in of a recording. How far it is, says `beatsLeft` in recording.ts. */
+  counting: boolean;
   /** Recording has been stopped, and its clips are being made. */
   finishing: boolean;
   /** Stop or retry the pad take, even after its panel has closed. */
@@ -34,7 +36,7 @@ interface Transport {
   /** The import report holds the tracks ready to compare them with the finished mix. */
   holding: boolean;
 }
-export const useTransportState = create<Transport>(() => ({ playing: false, recording: false, finishing: false, padTake: null, metronome: false, loading: false, heardMix: false, holding: false }));
+export const useTransportState = create<Transport>(() => ({ playing: false, recording: false, counting: false, finishing: false, padTake: null, metronome: false, loading: false, heardMix: false, holding: false }));
 
 let timer = 0;
 let request = 0;

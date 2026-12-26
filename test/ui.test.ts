@@ -266,6 +266,11 @@ describe('recording', () => {
     expect(arrange(passes(6, 10), [4])).toMatchObject({ clips: [], start: 4, length: 4, takes: [{ at: 0 }, { at: 2 }, { at: 6 }] });
     expect(arrange(passes(4, 8.2), [4]).takes).toHaveLength(2);
     expect(arrange(passes(4, 4.1), [4])).toMatchObject({ clips: [{ start: 4, length: 4 }], takes: [] });
+    expect(arrange(passes(6, 2.3), [4])).toMatchObject({ clips: [{ start: 6, length: 2 }], takes: [] });
+  });
+  it('keeps a short round where nothing else was recorded', () => {
+    expect(arrange(passes(7.7, 2.3), [4]).takes).toMatchObject([{ start: 7.7 }, { start: 4 }]);
+    expect(arrange(passes(7.7, 4.3), [4])).toMatchObject({ clips: [{ start: 4, length: 4 }], takes: [] });
   });
   it('ends a held note where the loop ends', () => {
     const taker = new NoteTaker();
