@@ -4,7 +4,7 @@
 }
 .ctl-button:hover:not(:disabled) { border-color: #5a5048; }
 .ctl-button:active:not(:disabled) { background: var(--line); }
-.ctl-button:disabled { color: var(--dim); opacity: .6; }
+.ctl-button:is(:disabled, [aria-disabled="true"]) { color: var(--dim); opacity: .6; }
 .ctl-button.primary { background: var(--text); border-color: var(--text); color: var(--ink); font-weight: 600; }
 .ctl-button.primary:hover:not(:disabled) { background: #fff8ec; }
 .ctl-button.danger { color: var(--rec); }

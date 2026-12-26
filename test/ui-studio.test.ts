@@ -101,7 +101,7 @@ describe('clip commands', () => {
   it('normalises to 0 dB', async () => {
     const id = studio().project.tracks[0]!.regions[0]!.id;
     studio().selectRegions([id]);
-    await ui.actions.normaliseSelection();
+    await ui.actions.normaliseClips(ui.actions.selectedRegions());
     expect(studio().project.tracks[0]!.regions[0]!.gain).toBeCloseTo(4, 1);
   });
   it('quantizes against the song\'s grid, not the clip\'s', () => {

@@ -33,7 +33,7 @@ test('a clip that begins before the song keeps its place', () => {
   const [r] = one({ regions: [clip({ startPosition: -0.5, sampleOffset: 0.2 })] }).t.regions;
   expect(r).toMatchObject({ start: 0, duration: 2, offset: expect.closeTo(0.7, 9) });
   // A repeat that was under way ends where it would have.
-  expect(one({ regions: [clip({ startPosition: -0.5, loopLength: 0.8 })] }).t.regions).toMatchObject([{ start: 0, duration: expect.closeTo(0.3, 9), offset: 0.5, loopLength: 0 }, { start: expect.closeTo(0.3, 9), offset: 0, loopLength: 0.8 }]);
+  expect(one({ regions: [clip({ startPosition: -0.5, loopLength: 0.8 })] }).t.regions).toMatchObject([{ start: 0, duration: 2, offset: 0, loopLength: 0.8, loopPhase: 0.5 }]);
 });
 
 test('clips without a length are counted, and one without an end lasts as long as its sound', () => {
@@ -190,7 +190,8 @@ test('one clip far behind the song doesn\'t make its import render all the silen
 });
 
 test('a file that is sent twice doesn\'t stop the song', async () => {
-  const win = Object.assign(new EventTarget(), { opener: { closed: false, postMessage: () => {} }, setInterval: () => 0, clearInterval: () => {} });
+  const opener = { closed: false, postMessage: () => {}, get parent() { return this; } };
+  const win = Object.assign(new EventTarget(), { opener, setInterval: () => 0, clearInterval: () => {} });
   const song = receiveBandlab(win as unknown as Window);
   const hear = (data: object) => win.dispatchEvent(Object.assign(new Event('message'), { source: win.opener, origin: 'https://www.bandlab.com', data: { openlab: 1, ...data } }));
   hear({ type: 'begin', manifest: {}, revision: {} });

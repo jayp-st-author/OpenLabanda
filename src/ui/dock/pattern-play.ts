@@ -4,7 +4,7 @@
  */
 import { create } from 'zustand';
 import type { Id, MidiRegion, Project, Track } from '../../model/types.ts';
-import { barLength } from '../../model/ops.ts';
+import { barLength, phaseOf, withLoop } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { currentTrack, run } from '../actions.ts';
 import { instead, showDock, syncPlayer, toast, transport, useTransportState } from '../session.ts';
@@ -40,13 +40,13 @@ export function withPatterns(p: Project, { alone, live, turns }: PatternPlay = u
     regions = turns.flatMap(({ clipId, from }, i) => {
       const clip = clipOf(track, clipId);
       const length = (turns[i + 1]?.from ?? from + LONG) - from;
-      return clip ? [{ ...clip, id: `live-${i}`, start: from, duration: length, loopLength: patternLength(clip), muted: false }] : [];
+      return clip ? [{ ...withLoop(clip, patternLength(clip)), id: `live-${i}`, start: from, duration: length, muted: false }] : [];
     });
   } else {
     const clip = clipOf(track, alone!.clipId);
     if (!clip) return p;
     const length = patternLength(clip);
-    regions = [{ ...clip, duration: length, loopLength: 0, muted: false }];
+    regions = [{ ...clip, duration: length, loopLength: phaseOf(clip) ? length : 0, muted: false }];
     // At its own place in the song, so the step grid shows where it is.
     loop = { ...p.loop, enabled: true, start: clip.start, end: clip.start + length };
   }

@@ -181,14 +181,28 @@ The exporter opens OpenLabanda.Studio at `#receive` and hands it the song with `
 
 Both sides check `event.source` and `event.origin`. OpenLabanda.Studio accepts only `https://www.bandlab.com`, and only the window that opened it. The exporter posts only to OpenLabanda.Studio's exact origin. OpenLabanda.Studio cancels at the first message that makes no sense. Each side looks every second whether the other tab is still open, and the exporter gives up when OpenLabanda.Studio doesn't answer for two minutes. OpenLabanda.Studio gives up, with a `cancel`, when it has heard nothing for 90 seconds before `begin`. Sign-in headers are never part of a message.
 
-### A whole library
+### Asked by the studio
 
-On BandLab's Library page the exporter opens OpenLabanda.Studio at `#receive-library`, looks up the newest version of each chosen song, and sends many songs over the same line, in two rounds: first everything but the tracks' WAVs (`part: 'project'`), which is enough to make a song, then those (`part: 'renders'`). The sender is `exportLibrary`, the receiver `src/import/library.ts`. `ready`, `file`, `got` and `cancel` are as above, but a `got` means that the file is stored, and a `cancel` drops nothing.
+"Bring my BandLab songs" opens BandLab's Library with `window.open`, so the exporter there has the studio's tab as `window.opener`. It then needs no second press and no new tab:
 
 | From | `type` | Also holds | |
 |---|---|---|---|
-| Exporter | `library` | `songs` | Once, after `ready`. The chosen songs as `{ revisionId, title }`. One whose newest version could not be looked up has its song id there, and comes back in `failed` |
-| OpenLabanda.Studio | `have` | `songs`, `free` | By revision id, `files` (whole paths) and `done`: `no`, `project` or `all`. None of these files is sent again. `free` is the bytes songs may still take, or null when the browser doesn't say |
+| Exporter | `hello` | `quiet` | To the tab that opened this one, up to three times in 1.2 seconds. From the extension, which runs when a page loads, once a second for up to 40 seconds, and with `quiet: true` because nobody pressed anything. Not on the page of a single song |
+| OpenLabanda.Studio | `go` | `deleted` | BandLab's ids of songs and versions that were deleted in the studio |
+| OpenLabanda.Studio | `taken` | | Instead of `go`: another tab is already receiving a library. The exporter lists nothing |
+
+`awaitHello` in `src/import/receive.ts` waits for `hello`, and `receiveLibrary` in `src/import/library.ts` sends `go` once this tab is the only one that receives. The receiver is `knock` in `exporter/core.js`. OpenLabanda.Studio answers a press for as long as the tab it opened is there and no library is coming over, on every screen, and a `quiet` one only while its Library says that it waits. It answers only to `https://www.bandlab.com`, and only to the very window it opened. The exporter takes the answer only from its opener at OpenLabanda.Studio's exact origin. After `go` everything is as below, with the two tabs' roles unchanged: `ready` comes next. Without an answer the exporter shows its list and opens a tab of its own. That is also what happens when signing in cut the two tabs apart. *Which sign-ins do that is not measured.*
+
+A `cancel` from the exporter can have a `why`: `left` when its page went elsewhere, `choosing` when somebody wants to choose the songs. Then OpenLabanda.Studio waits for the next `hello`.
+
+### A whole library
+
+Without `go`, on BandLab's Library page, the exporter opens OpenLabanda.Studio at `#receive-library`, looks up the newest version of each chosen song, and sends many songs over the same line, in two rounds: first everything but the tracks' WAVs (`part: 'project'`), which is enough to make a song, then those (`part: 'renders'`). The sender is `exportLibrary`, the receiver `src/import/library.ts`. `ready`, `file`, `got` and `cancel` are as above, but a `got` means that the file is stored, and a `cancel` drops nothing.
+
+| From | `type` | Also holds | |
+|---|---|---|---|
+| Exporter | `library` | `songs`, `auto` | Once, after `ready`. The chosen songs as `{ id, revisionId, title }`, where `id` is the song's in all its versions. `auto` is true when nobody chose them, false when somebody did after `go`, and absent otherwise. One whose newest version could not be looked up has its song id there, and comes back in `failed` |
+| OpenLabanda.Studio | `have` | `songs`, `free` | By revision id, `files` (whole paths) and `done`: `no`, `project`, `all` or, only if `auto` is true, `deleted`. None of these files is sent again, and nothing of a deleted song. `free` is the bytes songs may still take, or null when the browser doesn't say |
 | Exporter | `begin` | `revisionId`, `part`, `manifest`, `revision`, `total` | A song that can't be read has none. If BandLab wants no more requests in the middle of a song, its `end` is left out, so it doesn't count as complete |
 | Exporter | `end` | `problems`, `files` | `files` also lists what was there before |
 | OpenLabanda.Studio | `saved` | `revisionId` | The next song begins only after this. It is held back while more than one song is waiting to be made |
@@ -198,6 +212,8 @@ On BandLab's Library page the exporter opens OpenLabanda.Studio at `#receive-lib
 | Exporter | `library-end` | `stopped`, `failed` | `stopped` is what ended it early, or null. `failed` lists `{ revisionId, title, reason }` for songs that couldn't be read or have parts missing. Without a `revisionId` the title counts |
 
 OpenLabanda.Studio leaves room for people's own work: 500 MB, or 5 % of what the browser allows if that is less. It stops the transfer before a round of a song that would usually take more than the rest (110 MB for the first, 140 MB for the second), and before any file that does.
+
+Songs deleted in the studio stay away when `auto` is true. For those deleted for good the studio remembers BandLab's ids, and nothing else, in `localStorage` (`openlab:deleted`). It looks again before it begins a song, because the lookup can take long. Otherwise choosing a deleted song brings it back, and its ids are forgotten once it is saved. At most 10,000 ids are kept, and the oldest go first. The id of a song counts only while no other version of it is in the Library. Songs that came over with an exporter before 0.3.0 are known by their version only.
 
 A song is `done` only if nothing failed in it. Otherwise the next time asks for the missing parts again. Either side passes over a `type` it doesn't know.
 

@@ -6,8 +6,8 @@ import { thawed } from '../../model/ops.ts';
 import { noteName } from './music.ts';
 import { type PadInfo, flash, holdNote, usePlayedNotes } from './shared.tsx';
 
-export function PadGrid({ track, pads, selected, onSelect, onFile }: {
-  track: Track; pads: readonly (PadInfo & { empty?: boolean; color?: string })[]; selected?: number; onSelect?(pitch: number): void; onFile?(pitch: number, file: File): void;
+export function PadGrid({ track, pads, selected, onSelect, onFiles }: {
+  track: Track; pads: readonly (PadInfo & { empty?: boolean; color?: string })[]; selected?: number; onSelect?(pitch: number): void; onFiles?(pitch: number, files: File[]): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   /** Ends the pad that a key holds down. */
@@ -37,15 +37,16 @@ export function PadGrid({ track, pads, selected, onSelect, onFile }: {
             letGo.current = holdNote(track.id, p.pitch, 0.9);
           }}
           onKeyUp={() => letGo.current()} onBlur={() => letGo.current()}
-          onDragOver={(e) => { if (onFile) { e.preventDefault(); e.currentTarget.classList.add('over'); } }}
+          // Sounds from the panel light their pad themselves; see sounds/drag.ts.
+          onDragOver={(e) => { if (onFiles && e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.currentTarget.classList.add('over'); } }}
           onDragLeave={(e) => e.currentTarget.classList.remove('over')}
           onDrop={(e) => {
-            const file = e.dataTransfer.files[0];
+            const files = [...e.dataTransfer.files];
             e.currentTarget.classList.remove('over');
-            if (!onFile || !file) return;
+            if (!onFiles || !files.length) return;
             // The window sees the drop too, and leaves it alone because it is handled.
             e.preventDefault();
-            onFile(p.pitch, file);
+            onFiles(p.pitch, files);
           }}
         >
           <span>{p.name}</span><small>{noteName(p.pitch)}</small>

@@ -6,19 +6,18 @@ import { useStudio } from '../../model/store.ts';
 import { reverseRegion, usedContent } from '../edits.ts';
 import { formatDb } from '../format.ts';
 import { Button, Knob, NumberField, Switch } from '../controls.tsx';
-import { audio, toast, transport } from '../session.ts';
-import { loudest } from '../timeline/peaks.ts';
+import { normaliseClips, run } from '../actions.ts';
+import { audio, transport } from '../session.ts';
 import { MAX_SPEED, MIN_SPEED, heardAt, resetClip, setFade, setLoop, setPart, setSpeed, splitPitch } from './audioEdits.ts';
 import { PitchBlocks, usePitch } from './PitchBlocks.tsx';
 import { Choice, edit, endGesture } from './shared.tsx';
-import { Waveform, usePeaks } from './Waveform.tsx';
+import { Waveform } from './Waveform.tsx';
 import { ClipAnalysis } from './ClipAnalysis.tsx';
 
 const signed = (n: number, unit: string) => `${n > 0 ? '+' : ''}${n} ${unit}`;
 
 export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) {
   const asset = useStudio((s) => s.project.assets[clip.assetId]);
-  const peaks = usePeaks(clip.assetId);
   const sound = audio.clip(clip.assetId);
   const length = sound ? sound.length / sound.sampleRate : asset?.duration ?? usedContent(clip)[1];
   const [from, to] = usedContent(clip);
@@ -31,11 +30,6 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
   const change = (label: string, run: (r: AudioRegion) => AudioRegion, drag?: string) => (
     edit(label, (p) => mapRegions(p, new Set([clip.id]), (r) => (r.type === 'audio' ? run(r) : r)), drag && `clip-${drag}-${clip.id}`)
   );
-  const normalise = () => {
-    const top = peaks && (clip.reversed ? loudest(peaks, length - to, length - from) : loudest(peaks, Math.max(0, from), to));
-    if (!top) { toast({ text: 'This part of the clip is silent, so there is nothing to normalise' }); return; }
-    change('Normalise clip', (r) => ({ ...r, gain: 1 / top }));
-  };
   const next = Math.min(Infinity, ...track.regions.filter((r) => r.id !== clip.id && r.start >= regionEnd(clip) - 1e-6).map((r) => r.start));
 
   const switcher = (
@@ -89,7 +83,7 @@ export function AudioClip({ track, clip }: { track: Track; clip: AudioRegion }) 
           label="Fade out" value={fadeOut.reach} min={0} max={clip.duration} step={0.05} unit="s" onChange={(v) => { if (v !== fadeOut.reach) change('Change fade', (r) => setFade(r, 'out', v)); }}
         />
         <div className="dock-row dock-push">
-          <Button disabled={!peaks} title="Raise or lower the clip so its loudest moment is at 0 dB" onClick={normalise}>Normalise</Button>
+          <Button title="Raise or lower the clip so its loudest moment is at 0 dB" onClick={() => run(normaliseClips([clip]))}>Normalise</Button>
           <Button title="Undo every sound change on this clip" onClick={() => change('Reset clip', (r) => resetClip(r, length))}>Reset</Button>
         </div>
       </div>

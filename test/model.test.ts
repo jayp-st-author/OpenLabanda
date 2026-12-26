@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import * as ops from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
-import type { Chain, Effect, Project, Region, Track } from '../src/model/types.ts';
+import type { AudioRegion, Chain, Effect, Project, Region, Track } from '../src/model/types.ts';
 import { lane } from '../src/model/types.ts';
 
 /** Where in the content a region is at a timeline moment: the definition of "sounds the same". */
 function contentAt(regions: Region[], time: number): number | null {
   const r = regions.find((x) => time >= x.start && time < x.start + x.duration);
   if (!r) return null;
-  const into = r.loopLength ? (time - r.start) % r.loopLength : time - r.start;
+  const into = r.loopLength ? (time - r.start + (r.loopPhase ?? 0)) % r.loopLength : time - r.start;
   return r.offset + into * (r.type === 'audio' ? r.playbackRate : 1);
 }
 
@@ -230,6 +230,22 @@ test('a tempo change keeps notes on their beats and comes back without drift', (
   expect([moved.start, moved.duration, moved.type === 'midi' && moved.notes[0]!.start]).toEqual([8, 8, 2]);
   const back = only(ops.setTempo(ops.setTempo(p, 87.5), 120))[0]!;
   expect(back.start).toBeCloseTo(4, 12);
+});
+
+test('loops and sounds with a tempo stay joined in another tempo, and come back; an original render and recordings are left alone', () => {
+  const [first, next] = [{ loopLength: 4, duration: 24 }, { start: 26, inTempo: true }].map((x) => only(song(x).p)[0]!);
+  const recording = only(song().p)[0]!;
+  const p = { ...ops.newProject(), tracks: [{ ...ops.newTrack('audio', 'Loops'), regions: [first!, next!, recording] }] };
+  const fast = ops.setTempo(p, 150);
+  const [a, b, c] = only(fast);
+  expect(a!.start + a!.duration).toBeCloseTo(b!.start, 9);
+  expect([a!.loopLength, b!.duration, c!.duration]).toEqual([expect.closeTo(3.2, 9), expect.closeTo(6.4, 9), 8]);
+  expect([ops.hasOwnSpeed(p), ops.hasOwnSpeed({ ...p, tracks: [{ ...p.tracks[0]!, regions: [first!, next!] }] })]).toEqual([true, false]);
+  only(ops.setTempo(fast, 120)).forEach((r, i) => {
+    for (const key of ['start', 'duration', 'loopLength', 'playbackRate'] as const) expect((r as AudioRegion)[key]).toBeCloseTo((only(p)[i] as AudioRegion)[key], 9);
+  });
+  const imported = { ...p, tracks: [{ ...p.tracks[0]!, regions: [first!], playback: 'exact' as const, exact: { assetId: 'x', made: { bpm: 120, regions: [first!] } } }] };
+  expect([only(ops.setTempo(imported, 150))[0]!.duration, ops.hasOwnSpeed(imported)]).toEqual([24, false]);
 });
 
 test('6/8 bars last three quarter notes', () => {

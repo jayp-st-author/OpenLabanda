@@ -3,7 +3,7 @@
  * The step grid is only a way of looking at those notes, so nothing extra is stored.
  */
 import type { MidiRegion, Note, Region } from '../../model/types.ts';
-import { clamp, newMidiRegion, regionEnd, sortNotes } from '../../model/ops.ts';
+import { clamp, newMidiRegion, phaseOf, regionEnd, sortNotes, withLoop } from '../../model/ops.ts';
 
 export type StepKind = '16' | '32' | '16T';
 
@@ -148,7 +148,8 @@ export function rebase(r: MidiRegion): MidiRegion {
 
 /** Make the pattern this long. A longer clip repeats it, a shorter one grows. */
 export function setPatternLength(r: MidiRegion, length: number): MidiRegion {
-  return r.duration > length + 1e-6 ? { ...r, loopLength: length } : { ...r, duration: length, loopLength: 0 };
+  const phase = phaseOf(r);
+  return phase || r.duration > length + 1e-6 ? withLoop(r, length, phase) : { ...r, duration: length, loopLength: 0 };
 }
 
 /** The notes of a pattern counted from its own start. */

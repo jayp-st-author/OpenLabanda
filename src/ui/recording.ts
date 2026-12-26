@@ -1,6 +1,6 @@
 /** Recording: microphones and instruments onto audio tracks, played notes onto instrument and drum tracks, all at once. */
 import type { Asset, AudioRegion, Id, MidiRegion, Project, Track } from '../model/types.ts';
-import { addRegion, addTrack, barLength, clamp, editTrack, findTrack, newAudioRegion, newMidiRegion, newTrack } from '../model/ops.ts';
+import { addRegion, addTrack, barLength, clamp, editTrack, findTrack, newAudioRegion, newMidiRegion, newTrack, regionEnd } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { type Block, joinBlocks, pickAudio, pickBlock, type Recorder, type Take } from '../engine/recorder.ts';
 import type { LostTake, TakeCopy } from '../storage/db.ts';
@@ -15,7 +15,7 @@ import { useMetronome } from './metronome.ts';
 import { type Arrangement, arrange, NoteTaker, type Pass, passesOf } from './passes.ts';
 import { db, leaving, onFrame, onLiveNote, player, toast, toastError, transport, useTransportState } from './session.ts';
 import { storeSound } from './sounds.ts';
-import { type CompKey, findComp, putTake, SHORTEST, SPARE, underneath } from './takes.ts';
+import { clearLoops, type CompKey, findComp, putTake, SHORTEST, SPARE, underneath } from './takes.ts';
 import type { LiveTake } from './timeline/paint.ts';
 import { messageOf } from './toast.ts';
 
@@ -329,6 +329,7 @@ function commit(laid: readonly Laid[], notes: Unkept['notes'] = []): void {
       if (made) p = addTrack(p, track);
       p = { ...p, assets: { ...p.assets, ...Object.fromEntries(assets.map((a) => [a.id, a])) } };
       for (const { region, over } of clips) {
+        p = clearLoops(p, track.id, region.start, regionEnd(region));
         const comp = over && findComp(p, { ...over, trackId: track.id });
         p = comp ? putTake(p, comp, region.assetId, region.start, region.start + region.duration, region) : addRegion(p, track.id, region);
       }

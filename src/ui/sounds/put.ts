@@ -1,7 +1,8 @@
 /** Putting a sound into the song: on the timeline, on a pad of the sampler, or in place of a drum. Each is one undo step. */
 import type { Asset, Id, Project, Region, Track, TrackKind } from '../../model/types.ts';
-import { addRegion, barLength, editTrack, findTrack, newId, newMidiRegion, regionEnd, setTempo } from '../../model/ops.ts';
+import { addRegion, barLength, editTrack, findTrack, newId, newMidiRegion, newProject, newTrack, regionEnd, setTempo } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
+import { renderProject } from '../../engine/offline.ts';
 import { defaultInstrumentParams, instrumentById } from '../../instruments/registry.ts';
 import { keyBrought, LOOP_VOLUME, loopLength, loopNotes, recordingClip, settingFor, singleNote, wholeBeats } from '../../sounds/fit.ts';
 import type { Loop, Recording, Single, Sound } from '../../sounds/types.ts';
@@ -12,8 +13,9 @@ import { instrumentOf, padsOf } from '../dock/shared.tsx';
 import { renderPad } from '../dock/starterKits.ts';
 import type { DropPlace } from '../files.ts';
 import { useInput } from '../inputs.ts';
-import { syncPlayer, transport, useTransportState, useView } from '../session.ts';
+import { audio, syncPlayer, transport, useTransportState, useView } from '../session.ts';
 import { keepFile, storeSound } from '../sounds.ts';
+import { showClip } from '../timeline/Timeline.tsx';
 import { stopListening } from './listen.ts';
 import { usedSound } from './state.ts';
 
@@ -99,7 +101,7 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region 
   // A tempo change would move the song under what is being recorded.
   const { bpm, key } = useTransportState.getState().recording ? p : settingFor(sound, p);
   // Everything stays in its bar.
-  const k = p.bpm / bpm, playhead = transport.position() * k;
+  const k = p.bpm / bpm;
   const tuned = (x: Project): Project => inSetting(x, { bpm, key });
   const clip = clipFrom(sound, at * k, { ...p, bpm, key });
   const def = sound.type === 'audio' ? null : instrumentById(sound.on)!;
@@ -116,8 +118,8 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region 
       to = trackFor(sound, [clip], label, { volume: volumeOf(sound) });
     });
   }
-  if (k !== 1) transport.seek(playhead);
   useStudio.getState().selectRegions([clip.id], to);
+  showClip(to, clip);
   usedSound(sound.id);
   return clip;
 }
@@ -129,7 +131,6 @@ export function addPlayed(all: readonly Played[], played: Pick<Project, 'bpm' | 
   const p = song(), label = 'Record the Looper';
   const hasKey = all.some(({ sound }) => keyBrought(sound));
   const setting = { bpm: played.bpm, key: p.key ?? (hasKey ? played.key : null) };
-  const playhead = transport.position() * p.bpm / setting.bpm;
   inOneStep(() => {
     edit(label, (x) => inSetting(x, setting));
     for (const { sound, clips, file } of all) {
@@ -141,20 +142,23 @@ export function addPlayed(all: readonly Played[], played: Pick<Project, 'bpm' | 
       usedSound(sound.id);
     }
   });
-  if (setting.bpm !== p.bpm) transport.seek(playhead);
   useStudio.getState().selectRegions(all.flatMap(({ clips }) => clips.map((r) => r.id)));
 }
 
-/** Pads hold sound, so a note of an instrument is played into one, in the key of the song. Null when another song is open by then. */
-async function asFile(sound: Single | Recording): Promise<Asset | null> {
+/** Pads hold sound, so a note of an instrument or a loop is played into one, in the key and tempo of the song. Null when another song is open by then. */
+async function asFile(sound: Sound): Promise<Asset | null> {
   if (sound.type === 'audio') return bring(sound);
-  const { pitch } = singleNote(sound, song().key, song().bpm);
-  const was = song().id;
-  const made = await renderPad({ on: sound.on, keys: [pitch], hold: instrumentById(sound.on)!.pads ? 0.3 : 1 });
+  const { id: was, key, bpm } = song(), def = instrumentById(sound.on)!;
+  let made: AudioBuffer;
+  if (sound.type === 'loop') {
+    const clip = clipFrom(sound, 0, song());
+    const track = { ...newTrack(kindFor(sound), sound.name), volume: volumeOf(sound), instrument: { id: def.id, params: defaultInstrumentParams(def) }, regions: [clip] };
+    made = await renderProject({ ...newProject(), bpm, tracks: [track] }, audio, { start: 0, end: clip.duration, tail: 0, includeMaster: false });
+  } else made = await renderPad({ on: sound.on, keys: [singleNote(sound, key, bpm).pitch], hold: def.pads ? 0.3 : 1 });
   return song().id === was ? storeSound(newId(), sound.name, made) : null;
 }
 
-export async function soundToPad(sound: Single | Recording, trackId: Id, pitch: number): Promise<void> {
+export async function soundToPad(sound: Sound, trackId: Id, pitch: number): Promise<void> {
   stopListening();
   const asset = await asFile(sound);
   if (!asset) return;

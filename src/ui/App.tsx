@@ -13,7 +13,7 @@ import { openAddress, watchAddress } from './home/address.ts';
 import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
 import { type DropPlace, receiveSong, takeFiles } from './files.ts';
-import { LIBRARY_READY, LibraryScreen, receiveSongs } from './library.tsx';
+import { LIBRARY_READY, receiveSongs } from './library.tsx';
 import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
 import { watchRest } from './rest-watch.ts';
@@ -24,7 +24,7 @@ import { ChatPanel } from './online/Chat.tsx';
 import { Others } from './online/Others.tsx';
 import { watchOnline } from './online/session.ts';
 import { onFrame, toastError, useView } from './session.ts';
-import { handleKey, openers, saveKey } from './shortcuts.ts';
+import { coverKey, handleKey, openers, saveKey } from './shortcuts.ts';
 import { beginning, useApp, watchLeaving } from './song.ts';
 import { useSounds } from './sounds/state.ts';
 import { Timeline } from './timeline/Timeline.tsx';
@@ -59,7 +59,7 @@ function keepFocus(e: MouseEvent): void {
 
 export function App() {
   const screen = useApp((s) => s.screen);
-  const receiving = useApp((s) => !!s.busy?.cancel || !!s.library);
+  const receiving = useApp((s) => !!s.busy?.cancel);
   const phone = useView((s) => s.size === 'phone');
   const mapping = useMapping((s) => s.on);
   const sounds = useSounds((s) => s.open);
@@ -75,6 +75,8 @@ export function App() {
     window.addEventListener('keydown', onKey);
     // Before dialogs keep their keys to themselves.
     window.addEventListener('keydown', saveKey, true);
+    // Some browsers press a button only when Space is let go.
+    for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, coverKey, true);
     document.addEventListener('mousedown', keepFocus);
     // Before a song opens: it may be one that is also online.
     const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
@@ -92,6 +94,7 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keydown', saveKey, true);
+      for (const type of ['keydown', 'keyup'] as const) window.removeEventListener(type, coverKey, true);
       document.removeEventListener('mousedown', keepFocus);
       for (const stop of off) stop();
     };
@@ -126,7 +129,6 @@ export function App() {
         </div>
       ))}
       {dragging && <div className="app-drop">Drop to open</div>}
-      <LibraryScreen />
       <Busy />
       <Interrupted />
       <DialogHost />

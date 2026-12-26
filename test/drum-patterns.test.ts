@@ -1,5 +1,5 @@
 /** Ready-made patterns, choosing and clearing them, a sound for each drum, and what a new track can be. */
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { closeAll, fire, refresh, show, type Shown } from './dock-kit.ts';
 import type { MidiRegion, Note, Project } from '../src/model/types.ts';
 import { barLength, loopTo, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
@@ -267,5 +267,72 @@ describe('a new track', () => {
     now.file = { name: 'song.wav' };
     item('Import a file', addTrackMenu()).run();
     await expect.poll(() => now.given).toEqual([now.file]);
+  });
+});
+
+describe('a finger on the grid', () => {
+  const touch = { pointerType: 'touch', isPrimary: true, pointerId: 1 };
+  /** Steps are 36 by 44 pixels here, the first at 0, 0. */
+  const begin = () => {
+    open([newMidiRegion(0, 4, [note(3.5, 36)])]);
+    const ui = grid();
+    const table = ui.all('[role="grid"]')[0]!;
+    vi.stubGlobal('document', { ...document, elementFromPoint: (x: number, y: number) => ui.all('[data-step]').find((c) => +c.dataset.step! === Math.floor(x / 36) && +c.dataset.row! === Math.floor(y / 44)) ?? null });
+    const at = (name: string, x: number, y: number, more = {}) => fire(table, name, { ...touch, clientX: x, clientY: y, ...more });
+    return { ui, at, scroller: table.fiber.parent!.el!, drawn: () => clip().notes.length - 1 };
+  };
+  afterEach(() => { vi.unstubAllGlobals(); });
+  test('a tap sets one step, only when it lets go', () => {
+    const { at, drawn } = begin();
+    at('onPointerDown', 40, 10);
+    expect(drawn()).toBe(0);
+    at('onPointerMove', 43, 12);
+    at('onPointerUp', 43, 12);
+    expect(drawn()).toBe(1);
+  });
+  test('a drag along a row draws in one undo step', () => {
+    const { at, drawn } = begin();
+    at('onPointerDown', 10, 10);
+    for (const x of [30, 50, 80, 120]) at('onPointerMove', x, 14);
+    at('onPointerUp', 120, 14);
+    expect(drawn()).toBe(4);
+    studio().undo();
+    expect(drawn()).toBe(0);
+  });
+  test('scrolling up and down draws nothing, whether or not the browser takes the finger', () => {
+    const { at, drawn } = begin();
+    at('onPointerDown', 10, 10);
+    at('onPointerCancel', 10, 14);
+    at('onPointerDown', 10, 10);
+    at('onPointerMove', 14, 60);
+    at('onPointerMove', 80, 60);
+    at('onPointerUp', 80, 60);
+    expect(drawn()).toBe(0);
+  });
+  test('two fingers scroll sideways and draw nothing', () => {
+    const { at, scroller, drawn } = begin();
+    scroller.scrollLeft = 100;
+    at('onPointerDown', 200, 10);
+    at('onPointerDown', 260, 10, { pointerId: 2, isPrimary: false });
+    at('onPointerMove', 150, 10);
+    at('onPointerMove', 210, 10, { pointerId: 2, isPrimary: false });
+    at('onPointerUp', 150, 10);
+    at('onPointerUp', 210, 10, { pointerId: 2, isPrimary: false });
+    expect([scroller.scrollLeft, drawn()]).toEqual([150, 0]);
+  });
+  test('the mouse still draws at once', () => {
+    const { at, drawn } = begin();
+    at('onPointerDown', 40, 10, { pointerType: 'mouse' });
+    expect(drawn()).toBe(1);
+    at('onPointerUp', 40, 10, { pointerType: 'mouse' });
+  });
+  test('a phone shows one bar at a time', () => {
+    session.useView.setState({ size: 'phone' });
+    try {
+      const { ui } = begin();
+      expect([ui.text().includes('Bar 1 of 2'), ui.all('[data-row="0"]').length]).toEqual([true, 16]);
+      fire(ui.get('Later bars'), 'onClick');
+      expect(ui.text()).toContain('Bar 2 of 2');
+    } finally { session.useView.setState({ size: 'wide' }); }
   });
 });

@@ -21,6 +21,7 @@ export function twoTabs() {
     /** This tab as another one sees it. */
     const seenFrom = (sender: () => unknown, from: string) => ({
       get closed() { return self.closed; },
+      get parent(): object { return this; },
       postMessage(data: Record<string, unknown>, target: string) {
         if (target !== origin || self.closed) return;
         const copy = structuredClone(data);

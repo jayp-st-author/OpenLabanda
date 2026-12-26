@@ -1,19 +1,20 @@
 /** Signing in and what follows from it: a name, invitations, and the lists in the Library. */
-import { signOut, watchPerson } from '../../online/auth.ts';
+import { ready, signOut, watchPerson } from '../../online/auth.ts';
 import { bands } from '../../online/bands.ts';
-import { onlineAvailable } from '../../online/config.ts';
+import { config, onlineAvailable } from '../../online/config.ts';
 import { accept, myInvites } from '../../online/invites.ts';
-import { whoami } from '../../online/people.ts';
+import { deleteAccount, whoami } from '../../online/people.ts';
 import { songs } from '../../online/songs.ts';
 import { closeSong } from '../song.ts';
 import { toastError } from '../toast.ts';
 import { keep } from './keep.ts';
-import { linkedPerson, openOnline, watchRoom } from './room.ts';
+import { watchQueue } from './queue.ts';
+import { linkedPerson, openOnline, unlinkAll, watchRoom } from './room.ts';
 import { setMe, useOnline } from './state.ts';
 
 /** Filled in by the dialogs, which this file would otherwise have to import. */
 export const screens = {
-  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {}, band: (_id: string): void => {}, listen: (_id: string): void => {},
+  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {}, band: (_id: string): void => {}, listen: (_id: string): void => {}, account: (): void => {},
 };
 
 const INVITE = 'openlab:invite';
@@ -36,6 +37,8 @@ export async function refreshMe(id: string, email: string, name?: string): Promi
   setMe({ id, email, ...await whoami(name) });
 }
 
+/** When that was last done, in ms. */
+let refreshed = 0;
 export async function refreshLists(): Promise<void> {
   const { me } = useOnline.getState();
   if (!me) return;
@@ -43,7 +46,8 @@ export async function refreshLists(): Promise<void> {
     if (me.invited) useOnline.setState({ songs: [], invites: await myInvites() });
     return;
   }
-  const [mine, invites, groups] = await Promise.all([songs(), myInvites(), bands()]);
+  const [mine, invites, groups] = await Promise.all([songs(useOnline.getState().songs ?? []), myInvites(), bands()]);
+  refreshed = Date.now();
   useOnline.setState({ songs: mine, invites, bands: groups });
 }
 export const refreshQuietly = (): void => { refreshLists().catch((e) => console.debug('Online:', e)); };
@@ -93,6 +97,17 @@ export async function leaveAccount(): Promise<void> {
   await signOut();
 }
 
+/** Deletes everything online, and then lets go of it here. The songs in this browser stay. */
+export async function endAccount(id: string): Promise<void> {
+  if (linkedPerson()) await closeSong();
+  if (linkedPerson()) throw new Error('The open song couldn\'t be saved. Close it first.');
+  await deleteAccount(id);
+  forget();
+  await unlinkAll(id);
+  await (await import('../sounds/sync.ts')).forgetAccount(id);
+  await signOut();
+}
+
 function readAddress(): void {
   // It stays in the address, so that the page can be opened again and the link copied from there.
   const published = /^#listen\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];
@@ -104,22 +119,33 @@ function readAddress(): void {
   if (known) proceed(); else if (!useOnline.getState().me) screens.signIn('Sign in to open your invitation.');
 }
 
+/** Whether someone is signed in here, asked without the library: we remember them, and so does Firebase, under this name. */
+const remembered = (): boolean => !!useOnline.getState().me || !!localStorage.getItem(`firebase:authUser:${config.apiKey}:[DEFAULT]`);
+
+/** Loads the library, once. `pressed`: whoever is signed in from now on has just done that. */
+let start = (_pressed: boolean): void => {};
+/** For the window where someone signs in. Until then a stranger's browser has nothing to do with Google. */
+export function warmUp(): Promise<void> {
+  start(true);
+  return ready();
+}
+
 /** Does nothing where the online studio isn't set up. */
 export function watchOnline(): () => void {
   if (!onlineAvailable) return () => {};
   watchRoom();
-  /** Until the library has said for the first time who is signed in, nobody has pressed anything. */
-  let first = true;
-  readAddress();
-  const off: (() => void)[] = [];
+  const off = [watchQueue()];
   let stopped = false;
   let tries: ReturnType<typeof setTimeout> | undefined;
+  let started = false;
+  /** When the page opens with someone signed in, the first answer isn't because of a press. */
+  let pressed = true;
   const watch = () => watchPerson((user) => {
-    const pressed = !first;
-    first = false;
+    const byPress = pressed;
+    pressed = true;
     // Calling the library from inside its own callback could lock it up.
     setTimeout(() => {
-      const attempt = () => changed(user?.uid ?? null, user?.email ?? '', pressed && !!user).catch((e) => {
+      const attempt = () => changed(user?.uid ?? null, user?.email ?? '', byPress && !!user).catch((e) => {
         // Offline: what was remembered from last time will do for now.
         console.debug('Online:', e);
         known = undefined;
@@ -132,13 +158,22 @@ export function watchOnline(): () => void {
     console.debug('Online:', e);
     if (!stopped) tries = setTimeout(watch, 10_000);
   });
-  // The library is big, so on an ordinary start the studio comes first.
-  if (useOnline.getState().me || localStorage.getItem(INVITE)) void watch();
-  else tries = setTimeout(watch, 1500);
-  const onFocus = () => { if (document.visibilityState === 'visible') refreshQuietly(); };
+  start = (byPress) => {
+    if (started || stopped) return;
+    started = true;
+    pressed = byPress;
+    void watch();
+  };
+  if (remembered()) start(false);
+  readAddress();
+  // Signed in in another tab.
+  const onStorage = () => { if (remembered()) start(true); };
+  // With 500 songs that is a thousand small reads.
+  const onFocus = () => { if (document.visibilityState === 'visible' && Math.abs(Date.now() - refreshed) > 60_000) refreshQuietly(); };
   window.addEventListener('hashchange', readAddress);
+  window.addEventListener('storage', onStorage);
   document.addEventListener('visibilitychange', onFocus);
-  off.push(() => window.removeEventListener('hashchange', readAddress), () => document.removeEventListener('visibilitychange', onFocus));
+  off.push(() => window.removeEventListener('hashchange', readAddress), () => window.removeEventListener('storage', onStorage), () => document.removeEventListener('visibilitychange', onFocus));
   return () => { stopped = true; clearTimeout(tries); for (const stop of off) stop(); };
 }
 

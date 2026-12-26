@@ -326,7 +326,8 @@ test('an imported song shares its untouched tracks and rest, so both sides choos
 }, 60_000);
 
 test('a new recording reaches the other side by itself, and goes on where it stopped when the line breaks', async () => {
-  const [take, before] = [noise(8), bucket.stored];
+  // Long enough for three parts, also as FLAC.
+  const [take, before] = [noise(9), bucket.stored];
   record(a, 'take-1', 12, take);
   await expect.poll(() => bucket.stored, { timeout: 15_000, interval: 1 }).toBeGreaterThan(before);
   a.line.cut();

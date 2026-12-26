@@ -216,6 +216,20 @@ describe('settings of a sampler pad', () => {
     for (let i = 0; i < 3; i++) studio().undo();
     expect(studio().project).toBe(before);
   });
+  test('files fill the pad they are dropped on and the ones after it, as one step; a sound from the panel is not lit here', async () => {
+    const ui = panel();
+    const drag = (types: string[]) => { const seen = { prevented: false }; fire(ui.get('Snare'), 'onDragOver', { dataTransfer: { types }, preventDefault: () => { seen.prevented = true; } }); return seen.prevented; };
+    expect([drag(['application/x-openlab-sound']), drag(['Files'])]).toEqual([false, true]);
+    const buffer = new AudioBuffer({ length: 4410, numberOfChannels: 1, sampleRate: 44100 });
+    const wav = (name: string) => new File([encodeWav(buffer, 16)], name, { type: 'audio/wav' });
+    fire(ui.get(/^Empty pad .*/), 'onDragLeave', {});
+    // The second to last pad.
+    const pad = ui.all('[data-pad="50"]')[0]!;
+    fire(pad, 'onDrop', { dataTransfer: { files: [wav('a.wav'), wav('b.wav'), wav('c.wav')] }, preventDefault() {} });
+    await vi.waitFor(() => expect(steps()).toEqual(['Load pads']));
+    expect(pads().slice(2).map((p) => [p.pitch, p.name])).toEqual([[50, 'a'], [51, 'b']]);
+    expect(useToasts.getState().toasts.at(-1)!.text).toBe('There was no pad left for 1 file.');
+  });
   test('sound of its own begins as the shared one is, and goes away again', () => {
     const ui = panel({ tone: 900, release: 0.2 });
     expect(ui.find('Sound of Kick')).toBeUndefined();

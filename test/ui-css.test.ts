@@ -99,3 +99,10 @@ it('the knob of the Looper\'s volume ends in line with the pads on a phone', () 
   const end = right(phone('looper/looper.css', '.looper header').padding!) + parseFloat(phone('looper/looper.css', '.looper header .ctl-fader')['margin-right']!) - knob / 2;
   expect(end).toBe(right(situations(looper, '.looper-body')[0]!.style.padding!));
 });
+
+it('messages in a song on a phone stay off the tracks, and in a dialog they stay below its Close button', () => {
+  const phone = rulesOf(read('phone/phone.css'));
+  const inset = (selector: string) => phone.find((r) => r.selector === selector)?.set.find(([name]) => name === 'inset')?.[1];
+  expect(inset('html[data-size=\'phone\']:not([data-keyboard]):has(.studio) .toasts:not(.ctl-dialog > *)')).toMatch(/^auto /);
+  expect(phone.some((r) => r.selector === 'html[data-size=\'phone\'] .ctl-dialog > .toasts')).toBe(true);
+});

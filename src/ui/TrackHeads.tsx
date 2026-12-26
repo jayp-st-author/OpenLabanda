@@ -24,6 +24,7 @@ import { showBus } from './dock/fxBus.ts';
 import { bassRig, guitarRig, presetOf } from './dock/presets.ts';
 import { useUserPresets } from './dock/userPresets.ts';
 import { dropTrack, groupVolume, setGroup, setGroupVolume, ungroup, updateGroup } from './edits.ts';
+import { useEscape } from './escape.ts';
 import { chooseFiles, takeFiles } from './files.ts';
 import { formatDb, formatPan, plural } from './format.ts';
 import { aboutFreezing, canFreeze, freezeTrack, unfreezeTrack } from './freeze.ts';
@@ -161,24 +162,30 @@ type Place = { y: number; beforeId: Id | null; groupId: Id | null };
 interface Dragging { place(clientY: number): Place; show(place: Place | null): void }
 
 function Grip({ id, dragging }: { id: Id; dragging: Dragging }) {
-  const moved = useRef(false);
-  const from = useRef(0);
+  const drag = useRef<{ from: number; moved: boolean } | null>(null);
+  const drop = () => {
+    const was = drag.current;
+    drag.current = null;
+    dragging.show(null);
+    return was;
+  };
+  useEscape(() => !!drag.current && !!drop());
   return (
     <span
       className="head-grip" title="Drag to reorder"
-      onPointerDown={(e: PointerEvent<HTMLElement>) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); moved.current = false; from.current = e.clientY; } }}
+      onPointerDown={(e: PointerEvent<HTMLElement>) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { from: e.clientY, moved: false }; } }}
       onPointerMove={(e) => {
-        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-        moved.current ||= Math.abs(e.clientY - from.current) >= 4;
-        if (moved.current) dragging.show(dragging.place(e.clientY));
+        const d = drag.current;
+        if (!d) return;
+        d.moved ||= Math.abs(e.clientY - d.from) >= 4;
+        if (d.moved) dragging.show(dragging.place(e.clientY));
       }}
       onPointerUp={(e) => {
+        if (!drop()?.moved) return;
         const to = dragging.place(e.clientY);
-        if (moved.current) edit('Move track', (p) => dropTrack(p, id, to.beforeId, to.groupId));
-        moved.current = false;
-        dragging.show(null);
+        edit('Move track', (p) => dropTrack(p, id, to.beforeId, to.groupId));
       }}
-      onPointerCancel={() => { moved.current = false; dragging.show(null); }}
+      onPointerCancel={drop}
     >
       <Icon name="grip" size={12} />
     </span>
@@ -222,7 +229,7 @@ const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }
   const armButton = <IconButton small icon="record" rec data-midi={`track/${t.id}/arm`} label={armed ? 'Disarm recording' : 'Arm for recording'} on={armed} onClick={(e) => void arm(t, e.ctrlKey || e.metaKey || undefined)} {...press} />;
   return (
     <div
-      className={`head${selected ? ' selected' : ''}${row.inGroup ? ' in-group' : ''}${small ? ' small' : ''}`} role="group" aria-label={t.name}
+      className={`head${selected ? ' selected' : ''}${row.inGroup ? ' in-group' : ''}${small ? ' small' : ''}`} role="group" aria-label={t.name} data-head={t.id}
       style={{ height: row.height, '--track': t.color } as CSSProperties} onPointerDown={() => chooseTrack(t.id)}
       onContextMenu={(e) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, trackMenu(t), t.name); }}
     >

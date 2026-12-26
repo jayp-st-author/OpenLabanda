@@ -5,6 +5,7 @@ import { audioDuration } from '../audio.ts';
 import type { ImportDeps, ImportResult, MidiFile, OnProgress } from '../types.ts';
 import { parseRevision } from './parse.ts';
 import type { ManifestFiles } from './parse.ts';
+import { songHash } from './song.ts';
 
 const damaged = 'This file is damaged or incomplete. Export the song from BandLab again, or download the file again.';
 
@@ -124,6 +125,9 @@ export async function importBandlab(
   }, {
     samples: usable(samples), renders: usable(renders), mixdown: mixdown && blobs.has(mixdown) ? mixdown : null,
   }, { ...deps, midi, durations, assetId });
+
+  const from = await songHash({ ...revision, id: revision.id || manifest.revisionId });
+  if (from) project.origin!.song = from;
 
   // Nobody misses a picture that can't be read, so no note says so.
   const picture = (manifest.files as Json | undefined)?.cover;

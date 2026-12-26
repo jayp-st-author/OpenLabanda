@@ -121,7 +121,9 @@ export function insertChord(target: RollTarget, root: number, steps: readonly nu
   const start = insertionTime(target.clip);
   const bar = barLength(project());
   addNotes(target, start, steps.map((s) => 60 + (root > 6 ? root - 12 : root) + s), bar);
-  const next = contentOrigin(target.clip) + start + bar;
+  let next = contentOrigin(target.clip) + start + bar;
+  // The first round may have begun before the clip.
+  if (next < target.clip.start - 1e-6) next += target.clip.loopLength;
   if (!useTransportState.getState().playing && next < regionEnd(target.clip) - 1e-6) transport.seek(next);
 }
 

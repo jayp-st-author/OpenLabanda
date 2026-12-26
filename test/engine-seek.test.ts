@@ -62,3 +62,21 @@ test('starting and looping don\'t fade', async () => {
   const first = Math.round(LEAD * SR);
   expect([d[first - 1], ...range(d, LEAD)]).toEqual([0, 0.5, 0.5]);
 });
+
+test('a new tempo goes on at the same beat without a break', async () => {
+  let was = 0, now = 0;
+  const slow = { ...long, bpm: long.bpm / 2 };
+  const d = await play(long, (p) => {
+    was = p.position;
+    void p.setProject(slow);
+    p.retime(2);
+    now = p.position;
+  });
+  // It is there already, and playback joins at that beat a moment later.
+  expect(now / 2 - was).toBeGreaterThanOrEqual(0);
+  expect(now / 2 - was).toBeLessThan(0.06);
+  // The two fades of 5 ms, and no silence between them.
+  const [low, high] = range(d, LEAD);
+  expect(low).toBeGreaterThan(0.35);
+  expect(high).toBeLessThan(0.51);
+});

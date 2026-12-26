@@ -1,7 +1,7 @@
 /** Recording with a made-up microphone and a player clock that jumps like the real one. */
 import { describe, expect, it, vi } from 'vitest';
 import { renderProject } from '../src/engine/offline.ts';
-import { findTrack, updateTrack } from '../src/model/ops.ts';
+import { findTrack, mapRegions, updateTrack } from '../src/model/ops.ts';
 import type { LostTake } from '../src/storage/db.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { takesOf } from '../src/ui/edits.ts';
@@ -144,6 +144,33 @@ describe('over an earlier recording', () => {
     const over = regions.find((r) => r.start === 0)!;
     expect(takesOf(studio().project, over).map((t) => t.number)).toEqual([1, 2, 3]);
     expect(heard(over)).toEqual([1.5]);
+  });
+  it('silences a loop where it goes over it, and the loop goes on in its rhythm after it', async () => {
+    const [first] = await record([], 2, { level: 0.3 });
+    // A sound that is different at every moment, so that a shift would show.
+    const sound = ui.session.audio.get(first!.assetId)!.getChannelData(0);
+    sound.forEach((_, i) => { sound[i] = 0.3 * Math.sin(i * i / 5e6); });
+    studio().edit('Loop', (p) => mapRegions(p, new Set([first!.id]), (r) => ({ ...r, start: 1, duration: 8, loopLength: 1.5, loopPhase: 0.7 })));
+    // Copied, because the samples go away with their buffer here.
+    const render = async (regions = studio().project.tracks[1]!.regions) => (await renderProject(
+      { ...studio().project, tracks: [{ ...studio().project.tracks[1]!, regions }] }, ui.session.audio, { start: 0, end: 10, tail: 0, includeMaster: false },
+    )).getChannelData(0).slice();
+    const before = await render();
+    const steps = studio().past.length;
+    const regions = await record([1], 2.5, { from: 4, level: 0.2 });
+    expect(regions.map((r) => [r.start, +(r.start + r.duration).toFixed(6)]).sort((a, b) => a[0]! - b[0]!)).toEqual([[1, 4], [4, 6.5], [6.5, 9]]);
+    const [out, alone] = [await render(), await render(regions.filter((r) => r.assetId !== first!.assetId))];
+    const most = (a: Float32Array, b: Float32Array, from: number, to: number) => {
+      let d = 0;
+      for (let i = Math.ceil(from * 44100); i < to * 44100; i++) d = Math.max(d, Math.abs(a[i]! - b[i]!));
+      return d;
+    };
+    // The loop fades for 5 ms where it stops and goes on.
+    expect([most(out, before, 0, 3.994), most(out, alone, 4.001, 6.499), most(out, before, 6.506, 10)]).toEqual([0, 0, 0]);
+    expect(most(before, new Float32Array(before.length), 1, 4)).toBeGreaterThan(0.2);
+    expect(studio().past.length).toBe(steps + 1);
+    studio().undo();
+    expect(most(await render(), before, 0, 10)).toBe(0);
   });
   // Two whole rounds, and one that was stopped halfway.
   it.each([[4, [3, 5]], [3, [3, 4, 5]]])('meets it without a click after %s seconds over the loop from 3 to 5', async (seconds, joins) => {

@@ -10,4 +10,6 @@ import { createRoot } from 'react-dom/client';
 import { App } from './ui/App.tsx';
 import { ErrorBoundary } from './ui/ErrorBoundary.tsx';
 
-createRoot(document.getElementById('root')!).render(<ErrorBoundary><App /></ErrorBoundary>);
+const root = document.getElementById('root')!;
+// index.html has already said that this browser can't run the studio.
+if (!root.firstChild) createRoot(root).render(<ErrorBoundary><App /></ErrorBoundary>);

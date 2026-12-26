@@ -1,21 +1,24 @@
 /** The open song while it is also online: edits, sounds, messages and people going to and fro. */
-import { newId } from '../../model/ops.ts';
+import { hashed, songHash } from '../../import/bandlab/song.ts';
+import { isAsImported, loopAt, newId } from '../../model/ops.ts';
 import type { Id, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { type Message, post } from '../../online/chat.ts';
+import { Refused } from '../../online/client.ts';
 import { goLive, type Live, MESSAGES } from '../../online/live.ts';
 import { deleteSong, dropOldVersions, newSong, openSong, removeMember, type Role, saveVersion, type SongPerson, songs, version } from '../../online/songs.ts';
 import { download, dropSound, type OnlineSound, sounds, upload } from '../../online/sounds.ts';
 import { diff } from '../../share/changes.ts';
 import type { Kept } from '../../share/session.ts';
+import { type Original, whileClosed } from '../../storage/db.ts';
 import { usedAssets } from '../../storage/validate.ts';
 import { edit, song } from '../actions.ts';
 import { db, syncPlayer, toast, transport, useTransportState } from '../session.ts';
-import { openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
+import { keepSong, openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
 import { keepFile, unsavedSounds } from '../sounds.ts';
 import { messageOf, toastError } from '../toast.ts';
-import { keep, type Link, type Outgoing } from './keep.ts';
-import { colorsOf, setRoom, type Stuck, stuckText, useOnline } from './state.ts';
+import { choiceOf, choose, keep, type Link, type Outgoing } from './keep.ts';
+import { colorsOf, type Me, setRoom, type Stuck, stuckText, useOnline } from './state.ts';
 
 /** This tab's own place for unsent edits. While it is held, no other tab goes on with what is in it. */
 interface Place { slot: string; free(): void }
@@ -95,7 +98,7 @@ async function takeOver(id: Id): Promise<{ state: Kept; place: Place } | null> {
     place.free();
   }
   const { place, state } = from;
-  if (!place) return { place: await ownPlace(), state: fresh(state.project, state.number, { ...state.project, loop: state.shown.loop }) };
+  if (!place) return { place: await ownPlace(), state: fresh(state.project, state.number, { ...state.project, loop: loopAt(state.shown, state.project.bpm) }) };
   return { place, state: unsent(state) ? state : fresh(state.project, state.number, state.shown) };
 }
 
@@ -107,13 +110,18 @@ async function load(id: Id): Promise<Project | null> {
   if (me && me.id !== link.person) {
     // Editing someone else's copy here would get lost when they come back to it.
     toast({ text: 'This online song was opened with another account, so this is a copy of it.' });
-    return db.duplicate(id);
+    const copy = await db.duplicate(id);
+    await db.belong([copy.id], '');
+    return copy;
   }
   // One tab after the other, so that two tabs that come back together each find edits to take over.
   const taken = await (navigator.locks ? navigator.locks.request(`openlab-online-opening ${id}`, () => takeOver(id)) : takeOver(id));
   if (!taken) return null;
-  const { state, place } = taken;
-  const { renamed, ...rest } = link;
+  const { place } = taken;
+  let { state } = taken;
+  const { renamed, unopened, queued, ...rest } = link;
+  // Whatever was changed here since it went online is an edit now, like any other.
+  if (unopened) state = fresh(state.project, state.number, await db.load(id).catch(() => state.shown));
   if (renamed) state.shown = { ...state.shown, name: renamed };
   next = { link: rest, state, place, outbox: await keep.outbox(id) };
   return state.shown;
@@ -129,6 +137,8 @@ function opened(project: Project): void {
 function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): void {
   leaveRoom();
   const { role, messages: old, seen, song: s } = link;
+  // From here on its sounds are sent by the open song. Whoever was at it, in any tab, hears of that and stops.
+  navigator.locks?.request(sendingLock(s), { steal: true }, () => {}).catch(quietly);
   useOnline.setState({
     room: { song: s, role, line: 'reconnecting', waiting: 0, people: [], others: new Map(), messages: old, outbox, seen, upload: null, starting: false, problem: '', stuck: [] },
   });
@@ -217,7 +227,7 @@ function leaveRoom(): void {
 async function unlink(): Promise<void> {
   const id = now?.link.id;
   leaveRoom();
-  if (id) await keep.remove(id);
+  if (id) { await db.belong([id], ''); await keep.remove(id); }
 }
 
 // --- Keeping what isn't sent -----------------------------------------------------------------
@@ -316,7 +326,7 @@ export function markRead(): void {
 // --- Sounds ----------------------------------------------------------------------------------
 
 let stored: ((id: Id) => Promise<Blob | undefined>) | null = null;
-const localSound = async (id: Id): Promise<Blob | undefined> => unsavedSounds().get(id) ?? await stored?.(id);
+export const localSound = async (id: Id): Promise<Blob | undefined> => unsavedSounds().get(id) ?? await stored?.(id);
 const coming = new Map<Id, Promise<Blob | undefined>>();
 const pause = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
@@ -412,10 +422,10 @@ function syncSounds(): void {
   });
 }
 
-/** Returns after how many ms there is something to try again; Infinity: nothing. */
-async function exchange(o: Open): Promise<number> {
-  await look(o);
-  const project = song();
+/** Held by whoever sends the sounds of a song that isn't open. */
+export const sendingLock = (s: string): string => `openlab-online-sending ${s}`;
+/** What of a song's sounds goes online. What the song plays goes first, unused takes after that. */
+export function soundsOf(project: Project): Id[] {
   const used = usedAssets(project);
   // Used sounds, takes, and originals kept behind denoised clips. Dropped frozen renders stay in `assets` on other tabs, so don't send or fetch them.
   const kept = new Set(used);
@@ -423,8 +433,15 @@ async function exchange(o: Open): Promise<number> {
     if (asset.takeAt !== undefined) kept.add(id);
     if (used.has(id) && asset.cleaned) kept.add(asset.cleaned.assetId);
   }
-  // What the song plays goes first, unused takes after that.
-  const assets = Object.keys(project.assets).filter((id) => kept.has(id)).sort((a, b) => Number(used.has(b)) - Number(used.has(a)));
+  return Object.keys(project.assets).filter((id) => kept.has(id)).sort((a, b) => Number(used.has(b)) - Number(used.has(a)));
+}
+
+/** Returns after how many ms there is something to try again; Infinity: nothing. */
+async function exchange(o: Open): Promise<number> {
+  await look(o);
+  const project = song();
+  const used = usedAssets(project);
+  const assets = soundsOf(project);
   const { role } = useOnline.getState().room!;
   const missing: { id: Id; file?: Blob }[] = [];
   /** Neither here nor online, or not all of it. */
@@ -511,20 +528,94 @@ export async function sizeOf(project: Project): Promise<number> {
   return files.reduce((sum, f) => sum + (f?.size ?? 0), 0);
 }
 
+/** Which song of BandLab's it is, the same on every computer. Songs from before the import kept that have it in their original. */
+async function bandlabSong({ id, origin }: Project, original?: Original): Promise<string | undefined> {
+  if (!origin) return undefined;
+  return origin.song ?? (original && await songHash(JSON.parse(await original.revision.text()))) ?? hashed(origin.revisionId || id);
+}
+/** Whether nothing would be lost if what is online took the place of this one: nobody changed it here, and it isn't a newer one from BandLab. */
+async function canGo(project: Project, there: Project, original?: Original): Promise<boolean> {
+  if (Date.parse(project.origin?.modifiedAt ?? '') > Date.parse(there.origin?.modifiedAt ?? '')) return false;
+  return isAsImported(project) || (!!original && await db.standing(original) === 'free');
+}
+
+/**
+ * Puts a song online without its sounds and remembers that here, under `slot`. One at a time, so that a song that goes up
+ * by itself and by hand at once isn't there twice. A song from BandLab that is online from another computer isn't put there
+ * again: this one becomes that one, or stays a song of its own when it was changed here. By itself that is only written down
+ * while no tab has the song open, or one tab would go on with it as a song that is only here. `there`: it was online before.
+ * Null: nothing was done, because it already belongs to one online or stays here.
+ */
+export function begin(project: Project, me: Pick<Me, 'id'>, slot: string, byHand: boolean): Promise<{ link: Link; there: boolean } | null> {
+  const { id } = project;
+  const put = async (song: string, more: Partial<Link>, state: Kept, there: boolean) => {
+    const link: Link = { id, song, person: me.id, name: project.name, role: 'owner', messages: [], seen: 0, ...more };
+    await keep.put(link, slot, state);
+    return { link, there };
+  };
+  const mine = { unsent: true, unopened: true, ...(!byHand && { queued: true }) };
+  const closed = <T>(work: () => Promise<T>): Promise<T> => (byHand ? work() : whileClosed(id, work));
+  const once = async () => {
+    if ((await keep.links()).some((l) => l.id === id) && (await keep.slots(id)).length) return null;
+    const [list, originals] = await Promise.all([db.list(), db.originals()]);
+    const here = list.find((p) => p.id === id);
+    if (!here && !byHand) throw new Error('The song was deleted.');
+    const original = originals.find((o) => o.project === id);
+    // Those from before copies were marked are known by the original that belongs to another song.
+    const copy = here?.copy || (!original && !!project.origin && originals.some((o) => o.revisionId === project.origin!.revisionId && list.some((p) => p.id === o.project)));
+    if (copy && !byHand) { await db.belong([id], ''); return null; }
+    const key = copy ? undefined : await bandlabSong(project, original);
+    const begun = choiceOf(me.id).making === id;
+    if (key) choose(me.id, { making: id });
+    const asNew = async () => put((await newSong(project, me.id)).song, mine, fresh(project, 0), false);
+    let made: Awaited<ReturnType<typeof newSong>>;
+    try { made = await newSong(project, me.id, key, begun); } catch (e) {
+      // It is still being taken offline.
+      if (key && byHand && e instanceof Refused && e.status === 503) return asNew();
+      throw e;
+    }
+    if (!made.there) {
+      try { return await closed(() => put(made.song, mine, fresh(project, 0), false)); } catch (e) {
+        // It was opened meanwhile. Its turn comes again when it is closed. Should this fail, the same key finds it then.
+        if (!(await keep.links()).some((l) => l.song === made.song)) await deleteSong(made.song, me.id).catch(quietly);
+        throw e;
+      }
+    }
+
+    const at = await openSong(made.song);
+    // Put there from here, but the answer got lost. What was changed since then becomes edits.
+    if (at.number === 0 && at.project.id === id) return closed(() => put(made.song, mine, fresh(at.project, 0), true));
+    const taken = (await keep.links()).some((l) => l.song === made.song && l.id !== id);
+    const became = !taken && await closed(async () => (
+      await canGo(song().id === id ? song() : await db.load(id), at.project, original) && put(made.song, { name: at.project.name }, fresh({ ...at.project, id }, at.number), true)
+    ));
+    if (became) return became;
+    if (byHand) return asNew();
+    await db.belong([id], '');
+    return null;
+  };
+  return navigator.locks ? navigator.locks.request(`openlab-online-beginning ${project.id}`, once) : once();
+}
+
 export async function putOnline(): Promise<void> {
   const me = my();
   if (!me || now) return;
   await saveNow();
   const project = song();
+  keepSong(project.id);
   for (const id of usedAssets(project)) {
     if (!await localSound(id)) throw new Error(`The sound "${project.assets[id]?.name ?? id}" is missing, so others couldn't hear the song. Add the file again or remove its clips.`);
   }
-  const s = await newSong(project);
   const place = await ownPlace();
+  const made = await begin(project, me, place.slot, true).catch((e: unknown) => { place.free(); throw e; });
   // Another song may have been opened meanwhile; this one is on the list online then.
-  if (song().id !== project.id) { place.free(); return; }
-  const link: Link = { id: project.id, song: s, person: me.id, name: project.name, role: 'owner', messages: [], seen: 0 };
-  enter(link, fresh(project, 0, song()), place);
+  if (!made || made.there || song().id !== project.id) {
+    place.free();
+    // It went online by itself just before, or from another computer.
+    if ((!made || made.there) && song().id === project.id) await openSaved(project.id);
+    return;
+  }
+  enter({ ...made.link, unopened: undefined }, fresh(project, 0, song()), place);
   setRoom({ starting: true });
 }
 
@@ -576,7 +667,13 @@ export async function openOnline(s: string): Promise<void> {
 export async function endSharing(s: string, role: Role): Promise<void> {
   if (role === 'owner') await deleteSong(s); else await removeMember(s, my()!.id);
   if (now?.link.song === s) await unlink();
-  else for (const l of await keep.links()) if (l.song === s) await keep.remove(l.id);
+  else for (const l of await keep.links()) if (l.song === s) { await db.belong([l.id], ''); await keep.remove(l.id); }
+}
+
+/** Their account is gone, so the songs that were online with it are ordinary ones in this browser. */
+export async function unlinkAll(who: string): Promise<void> {
+  if (now?.link.person === who) await unlink();
+  for (const l of await keep.links()) if (l.person === who) await keep.remove(l.id);
 }
 
 async function keepVersion(title: string): Promise<void> {
@@ -592,7 +689,7 @@ export async function saveForCopies(): Promise<void> {
 /** An older state becomes a new edit, for everyone. */
 function goBack(old: Project): void {
   void keepVersion('Before going back').catch(quietly);
-  edit('Go back to a version', (p) => ({ ...old, id: p.id, loop: p.loop, assets: { ...old.assets, ...p.assets } }));
+  edit('Go back to a version', (p) => ({ ...old, id: p.id, loop: loopAt(p, old.bpm), assets: { ...old.assets, ...p.assets } }));
   toast({ text: 'The song is back at that version, for everyone. Undo takes this back.' });
 }
 export const goBackOnline = async (id: string): Promise<void> => { if (now) goBack(await version(now.link.song, id)); };
@@ -600,6 +697,7 @@ export const goBackOnline = async (id: string): Promise<void> => { if (now) goBa
 /** Connects this file to the studio. */
 export function watchRoom(): void {
   if (stored) return;
+  db.person = () => my()?.id;
   const own = stored = db.asset.bind(db);
   // Everything that reads sounds comes through here: the player, exporting, copying.
   db.asset = async (id) => await own(id) ?? await fetchSound(id);

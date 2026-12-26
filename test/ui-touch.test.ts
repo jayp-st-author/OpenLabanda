@@ -335,3 +335,20 @@ it.each([['a control', false], ['a locked control', true]])('Delete on %s stays 
   expect(value).toBe(disabled ? 0.3 : 1);
   expect(press(shown.get('Volume'), 's').stopped).toBe(false);
 });
+
+it('Escape lets go of a track that is dragged by its grip', () => {
+  const heads = show(TrackHeads, {});
+  const names = () => studio().project.tracks.map((t) => t.name);
+  const grip = () => heads.all('[title="Drag to reorder"]')[0]!;
+  const drag = (escape: boolean) => {
+    fire(grip(), 'onPointerDown', { clientY: 10 });
+    fire(grip(), 'onPointerMove', { clientY: 900 });
+    if (escape) window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+    fire(grip(), 'onPointerMove', { clientY: 901 });
+    fire(grip(), 'onPointerUp', { clientY: 901 });
+  };
+  drag(true);
+  expect([names(), studio().past.length]).toEqual([['Vocals', 'Guitar'], 0]);
+  drag(false);
+  expect([names(), studio().past.length]).toEqual([['Guitar', 'Vocals'], 1]);
+});

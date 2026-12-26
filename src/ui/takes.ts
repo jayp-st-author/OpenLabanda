@@ -5,8 +5,8 @@
  * place in time, and overlap for a moment where they meet. The one fades out while the other fades in, along
  * straight lines that always add up to 1. For that, both need sound there, so a join sits where they have it.
  */
-import type { Asset, AudioRegion, Id, Project, Track } from '../model/types.ts';
-import { clamp, editTrack, findTrack, newId, regionEnd, withFades } from '../model/ops.ts';
+import type { Asset, AudioRegion, Id, Project, Region, Track } from '../model/types.ts';
+import { clamp, editTrack, findTrack, newId, regionEnd, sliceRegion, withFades } from '../model/ops.ts';
 import { usedAssets } from '../storage/validate.ts';
 import { originalId, originalOf, soundsOf, takeNumber } from './edits.ts';
 
@@ -356,13 +356,16 @@ export function flattenComp(p: Project, comp: Comp, region: AudioRegion, asset?:
 
 // --- Recording over a recording -------------------------------------------------------------
 
+/** Less is only a recording that was stopped a little late. */
+const goesOver = (r: Region, from: number, to: number): boolean => Math.min(to, regionEnd(r)) - Math.max(from, r.start) >= 0.05;
+
 /** Recordings on a track that a new one from `from` to `to` goes over, and the part of it that is a take of each. */
 export function underneath(p: Project, trackId: Id, from: number, to: number): { from: number; to: number; comp: Comp }[] {
   const track = findTrack(p, trackId);
   const found = new Map<string, Comp>();
   for (const r of track?.regions ?? []) {
-    // Less is only a recording that was stopped a little late. A new take of a clip with another speed would play at the wrong one.
-    if (r.type !== 'audio' || r.playbackRate !== 1 || r.reversed || Math.min(to, regionEnd(r)) - Math.max(from, r.start) < 0.05) continue;
+    // A new take of a clip with another speed would play at the wrong one.
+    if (r.type !== 'audio' || r.playbackRate !== 1 || r.reversed || !goesOver(r, from, to)) continue;
     const group = groupOf(p, track!, r);
     if (group) found.set(group.clips[0]!.id, group);
   }
@@ -370,4 +373,16 @@ export function underneath(p: Project, trackId: Id, from: number, to: number): {
   // Between two of them, the new recording belongs to the one on the left until the other begins.
   const cuts = comps.map((c, i) => (i ? clamp(c.start, from, to) : from));
   return comps.map((comp, i) => ({ comp, from: cuts[i]!, to: cuts[i + 1] ?? to })).filter((x) => x.to - x.from >= SHORTEST);
+}
+
+/** Make room in looped recordings for a new one. A repeat has no single place in time, so it can't be a take: the loop stops and goes on after it. */
+export function clearLoops(p: Project, trackId: Id, from: number, to: number): Project {
+  return editTrack(p, trackId, (t) => ({
+    ...t,
+    regions: t.regions.flatMap((r) => {
+      if (r.type !== 'audio' || !r.loopLength || !takeNumber(p, r.assetId) || !goesOver(r, from, to)) return r;
+      const left = sliceRegion(r, r.start, from).map((x) => ({ ...withFades(x, x.fadeIn, x.fadeOut || softly, x.fadeInCut, x.fadeOutCut), id: r.id }));
+      return [...left, ...sliceRegion(r, to, regionEnd(r)).map((x) => withFades(x, x.fadeIn || softly, x.fadeOut, x.fadeInCut, x.fadeOutCut))];
+    }),
+  }));
 }

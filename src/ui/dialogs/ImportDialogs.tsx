@@ -3,9 +3,12 @@ import { useState } from 'react';
 import { finishImport } from '../../import/finish.ts';
 import { importStems } from '../../import/stems.ts';
 import { SendToOpenLabanda } from '../bookmarklet.tsx';
+import { KeepBandlabOnline } from '../online/BandlabOnline.tsx';
 import { Button, Dialog, NumberField, Progress, Select } from '../controls.tsx';
 import { plural } from '../format.ts';
-import { chooseFiles, importDeps, takeFiles, tooLarge } from '../files.ts';
+import { chooseFiles, hasBrought, importDeps, takeFiles, tooLarge } from '../files.ts';
+import { openBandlab } from '../library.tsx';
+import { useView } from '../session.ts';
 import { openProject } from '../song.ts';
 import { during, messageOf } from '../toast.ts';
 import { TIME_SIGNATURES } from '../music.ts';
@@ -17,6 +20,8 @@ export const askStems = (files: File[]): void => showDialog(<StemsDialog files={
 /** What leads to that dialog is called the same everywhere. */
 export const BRING_SONGS = 'Bring my BandLab songs';
 export const openBandlabDialog = (): void => showDialog(<BandlabDialog />);
+/** Whoever has the bookmark goes straight to BandLab. It doesn't work on a phone, and the dialog says so. */
+export const bringSongs = (): void => { if (hasBrought() && useView.getState().size !== 'phone') void openBandlab(); else openBandlabDialog(); };
 
 export const DEADLINE = 'From January 22, 2027, opening projects on BandLab needs a paid plan, so bring your songs over before then.';
 
@@ -51,23 +56,23 @@ export function BandlabDialog() {
   return (
     <Dialog title={BRING_SONGS} wide onClose={closeDialog}>
       <p className="notice">{DEADLINE}</p>
-      <div className="ways">
-        <section className="way way-best">
-          <h3>Send them straight here</h3>
-          <p className="dim">One song, or all in your BandLab Library. Brings the sound of every track, and the clips, notes, effects and mixer settings behind it.</p>
-          <SendToOpenLabanda />
-        </section>
-        <section className="way">
-          <h3>Open a ZIP from the exporter</h3>
-          <p className="dim">Brings one song, with just as much. For when you chose "Save as a file instead" on BandLab's page.</p>
-          <DropZone text="Drop the ZIP file here" action="Choose the file" accept=".zip" onFiles={take} />
-        </section>
-        <section className="way">
-          <h3>Use BandLab's own downloads</h3>
-          <p className="dim">Stems, MIDI and the finished mix. Brings the sound of every track, but the clips, effects and mixer settings are lost, and so are the notes of tracks without a MIDI file.</p>
-          <DropZone text="Drop all the files here together" action="Choose the files" accept=".zip,.wav,.m4a,.mp3,.mid,.midi" multiple onFiles={takeDownloads} />
-        </section>
-      </div>
+      <SendToOpenLabanda />
+      <KeepBandlabOnline />
+      <details className="ways-more">
+        <summary>Use files instead</summary>
+        <div className="ways">
+          <section className="way">
+            <h3>Open a ZIP from the exporter</h3>
+            <p className="dim">Brings one song, with just as much. For when you chose "Save as a file instead" on BandLab's page.</p>
+            <DropZone text="Drop the ZIP file here" action="Choose the file" accept=".zip" onFiles={take} />
+          </section>
+          <section className="way">
+            <h3>Use BandLab's own downloads</h3>
+            <p className="dim">Stems, MIDI and the finished mix. Brings the sound of every track, but the clips, effects and mixer settings are lost, and so are the notes of tracks without a MIDI file.</p>
+            <DropZone text="Drop all the files here together" action="Choose the files" accept=".zip,.wav,.m4a,.mp3,.mid,.midi" multiple onFiles={takeDownloads} />
+          </section>
+        </div>
+      </details>
     </Dialog>
   );
 }

@@ -59,7 +59,8 @@ Arranged like BandLab's studio, so that nobody has to look for anything.
 - **Dock** follows the selection. *Editor*: piano roll for notes, step grid for drum patterns, waveform with pitch, speed, gain, fades and reverse for audio, and Turn into notes with Melody, Chords and Drums. *Instrument*, *Drum kit* or *Tuning*: instrument browser (by family, search, favourites, recent and arrow-key previews) and its controls, sampler pads, or vocal tuning with its characters at the left, one large knob for the strength in the middle, key, scale and notes at the right, and the harmonies after that. Added knobs leave a preset's sound untouched until they are turned; after a deliberate change of sound, renew the table with `npx vitest run test/instruments-sound.test.ts --mode renew`. *Effects*: the chain, left to right, in signal order. *Mixer*: every track as a strip, plus buses and master.
 - From 700 to 1100 px with a mouse the arrangement stays. What doesn't fit is under More controls.
 - Below 700 px, and up to 1100 px on a touch screen or when the window is under 500 px high, track names sit in the lanes. Tap a name to open its controls. Tap a clip to select it and place the playhead, then drag to move it. One finger scrolls and two zoom.
-- On a phone, playback and recording stay at the bottom. One panel opens above the tabs. In landscape below 500 px high and at least 640 px wide, the controls move to the top and the panel opens beside the timeline.
+- On a phone, playback and recording stay at the bottom. One panel opens above the tabs. In landscape below 500 px high and at least 640 px wide, the controls move to the top and the panel opens beside the timeline. In a song, messages stand at the bottom, over the tabs or the open panel, so they don't cover the clip they are about.
+- In the drum machine a finger draws along a row and scrolls up and down. Two fingers, or one on the drums' names, scroll sideways too. A phone shows one bar at a time, with arrows to the others.
 
 ## Recording
 
@@ -98,6 +99,8 @@ One dialog, from the Library and from the song menu, with three tabs: Your range
 ## Library
 
 The home page, and where the logo leads from everywhere. At the left All songs, From BandLab, your bands (once working together is switched on) and Deleted songs; on phones these are a row above the list, without icons, and go on in a second line when there are many. Bring my BandLab songs is below them, and on phones at the top of From BandLab. Voice training comes last. Each song is one row: its picture, or its tracks drawn small when it has none, the name, and below it where it comes from, the people, the last change, length, tempo and key. A click opens it, the button on the picture plays it, and the three dots hold everything else. The song changed last comes first; one that came from BandLab keeps BandLab's date until you change it. No feed, no trends, nobody else's songs.
+
+Songs that come over from BandLab show in one strip at the top of the list: how many are here, Stop, and what failed and why. Everything else stays in use, and the strip can be closed at the end.
 
 With no songs yet the page shows how to bring them over, in three steps, and says plainly that BandLab's free accounts lose Studio on January 22, 2027.
 

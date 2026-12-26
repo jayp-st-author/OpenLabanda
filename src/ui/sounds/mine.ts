@@ -50,10 +50,10 @@ async function guess(sound: AudioBuffer, signal: AbortSignal): Promise<Pick<MySo
   return { bpm: tempo.confidence >= SURE ? Math.round(tempo.bpm * 100) / 100 : null, key: key.confidence >= SURE ? key.key : null, ...(drums && { follows: false }) };
 }
 
-/** Add files. One that can't be read or stored says so and doesn't hold up the others. */
-export async function addFiles(files: File[]): Promise<number> {
-  if (!files.length) return 0;
-  let added = 0;
+/** Add files, and tell the ids they got. One that can't be read or stored says so and doesn't hold up the others. */
+export async function addFiles(files: File[]): Promise<string[]> {
+  const added: string[] = [];
+  if (!files.length) return added;
   await inBackground(`Adding ${plural(files.length, 'sound')}`, async (signal, tell) => {
     for (const [i, file] of files.entries()) {
       tell(i / files.length);
@@ -63,15 +63,15 @@ export async function addFiles(files: File[]): Promise<number> {
         // Without a guess it is still worth keeping.
         const found = await guess(sound, signal).catch((e: unknown) => { signal.throwIfAborted(); console.error(e); return { bpm: null, key: null }; });
         await db.saveSound({ id, name, tags: [], ...found, duration: sound.duration, ext, addedAt: Date.now(), file: blob });
-        added++;
+        added.push(id);
       } catch (e) { signal.throwIfAborted(); toastError(e); } finally { audio.tidy(); }
     }
   }).finally(readMine);
   void syncMine();
-  if (added) toast({ text: `${plural(added, 'sound')} added for all your songs. Tempo and key are guessed; you can change them.` });
+  if (added.length) toast({ text: `${plural(added.length, 'sound')} added for all your songs. Tempo and key are guessed; you can change them.` });
   return added;
 }
-export const chooseSounds = async (): Promise<number> => addFiles(await chooseFiles('audio/*'));
+export const chooseSounds = async (): Promise<string[]> => addFiles(await chooseFiles('audio/*'));
 
 export async function changeSound(id: string, to: Partial<Pick<MySound, 'name' | 'tags' | 'bpm' | 'key' | 'follows'>>): Promise<void> {
   const { stored, there } = useMine.getState();

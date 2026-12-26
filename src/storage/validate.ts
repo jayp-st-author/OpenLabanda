@@ -42,7 +42,7 @@ const effects = list(object({ id: str, type: str, bypass: bool, params, imported
 const points = list(object({ time: num, value: num }));
 
 const regionBase = {
-  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: when((v) => v === 0 || (Number.isFinite(v) && (v as number) >= MIN_LOOP)), gain, fadeIn: min(0), fadeOut: min(0),
+  id: str, name: str, start: min(0), duration: positive, offset: num, loopLength: when((v) => v === 0 || (Number.isFinite(v) && (v as number) >= MIN_LOOP)), loopPhase: optional(min(0)), gain, fadeIn: min(0), fadeOut: min(0),
   fadeInCut: optional(min(0)), fadeOutCut: optional(min(0)), muted: bool,
 };
 /** Notes of a clip with their own pitch. The engine joins them from left to right. */
@@ -52,7 +52,7 @@ const pitchEdits: Check = (v, path) => {
     if (e.end <= e.start || (i > 0 && e.start < all[i - 1]!.end)) fail(`${path}[${i}]`);
   });
 };
-const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), stretch: optional(object({ start: num, offset: num, loopLength: min(0), into: min(0) })), assetId: str, playbackRate: positive, pitchShift: between(-120, 120), preservePitch: bool, reversed: bool });
+const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), stretch: optional(object({ start: num, offset: num, loopLength: min(0), into: min(0) })), assetId: str, playbackRate: positive, pitchShift: between(-120, 120), preservePitch: bool, inTempo: optional(bool), reversed: bool });
 const notes = list(object({ start: num, duration: min(0), pitch: num, velocity: between(0, 1) }));
 const midiRegion = object({ ...regionBase, notes });
 const region: Check = (v, path) => {
@@ -124,7 +124,7 @@ const project = object({
   loop: object({ start: num, end: num, enabled: bool }), notes: str,
   assets: record(object({ id: str, name: str, kind: oneOf('audio', 'midi'), ext: when((v) => typeof v === 'string' && /^[a-z0-9]{1,8}$/i.test(v)), duration: optional(num), takeAt: optional(num), cleaned: optional(object({ assetId: str, at: min(0) })) })),
   origin: optional(object({
-    app: oneOf('bandlab'), revisionId: str, importedAt: str, mixdownAssetId: orNull(str),
+    app: oneOf('bandlab'), revisionId: str, song: optional(str), importedAt: str, mixdownAssetId: orNull(str),
     notes: list(object({ level: oneOf('info', 'approximate', 'missing'), trackId: orNull(str), text: str })),
     modifiedAt: optional(when((v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)))), people: optional(list(str)),
   })),

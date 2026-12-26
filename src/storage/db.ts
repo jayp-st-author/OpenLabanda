@@ -23,6 +23,10 @@ export interface ProjectInfo {
   /** When it first was in this browser. Like `about`, songs from before the Library had them get theirs from `fillAbout`. */
   createdAt?: number;
   about?: SongAbout;
+  /** Somebody made it with Duplicate. */
+  copy?: true;
+  /** From BandLab: whose account it goes online into by itself. Empty: it stays here. Absent: nobody was signed in when it came. */
+  whose?: string;
 }
 
 export interface VersionInfo extends ProjectInfo {
@@ -85,6 +89,8 @@ export interface Original {
   /** The song made from it, and that song's `savedAt` then. */
   project: Id | null;
   madeAt: number | null;
+  /** Who was signed in when it began to come over. */
+  whose?: string;
 }
 
 /** A sampler kit of the user's own, for all songs. */
@@ -147,6 +153,18 @@ const ABOUT: StoreName[] = ['info', 'projects'];
 const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, KITS, ['originals'], SOUNDS];
 const DAY = 86_400_000;
 
+/** BandLab's ids of songs deleted for good, and of their versions, so that a library that comes over again leaves them out. */
+const DELETED = 'openlab:deleted';
+/** How many of them are remembered, two for most songs. The oldest go first. */
+const MOST_DELETED = 10_000;
+function deletedIds(): string[] {
+  try { return JSON.parse(globalThis.localStorage?.getItem(DELETED) ?? '[]') as string[]; } catch { return []; }
+}
+function rememberDeleted(ids: Iterable<string>): void {
+  // Without room for it nothing is lost but this.
+  try { globalThis.localStorage?.setItem(DELETED, JSON.stringify([...new Set(ids)].slice(-MOST_DELETED))); } catch (e) { console.warn(e); }
+}
+
 const newId = (): Id => crypto.randomUUID();
 const result = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
   r.onsuccess = () => resolve(r.result);
@@ -163,7 +181,7 @@ function explain(error: unknown): Error {
 /** Whether saving failed because the storage is full. */
 export const isFull = (error: unknown): boolean => ((error as Error | null)?.cause as Error | undefined)?.name === 'QuotaExceededError';
 
-/** Every tab holds the lock of this name while it has the song open. */
+/** Every tab holds the lock of this name while it has the song open, and `saveMade` while it replaces the song. */
 export const songLock = (id: Id): string => `openlab-song-${id}`;
 
 /** A tab holds it while a recording isn't safe in a saved song. It goes with the tab, also in a crash. */
@@ -179,6 +197,18 @@ async function locked(prefix: string, ours = false): Promise<Set<Id>> {
   const me = held.find((l) => l.name === probe)?.clientId;
   return new Set([...held, ...pending].flatMap(({ name, clientId }) => ((ours || clientId !== me) && name?.startsWith(prefix) ? [name.slice(prefix.length)] : [])));
 }
+/** Songs that are open in any tab, this one included. */
+export const openAnywhere = (): Promise<Set<Id>> => locked(songLock(''), true);
+const openingLock = (id: Id): string => `openlab-opening-${id}`;
+/** Around opening a stored song, from looking up whether it is online until its `songLock` is asked for. */
+export const whileOpening = <T>(id: Id, work: () => Promise<T>): Promise<T> => (
+  globalThis.navigator?.locks ? navigator.locks.request(openingLock(id), { mode: 'shared' }, work) as Promise<T> : work()
+);
+/** Does `work` only if no tab has the song open or is opening it, and none can begin to before it is done. */
+export const whileClosed = <T>(id: Id, work: () => Promise<T>): Promise<T> => navigator.locks.request(openingLock(id), { ifAvailable: true }, async (got) => {
+  if (!got || (await openAnywhere()).has(id)) throw new DOMException('The song was opened.', 'AbortError');
+  return work();
+}) as Promise<T>;
 /** Songs that other tabs have open, or are waiting to have for themselves. */
 const openElsewhere = () => locked(songLock(''));
 
@@ -187,6 +217,12 @@ const madeInto = (take: Id, assets: Id[]): boolean => (
   // Its own takes begin with its id; one recorded over an earlier recording has it at the end.
   assets.some((id) => id === take || id.startsWith(`take-${take}-`) || (id.startsWith('take-') && id.endsWith(`-${take}`)))
 );
+
+/** BandLab's ids of an original: its version, and its song if the exporter said which that is. */
+const bandlabIds = ({ revisionId, manifest }: Original): string[] => {
+  const id = (manifest.song as { id?: unknown } | undefined)?.id;
+  return typeof id === 'string' ? [revisionId, id] : [revisionId];
+};
 
 const gone = () => new Error('This project is no longer stored in this browser.');
 
@@ -198,6 +234,9 @@ export class ProjectDb {
   private readonly copies = new Map<Id, TakeCopy>();
   /** Tells other tabs that the stored songs, kits or sounds changed. */
   private readonly channel: BroadcastChannel | null;
+
+  /** Who is signed in. Filled in by src/ui/online. */
+  person = (): string | undefined => undefined;
 
   constructor(name = 'openlab-studio') {
     this.name = name;
@@ -261,7 +300,7 @@ export class ProjectDb {
   /** Projects, the last saved first. */
   async list(): Promise<ProjectInfo[]> {
     const all = await this.transact('readonly', (s) => this.infos(s));
-    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt, createdAt, about }) => ({ id, name, savedAt, createdAt, about }));
+    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt, createdAt, about, copy, whose }) => ({ id, name, savedAt, createdAt, about, ...(copy && { copy }), ...(whose !== undefined && { whose }) }));
   }
 
   /** Deleted songs that can still come back, the last deleted first, and the bytes of audio only they use. */
@@ -316,14 +355,15 @@ export class ProjectDb {
     return lost;
   }
 
-  /** Returns when it was saved, as the lists show it. */
-  private async write(s: Stores, project: Project, of: Id | null, label: string, id = project.id, asCame?: boolean): Promise<number> {
+  /** Returns when it was saved, as the lists show it. `made`: from this original, just as it came. */
+  private async write(s: Stores, project: Project, of: Id | null, label: string, id = project.id, made?: Original): Promise<number> {
     const savedAt = Date.now();
     const info: Info = { id, name: project.name, savedAt, of, label, assets: Object.keys(project.assets) };
     if (of === null) {
       const old = await result(s('info').get(id)) as Info | undefined;
+      // Somebody else may have signed in since an original came, so that says whose it is.
       // Of a song from before that was noted, when it was saved last is the oldest that is known here.
-      Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project, asCame) } satisfies Partial<Info>);
+      Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project, made && true), ...(old?.copy && { copy: true }), whose: (old ?? made ?? { whose: this.person() }).whose } satisfies Partial<Info>);
     }
     s('info').put(info, id);
     s('projects').put(project, id);
@@ -374,13 +414,28 @@ export class ProjectDb {
     }
   }
 
+  /** Say whose songs these are; see `whose` in `ProjectInfo`. With `free` only of those that are nobody's yet. */
+  async belong(ids: Id[], whose: string, free = false): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      for (const id of ids) {
+        const info = await result(s('info').get(id)) as Info | undefined;
+        if (info && !(free && info.whose !== undefined)) s('info').put({ ...info, whose }, id);
+      }
+    });
+  }
+
   /** Copy a project. Its versions stay with the original. */
-  duplicate(id: Id, name?: string): Promise<Project> {
+  duplicate(id: Id): Promise<Project> {
     return this.transact('readwrite', async (s) => {
       const project = await result(s('projects').get(id)) as Project | undefined;
       if (!project) throw gone();
-      const copy = { ...project, id: newId(), name: name ?? `${project.name} copy` };
+      const taken = new Set((await this.infos(s)).filter((i) => i.of === null).map((i) => i.name));
+      const first = `${project.name.replace(/ copy( \d+)?$/, '')} copy`;
+      let name = first;
+      for (let n = 2; taken.has(name); n++) name = `${first} ${n}`;
+      const copy = { ...project, id: newId(), name };
       await this.write(s, copy, null, '');
+      s('info').put({ ...await result(s('info').get(copy.id)) as Info, copy: true }, copy.id);
       return copy;
     });
   }
@@ -433,10 +488,22 @@ export class ProjectDb {
     await this.remove((i) => !!i.expiredAt && i.expiredAt <= now - DAY && !open.has(i.id), open);
   }
 
+  /** Delete a new song that was saved once, when it was made, and never again. Anything else stays. */
+  async dropNew(id: Id): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      const all = await this.infos(s);
+      const info = all.find((i) => i.id === id);
+      if (!info || info.createdAt !== info.savedAt || info.deletedAt || info.assets.length || all.some((i) => i.of === id)) return;
+      s('info').delete(id);
+      s('projects').delete(id);
+    });
+  }
+
   private async remove(which: (song: Info) => boolean, open: ReadonlySet<Id>, keep?: ReadonlySet<Id>): Promise<ReadonlySet<Id>> {
     const ids = await this.transact('readwrite', async (s) => {
       const all = await this.infos(s);
       const songs = new Set(all.filter((i) => i.of === null && which(i)).map((i) => i.id));
+      if (songs.size) rememberDeleted([...deletedIds(), ...await this.idsOf(s, songs)]);
       for (const i of all) {
         if (!songs.has(i.of ?? i.id)) continue;
         s('info').delete(i.id);
@@ -449,6 +516,33 @@ export class ProjectDb {
     });
     if (ids.size) await this.dropTakes((_, take) => ids.has(take.projectId));
     return ids;
+  }
+
+  /** BandLab's ids of these songs. */
+  private async idsOf(s: Stores, songs: ReadonlySet<Id>): Promise<string[]> {
+    const originals = await result(s('originals').getAll()) as Original[];
+    const theirs = originals.filter((o) => o.project && songs.has(o.project));
+    // One that came by itself has no original. A copy of one that has is not that song.
+    const alone = await Promise.all([...songs].map((id) => result(s('projects').get(id)))) as (Project | undefined)[];
+    const all = new Set(originals.map((o) => o.revisionId));
+    return [...theirs.flatMap(bandlabIds), ...alone.flatMap((p) => (p?.origin?.revisionId && !all.has(p.origin.revisionId) ? [p.origin.revisionId] : []))];
+  }
+
+  /** BandLab's ids of songs, and of versions of songs, that somebody deleted here, for good or not. */
+  async deletedAtBandlab(): Promise<string[]> {
+    return this.transact('readonly', async (s) => {
+      const bin = new Set((await this.infos(s)).filter((i) => i.deletedAt).map((i) => i.id));
+      const ids = new Set([...deletedIds(), ...await this.idsOf(s, bin)]);
+      // Another version of the song may still be here, or on its way because somebody chose it, and then its next one is welcome.
+      for (const o of await result(s('originals').getAll()) as Original[]) if (!o.project || !bin.has(o.project)) for (const id of bandlabIds(o)) ids.delete(id);
+      return [...ids];
+    });
+  }
+
+  /** Somebody chose these versions: those under "Deleted songs" come back. One deleted for good does in `saveMade`. */
+  async wantAgain(wanted: ReadonlySet<string>): Promise<void> {
+    const bin = new Set((await this.transact('readonly', (s) => this.infos(s))).filter((i) => i.deletedAt).map((i) => i.id));
+    for (const o of await this.originals()) if (o.project && bin.has(o.project) && wanted.has(o.revisionId)) await this.unbin(o.project);
   }
 
   /** Keep the project as it was last saved, to come back to. */
@@ -510,10 +604,11 @@ export class ProjectDb {
   async changeOriginal(revisionId: string, change: (now: Original | undefined) => Original | undefined, file?: { id: Id; blob: Blob }): Promise<void> {
     this.askToStay();
     await this.transact('readwrite', async (s) => {
-      const next = change(await result(s('originals').get(revisionId)) as Original | undefined);
+      const old = await result(s('originals').get(revisionId)) as Original | undefined;
+      const next = change(old);
       if (!next) return;
       if (file) s('assets').put(file.blob, file.id);
-      s('originals').put(next, revisionId);
+      s('originals').put({ ...next, whose: old ? old.whose : this.person() }, revisionId);
     }, ['assets', 'originals']);
   }
 
@@ -567,17 +662,22 @@ export class ProjectDb {
    * before, unless somebody edited or opened that in the meantime.
    */
   async saveMade(project: Project, original: Original): Promise<void> {
-    // ponytail: a tab that has read the song but not locked it yet can still save its older one over this. The sounds stay in the original.
-    if (await this.standing(original) !== 'free') return;
-    await this.transact('readwrite', async (s) => {
+    const save = () => this.transact('readwrite', async (s) => {
       const [now, info] = await Promise.all([result(s('originals').get(original.revisionId)), result(s('info').get(project.id))]) as [Original?, Info?];
       // Looked at again, because another tab may have been quicker.
-      if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return;
+      if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return false;
       // Giving it another name or picture in the Library doesn't count as a change.
       const cover = info?.about?.cover ?? project.cover;
-      const madeAt = await this.write(s, { ...project, name: info?.name ?? project.name, ...(cover && { cover }) }, null, '', project.id, true);
+      const madeAt = await this.write(s, { ...project, name: info?.name ?? project.name, ...(cover && { cover }) }, null, '', project.id, now);
       s('originals').put({ ...now, project: project.id, madeAt, due: now.received !== original.received }, now.revisionId);
+      return true;
     });
+    // Whoever opens a song has this lock before reading it. `shared` tells them that it is only for a moment.
+    const isSaved = await (globalThis.navigator?.locks?.request(songLock(project.id), { mode: 'shared', ifAvailable: true }, (lock) => !!lock && save()) ?? save());
+    if (!isSaved) return;
+    const back = new Set(bandlabIds(original));
+    const left = deletedIds();
+    if (left.some((id) => back.has(id))) rememberDeleted(left.filter((id) => !back.has(id)));
   }
 
   // --- Sampler kits ---------------------------------------------------------------------------

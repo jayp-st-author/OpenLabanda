@@ -374,8 +374,7 @@ describe('recording', () => {
     studio().open(addTrack(bare(), voice));
     let playhead = 4;
     vi.mocked(transport.position).mockImplementation(() => playhead);
-    // As the real one: it stays where it is while the song is recorded.
-    vi.mocked(transport.seek).mockImplementation((to) => { if (!useTransportState.getState().recording) playhead = to; });
+    vi.spyOn(player, 'retime').mockImplementation((k) => { playhead *= k; });
     const begins = vi.spyOn(transport, 'play').mockResolvedValue();
     recordOrStop();
     await push(DRUMS);
@@ -804,6 +803,31 @@ describe('the panel', () => {
     drop();
     expect(usePads.getState().pads[10]!.sound.id).toBe(sound.id);
     vi.stubGlobal('Element', Before);
+  });
+  it('takes files from the computer on its lower pads: they are kept, and what is no sound changes nothing', async () => {
+    // The storage waits for the real ones.
+    vi.useRealTimers();
+    showLooper();
+    const p = show(LooperPanel, {}), before = song();
+    play.putOnPad(sounds[0]!, 12);
+    refresh();
+    class Spot { dataset = { loopPad: '11' }; classList = { add() {}, remove() {} }; closest() { return this; } }
+    const Before = globalThis.Element;
+    vi.stubGlobal('Element', Spot);
+    const drop = (...files: File[]) => {
+      let handled = false;
+      fire(p.get('Your own choice'), 'onDrop', { target: new Spot(), dataTransfer: { types: ['Files'], files }, preventDefault: () => { handled = true; } });
+      return handled;
+    };
+    const own = () => usePads.getState().pads.slice(8).map((x) => x?.sound.name ?? '');
+    try {
+      expect(drop(new File(['no sound'], 'notes.txt'))).toBe(true);
+      await vi.waitFor(() => expect(useToasts.getState().toasts.map((x) => x.text).join()).toContain('"notes.txt" can\'t be read as sound'));
+      expect(own()).toEqual(['', '', '', '', sounds[0]!.name, '', '', '']);
+      drop(new File([wav(1)], 'a.wav'), new File([wav(1)], 'b.wav'));
+      await vi.waitFor(() => expect(own()).toEqual(['', '', '', 'a', sounds[0]!.name, 'b', '', '']));
+      expect(song()).toBe(before);
+    } finally { vi.stubGlobal('Element', Before); vi.useFakeTimers(); }
   });
   it('takes turns with the dock, and on a phone with the other panels', () => {
     useView.setState({ dockOpen: true });

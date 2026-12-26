@@ -112,6 +112,7 @@ export const SHORTCUTS: Shortcut[] = [
 
   { keys: 'Ctrl+Z', label: 'Undo', group: 'Song', run: undo },
   { keys: 'Ctrl+Shift+Z', label: 'Redo', group: 'Song', run: redo },
+  { keys: 'Ctrl+Y', label: 'Redo, as in most Windows programs', group: 'Song', run: redo },
   { keys: 'Ctrl+S', label: 'Save, and keep a version', group: 'Song', run: () => run(saveVersion()) },
   { keys: 'Ctrl+Shift+S', label: 'Save a version with a name', group: 'Song', run: () => openers.nameVersion() },
   { keys: 'Ctrl+/', label: 'Show this list', group: 'Song', run: () => openers.shortcuts() },
@@ -123,7 +124,7 @@ const playsNotes = (code: string): boolean => (
   letterScale() ? /^(Key[A-Z]|Comma|Period)$/.test(code) : pianoStep(code) !== null || PIANO_EXTRAS.includes(code)
 );
 /** Keys that keep repeating while held. All others act once. */
-const REPEATS = /Arrow|Ctrl\+Z|Ctrl\+Shift\+Z|\+\+$|\+-$/;
+const REPEATS = /Arrow|Ctrl\+Z|Ctrl\+Shift\+Z|Ctrl\+Y|\+\+$|\+-$/;
 
 /**
  * Ctrl+S, also while typing. Everywhere in the app it belongs to us, or the browser would open its own save box, even
@@ -138,8 +139,21 @@ export function saveKey(e: KeyboardEvent): boolean {
   return true;
 }
 
+/**
+ * While a screen says what is being read, no key reaches what lies under it, such as a button that still has the focus.
+ * Tab goes on to that screen's own button, and the browser keeps its keys. Letting go is still heard, so no note hangs.
+ */
+export function coverKey(e: KeyboardEvent): void {
+  if (!useApp.getState().busy || (e.target as Partial<Element> | null)?.closest?.('.app-busy, .toasts')) return;
+  if (e.key === 'Tab') return;
+  const browsers = (e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) && e.key !== ' ' && e.key !== 'Enter' && !isTyping(e.target);
+  if (!browsers) e.preventDefault();
+  if (e.type === 'keydown') e.stopPropagation();
+}
+
 export function handleKey(e: KeyboardEvent): void {
-  if (e.defaultPrevented || saveKey(e) || e.isComposing || isTyping(e.target)) return;
+  // Nobody can see what a key would change behind the screen that says what is being read.
+  if (e.defaultPrevented || saveKey(e) || e.isComposing || isTyping(e.target) || useApp.getState().busy) return;
   const target = e.target instanceof HTMLElement ? e.target : null;
   if (target?.closest('dialog, [popover]')) return;
   // A focused button or tab answers Space and Enter itself.

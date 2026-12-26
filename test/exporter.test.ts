@@ -15,7 +15,7 @@ import { importBandlab } from '../src/import/bandlab/import.ts';
 import { setTempo } from '../src/model/ops.ts';
 import { readBundle, writeBundle } from '../src/storage/bundle.ts';
 import { receiveLibrary } from '../src/import/library.ts';
-import { receiveBandlab } from '../src/import/receive.ts';
+import { awaitHello, BANDLAB, receiveBandlab } from '../src/import/receive.ts';
 import { ProjectDb } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { midiFile, wavFile } from './fixtures/make-song.ts';
@@ -411,7 +411,8 @@ test('the one-file version is up to date, and the extension asks for little', ()
   expect(bundle()).not.toMatch(/document\.cookie|localStorage|sessionStorage|indexedDB|console\.|innerHTML/);
   const manifest = JSON.parse(read('manifest.json'));
   expect(manifest.permissions).toEqual(['activeTab', 'scripting']);
-  expect(manifest).not.toHaveProperty('host_permissions');
+  expect(manifest.host_permissions).toBeUndefined();
+  expect(manifest.content_scripts).toEqual([{ matches: ['https://www.bandlab.com/*'], js: ['quiet.js', 'openlabanda-exporter.js'], world: 'MAIN' }]);
 });
 
 const tabs = () => {
@@ -757,7 +758,7 @@ test('timers run in a worker, and on the page only when there can be none', asyn
   expect([slow.asked, slow.left]).toEqual([4, 0]);
 });
 
-async function panel(site: Awaited<ReturnType<typeof mock>>, more = {}, isSignedIn = true) {
+async function panel(site: Awaited<ReturnType<typeof mock>>, more: object | ((t: ReturnType<typeof tabs>) => object) = {}, isSignedIn = true) {
   const frames: Frame[] = [];
   // BandLab's studio makes its calls while it loads.
   const body = Object.assign(new Element('body'), { append(this: Element, child: Element) {
@@ -777,20 +778,22 @@ async function panel(site: Awaited<ReturnType<typeof mock>>, more = {}, isSigned
   const { win, call } = page();
   const watched = win.XMLHttpRequest.prototype.open;
   const opened: string[] = [];
-  openPanel({
+  const bandlabPage = {
     ...t.bandlab.self, ...win, setTimeout: () => 0,
     open: (address: string) => { opened.push(address); return t.openlabHandle; },
     CSSStyleSheet: class { replaceSync() {} }, URL: { createObjectURL: (b: Blob) => { blob = b; return 'blob:x'; }, revokeObjectURL() {} },
-    document: { body, getElementById: () => null, createElement: (tag: string) => {
+    document: { body, getElementById: (id: string) => body.children.find((e) => e.id === id && e.tag !== 'removed') ?? null, createElement: (tag: string) => {
       const e = tag === 'iframe' ? new Frame(tag) : new Element(tag);
       if (tag === 'a') links.push(e);
       if (e instanceof Frame) frames.push(e);
       return e;
     } },
-    ...more,
-  }, { ...site.settings, openlab: `${OPENLAB}/studio/` });
+    ...(typeof more === 'function' ? more(t) : more),
+  };
+  const press = () => openPanel(bandlabPage, { ...site.settings, openlab: `${OPENLAB}/studio/` });
+  press();
   const find = (text: string) => body.all().find((e) => e.textContent === text)!;
-  return { ...t, body, saved: () => links.filter((e) => 'download' in e), find, call, opened, frames, isUntouched: () => win.XMLHttpRequest.prototype.open === watched, blob: () => blob, status: () => body.all().find((e) => e.attributes.role === 'status')!.textContent };
+  return { ...t, body, press, saved: () => links.filter((e) => 'download' in e), find, call, opened, frames, isUntouched: () => win.XMLHttpRequest.prototype.open === watched, blob: () => blob, status: () => body.all().find((e) => e.attributes.role === 'status')!.textContent };
 }
 
 test('the panel explains, waits for a click, then sends the song to OpenLabanda.Studio', async () => {
@@ -1218,4 +1221,132 @@ test('the file goes straight to disk where it can, and is thrown away on cancel'
   expect(p.status()).toBe('Cancelled. Nothing was saved.');
   expect(disk).toMatchObject({ closed: false, aborted: true });
   expect(disk.bytes).toBeGreaterThan(0);
+});
+
+/** The page of somebody with these songs, in a tab that the studio opened. Its timers run by themselves. */
+async function askedPanel(titles: string[], more: object = {}) {
+  vi.stubGlobal('indexedDB', new FakeDb().factory());
+  cleanUp.push(() => vi.unstubAllGlobals());
+  const site = await mock(songsOf(titles.map((name) => ({ name }))));
+  const timers = { setInterval: (f: () => void, ms: number) => setInterval(f, ms / 10), clearInterval: (t: NodeJS.Timeout) => clearInterval(t) };
+  const p = await panel(site, (t) => ({ ...LIBRARY, ...timers, opener: t.openlabHandle, ...more }));
+  const studio = Object.assign(p.openlab.self, { opener: null, ...timers }) as unknown as Window;
+  const db = new ProjectDb();
+  const tab = p.bandlabHandle as Window;
+  const main = () => p.body.all().find((e) => /^Bring .*over$/.test(e.textContent))!;
+  return {
+    ...p, site, db, studio, tab, main, types: () => p.log.map(({ data }) => data.type),
+    wait: (deleted: string[] = []) => { db.deletedAtBandlab = async () => deleted; return awaitHello(studio, tab, new AbortController().signal); },
+    receive: () => receiveLibrary(studio, db, deps, () => {}, new AbortController().signal, tab),
+  };
+}
+
+test('asked by the studio that opened this tab, it sends all songs there without another press or tab, and no deleted one', async () => {
+  const p = await askedPanel(['Tune', 'Deleted']);
+  expect(await p.wait(['song-000002'])).toBe(true);
+  expect(await p.receive()).toBeNull();
+  await expect.poll(p.status).toBe('1 of 1 songs are in OpenLabanda.Studio. Go on in its tab.');
+  expect(p.opened).toEqual([]);
+  expect(p.log.find(({ data }) => data.type === 'library')!.data).toMatchObject({ auto: true, songs: [{ id: 'song-000001', revisionId: 'rev-000001' }] });
+  expect(p.site.calls.some((c) => c.path.includes('song-000002')), 'not even looked up').toBe(false);
+  expect(p.site.isPaced()).toBe(true);
+  expect(p.frames).toHaveLength(1);
+});
+
+test('without the right answer it is the panel as always, which opens a tab of its own', async () => {
+  const p = await askedPanel(['Tune']);
+  // The studio doesn't wait. Others may say what they like.
+  p.bandlab.hear({}, OPENLAB, { openlab: 1, type: 'go', deleted: [] });
+  p.bandlab.hear(p.openlabHandle, 'https://evil.test', { openlab: 1, type: 'go', deleted: [] });
+  await expect.poll(() => (p.main() as { disabled?: boolean } | undefined)?.disabled).toBe(false);
+  expect(p.types()).toEqual(['hello', 'hello', 'hello']);
+  void p.main().click();
+  expect(p.opened, 'during the click itself').toEqual([`${OPENLAB}/studio/#receive-library`]);
+});
+
+test('songs can be chosen instead, and then go into the same tab', async () => {
+  const p = await askedPanel(['Tune', 'Deleted']);
+  p.onPost((data) => { if (data.type === 'library' && data.auto) queueMicrotask(() => void p.find('Choose songs instead').click()); });
+  await p.wait(['song-000002']);
+  expect(await p.receive()).toContain('choosing songs');
+  await expect.poll(() => p.main().hidden).toBe(false);
+  const boxes = p.body.all().filter((e) => (e as { type?: string }).type === 'checkbox') as (Element & { checked: boolean })[];
+  expect(boxes.map((b) => b.checked)).toEqual([true, false]);
+  const again = p.wait();
+  void p.main().click();
+  expect(await again).toBe(true);
+  expect(await p.receive()).toBeNull();
+  expect(p.log.findLast(({ data }) => data.type === 'library')!.data).toMatchObject({ auto: false, songs: [{ revisionId: 'rev-000001' }] });
+  expect(p.opened).toEqual([]);
+});
+
+test('another press after the end brings what is new, and one while songs are chosen changes nothing', async () => {
+  const p = await askedPanel(['Tune']);
+  await p.wait();
+  expect(await p.receive()).toBeNull();
+  await expect.poll(p.status).toContain('Go on in its tab.');
+  const [first] = p.body.children;
+  const again = p.wait();
+  p.press();
+  expect(await again).toBe(true);
+  p.onPost((data) => { if (data.type === 'library') queueMicrotask(() => void p.body.all().findLast((e) => e.textContent === 'Choose songs instead')!.click()); });
+  expect(await p.receive()).toContain('choosing songs');
+  expect(p.log.filter(({ data }) => data.type === 'library').map(({ data }) => data.auto)).toEqual([true, true]);
+  expect(first!.tag, 'one window').toBe('removed');
+  await new Promise((r) => setTimeout(r, 20));
+  const said = p.log.length;
+  p.press();
+  await new Promise((r) => setTimeout(r, 20));
+  expect([p.log.length, p.opened]).toEqual([said, []]);
+});
+
+test('when another tab of the studio is at it, it says so and lists nothing', async () => {
+  const alert = vi.fn();
+  const p = await askedPanel(['Tune'], { alert });
+  p.bandlab.hear(p.openlabHandle, OPENLAB, { openlab: 1, type: 'taken' });
+  await expect.poll(() => alert.mock.calls.flat()).toEqual([expect.stringContaining('already coming over in another tab')]);
+  expect([p.body.children.length, p.site.calls.length]).toEqual([0, 0]);
+});
+
+test.each(['Stop', 'the studio'])('a stop by %s also ends the list', async (by) => {
+  let names: string[] = [];
+  const p = await askedPanel(['Tune'], { performance: { getEntriesByType: () => names.map((name) => ({ name })) } });
+  await p.wait();
+  const over = p.receive();
+  await expect.poll(p.status).toContain('Sign in here');
+  if (by === 'Stop') await p.find('Stop').click(); else p.bandlab.hear(p.openlabHandle, OPENLAB, { openlab: 1, type: 'cancel' });
+  await expect.poll(p.status).toContain('Close this and start the exporter again.');
+  expect(await over).toContain('stopped in BandLab');
+  names = [`${BANDLAB}/api/v1.3/users/${ME}/songs?limit=30`];
+  await new Promise((r) => setTimeout(r, 100));
+  expect([p.site.calls.length, p.frames.length]).toEqual([0, 0]);
+});
+
+test('before the sign-in it says so, asks for nothing, and goes on by itself after it', async () => {
+  let names: string[] = [];
+  const p = await askedPanel(['Tune'], { performance: { getEntriesByType: () => names.map((name) => ({ name })) } });
+  await p.wait();
+  const over = p.receive();
+  await expect.poll(p.status).toContain('Sign in here, and your songs come over by themselves');
+  expect([p.site.calls.length, p.frames.length]).toEqual([0, 0]);
+  names = [`${BANDLAB}/api/v1.3/users/${ME}/songs?limit=30`];
+  expect(await over).toBeNull();
+});
+
+test('leaving the page tells the studio that more may follow', async () => {
+  const p = await askedPanel(['Tune']);
+  p.onPost((data) => { if (data.type === 'library') queueMicrotask(p.bandlab.leave); });
+  await p.wait();
+  expect(await p.receive()).toContain('went to another page');
+});
+
+test('the extension stays silent on every page that the studio isn\'t waiting for', async () => {
+  const site = await mock();
+  const alone = await panel(site, { ...LIBRARY, openlabandaQuiet: true });
+  expect([alone.body.children.length, alone.log.length]).toEqual([0, 0]);
+  const p = await askedPanel(['Tune'], { openlabandaQuiet: true });
+  await expect.poll(() => p.types().length).toBeGreaterThan(5);
+  expect([p.body.children.length, new Set(p.types())]).toEqual([0, new Set(['hello'])]);
+  expect(await p.wait()).toBe(true);
+  expect(await p.receive()).toBeNull();
 });

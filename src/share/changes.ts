@@ -6,7 +6,7 @@
  * What is personal stays out: `loop`. Sounds never leave the list of `assets`, because someone else may
  * have used one in the meantime.
  */
-import { atTempo, findTrack, fingerprint, fitsTempo, isFrozen, setTempo, soundSignature, thawed, usableMix } from '../model/ops.ts';
+import { atTempo, findTrack, fingerprint, fitsTempo, inTempo, isFrozen, setTempo, soundSignature, thawed, usableMix } from '../model/ops.ts';
 import { lane, type AutomationPoint, type Id, type Note, type Project, type Region, type Track } from '../model/types.ts';
 
 type Key = string | number;
@@ -42,12 +42,12 @@ const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) =
 // --- Finding changes ------------------------------------------------------------------------
 
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
-const scaled = new Set(['start', 'duration', 'fadeIn', 'fadeOut', 'fadeInCut', 'fadeOutCut', 'offset', 'loopLength', 'playbackRate']);
+const scaled = new Set(['start', 'duration', 'fadeIn', 'fadeOut', 'fadeInCut', 'fadeOutCut', 'offset', 'loopLength', 'loopPhase', 'playbackRate']);
 
-/** Speed distinguishes a tempo stretch from a trim. With no shared audio clips there is no evidence for stretching. */
+/** Speed distinguishes a tempo stretch from a trim. With no shared audio clips there is no evidence for stretching, and loops always do. */
 export function stretches(before: Project, after: Project): boolean {
   const rates = new Map<Id, number>();
-  for (const t of before.tracks) for (const r of t.regions) if (r.type === 'audio') rates.set(r.id, r.playbackRate);
+  for (const t of before.tracks) for (const r of t.regions) if (r.type === 'audio' && !inTempo(t, r)) rates.set(r.id, r.playbackRate);
   let votes = 0;
   for (const t of after.tracks) for (const r of t.regions) {
     const rate = rates.get(r.id);

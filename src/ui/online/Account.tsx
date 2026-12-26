@@ -16,10 +16,12 @@ import './online.css';
 
 // Fetched when someone opens them, because most of the time nobody does.
 const openBands = () => { import('./Bands.tsx').then((x) => showDialog(<x.BandsDialog />)).catch(toastError); };
+const openAccount = () => { import('./YourAccount.tsx').then((x) => showDialog(<x.AccountDialog />)).catch(toastError); };
 const openProfile = () => { import('./Profile.tsx').then((x) => showDialog(<x.ProfileDialog />)).catch(toastError); };
 Object.assign(screens, {
   signIn: (about) => showDialog(<SignInDialog about={about} />),
-  notInvited: () => showDialog(<NotInvitedDialog />),
+  notInvited: () => (useOnline.getState().me?.leaving ? openAccount() : showDialog(<NotInvitedDialog />)),
+  account: openAccount,
   name: () => showDialog(<NameDialog first />),
   band: (id) => { import('./Bands.tsx').then((x) => x.openBand(id)).catch(toastError); },
   listen: (id) => { import('./Listen.tsx').then((x) => showDialog(<x.ListenDialog id={id} />)).catch(toastError); },
@@ -31,14 +33,16 @@ export function accountItems(): MenuItem[] {
   const { me, invites } = useOnline.getState();
   if (!me) return [{ label: 'Sign in', run: () => screens.signIn('') }];
   const out: MenuItem = { label: 'Sign out', icon: 'power', run: () => { leaveAccount().catch(toastError); } };
-  if (!me.invited) return [{ label: 'Why nothing is online yet', icon: 'info', run: screens.notInvited }, 'line', out];
-  if (!me.name) return [{ label: 'Tell us your name', icon: 'pencil', run: screens.name }, 'line', out];
+  const account: MenuItem = { label: 'Your account', icon: 'lock', run: openAccount };
+  if (me.leaving) return [account, 'line', out];
+  if (!me.invited) return [{ label: 'Why nothing is online yet', icon: 'info', run: screens.notInvited }, account, 'line', out];
+  if (!me.name) return [{ label: 'Tell us your name', icon: 'pencil', run: screens.name }, account, 'line', out];
   return [
     { label: 'Your profile', icon: 'info', run: openProfile },
     { label: 'Change your name', icon: 'pencil', run: () => showDialog(<NameDialog />) },
     { label: 'Bands', icon: 'group', run: openBands },
     { label: `Online songs${invites.length ? ` (${invites.length} new)` : ''}`, icon: 'folder', run: () => showDialog(<SongsDialog />) },
-    'line', out,
+    account, 'line', out,
   ];
 }
 

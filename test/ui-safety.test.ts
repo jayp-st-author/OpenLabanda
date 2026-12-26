@@ -1,5 +1,5 @@
 /** Nothing is lost when saving fails or another tab has songs open. */
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addTrack, newProject, newTrack } from '../src/model/ops.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { disk, studio, ui } from './ui-kit.ts';
@@ -102,4 +102,60 @@ it('forgets armed automation when the song is opened again', async () => {
   ui.actions.setVolume(id, 0.5);
   ui.session.useTransportState.setState({ playing: false });
   expect(studio().project.tracks[0]).toMatchObject({ volume: 0.5, automation: {} });
+});
+
+it('takes the message away once saving works again', async () => {
+  await ui.song.openProject(newProject('Full'));
+  disk.full = true;
+  studio().edit('Rename song', (p) => ({ ...p, name: 'Fuller' }));
+  await ui.song.saveNow();
+  const shown = () => messages().some((t) => t.text.includes('no room left'));
+  expect(shown()).toBe(true);
+  disk.full = false;
+  await ui.song.saveNow();
+  expect(shown()).toBe(false);
+});
+
+describe('a new song', () => {
+  const noted = new Map<string, string>();
+  const dropped: string[] = [];
+  beforeEach(() => {
+    noted.clear();
+    dropped.length = 0;
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => noted.get(k) ?? null, setItem: (k: string, v: string) => noted.set(k, v), removeItem: (k: string) => noted.delete(k) });
+    Object.assign(ui.session.db, { dropNew: async (id: string) => { dropped.push(id); disk.songs.delete(id); }, duplicate: async (id: string) => ({ ...disk.songs.get(id)!, id: 'copy' }) });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const make = async () => { await ui.song.newSong(); return studio().project.id; };
+
+  it('leaves nothing behind when nothing was done in it, also after a reload', async () => {
+    const first = await make();
+    expect(disk.songs.has(first)).toBe(true);
+    const second = await make();
+    expect(dropped).toEqual([first]);
+    await ui.song.openSaved(second);
+    expect(dropped).toEqual([first]);
+    await ui.song.closeSong();
+    expect(dropped).toEqual([first, second]);
+  });
+  it('stays after any edit, also one that was undone, and after it was copied', async () => {
+    await make();
+    studio().edit('Change tempo', (p) => ({ ...p, bpm: 90 }));
+    await ui.song.closeSong();
+    await make();
+    studio().edit('Rename song', (p) => ({ ...p, name: 'Mine' }));
+    studio().undo();
+    await ui.song.closeSong();
+    await make();
+    await ui.song.duplicateSong();
+    await ui.song.closeSong();
+    expect(dropped).toEqual([]);
+  });
+  it('is the only kind that goes: an old empty song stays', async () => {
+    const old = newProject();
+    disk.songs.set(old.id, old);
+    await ui.song.openSaved(old.id);
+    await ui.song.closeSong();
+    expect(dropped).toEqual([]);
+  });
 });

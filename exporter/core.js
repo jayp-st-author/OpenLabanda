@@ -16,6 +16,7 @@ const SIGN_IN_LIMIT = 20_000; // ms BandLab's page may take to make a call
 const PAUSE = 60_000; // ms to wait when BandLab says "too many requests" without saying how long
 const LONGEST_PAUSE = 300_000; // ms; when BandLab asks for more, the export stops
 const WAITS = [5, 10, 20, 40, 60, 120]; // seconds between tries while there is no connection, for a whole library
+const TAKEN = 'Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.';
 const ASLEEP = 90_000; // ms without a look at the clock. Browsers let timers in the background run once a minute
 
 /**
@@ -196,6 +197,36 @@ export function createZip(write, at = 0) {
 }
 
 /**
+ * Asks the studio that opened this tab whether it waits for BandLab's songs. Nobody else can hear that or answer.
+ * @param {any} win @param {string} address @param {boolean} [isQuiet] whether nobody has pressed anything. After a change of
+ * page the studio may still be finishing a song, and a page that loads can wait for that. A person can't.
+ * @returns {Promise<{ deleted: string[] } | null>} the ids of songs that were deleted there, or null without an answer.
+ * Rejects when another tab of the studio is at it.
+ */
+export function knock(win, address, isQuiet = false) {
+  const { opener } = win;
+  if (!opener) return Promise.resolve(null);
+  const { origin } = new URL(address);
+  let tries = isQuiet ? 40 : 3;
+  return new Promise((resolve, reject) => {
+    const over = (/** @type {{ deleted: string[] } | null} */ answer) => {
+      win.clearInterval(timer);
+      win.removeEventListener('message', hear);
+      resolve(answer);
+    };
+    const hear = (/** @type {any} */ { source, origin: from, data }) => {
+      if (source !== opener || from !== origin || data?.openlab !== 1) return;
+      if (data.type === 'taken') { reject(new Error(TAKEN)); over(null); }
+      if (data.type === 'go') over({ deleted: Array.isArray(data.deleted) ? data.deleted : [] });
+    };
+    const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello', quiet: isQuiet }, origin); else over(null); };
+    win.addEventListener('message', hear);
+    const timer = win.setInterval(hello, isQuiet ? 1000 : 400);
+    hello();
+  });
+}
+
+/**
  * Where an export goes. `total` is how many files to expect at most.
  * @typedef {{
  *   begin: (manifest: any, revision: any, total: number) => unknown,
@@ -205,7 +236,7 @@ export function createZip(write, at = 0) {
  *
  * Many songs over one line. `library` answers with what is already there, `song` is the sink of one of them.
  * @typedef {{
- *   library: (songs: { revisionId: string, title: string }[]) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' }>, free: number | null }>,
+ *   library: (songs: { id?: string, revisionId: string, title: string }[], auto?: boolean) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' | 'deleted' }>, free: number | null }>,
  *   song: (revisionId: string, part: Part) => Sink,
  *   finish: (stopped: string | null, failed: Failed[]) => void,
  * }} LibrarySink
@@ -266,7 +297,7 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
     else if (data.type === 'have') answered('have', data);
     else if (data.type === 'saved') answered(`saved ${data.revisionId}`);
     else if (data.type === 'busy' && waiting) waiting.since = now();
-    else if (data.type === 'taken') fail('Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.');
+    else if (data.type === 'taken') fail(TAKEN);
     else if (data.type === 'full') fail('There is too little room left in this browser for more songs. Free up disk space, or delete songs you don\'t need for good in OpenLabanda.Studio.');
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.
@@ -291,7 +322,8 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
     closed.removeEventListener('abort', close);
   };
   const onAbort = () => {
-    post({ type: 'cancel' });
+    // With `why`, more may follow in this tab.
+    post({ type: 'cancel', ...(signal.reason?.why && { why: signal.reason.why }) });
     waiting?.reject(signal.reason);
     waiting = null;
   };
@@ -321,9 +353,9 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
       post({ type: 'end', problems, files });
       close();
     },
-    async library(songs) {
+    async library(songs, auto) {
       await start();
-      return ask('have', { type: 'library', songs: songs.map(({ revisionId, title }) => ({ revisionId, title })) });
+      return ask('have', { type: 'library', auto, songs: songs.map(({ id, revisionId, title }) => ({ id, revisionId, title })) });
     },
     song: (revisionId, part) => ({
       begin: (manifest, revision, total) => post({ type: 'begin', revisionId, part, manifest, revision, total }),
@@ -647,7 +679,7 @@ export async function exportSong({
     format: 'openlab-bandlab-export', version: 2, exportedAt: new Date(now()).toISOString(), revisionId, title,
     // Of the people only their names.
     ...(song && { song: withoutSecrets({
-      modifiedOn: text(song.modifiedOn), author: { name: nameOf(song.author) }, collaborators: list(song.collaborators).map((p) => ({ name: nameOf(p) })),
+      id: song.id, modifiedOn: text(song.modifiedOn), author: { name: nameOf(song.author) }, collaborators: list(song.collaborators).map((p) => ({ name: nameOf(p) })),
     }) }),
   };
   await sink.begin({ ...about, files, problems }, withoutSecrets(revision), total - 1);
@@ -774,23 +806,24 @@ export async function exportSong({
  *
  * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'song' | 'getHeaders'> & {
  *   getHeaders: (signal: AbortSignal, again: boolean, revisionId?: string) => Promise<Record<string, string>>,
- *   songs: Song[], sink: LibrarySink,
+ *   songs: Song[], sink: LibrarySink, auto?: boolean,
  *   onHave?: (have: Awaited<ReturnType<LibrarySink['library']>>) => void,
  *   onProgress?: (p: { fraction: number, song: string, text: string }) => void,
- * }} options `onHave` hears what is there already.
+ * }} options `onHave` hears what is there already. `auto` is true when nobody chose the songs, so that deleted ones stay away, and
+ * false when somebody did who could see which were deleted.
  * @returns {Promise<{ came: number, stopped: string | null, failed: Failed[] }>} `came` counts the songs
  * that are there now, `failed` says what is missing of which
  */
 export async function exportLibrary({
-  songs, sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, pace = libraryPace(), ...options
+  songs, sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, pace = libraryPace(), auto = undefined, ...options
 }) {
   const clock = awake(options.now);
   const lost = await lookUp(songs, { ...options, signal, clock, pace, getHeaders, onProgress });
   // One without a version goes by its own id, so that both tabs can say what is wrong with it.
   const named = songs.map((song) => ({ ...song, revisionId: song.revisionId ?? song.id ?? '', reason: lost.get(song) }));
-  const there = await sink.library(named);
+  const there = await sink.library(named, auto);
   onHave(there);
-  const queue = named.map((song) => {
+  const queue = named.filter((song) => there.songs[song.revisionId]?.done !== 'deleted').map((song) => {
     const { files, done } = there.songs[song.revisionId] ?? { files: [], done: 'no' };
     return { ...song, done, have: new Map(files.map((path) => [path.replace(/\.\w+$/, ''), path])), isLost: !!song.reason };
   });

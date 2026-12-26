@@ -299,7 +299,7 @@ beforeAll(async () => {
 
 describe('changes', () => {
   // Only a chain of tempo conversions can round times. Single forward operations and agreement stay exact.
-  const times = new Set(['start', 'time', 'duration', 'offset', 'loopLength', 'fadeIn', 'fadeOut', 'playbackRate']);
+  const times = new Set(['start', 'time', 'duration', 'offset', 'loopLength', 'loopPhase', 'fadeIn', 'fadeOut', 'playbackRate']);
   const rounded = (p: Project) => JSON.parse(JSON.stringify(p, (k, v) => times.has(k) && typeof v === 'number' ? +v.toPrecision(10) : v));
   /** There and back, over the wire. Sound signatures count too: they decide whether the original mix plays. */
   function check(before: Project, after: Project, name = ''): Change[] {
@@ -364,6 +364,12 @@ describe('changes', () => {
       for (let n = 0; n < 12; n++) after = c.pick(actions)!(after, c);
       check(before, after, `seed ${seed}`);
     }
+  });
+
+  test('loops that follow a new tempo by themselves don\'t say that recordings were stretched', () => {
+    const regions = [ops.newAudioRegion('a', 0, 4, 'Take'), ...[8, 16].map((at) => ({ ...ops.newAudioRegion('a', at, 8, 'Loop'), loopLength: 2 }))];
+    const p = ops.addTrack(ops.newProject(), { ...ops.newTrack('audio', 'Mixed'), regions });
+    for (const stretch of [false, true]) expect(diff(p, ops.setTempo(p, 90, stretch))).toEqual([{ at: [], tempo: 90, stretch }]);
   });
 
   test.each([false, true])('merged tempo steps keep only real edits (stretch %s)', (stretch) => {
@@ -510,6 +516,33 @@ describe('undo with others around', () => {
     expectAgreement(server, people);
     expect(clip(a.project, 'new')).toMatchObject({ start: 2, duration: 0.5, notes: [{ start: 0.25 }] });
     expect(server.batches.at(-1)!.changes).toEqual([{ at: [], tempo: 120, stretch: false }]);
+  });
+
+  test('a new tempo from someone else keeps my playback loop on its bars, also through undo', () => {
+    const { a, b, sync } = studio(2);
+    const loop = (start: number, end: number) => ({ start: expect.closeTo(start, 9), end: expect.closeTo(end, 9), enabled: true });
+    a.edit((p) => ({ ...p, loop: { start: 4, end: 8, enabled: true } }));
+    a.edit((p) => ({ ...p, name: 'After' }));
+    sync();
+    b.edit((p) => ops.setTempo(p, 97));
+    sync();
+    const k = 120 / 97;
+    expect([a.project.bpm, a.project.loop, a.state.past.length]).toEqual([97, loop(4 * k, 8 * k), 2]);
+    expect(b.project.loop.enabled).toBe(false);
+    a.undo();
+    expect([a.project.name, a.project.loop]).toEqual(['Song', loop(4 * k, 8 * k)]);
+    a.redo();
+    sync();
+    b.undo();
+    sync();
+    expect([a.project.bpm, a.project.loop]).toEqual([120, loop(4, 8)]);
+    // My tempo gives way to theirs. Rounding must not leave the loop as a difference between the two songs.
+    a.edit((p) => ops.setTempo(p, 101));
+    sync();
+    b.edit((p) => ops.setTempo(p, 87));
+    sync();
+    expect(a.project.loop).toEqual(loop(4 * 120 / 87, 8 * 120 / 87));
+    expect(a.state.past.at(-1)!.project.loop).toBe(a.project.loop);
   });
 
   test('a tempo drag, later edit, undo and redo all use the numbered times, including history', () => {

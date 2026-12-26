@@ -20,36 +20,55 @@ export const peopleOf = (rows: Record<string, { role: Role; name: string; band?:
   .sort((a, b) => Number(b.role === 'owner') - Number(a.role === 'owner') || a.name.localeCompare(b.name));
 export const songPeople = async (song: string) => peopleOf(await read(`members/${song}`));
 
-export async function songs(): Promise<OnlineSong[]> {
+/** `known`: from the last time, for those that can't be read just now. */
+export async function songs(known: readonly OnlineSong[] = []): Promise<OnlineSong[]> {
   const mine = Object.entries(await read<Record<string, Role>>(`mine/${(await person()).uid}`) ?? {});
-  const all = await Promise.all(mine.map(async ([id, role]): Promise<OnlineSong[]> => {
+  let failed = 0;
+  const about = async ([id, role]: [string, Role]): Promise<OnlineSong[]> => {
     try {
       const [song, at] = await Promise.all([read<{ title: string; by: string; band?: string; listen?: string; from?: { name: string; by: string } }>(`songs/${id}`), read<number>(`edits/${id}/at`)]);
       return song ? [{ id, role, name: song.title, owner: song.by, at: at ?? 0, band: song.band, listen: song.listen, from: song.from }] : [];
     } catch (e) {
       // Taken out of it just now.
       if (e instanceof Refused && e.status === 403) return [];
-      throw e;
+      // One of hundreds mustn't take the others with it. When it is all of them, nothing is known.
+      if (++failed === mine.length) throw e;
+      return known.filter((s) => s.id === id);
     }
-  }));
-  return all.flat().sort((a, b) => b.at - a.at);
+  };
+  // Someone can have hundreds, and a browser gives up when it has too many requests at once.
+  const all: OnlineSong[] = [];
+  for (let i = 0; i < mine.length; i += 50) all.push(...(await Promise.all(mine.slice(i, i + 50).map(about))).flat());
+  return all.sort((a, b) => b.at - a.at);
 }
 /** `links`: how many open invitation links there are, with which they could leave and come in anew. */
 export const setRole = (song: string, who: string, role: Access) => ask<{ links?: number }>('role', { song, person: who, role });
 /** Also how someone leaves by themselves. `links`: how many open invitation links could let them in again. */
 export const removeMember = (song: string, who: string) => ask<{ links?: number }>('remove', { song, person: who });
-export const deleteSong = (song: string) => ask('delete', { song });
+/** `as`: only while that person is signed in. */
+export const deleteSong = (song: string, as?: string, signal?: AbortSignal) => ask('delete', { song }, { as, signal });
 export const setTitle = (song: string, title: string) => ask('title', { song, title });
 
-/** Puts a song online without its sounds. Send those with `upload`. */
-export async function newSong(doc: Project): Promise<string> {
+/** In ms. Whoever put a song online without what is in it won't come back to it after this long. */
+const LEFT = 3_600_000;
+/**
+ * Puts a song online without its sounds. Send those with `upload`. `as`: only while that person is signed in. The same
+ * `key` never makes a second one: `there` says that it was online before, and nothing in it is changed. `begun`: this
+ * browser asked for it earlier and may not have heard the answer.
+ */
+export async function newSong(doc: Project, as?: string, key?: string, begun = false): Promise<{ song: string; there: boolean }> {
   const project = checkShared(doc);
-  const { song } = await ask<{ song: string }>('create', { title: project.name });
+  const { song, since } = await ask<{ song: string; since?: number }>('create', { title: project.name, ...(key && { key }) }, { as });
+  if (since !== undefined) {
+    if (await read(`saves/${song}/base/key`)) return { song, there: true };
+    // ponytail: two that find the same one left behind in the same second would both fill it. The doorman would have to say who may.
+    if (!begun && since > Date.now() - LEFT) throw new Error('This song is just going online from another device. Try again later.');
+  }
   try { await saveVersion(song, { project, number: 0 }); } catch (e) {
-    await deleteSong(song).catch(() => {});
+    await deleteSong(song, as).catch(() => {});
     throw e;
   }
-  return song;
+  return { song, there: false };
 }
 
 // --- Versions --------------------------------------------------------------------------------

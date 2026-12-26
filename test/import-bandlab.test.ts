@@ -5,6 +5,7 @@ import { addRegionAudio, frameAt, needsStretch } from '../src/engine/regions.ts'
 import { importBandlab } from '../src/import/bandlab/import.ts';
 import { finishImport } from '../src/import/finish.ts';
 import { parseRevision } from '../src/import/bandlab/parse.ts';
+import { songHash } from '../src/import/bandlab/song.ts';
 import type { ManifestFiles } from '../src/import/bandlab/parse.ts';
 import type { ImportResult } from '../src/import/types.ts';
 import { automationAt, isAsImported, updateTrack, usableMix } from '../src/model/ops.ts';
@@ -56,6 +57,14 @@ test('settings that mean something else in BandLab are translated, in automation
   expect(automationAt(curved, 2)).toBeCloseTo(1 / (2.435 - 0.2205 * 5.4), 2);
   // A choice lane carries names rather than numbers and is noted as staying still.
   expect(texts(parsed('la2aCompr', {}, { mode: [{ position: 0, value: 'limit' }] })).join(' ')).toContain('stays still');
+});
+
+test('the song is known by a hash of its own id, the same for every version of it', async () => {
+  const of = await songHash({ id: 'version-1', song: { id: 'song-1' } });
+  expect(of).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  expect(await songHash({ id: 'version-2', songId: 'song-1', song: { name: 'Tune' } })).toBe(of);
+  expect(await songHash({ id: 'version-2', song: { id: 'song-2' } })).not.toBe(of);
+  expect([await songHash({ id: 'song-1', song: null }), await songHash({}), await songHash(null)]).toEqual([of, undefined, undefined]);
 });
 
 test('song settings', () => {

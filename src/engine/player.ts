@@ -188,6 +188,12 @@ export class Player {
     if (this.runs.length) this.begin(this.from);
   }
 
+  /** Right after `setProject` with a new tempo: go on at the same beat, without a break. Seconds are `k` times as long now. */
+  retime(k: number): void {
+    this.from *= k;
+    if (this.runs.length) this.begin(undefined, 0, k);
+  }
+
   private halt(at: number): void {
     clearInterval(this.timer);
     for (const run of this.runs) run.stop(at);
@@ -196,7 +202,7 @@ export class Player {
   }
 
   /** Start playback after `wait` seconds of counting in; without a position, seamlessly from what is playing. */
-  private begin(from?: number, wait = 0): void {
+  private begin(from?: number, wait = 0, k = 1): void {
     const graph = this.graph!;
     const { loop } = this.project!;
     if (this.clickOn || wait) this.makeClicks();
@@ -205,8 +211,8 @@ export class Player {
     const off = from === undefined || this.runs.length ? 0 : Math.round((from - wait) * sampleRate) - soon;
     const at = (soon + (((off % QUANTUM) + QUANTUM) % QUANTUM)) / sampleRate;
     // The timeline second that belongs at `at`; before the first sound during a count-in.
-    const zero = from === undefined ? this.timeAt(at + graph.latency) : from - wait;
-    const start = from ?? Math.max(zero, at < this.runs[0]!.at ? this.runs[0]!.from : 0);
+    const zero = from === undefined ? this.timeAt(at + graph.latency) * k : from - wait;
+    const start = from ?? Math.max(zero, at < this.runs[0]!.at ? this.runs[0]!.from * k : 0);
     const length = loop.end - loop.start;
     const loops = loop.enabled && length >= MIN_LOOP;
     // Taking over from sound that is playing, it fades in while that fades out. That sound may also be from
@@ -215,7 +221,7 @@ export class Player {
     this.faded = fade;
     this.halt(at);
     this.from = start;
-    this.pinned = from !== undefined || zero !== start;
+    this.pinned = from !== undefined || zero !== start || k !== 1;
     this.laps = this.laps.filter((l) => l.at < at);
     this.runs = [];
     if (!this.sound(() => this.enter(graph.schedule(start, at + start - zero, loops && start < loop.end ? loop.end : Infinity, start, fade)))) return;

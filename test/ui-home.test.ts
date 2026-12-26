@@ -360,3 +360,16 @@ describe('downloading the mix', () => {
     expect(saved).toEqual([]);
   });
 });
+
+it('is as far down as before when a song closes again', async () => {
+  await Promise.all(Array.from({ length: 5 }, (_, i) => db.save(madeUpSong(i))));
+  const list = (s: Shown) => s.all('div').find((el) => attribute(el, 'className') === 'home-body')!;
+  const s = await home();
+  list(s).scrollTop = 3675;
+  fire(list(s), 'onScroll');
+  s.close();
+  const back = await home();
+  expect(list(back).scrollTop).toBe(3675);
+  list(back).scrollTop = 0;
+  fire(list(back), 'onScroll');
+});

@@ -1,5 +1,5 @@
 /** What the transport shows while it counts in, and dragging a loop on the ruler. */
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { attribute, closeAll, fire, refresh, show } from './dock-kit.ts';
 import { addTrack, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
@@ -41,6 +41,28 @@ test('counts the beats down to 1, and then shows the place again', async () => {
   expect(shown(12.6)).toEqual([['1.2.20', '0:00.6'], false]);
   expect(bar.find('Stop recording')).toBeDefined();
   await toggleRecording();
+});
+
+test.each([['a marker', 300, 185], ['a loop edge', 400, 165], ['the loop', 200, 165], ['a new range', 600, 185]])('Escape takes back a drag of %s, and keeps what can be redone', (what, x, y) => {
+  studio().edit('Start', (p) => ({ ...p, loop: { start: 1, end: 4, enabled: true }, markers: [{ id: 'm', time: 3, name: 'Verse' }] }));
+  studio().edit('Rename', (p) => ({ ...p, name: 'Later' }));
+  studio().undo();
+  const { project, past, future } = studio();
+  // The width of a marker's name is measured on a canvas, which the stand-in doesn't have.
+  const make = vi.spyOn(document, 'createElement').mockReturnValue({ getContext: () => ({ measureText: () => ({ width: 30 }) }) } as unknown as HTMLElement);
+  const ruler = show(Ruler, {}).get('Playhead');
+  fire(ruler, 'onPointerDown', { clientX: x, clientY: y });
+  make.mockRestore();
+  fire(ruler, 'onPointerMove', { clientX: x + 150, clientY: y });
+  expect(studio().project).not.toBe(project);
+  if (what === 'a marker') expect(studio().project.markers[0]!.time).toBeCloseTo(4.5);
+  const key = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' });
+  window.dispatchEvent(key);
+  fire(ruler, 'onPointerMove', { clientX: x + 200, clientY: y });
+  fire(ruler, 'onPointerUp', { clientX: x + 200, clientY: y });
+  expect(key.defaultPrevented).toBe(true);
+  expect(studio().project).toBe(project);
+  expect([studio().past, studio().future]).toEqual([past, future]);
 });
 
 test.each(['mouse', 'touch'])('with Loop off, a drag along the top of the ruler makes the range that was dragged (%s)', (pointerType) => {

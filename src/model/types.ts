@@ -96,6 +96,8 @@ export interface RestTrack {
 export interface Origin {
   app: 'bandlab';
   revisionId: string;
+  /** The song there, the same for every version of it, as `songHash` makes it. Absent in songs from before that was kept. */
+  song?: string;
   importedAt: string;
   /** The other app's own finished mix, for comparison. */
   mixdownAssetId: Id | null;
@@ -293,6 +295,8 @@ interface RegionBase {
   offset: number;
   /** Timeline length of one repeat; 0 means the region does not loop. */
   loopLength: number;
+  /** Timeline seconds of the first repeat that lie before the clip begins, 0 if not given. More than one repeat counts as the rest. */
+  loopPhase?: number;
   gain: number;
   /** Seconds of the whole fades, which may reach beyond the clip: a cut inside one leaves its slope as it is. */
   fadeIn: number;
@@ -313,6 +317,8 @@ export interface AudioRegion extends RegionBase {
   pitchShift: number;
   /** When true, `playbackRate` changes speed but not pitch. */
   preservePitch: boolean;
+  /** Its sound has a known tempo and was put in at the song's, so it always follows when that changes. */
+  inTempo?: boolean;
   reversed: boolean;
   /**
    * Sung notes that were moved, steadied or sliced. In order, never overlapping. They belong to the sound and not

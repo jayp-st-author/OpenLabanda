@@ -22,6 +22,8 @@ export interface StudioState {
   future: Step[];
   /** Consecutive edits with the same key, such as one knob drag, undo as one. */
   mergeKey: string | null;
+  /** The redo steps there were before the edits with this key, for when they are cancelled. */
+  aside: Step[];
   selection: Selection;
   /** Edits since the last save. */
   dirty: boolean;
@@ -31,6 +33,8 @@ export interface StudioState {
   edit(label: string, change: (p: Project) => Project, mergeKey?: string): void;
   /** Call when a drag ends, so the next one gets its own undo step. */
   endGesture(): void;
+  /** Take back the edits with this key as if they had never been: unlike after `undo`, there is nothing to redo, and what there was comes back. */
+  cancelGesture(key: string): void;
   undo(): void;
   redo(): void;
   /**
@@ -81,10 +85,11 @@ export const useStudio = create<StudioState>((set) => ({
   past: [],
   future: [],
   mergeKey: null,
+  aside: [],
   selection: nothing,
   dirty: false,
 
-  open: (project) => set({ project, past: [], future: [], mergeKey: null, selection: nothing, dirty: false }),
+  open: (project) => set({ project, past: [], future: [], mergeKey: null, aside: [], selection: nothing, dirty: false }),
 
   edit: (label, change, mergeKey) => set((s) => {
     const project = change(s.project);
@@ -95,12 +100,20 @@ export const useStudio = create<StudioState>((set) => ({
       past: merge ? s.past : [...s.past.slice(1 - HISTORY_LIMIT), { project: s.project, label }],
       future: [],
       mergeKey: mergeKey ?? null,
+      aside: merge ? s.aside : mergeKey === undefined ? [] : s.future,
       selection: prune(s.selection, project),
       dirty: true,
     };
   }),
 
-  endGesture: () => set({ mergeKey: null }),
+  endGesture: () => set({ mergeKey: null, aside: [] }),
+
+  // `dirty` stays: the song may have been saved in the middle of it.
+  cancelGesture: (key) => set((s) => {
+    const step = s.past.at(-1);
+    if (s.mergeKey !== key || !step) return s;
+    return { project: step.project, past: s.past.slice(0, -1), future: s.aside, mergeKey: null, aside: [], selection: prune(s.selection, step.project) };
+  }),
 
   undo: () => set((s) => {
     const step = s.past.at(-1);
@@ -124,8 +137,8 @@ export const useStudio = create<StudioState>((set) => ({
     const project = change(s.project);
     // From now outwards, each song shares with its neighbour what is equal, so a step without effect shows.
     const gone = new Set<Step>();
-    const outwards = (steps: Step[]): Step[] => {
-      let near = project;
+    const outwards = (steps: Step[], from = project): Step[] => {
+      let near = from;
       return steps.toReversed().flatMap((step) => {
         const song = reuse(near, change(step.project));
         if (song === near) { gone.add(step); return []; }
@@ -135,12 +148,15 @@ export const useStudio = create<StudioState>((set) => ({
     };
     const past = outwards(s.past);
     const future = outwards(s.future);
+    // Without the step its gesture began with, the rest of the gesture needs a new one.
+    const cut = s.past.length > 0 && gone.has(s.past.at(-1)!);
+    // These follow the song from before the gesture.
+    const aside = outwards(s.aside, cut ? project : past.at(-1)?.project);
     const unchanged = (now: Step[], before: Step[]) => now.length === before.length && now.every((step, i) => step === before[i]);
-    if (project === s.project && unchanged(past, s.past) && unchanged(future, s.future)) return s;
+    if (project === s.project && unchanged(past, s.past) && unchanged(future, s.future) && unchanged(aside, s.aside)) return s;
     return {
-      project, past, future,
-      // Without the step its gesture began with, the rest of the gesture needs a new one.
-      mergeKey: s.past.length && gone.has(s.past.at(-1)!) ? null : s.mergeKey,
+      project, past, future: cut && aside.length ? aside : future, aside: cut ? [] : aside,
+      mergeKey: cut ? null : s.mergeKey,
       selection: prune(s.selection, project),
       dirty: s.dirty || project !== s.project,
     };

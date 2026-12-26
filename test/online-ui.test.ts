@@ -12,7 +12,7 @@ const line = vi.hoisted(() => {
   const on = new Map<string, { tell(value: unknown): void; refuse(): void }>();
   return { on, fb: { ref: (_: unknown, path: string) => path, query: (path: string) => path, orderByChild() {}, limitToLast() {}, serverTimestamp: () => 'now', onValue: (path: string, tell: (x: { val(): unknown }) => void, refuse: () => void) => { on.set(path, { tell: (value) => tell({ val: () => value }), refuse }); return () => { on.delete(path); }; } } };
 });
-vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), forgotPassword: vi.fn(), signOut: vi.fn(), watchPerson: vi.fn(async () => () => {}) }));
+vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), signInAgain: vi.fn(), hasPassword: vi.fn(async () => true), forgotPassword: vi.fn(), signOut: vi.fn(), ready: vi.fn(async () => {}), watchPerson: vi.fn(async () => () => {}) }));
 vi.mock('../src/online/client.ts', () => ({
   ask: async (what: string, about: unknown) => { answers.asked.push([what, about]); const it = answers.of[what] ?? []; if (it instanceof Error) throw it; return it; }, read: async (path: string) => answers.at[path] ?? null, write: async (values: unknown) => { answers.asked.push(['write', values]); }, client: async () => ({ fb: line.fb, db: {} }), holdLine: () => () => {}, person: async () => ({ uid: 'a0', reload: async () => {}, getIdToken: async () => 'token' }),
   Refused: class extends Error { constructor(message: string, readonly status: number) { super(message); } }, DENIED: 'private',
@@ -34,6 +34,7 @@ const { Home } = await import('../src/ui/home/Home.tsx');
 const { transport, useView } = await import('../src/ui/session.ts');
 const { outlines } = await import('../src/ui/online/Others.tsx');
 const { keep } = await import('../src/ui/online/keep.ts');
+const { useQueue } = await import('../src/ui/online/queue.ts');
 
 const ANNA = { id: 'a0', name: 'Anna Ray' };
 const BEN = { id: 'b0', name: 'Ben Oh' };
@@ -67,6 +68,36 @@ it('another account ends what goes on for the one before at once, also while nob
   tell({ uid: 'b0', email: 'ben@example.test' });
   await vi.waitFor(() => expect(useOnline.getState().me).toBeNull());
   off();
+});
+
+it('coming back to the tab looks at the online songs at most once a minute', async () => {
+  const { refreshLists, watchOnline } = await import('../src/ui/online/session.ts');
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const realPage = globalThis.document;
+  vi.stubGlobal('document', page);
+  vi.useFakeTimers({ toFake: ['Date'], now: at });
+  const off = watchOnline();
+  await refreshLists();
+  const looks = () => answers.asked.filter(([what]) => what === 'waiting').length;
+  const before = looks();
+  const back = async () => { page.dispatchEvent(new Event('visibilitychange')); await settle(); return looks() - before; };
+  expect(await back()).toBe(0);
+  vi.setSystemTime(at + 61_000);
+  expect(await back()).toBe(1);
+  off();
+  vi.stubGlobal('document', realPage);
+});
+
+it('the Library doesn\'t say that songs stay here while those from BandLab go online, or have gone', () => {
+  const s = show(Home, { openFiles() {} });
+  expect(s.text()).toContain('What you share is online too, and so are your songs from BandLab');
+  useQueue.setState({ choice: { on: false, told: true, paused: false }, all: 3, waiting: new Set(['x']) });
+  refresh();
+  expect(s.text()).toContain('so are songs from BandLab that went online before');
+  useQueue.setState({ all: 1 });
+  refresh();
+  expect(s.text()).toContain('Only what you share goes online.');
+  useQueue.setState({ choice: { on: true, told: false, paused: false }, all: 0, waiting: new Set() });
 });
 
 it('signs in, and says in plain words why it didn\'t work', async () => {
@@ -436,6 +467,16 @@ it('a song comes back with its newest name: from the Library, or as it was befor
   await db.rename(project.id, 'Newest name');
   expect((await sharing.load(project.id))!.name).toBe('Newest name');
   await keep.remove(project.id);
+
+  // Another tab has it, with a tempo that wasn't sent. This one begins at the server's tempo, with the loop on the same bars.
+  const slot = crypto.randomUUID();
+  const faster = { ...project, bpm: 240, loop: { start: 1, end: 2, enabled: true } };
+  await keep.put(link, slot, { project, number: 1, shown: faster, client: 'c', n: 0, sent: null, rounded: true });
+  let free = () => {};
+  await new Promise<void>((held) => { void navigator.locks.request(`openlab-online-${slot}`, () => new Promise<void>((done) => { free = done; held(); })); });
+  expect(await sharing.load(project.id)).toMatchObject({ bpm: 120, loop: { start: 2, end: 4, enabled: true } });
+  free();
+  await keep.remove(project.id);
 });
 
 it('keeps what a listener recorded in a song of their own, and says so', async () => {
@@ -452,6 +493,142 @@ it('keeps what a listener recorded in a song of their own, and says so', async (
   expect(copy!.id).not.toBe(project.id);
   expect((await db.load(copy!.id)).assets).toEqual({ take });
   expect(await (await db.asset('take'))!.text()).toBe('sound');
+});
+
+const { AccountDialog } = await import('../src/ui/online/YourAccount.tsx');
+const { ListenDialog } = await import('../src/ui/online/Listen.tsx');
+const { DialogHost, closeDialog } = await import('../src/ui/dialogs/ask.tsx');
+const { screens } = await import('../src/ui/online/session.ts');
+const { Refused } = await import('../src/online/client.ts');
+
+it('says before deleting an account what others lose and what isn\'t here, asks for the word and a new sign-in, and keeps the songs', async () => {
+  const { db } = await import('../src/ui/session.ts');
+  const { signInAgain, signOut } = await import('../src/online/auth.ts');
+  const kept = newProject('Kept here');
+  await db.save(kept);
+  const link = { id: kept.id, song: 's1', person: 'a0', name: 'Kept here', role: 'owner' as const, messages: [], seen: 0 };
+  await keep.put(link);
+  await keep.put({ ...link, id: 'of-ben', person: 'b0' });
+  await db.saveSound({ id: 'rain', name: 'Rain', tags: [], bpm: null, key: null, duration: 1, ext: 'wav', addedAt: 1, account: 'a0', file: new Blob(['x']) } as never);
+  localStorage.setItem('openlab:own-sounds', JSON.stringify({ a0: { on: true, gone: {} }, b0: { on: true, gone: {} } }));
+  answers.at = {
+    'mine/a0': { s1: 'owner', s2: 'owner', s3: 'editor' }, 'songs/s1': { title: 'Kept here', owner: 'a0' }, 'songs/s2': { title: 'Only online', owner: 'a0' }, 'songs/s3': { title: 'Bens song', owner: 'b0' },
+    'members/s1': { a0: { role: 'owner', name: 'Anna Ray' }, b0: { role: 'editor', name: 'Ben Oh' } }, 'members/s2': { a0: { role: 'owner', name: 'Anna Ray' } },
+  };
+  const host = show(DialogHost, {});
+  const account = show(AccountDialog, {});
+  expect(account.text()).toContain('anna@example.test');
+  expect(account.text()).not.toContain('Reported songs');
+  fire(account.get('Delete account'), 'onClick');
+  await vi.waitFor(() => { refresh(); expect(host.text()).toContain('Kept here, with Ben Oh'); });
+  expect(host.text()).toMatch(/aren't in this browser.*Only online/);
+  expect(host.text()).not.toContain('Bens song');
+  const button = () => host.get('Delete everything');
+  type(host.all('input')[0]!, 'delete');
+  expect(attribute(button(), 'disabled')).toBe(true);
+  type(host.all('input')[0]!, 'DELETE');
+  expect(attribute(button(), 'disabled')).toBe(false);
+
+  answers.of.deleteAccount = new Refused('Sign in again first.', 401);
+  await submit(host);
+  await vi.waitFor(() => { refresh(); expect(field(host, 'password')).toBeDefined(); });
+  expect([signOut, signInAgain].map((x) => vi.mocked(x).mock.calls.length)).toEqual([0, 0]);
+  expect((await keep.links()).some((l) => l.id === kept.id)).toBe(true);
+  type(field(host, 'password'), 'secret-1');
+  let left = 2;
+  Object.defineProperty(answers.of, 'deleteAccount', { get: () => ({ done: !left-- }), configurable: true });
+  await submit(host);
+  await vi.waitFor(() => expect(signOut).toHaveBeenCalledOnce());
+  expect(signInAgain).toHaveBeenCalledWith('secret-1');
+  expect(answers.asked.filter(([what]) => what === 'deleteAccount')).toHaveLength(4);
+  // The song is an ordinary one now, and what belongs to another account here is left alone.
+  expect((await db.list()).some((x) => x.id === kept.id)).toBe(true);
+  expect((await keep.links()).map((l) => l.id)).toEqual(expect.not.arrayContaining([kept.id]));
+  expect((await keep.links()).some((l) => l.id === 'of-ben')).toBe(true);
+  expect((await db.sounds()).find((x) => x.id === 'rain')?.account).toBeUndefined();
+  expect(JSON.parse(localStorage.getItem('openlab:own-sounds')!)).toEqual({ b0: { on: true, gone: {} } });
+  await keep.remove('of-ben');
+  closeDialog();
+});
+
+it('an account whose deletion broke off can only be deleted further', async () => {
+  useOnline.setState({ me: { ...ANNA, name: null, email: 'anna@example.test', verified: true, invited: false, admin: false, leaving: true } });
+  const s = show(AccountDialog, {});
+  expect(s.text()).toContain('was interrupted');
+  expect(attribute(s.get('Delete the rest'), 'disabled')).toBe(false);
+  const { accountItems } = await import('../src/ui/online/Account.tsx');
+  expect(accountItems().map((x) => (typeof x === 'object' && 'label' in x ? x.label : x))).toEqual(['Your account', 'line', 'Sign out']);
+});
+
+it('goes on in the same tab when deleting the account breaks off', async () => {
+  useOnline.setState({ me: { ...ANNA, email: 'anna@example.test', verified: true, invited: true, admin: false } });
+  answers.at = {};
+  answers.of = { deleteAccount: new Refused('Something went wrong in the online studio.', 500), who: { verified: true, invited: true, admin: false, name: ANNA.name } };
+  const host = show(DialogHost, {});
+  fire(show(AccountDialog, {}).get('Delete account'), 'onClick');
+  await vi.waitFor(() => { refresh(); expect(host.text()).not.toContain('Looking at your songs'); });
+  type(host.all('input')[0]!, 'DELETE');
+  answers.of.who = { verified: true, invited: false, admin: false, name: null, leaving: true };
+  await submit(host);
+  await vi.waitFor(() => { refresh(); expect(host.text()).toContain('was interrupted'); });
+  expect(host.text()).toContain('Something went wrong');
+  expect(attribute(host.get('Delete the rest'), 'disabled')).toBe(false);
+  closeDialog();
+});
+
+it('allows going on when the songs can\'t be looked up because deleting has begun', async () => {
+  useOnline.setState({ me: { ...ANNA, email: 'anna@example.test', verified: true, invited: true, admin: false } });
+  Object.defineProperty(answers, 'at', { get() { throw new Refused('This song is private.', 403); }, configurable: true });
+  answers.of = { who: { verified: true, invited: false, admin: false, name: null, leaving: true } };
+  const host = show(DialogHost, {});
+  fire(show(AccountDialog, {}).get('Delete account'), 'onClick');
+  await vi.waitFor(() => { refresh(); expect(attribute(host.get('Delete the rest'), 'disabled')).toBe(false); });
+  Object.defineProperty(answers, 'at', { value: {}, writable: true, configurable: true });
+  closeDialog();
+});
+
+it('somebody else\'s published song can be reported, and whoever runs the studio decides', async () => {
+  const song = { id: 'p1', name: 'Loud', text: '', picture: null, people: [], seconds: 10, at, copy: false, mine: false, by: { name: 'Ben Oh', handle: null } };
+  answers.of = { listen: { ...song, mine: true } };
+  const own = show(ListenDialog, { id: 'p1' });
+  await vi.waitFor(() => { refresh(); expect(own.text()).toContain('Ben Oh'); });
+  expect(own.find('Report')).toBeUndefined();
+
+  answers.of = { listen: song, report: {}, reportEnd: {}, reports: [{ id: 'p1', name: 'Loud', by: 'Ben Oh', at: 7, reports: [{ reason: 'other', text: 'Not music', name: 'Cleo', at: 7 }] }] };
+  const host = show(DialogHost, {});
+  const page = show(ListenDialog, { id: 'p1' });
+  await vi.waitFor(() => { refresh(); expect(page.find('Report')).toBeDefined(); });
+  fire(page.get('Report'), 'onClick');
+  await settle();
+  fire(host.all('select')[0]!, 'onChange', { target: { value: 'other', blur() {}, matches: () => true } });
+  await settle();
+  expect(attribute(host.get('Send report'), 'disabled')).toBe(true);
+  type(host.all('textarea')[0]!, ' Not music ');
+  await submit(host);
+  expect(answers.asked).toContainEqual(['report', { id: 'p1', reason: 'other', text: 'Not music' }]);
+  closeDialog();
+
+  useOnline.setState((s) => ({ me: { ...s.me!, admin: true, owner: true } }));
+  const account = show(AccountDialog, {});
+  await vi.waitFor(() => { refresh(); expect(account.text()).toMatch(/Loud.*By Ben Oh.*Something else.*Not music.*Cleo/); });
+  const listen = vi.spyOn(screens, 'listen').mockImplementation(() => {});
+  fire(account.get('Open Loud'), 'onClick');
+  expect(listen).toHaveBeenCalledWith('p1');
+  fire(account.get('Dismiss the reports of Loud'), 'onClick');
+  await vi.waitFor(() => expect(answers.asked).toContainEqual(['reportEnd', { id: 'p1', at: 7 }]));
+  fire(account.get('Take down Loud'), 'onClick');
+  await settle();
+  // Asked first.
+  expect(answers.asked).not.toContainEqual(['reportEnd', { id: 'p1', down: true }]);
+  fire(host.get('Take it down'), 'onClick');
+  await vi.waitFor(() => expect(answers.asked).toContainEqual(['reportEnd', { id: 'p1', down: true }]));
+  closeDialog();
+});
+
+it('links to privacy and terms where someone signs in, in the account and in the Library', () => {
+  for (const s of [show(SignInDialog, {}), show(AccountDialog, {}), show(Home, { openFiles() {} })]) {
+    expect(s.all('a').map((a) => attribute(a, 'href')).filter((x) => /privacy|terms/.test(String(x))).sort()).toEqual(['./privacy.html', './terms.html']);
+  }
 });
 
 it('shows nothing of all this where no server is set up', async () => {

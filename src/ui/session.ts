@@ -6,6 +6,7 @@ import { AudioStore } from '../engine/audio-store.ts';
 import { Player } from '../engine/player.ts';
 import { ProjectDb } from '../storage/db.ts';
 import { toast } from './toast.ts';
+import { keepBars } from './view.ts';
 
 export { onFrame } from './frame.ts';
 export { toast, toastError } from './toast.ts';
@@ -72,7 +73,13 @@ player.onHeardMix = (heardMix) => useTransportState.setState({ heardMix });
 player.onError = (error) => { toast({ text: error.message, tone: 'error' }); };
 // A drag can edit the song hundreds of times a second; the player needs only the latest.
 useStudio.subscribe((s, old) => {
-  if (s.project !== old.project && !timer) timer = window.setTimeout(() => void syncPlayer(), 30);
+  const k = old.project.bpm / s.project.bpm;
+  // Whoever changed the tempo, and by undo too. A recording goes on in one line.
+  if (k !== 1 && s.project.id === old.project.id && !useTransportState.getState().recording) {
+    void syncPlayer();
+    player.retime(k);
+    keepBars(k);
+  } else if (s.project !== old.project && !timer) timer = window.setTimeout(() => void syncPlayer(), 30);
 });
 
 export const transport = {

@@ -144,7 +144,7 @@ export const tokenOf = (who: Who, change: Json = {}, now?: number): string => `$
 
 export const jsonOf = async (r: Response): Promise<{ status: number; body: any }> => ({ status: r.status, body: await r.json() });
 /** Sends requests to where they belong; anything else is an error, so no test ever leaves this computer. */
-export const network = ({ database, bucket }: { database: (r: Request) => Promise<Response>; bucket: (r: Request) => Promise<Response> }): Fetch => (async (to: string | URL | Request, init?: RequestInit) => {
+export const network = ({ database, bucket, accounts }: { database: (r: Request) => Promise<Response>; bucket: (r: Request) => Promise<Response>; accounts?: (r: Request) => Promise<Response> }): Fetch => (async (to: string | URL | Request, init?: RequestInit) => {
   const request = new Request(to, init);
   const { host } = new URL(request.url);
   if (host === 'oauth2.googleapis.com') {
@@ -152,6 +152,7 @@ export const network = ({ database, bucket }: { database: (r: Request) => Promis
     if (!JSON.parse(Buffer.from(claims!, 'base64url').toString()).scope.includes('firebase.database')) return new Response('', { status: 400 });
     return Response.json({ access_token: 'owner', expires_in: 3600 });
   }
+  if (host === 'identitytoolkit.googleapis.com' && accounts) return accounts(request);
   if (host === 'database.test' || host === process.env.FIREBASE_DATABASE_EMULATOR_HOST) return database(request);
   if (host.endsWith('bucket.test') || host.startsWith('127.0.0.1')) return bucket(request);
   throw new Error(`Nothing may go to ${host}`);
@@ -175,13 +176,22 @@ export const listen = async (handle: (r: Request) => Promise<Response>): Promise
 };
 
 /** Doorman, database and bucket, with a clock that can be moved. */
-export function studio({ env, part, total, own }: { env?: Record<string, string>; part?: number; total?: number; own?: number } = {}) {
+export function studio({ env, part, total, day, own }: { env?: Record<string, string>; part?: number; total?: number; day?: number; own?: number } = {}) {
   const clock = { ahead: 0 };
   const now = () => Date.now() + clock.ahead;
   const database = new Database(now);
   const bucket = new Bucket(now);
-  const net = network({ database: (r) => database.handle(r), bucket: (r) => bucket.handle(r) });
-  const door = doorman(settings(env), { fetch: net, now, ...(part ? { part } : {}), ...(total ? { total } : {}), ...(own ? { own } : {}) });
+  /** Whose sign-ins were deleted at Google. */
+  const ended: string[] = [];
+  const accounts = async (r: Request) => {
+    const { localId } = await r.json() as { localId: string };
+    if (r.url !== `https://identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:delete` || r.headers.get('authorization') !== 'Bearer owner') return Response.json({}, { status: 403 });
+    if (ended.includes(localId)) return Response.json({ error: { message: 'USER_NOT_FOUND' } }, { status: 400 });
+    ended.push(localId);
+    return Response.json({});
+  };
+  const net = network({ database: (r) => database.handle(r), bucket: (r) => bucket.handle(r), accounts });
+  const door = doorman(settings(env), { fetch: net, now, ...(part ? { part } : {}), ...(total ? { total } : {}), ...(day ? { day } : {}), ...(own ? { own } : {}) });
   const ask = asker(door);
-  return { clock, now, database, bucket, net, door, ask: (who: Who | string | null, body: Json) => ask(who && typeof who === 'object' ? tokenOf(who, {}, now()) : who, body) };
+  return { clock, now, ended, database, bucket, net, door, ask: (who: Who | string | null, body: Json) => ask(who && typeof who === 'object' ? tokenOf(who, {}, now()) : who, body) };
 }

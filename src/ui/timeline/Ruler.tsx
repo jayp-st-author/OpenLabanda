@@ -7,6 +7,7 @@ import { useStudio } from '../../model/store.ts';
 import { createMarker, edit, endGesture, selectedIds, song } from '../actions.ts';
 import { askText } from '../dialogs/ask.tsx';
 import { type MenuItem, openMenu } from '../controls.tsx';
+import { useEscape } from '../escape.ts';
 import { loopAround, removeMarker, setLoopRange, updateMarker } from '../edits.ts';
 import { formatBars } from '../format.ts';
 import { barStride, divisionSeconds, gridLines, numbersBeats } from '../grid.ts';
@@ -59,14 +60,15 @@ export function paintRuler(ctx: CanvasRenderingContext2D, width: number, p: Proj
   ctx.fillRect(0, HEIGHT - 1, width, 1);
 }
 
-const measure = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+let measure: CanvasRenderingContext2D | null = null;
 function markerAt(x: number, y: number): Marker | undefined {
-  if (y < 25 || !measure) return undefined;
-  measure.font = `500 11px ${FONT}`;
+  if (y < 25 || !song().markers.length) return undefined;
+  const ctx = measure ??= document.createElement('canvas').getContext('2d')!;
+  ctx.font = `500 11px ${FONT}`;
   const { pps, scrollX } = useView.getState();
   return song().markers.findLast((m) => {
     const left = m.time * pps - scrollX;
-    return x >= left - 2 && x <= left + measure.measureText(m.name).width + 12;
+    return x >= left - 2 && x <= left + ctx.measureText(m.name).width + 12;
   });
 }
 
@@ -118,6 +120,12 @@ export function Ruler() {
   const drag = useRef<Drag | null>(null);
   /** The menu key was pressed, and not the right mouse button. */
   const byKey = useRef(false);
+  useEscape(() => {
+    const d = drag.current;
+    drag.current = null;
+    if (d) useStudio.getState().cancelGesture(d.key);
+    return !!d;
+  });
   useRedraw(canvas, (ctx, width, height) => {
     // Phones make it taller, for the finger; what it shows stays at the bottom.
     ctx.fillStyle = '#211d1a';

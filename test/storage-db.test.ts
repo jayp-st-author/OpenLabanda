@@ -50,6 +50,14 @@ test('copies share audio, which goes with the last user', async () => {
   expect([stored(), await db.list()]).toEqual([[], []]);
 });
 
+test('every copy gets a name of its own', async () => {
+  const a = song('A');
+  await db.save(a);
+  const copies = [await db.duplicate(a.id), await db.duplicate(a.id)];
+  copies.push(await db.duplicate(copies[0]!.id));
+  expect(copies.map((c) => c.name)).toEqual(['A copy', 'A copy 2', 'A copy 3']);
+});
+
 test('versions keep their audio and can be restored, twice', async () => {
   const a = song('A', 'x');
   await db.save(a, files('x'));
@@ -453,4 +461,16 @@ describe('what the Library shows', () => {
     expect(list.get('C')!.about).toBeUndefined();
     vi.mocked(console.error).mockRestore();
   });
+});
+
+test('drops a new song only if it was saved once and has no versions', async () => {
+  const [fresh, again, versioned, full] = [song('A'), song('B'), song('C'), song('D', 'x')];
+  for (const p of [fresh, again, versioned]) await db.save(p);
+  await db.save(full, files('x'));
+  await new Promise((r) => setTimeout(r, 5));
+  await db.save(again);
+  await db.snapshot(versioned.id, 'One');
+  for (const p of [fresh, again, versioned, full]) await db.dropNew(p.id);
+  expect((await db.list()).map((s) => s.name).sort()).toEqual(['B', 'C', 'D']);
+  await db.dropNew('unknown');
 });

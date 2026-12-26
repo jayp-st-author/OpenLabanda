@@ -35,9 +35,9 @@ function spotAt(e: globalThis.DragEvent, sound: Sound, placeOf: PlaceOf): { drop
     if (sound.type === 'audio') await sound.file();
     putOnPad(sound, Number(slot.dataset.loopPad));
   } } : null;
+  const sampler = at.closest<HTMLElement>('.dock-sampler'), pad = sampler && at.closest<HTMLElement>('[data-pad]');
+  if (pad) return { drop: () => soundToPad(sound, sampler.dataset.track!, Number(pad.dataset.pad)), light: pad };
   if (sound.type !== 'loop') {
-    const sampler = at.closest<HTMLElement>('.dock-sampler'), pad = sampler && at.closest<HTMLElement>('[data-pad]');
-    if (pad) return { drop: () => soundToPad(sound, sampler.dataset.track!, Number(pad.dataset.pad)), light: pad };
     const row = at.closest('.dock-grid-row'), drum = row?.querySelector<HTMLElement>('[data-pad]');
     // The same track as in useDockTrack.
     const track = song().tracks.find((t) => t.id === useView.getState().heldDock) ?? currentTrack();
