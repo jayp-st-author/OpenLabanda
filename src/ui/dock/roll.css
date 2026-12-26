@@ -26,17 +26,21 @@
 .dock-patterns h3 { padding: 4px 8px 2px; color: var(--dim); font-weight: 500; }
 .dock-patterns .dock-picker-row > button:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .dock-patterns .dock-picker-row > button:first-child:focus-visible { outline-offset: -2px; }
-.dock-grid { position: relative; width: 100%; padding: 0 8px 8px 0; touch-action: none; user-select: none; }
-.dock-grid-head { position: sticky; top: 0; z-index: 3; height: 18px; margin-left: 150px; background: var(--panel); color: var(--dim); font-size: 11px; }
+.dock-grid {
+  --pads: 150px; --step: 14px;
+  position: relative; width: 100%; min-width: calc(var(--pads) + 60px + var(--steps) * var(--step)); padding: 0 8px 8px 0; user-select: none;
+}
+.dock-grid-head { position: sticky; top: 0; z-index: 3; height: 18px; margin-left: var(--pads); background: var(--panel); color: var(--dim); font-size: 11px; }
 .dock-grid-head span { position: absolute; top: 2px; padding-left: 2px; }
 .dock-grid-head .first { color: var(--text); font-weight: 600; }
 .dock-grid-row { display: flex; height: 24px; }
-.dock-grid-pad { position: sticky; left: 0; z-index: 2; flex: none; display: flex; align-items: center; width: 150px; padding: 1px 2px 1px 8px; background: var(--panel); }
+.dock-grid-pad { position: sticky; left: 0; z-index: 2; flex: none; display: flex; align-items: center; width: var(--pads); padding: 1px 2px 1px 8px; background: var(--panel); }
 .dock-grid-pad > button { flex: 1; min-width: 0; height: 100%; padding: 0 8px; background: var(--raised); border: 0; border-radius: 4px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-grid-pad > button:hover { background: #3a332d; }
 .dock-grid-pad small { color: var(--dim); font-size: 11px; }
 .dock-grid-pad button.dock-lit small { color: var(--ink); }
-.dock-grid-cells { position: relative; flex: 1; display: flex; padding: 1px 0; }
+/* A finger scrolls up and down here and draws along a row. On the names and the counts it scrolls every way. */
+.dock-grid-cells { position: relative; flex: 1; display: flex; padding: 1px 0; touch-action: pan-y; }
 .dock-step { position: relative; flex: none; display: flex; align-items: flex-end; background: #2b2622; border-left: 1px solid var(--panel); cursor: pointer; }
 .dock-step.odd { background: #231f1b; }
 .dock-step.beat { border-left-color: #574e46; }
@@ -45,7 +49,7 @@
 .dock-step:focus-visible { z-index: 1; outline-offset: -2px; }
 .dock-step i { flex: 1; margin: 0 1px; background: var(--pad-color); border-radius: 2px; pointer-events: none; }
 .dock-grid-cells b { position: absolute; bottom: 1px; width: 4px; background: var(--text); border-radius: 1px; pointer-events: none; }
-.dock-grid-over { position: absolute; left: 150px; right: 8px; top: 18px; bottom: 8px; pointer-events: none; }
+.dock-grid-over { position: absolute; left: var(--pads); right: 8px; top: 18px; bottom: 8px; pointer-events: none; }
 .dock-grid-playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--lamp); visibility: hidden; }
 .dock-lit, .dock-grid-pad > button.dock-lit, .dock-pads button.dock-lit { background: var(--lamp); color: var(--ink); }
 .dock-turn-left svg { transform: rotate(90deg); }

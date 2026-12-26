@@ -462,3 +462,15 @@ describe('what the Library shows', () => {
     vi.mocked(console.error).mockRestore();
   });
 });
+
+test('drops a new song only if it was saved once and has no versions', async () => {
+  const [fresh, again, versioned, full] = [song('A'), song('B'), song('C'), song('D', 'x')];
+  for (const p of [fresh, again, versioned]) await db.save(p);
+  await db.save(full, files('x'));
+  await new Promise((r) => setTimeout(r, 5));
+  await db.save(again);
+  await db.snapshot(versioned.id, 'One');
+  for (const p of [fresh, again, versioned, full]) await db.dropNew(p.id);
+  expect((await db.list()).map((s) => s.name).sort()).toEqual(['B', 'C', 'D']);
+  await db.dropNew('unknown');
+});

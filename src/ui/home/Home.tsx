@@ -1,5 +1,5 @@
 /** The Library: your songs, whenever none is open. */
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { onlineAvailable } from '../../online/config.ts';
 import { run } from '../actions.ts';
@@ -29,6 +29,8 @@ import './home.css';
 
 /** Stays as it is while a song is open in between. */
 export const useHome = create<{ view: View; sort: Sort; search: string }>(() => ({ view: 'all', sort: 'changed', search: '' }));
+/** How far down the list was, for the way back from a song. */
+let scrolled = 0;
 
 const SORTS: Record<Sort, string> = { changed: 'Last changed', name: 'Name', newest: 'Newest' };
 interface Place { view: View; name: string; icon: ReactNode }
@@ -73,6 +75,9 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   const screens = useBandScreens(signedIn && (bands || !!band));
   const entries = useMemo(() => songs && entriesOf(songs, online ?? [], links), [songs, online, links]);
   const shown = useMemo(() => entries && arrange(entries, view, sort, search), [entries, view, sort, search]);
+  const body = useRef<HTMLDivElement>(null);
+  const listed = !!songs;
+  useLayoutEffect(() => { if (listed) body.current!.scrollTop = scrolled; }, [listed]);
   const then = useCallback((job: Promise<unknown>) => run(job.finally(refresh)), [refresh]);
 
   useEffect(() => {
@@ -108,7 +113,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
         <h1><Mark size={32} /><span>OpenLa<b>banda</b><span className="sr-only">, Library</span></span></h1>
         {onlineAvailable && <AccountButton words />}
       </header>
-      <div className="home-body">
+      <div ref={body} className="home-body" onScroll={(e) => { if (listed) scrolled = e.currentTarget.scrollTop; }}>
         <div className="home-side">
           <nav aria-label="Library">
             {PLACES.map((p) => link(p))}

@@ -140,6 +140,12 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Keys no longer change the song while a screen such as Reading files covers it.
 - While you drag a sound, the label also says when it would begin between two beats.
 - A MIDI file that brings its tempo to an empty song begins at the bar you dropped it on.
+- Beats can be made on a phone: the drum machine scrolls with a finger and its steps are big enough to hit. Drag along a row to draw, up or down to scroll, and with two fingers or on the drums' names to go sideways. Longer patterns show one bar at a time.
+- On phones, "Keep this recording?" and other messages in a song stand at the bottom, no longer over the first track.
+- On phones, track names, pattern buttons and the handles for a clip's ends and fades are at least 44 pixels in size.
+- The Library is where you left it when you come back from a song, not at the top of the list again.
+- The message that there is no room left to save goes away by itself once your song is saved.
+- A new song in which you did nothing no longer stays in the Library as "Untitled song".
 - Writing fader, pan, send and effect moves as automation while the song plays keeps the whole move. Only its last point stayed before. The fader follows your hand, and what was there before the move stays as it was.
 - The browser's Back takes an open dialog, such as Export, away together with the song.
 - Going through the tracks with the Tab key moves the timeline along. The names could slide away from their clips before.
