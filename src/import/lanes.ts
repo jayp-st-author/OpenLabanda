@@ -28,7 +28,6 @@ export function openLanes(settings: Parameters<typeof createParts>, control: Abo
   // What can be touched is most likely a phone, with less memory to go round.
   const phone = navigator.maxTouchPoints > 0;
   const most = phone ? 4 : 8;
-  clearTimeout(leaving);
   return Array.from({ length: Math.max(1, Math.min(most, (navigator.hardwareConcurrency || 2) - 1)) }, () => {
     const worker = resting.pop() ?? new Worker(new URL('./rest-worker.ts', import.meta.url), { type: 'module' });
     let failed = false;

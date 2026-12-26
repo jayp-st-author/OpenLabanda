@@ -6,14 +6,14 @@ import { renderProject } from '../src/engine/offline.ts';
 import { findPcm, readPcm } from '../src/engine/pcm.ts';
 import { encodeWav } from '../src/export/wav.ts';
 import { dryMix, withoutOff } from '../src/import/dry.ts';
-import { endResting, withSums } from '../src/import/lanes.ts';
+import { endResting, openLanes, withSums } from '../src/import/lanes.ts';
 import { crc32 } from '../src/storage/zip.ts';
 import type { Project } from '../src/model/types.ts';
 import { audio, audioTrack, noise, song, SR } from './engine-kit.ts';
 import { NodeWorker, started } from './workers.ts';
 
 const useWorkers = (Kind: unknown = NodeWorker) => { vi.stubGlobal('Worker', Kind); vi.stubGlobal('navigator', { hardwareConcurrency: 4, maxTouchPoints: 0 }); };
-afterEach(() => { endResting(); for (const w of started.splice(0)) w.terminate(); vi.unstubAllGlobals(); });
+afterEach(() => { endResting(); for (const w of started.splice(0)) w.terminate(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 class Broken extends NodeWorker { constructor() { super(new URL('./nothing-here.ts', import.meta.url)); } }
 
 /** Longer than two parts. */
@@ -97,6 +97,23 @@ test('many tracks go to the workers in shorter parts, so the copies stay under 9
   expect(most).toBeLessThanOrEqual(96 * 2 ** 20);
   for (const c of [0, 1]) expect(Buffer.from(mine.getChannelData(c).buffer).equals(Buffer.from(good.getChannelData(c).buffer))).toBe(true);
 }, 60_000);
+
+test('resting workers that nobody takes still go', async () => {
+  vi.useFakeTimers();
+  const all: Still[] = [];
+  class Still { ended = false; constructor() { all.push(this); } postMessage() {} terminate() { this.ended = true; } }
+  useWorkers(Still);
+  // Two at the same time leave twice as many as the next one needs.
+  await Promise.all([withSums(SR, async () => {}), withSums(SR, async () => {})]);
+  expect(all).toHaveLength(6);
+  const control = new AbortController();
+  openLanes([SR, 1, null], control);
+  expect(all).toHaveLength(6);
+  vi.advanceTimersByTime(10_000);
+  expect(all.filter((w) => w.ended)).toHaveLength(3);
+  control.abort();
+  expect(all.every((w) => w.ended)).toBe(true);
+});
 
 test('only effects that change nothing are left out', () => {
   const effect = (bypass: boolean) => ({ id: 'drive', type: 'overdrive', params: {}, bypass });
