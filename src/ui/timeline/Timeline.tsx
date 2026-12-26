@@ -31,10 +31,14 @@ export const viewRows = (p: Project, v: Pick<ViewState, 'rowScale' | 'automation
   layoutRows(p, v.rowScale, v.automation, v.size === 'phone', laneCounts(p), v.folded)
 );
 
-/** Scroll up or down just far enough to see all of a track. */
-export function showTrack(id: Id): void {
-  const v = useView.getState(), row = viewRows(song(), v).find((r) => r.type === 'track' && r.track.id === id);
-  if (row) useView.setState({ scrollY: Math.min(row.y, Math.max(v.scrollY, row.y + row.height - v.height)) });
+/** Of a clip that is longer than the view, its beginning is enough. In pixels. */
+const BEGINNING = 80;
+/** Scroll just far enough to see all of a track, and where a clip on it begins. */
+export function showClip(trackId: Id, { start, duration }: Region): void {
+  const v = useView.getState(), row = viewRows(song(), v).find((r) => r.type === 'track' && r.track.id === trackId);
+  if (!row) return;
+  const x = start * v.pps, seen = Math.min(duration * v.pps, BEGINNING);
+  useView.setState({ scrollX: Math.min(x, Math.max(v.scrollX, x + seen - v.width)), scrollY: Math.min(row.y, Math.max(v.scrollY, row.y + row.height - v.height)) });
 }
 
 /** The rows of the open song, shared by the timeline and the track heads. */

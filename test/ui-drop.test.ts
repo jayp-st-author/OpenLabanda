@@ -13,6 +13,7 @@ const { DropPreview, dropPlace, filesOver, ghostsOf, preview, useDrop } = await 
 const { startDrag, watchDrops } = await import('../src/ui/sounds/drag.ts');
 const { addSound } = await import('../src/ui/sounds/put.ts');
 const { takeFiles } = await import('../src/ui/files.ts');
+const { useToasts } = await import('../src/ui/toast.ts');
 const { useApp } = await import('../src/ui/song.ts');
 const { transport, useTransportState, useView } = await import('../src/ui/session.ts');
 const { GAP, LANE_HEIGHT } = await import('../src/ui/timeline/layout.ts');
@@ -98,6 +99,24 @@ describe('files', () => {
     await drop([wav('a.wav')]);
     const added = song().tracks[12]!, { scrollY, height } = useView.getState();
     expect([scrollY, useStudio.getState().selection.trackId, [...useStudio.getState().selection.regionIds]]).toEqual([13 * STEP - height, added.id, [added.regions[0]!.id]]);
+  });
+  it('that land beside what is seen are scrolled to, and show at that edge before', async () => {
+    playhead = 40;
+    over(point(-200, 30, false), ['audio/wav']);
+    expect(shown()).toMatchObject({ line: null, ghosts: [{ left: 794, width: 6, where: 'New track, bar 21' }] });
+    await drop([wav('a.wav')]);
+    // All of its 50 pixels.
+    expect(useView.getState().scrollX).toBe(2000 + 50 - 800);
+    playhead = 0;
+    expect(shown()).toMatchObject({ line: null, ghosts: [{ left: 0, width: 6 }] });
+    await drop([wav('b.wav')]);
+    expect(useView.getState().scrollX).toBe(0);
+  });
+  it('that aren\'t sound are named together with those that can\'t be read', async () => {
+    useToasts.setState({ toasts: [] });
+    await drop([new File(['x'], 'words.txt', { type: 'text/plain' }), wav('a.wav'), new File(['x'], 'bad.wav')], point(0, 30));
+    expect(places()[0]).toEqual(['Voice', [0]]);
+    expect(useToasts.getState().toasts.map((t) => t.text)).toEqual([expect.stringMatching(/^2 files can't be read: "words\.txt" .*"bad\.wav"/)]);
   });
   it('say so when they start between two beats', () => {
     useView.setState({ snapOn: false });

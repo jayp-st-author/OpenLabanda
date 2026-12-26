@@ -62,7 +62,7 @@ describe('trimming several clips', () => {
     studio().edit('x', (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, regions: t.regions.map((r) => (r.name === 'One' ? { ...r, duration: 0.5 } : r)) })) }));
     both();
     drag(598, 500);
-    expect([named('One').duration, named('Two').duration]).toEqual([0.005, 1]);
+    expect([named('One').duration, named('Two').duration]).toEqual([0.5, 1]);
   });
   it('leaves the others alone when the dragged clip is not one of them', () => {
     studio().selectRegions([named('Two').id]);

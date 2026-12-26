@@ -15,7 +15,7 @@ import type { DropPlace } from '../files.ts';
 import { useInput } from '../inputs.ts';
 import { audio, syncPlayer, transport, useTransportState, useView } from '../session.ts';
 import { keepFile, storeSound } from '../sounds.ts';
-import { showTrack } from '../timeline/Timeline.tsx';
+import { showClip } from '../timeline/Timeline.tsx';
 import { stopListening } from './listen.ts';
 import { usedSound } from './state.ts';
 
@@ -119,7 +119,7 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region 
     });
   }
   useStudio.getState().selectRegions([clip.id], to);
-  showTrack(to);
+  showClip(to, clip);
   usedSound(sound.id);
   return clip;
 }

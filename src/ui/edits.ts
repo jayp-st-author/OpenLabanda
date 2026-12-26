@@ -21,24 +21,25 @@ export function reverseRegion(r: Region, contentLength: number): Region {
   return withFades({ ...r, reversed: !r.reversed, offset: contentLength - to }, r.fadeOut, r.fadeIn, r.fadeOutCut, r.fadeInCut);
 }
 
-/** Trim an edge without running past the ends of the recording. Looped clips and notes have no such ends. */
-export function trimWithin(r: Region, edge: 'left' | 'right', to: number, contentLength: number | undefined): Region {
+/** Trim an edge without running past the ends of the recording. Looped clips and notes have no such ends. At least `least` seconds stay, or what there was. */
+export function trimWithin(r: Region, edge: 'left' | 'right', to: number, contentLength: number | undefined, least = 0): Region {
+  const kept = Math.min(least, r.duration);
   const bounded = r.type === 'audio' && !r.loopLength && contentLength !== undefined;
   if (edge === 'left') {
     const earliest = bounded ? r.start - Math.max(0, r.offset) / r.playbackRate : 0;
-    return trimStart(r, Math.max(to, earliest));
+    return trimStart(r, Math.max(Math.min(to, regionEnd(r) - kept), earliest));
   }
   const latest = bounded ? r.start + Math.max(r.duration, (contentLength - r.offset) / r.playbackRate) : Infinity;
-  return trimEnd(r, Math.min(to, latest));
+  return trimEnd(r, Math.min(Math.max(to, r.start + kept), latest));
 }
 
 /** Trim an edge of one clip to `to`, and the same edge of all chosen clips by as much. Each stops at its own limit. */
-export function trimTogether(p: Project, ids: ReadonlySet<Id>, id: Id, edge: 'left' | 'right', to: number, contentLength: (r: Region) => number | undefined): Project {
+export function trimTogether(p: Project, ids: ReadonlySet<Id>, id: Id, edge: 'left' | 'right', to: number, contentLength: (r: Region) => number | undefined, least = 0): Project {
   const led = allRegions(p).find((r) => r.id === id);
   if (!led) return p;
   const edgeOf = (r: Region) => (edge === 'left' ? r.start : regionEnd(r));
   const by = to - edgeOf(led);
-  return mapRegions(p, ids, (r) => trimWithin(r, edge, r === led ? to : edgeOf(r) + by, contentLength(r)));
+  return mapRegions(p, ids, (r) => trimWithin(r, edge, r === led ? to : edgeOf(r) + by, contentLength(r), least));
 }
 
 /** Copied clips, with the sounds they need in a song that doesn't have them: their own, the one from before its noise was removed, and their other takes. */

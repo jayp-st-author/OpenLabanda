@@ -50,6 +50,14 @@ test('copies share audio, which goes with the last user', async () => {
   expect([stored(), await db.list()]).toEqual([[], []]);
 });
 
+test('every copy gets a name of its own', async () => {
+  const a = song('A');
+  await db.save(a);
+  const copies = [await db.duplicate(a.id), await db.duplicate(a.id)];
+  copies.push(await db.duplicate(copies[0]!.id));
+  expect(copies.map((c) => c.name)).toEqual(['A copy', 'A copy 2', 'A copy 3']);
+});
+
 test('versions keep their audio and can be restored, twice', async () => {
   const a = song('A', 'x');
   await db.save(a, files('x'));

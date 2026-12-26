@@ -131,7 +131,11 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - When the tempo changes, the playhead and the part of the song you see stay on their bars, also while the song plays.
 - Loops stay joined when you change the tempo. Recordings keep their speed as before, and a message now offers to stretch them too.
 - After a slice in the middle of a looped clip, everything right of the cut is chosen together, so you can move or delete it in one go.
-- What you drop into a song with many tracks is chosen and scrolled into view. Before, a new track could appear below the screen.
+- What you drop into the song is chosen and scrolled into view. Before, it could land below or beside what you saw.
+- When a dragged sound would land beside what you see, its label stays at that edge.
+- Dragging the edge of a clip no longer leaves a sliver too short to see. The shortest is one snap step, or a sixteenth with snap off.
+- Copies of a song are numbered, so you can tell them apart.
+- When you drop several files, those that aren't sound or MIDI are named in the message too. Before, they were left out without a word.
 - A sound dropped on the ruler begins at that bar, and one dropped on the head of a track goes onto that track.
 - Keys no longer change the song while a screen such as Reading files covers it.
 - While you drag a sound, the label also says when it would begin between two beats.

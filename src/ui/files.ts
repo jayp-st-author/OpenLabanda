@@ -19,7 +19,7 @@ import { plural } from './format.ts';
 import { db, toast, toastError, transport } from './session.ts';
 import { readSound } from './sounds.ts';
 import { openProject, useApp } from './song.ts';
-import { showTrack } from './timeline/Timeline.tsx';
+import { showClip } from './timeline/Timeline.tsx';
 import { messageOf } from './toast.ts';
 
 export const SOUND = /\.(wav|wave|mp3|m4a|aac|flac|ogg|opus|webm|aiff?|mp4|m4v|mov|3gp)$/i;
@@ -60,6 +60,8 @@ export function trackForFile(p: Project, index: number, sound: boolean, place?: 
   return track?.kind === 'audio' ? track : undefined;
 }
 
+const isUsable = (f: File): boolean => SOUND.test(f.name) || MIDI.test(f.name) || /^(audio|video)\//.test(f.type);
+
 /** Take in whatever was chosen or dropped. `askStems` handles files that need a tempo first. */
 export async function takeFiles(files: File[], askStems: (files: File[]) => void, showReport: () => void, place?: DropPlace): Promise<void> {
   if (!files.length) return;
@@ -72,10 +74,10 @@ export async function takeFiles(files: File[], askStems: (files: File[]) => void
       if ((await openZip(zip)).names.includes('manifest.json')) { await openBandlab(zip); showReport(); } else askStems(files);
       return;
     }
-    const usable = files.filter((f) => SOUND.test(f.name) || MIDI.test(f.name) || /^(audio|video)\//.test(f.type));
+    const usable = files.filter(isUsable);
     if (!usable.length) throw new Error(`"${files[0]!.name}" is not something the studio can open. It opens .olab songs, BandLab exports, audio, video and MIDI files.`);
     if (useApp.getState().screen === 'start') await openProject(newProject(usable[0]!.name.replace(/\.\w+$/, '')), new Map());
-    await addFiles(usable, place);
+    await addFiles(files, place);
   } catch (e) {
     toastError(e);
   } finally {
@@ -145,6 +147,7 @@ async function addFiles(files: File[], place?: DropPlace): Promise<void> {
   for (const [i, file] of files.entries()) {
     busy(`Reading ${file.name}`, i / files.length);
     try {
+      if (!isUsable(file)) throw new Error(`"${file.name}" is not sound or MIDI.`);
       if (MIDI.test(file.name)) {
         const midi = readMidi(new Uint8Array(await file.arrayBuffer()));
         const p = song();
@@ -187,7 +190,7 @@ async function addFiles(files: File[], place?: DropPlace): Promise<void> {
     });
     const ids = made.flatMap((m) => m.track.regions.map((r) => r.id)), first = trackOf(song(), ids[0]!)!;
     useStudio.getState().selectRegions(ids, first.id);
-    showTrack(first.id);
+    showClip(first.id, made[0]!.track.regions[0]!);
   }
   if (failed.length) toast({ text: failed.length === 1 ? failed[0]! : `${plural(failed.length, 'file')} can't be read: ${failed.join(' ')}`, tone: 'error' });
 }

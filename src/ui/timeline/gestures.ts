@@ -7,6 +7,7 @@ import { useStudio } from '../../model/store.ts';
 import { clips, edit, endGesture, gestureBase, selectedIds, song, soundLength } from '../actions.ts';
 import { setFade } from '../dock/audioEdits.ts';
 import { trimTogether } from '../edits.ts';
+import { divisionSeconds } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { compOf, findComp, joinAt, moveJoin, setJoin } from '../takes.ts';
 import { fromPosition, toPosition } from '../range.ts';
@@ -30,6 +31,10 @@ const seconds = (px: number) => px / useView.getState().pps;
 const grid = (keys: Keys) => (keys.ctrlKey || keys.metaKey ? 0 : gridSeconds(song()));
 /** The time at a place across, on the grid unless Ctrl is held. */
 export const timeAt = (x: number, keys: Keys): number => snap(seconds(x), grid(keys));
+/** The shortest a drag leaves a clip, so that it can still be seen and grabbed: a step of the grid, or a sixteenth without one. */
+const least = (keys: Keys) => grid(keys) || divisionSeconds(song(), '1/16', useView.getState().pps);
+/** One that was shorter already stays as it was. */
+const leastOf = (r: Region, keys: Keys) => Math.min(r.duration, least(keys));
 let count = 0;
 
 /** A drag that edits: every move starts again from the song as it was, and all of it undoes as one step. */
@@ -65,7 +70,7 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
   const at = (to: Point, k: Keys) => snap(seconds(to.x), grid(k));
   const trimming = (edge: 'left' | 'right') => {
     const ids = selectedIds();
-    return editing(clips(ids.size, 'Trim'), (p, to, k) => trimTogether(p, ids, id, edge, at(to, k), soundLength), from);
+    return editing(clips(ids.size, 'Trim'), (p, to, k) => trimTogether(p, ids, id, edge, at(to, k), soundLength, least(k)), from);
   };
   const stretching = useView.getState().tool === 'stretch';
   // Where it meets another take, the two change together, so that no hole and no bump appears between them.
@@ -87,17 +92,17 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
     case 'fadeOut':
       return editing('Change fade', (p, to) => one(id, (r) => setFade(r, 'out', regionEnd(r) - seconds(to.x)))(p), from);
     case 'loop':
-      return editing('Loop clip', (p, to, k) => one(id, (r) => loopTo(r, at(to, k)))(p), from);
+      return editing('Loop clip', (p, to, k) => one(id, (r) => loopTo(r, Math.max(at(to, k), r.start + leastOf(r, k))))(p), from);
     case 'left':
       if (stretching) {
         return editing('Stretch clip', (p, to, k) => one(id, (r) => {
-          const start = clamp(at(to, k), 0, regionEnd(r) - 0.05);
+          const start = clamp(at(to, k), 0, regionEnd(r) - leastOf(r, k));
           return { ...stretchTo(r, regionEnd(r) - start), start };
         })(p), from);
       }
       return trimming('left');
     case 'right':
-      if (stretching) return editing('Stretch clip', (p, to, k) => one(id, (r) => stretchTo(r, Math.max(0.05, at(to, k) - r.start)))(p), from);
+      if (stretching) return editing('Stretch clip', (p, to, k) => one(id, (r) => stretchTo(r, Math.max(leastOf(r, k), at(to, k) - r.start)))(p), from);
       return trimming('right');
   }
 

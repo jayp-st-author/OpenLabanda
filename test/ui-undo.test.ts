@@ -174,3 +174,24 @@ it('keys do nothing behind the screen that says what is being read', () => {
     expect(track(0).regions).toHaveLength(1);
   } finally { Reflect.deleteProperty(globalThis, 'HTMLElement'); ui.song.useApp.setState({ busy: null }); }
 });
+
+it('a drag leaves a clip at least a step of the grid long, or a sixteenth without one', () => {
+  const [r] = track(0).regions;
+  const after = (part: string, x: number, keys = none) => {
+    const row = ui.layout.layoutRows(studio().project, 1, false, false).find((y) => y.type === 'track')!;
+    const drag = ui.gestures.clipGesture({ region: track(0).regions[0]!, row, part } as never, { x: part === 'left' ? 0 : 200, y: 0 }, none, [row]);
+    drag.move({ x, y: 0 }, keys);
+    const { start, duration } = track(0).regions[0]!;
+    drag.cancel();
+    return [start, duration].map((n) => +n.toFixed(9));
+  };
+  const free = { ...none, ctrlKey: true };
+  expect([after('left', 900), after('right', -900), after('loop', -900)]).toEqual([[1.5, 0.5], [0, 0.5], [0, 0.5]]);
+  expect([after('left', 900, free), after('right', -900, free)]).toEqual([[1.875, 0.125], [0, 0.125]]);
+  ui.session.useView.setState({ tool: 'stretch' });
+  expect([after('left', 900), after('right', -900)]).toEqual([[1.5, 0.5], [0, 0.5]]);
+  // One that is shorter already is neither cut further nor made longer.
+  ui.session.useView.setState({ tool: 'select' });
+  ui.actions.edit('Trim', (p) => mapRegions(p, new Set([r!.id]), (c) => ({ ...c, duration: 0.05 })));
+  expect(after('right', -900)).toEqual([0, 0.05]);
+});

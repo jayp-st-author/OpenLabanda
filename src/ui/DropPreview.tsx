@@ -58,15 +58,19 @@ export function filesOver(e: FileDrag, studio: boolean): boolean {
 export interface Ghost { left: number; top: number; width: number; height: number; color?: string; name?: string; where: string; open: boolean }
 export interface Ghosts { ghosts: Ghost[]; /** Where it starts, if that can be seen. */ line: number | null }
 
+/** What is seen of one that lies outside, in pixels. */
+const EDGE = 6;
+
 export function ghostsOf(p: Project, v: Pick<ViewState, 'pps' | 'scrollX' | 'scrollY' | 'width' | 'height' | 'rowScale' | 'automation' | 'size' | 'folded'>, { time, all }: Landings): Ghosts {
   const added = all.filter((to) => !to.track);
   // The new tracks are laid out along with the others, so they are shown exactly where they will be.
   const rows = viewRows({ ...p, tracks: [...p.tracks, ...added.map(() => newTrack('audio', ''))] }, v).filter((r) => r.type === 'track');
   const fresh = rows.slice(rows.length - added.length);
-  const x = time * v.pps - v.scrollX, left = clamp(x, 0, v.width);
+  // Out of sight at a side, it stays at that edge.
+  const x = time * v.pps - v.scrollX, left = x > v.width ? v.width - EDGE : Math.max(0, x);
   const [bar, beat, rest] = formatBars(time, p).split('.');
   const ghost = (to: Landing, top: number, height: number): Ghost => ({
-    left, top, height, width: clamp(x + (to.seconds ?? barLength(p) * 4) * v.pps, left, v.width) - left, color: to.track?.color, name: to.name,
+    left, top, height, width: clamp(x + (to.seconds ?? barLength(p) * 4) * v.pps, Math.min(left + EDGE, v.width), v.width) - left, color: to.track?.color, name: to.name,
     where: `${to.track?.name ?? 'New track'}, bar ${rest !== '00' ? `${bar}.${beat}.${rest}` : beat !== '1' ? `${bar}.${beat}` : bar}`, open: to.seconds === null,
   });
   const ghosts: Ghost[] = [];

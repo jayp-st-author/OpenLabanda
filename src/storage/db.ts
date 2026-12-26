@@ -375,11 +375,15 @@ export class ProjectDb {
   }
 
   /** Copy a project. Its versions stay with the original. */
-  duplicate(id: Id, name?: string): Promise<Project> {
+  duplicate(id: Id): Promise<Project> {
     return this.transact('readwrite', async (s) => {
       const project = await result(s('projects').get(id)) as Project | undefined;
       if (!project) throw gone();
-      const copy = { ...project, id: newId(), name: name ?? `${project.name} copy` };
+      const taken = new Set((await this.infos(s)).filter((i) => i.of === null).map((i) => i.name));
+      const first = `${project.name.replace(/ copy( \d+)?$/, '')} copy`;
+      let name = first;
+      for (let n = 2; taken.has(name); n++) name = `${first} ${n}`;
+      const copy = { ...project, id: newId(), name };
       await this.write(s, copy, null, '');
       return copy;
     });
