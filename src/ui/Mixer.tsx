@@ -21,7 +21,7 @@ const setBus = (id: Id, change: Partial<Bus>) => (p: Project): Project => ({ ...
 
 function setSend(trackId: Id, busId: Id, level: number): void {
   const key = `send ${trackId} ${busId}`;
-  if (writeAutomation(trackId, lane.send(busId), level, key)) return;
+  writeAutomation(trackId, lane.send(busId), level, key);
   edit('Change send', (p) => updateTrack(p, trackId, (t) => ({ ...t, sends: [...t.sends.filter((s) => s.busId !== busId), ...(level > 0 ? [{ busId, level }] : [])] })), key);
 }
 

@@ -2,8 +2,8 @@
 import type { AudioRegion, Id, MidiRegion, Project, Region, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
 import {
-  addTrack, barLength, clamp, duplicateRegions, duplicateTrack, findTrack, mapRegions, moveRegions, newAudioRegion, newId, newMidiRegion, newTrack,
-  quantize, regionEnd, removeRegions, removeTracks, setAutomation, setTempo, snap, splitRegions, TRACK_COLORS, transpose, updateTrack,
+  addTrack, automationAt, barLength, clamp, duplicateRegions, duplicateTrack, findTrack, mapRegions, moveRegions, newAudioRegion, newId, newMidiRegion, newTrack,
+  quantize, regionEnd, removeRegions, removeTracks, setAutomation, setTempo, snap, splitRegions, straightPoints, TRACK_COLORS, transpose, updateTrack,
 } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { renderProject } from '../engine/offline.ts';
@@ -15,6 +15,7 @@ import {
 } from './edits.ts';
 import { plural } from './format.ts';
 import { divisionSeconds } from './grid.ts';
+import { lanesOf } from './lanes.ts';
 import { audio, gridSeconds, toast, toastError, transport, useTransportState, useView } from './session.ts';
 import { keepFile, soundFile, storeSound } from './sounds.ts';
 import {
@@ -352,20 +353,32 @@ export function writeAutomation(trackId: Id, key: string, value: number, mergeKe
   if (!isArmed(trackId) || !useTransportState.getState().playing) return false;
   const now = transport.position();
   const id = `${trackId} ${key}`;
-  const last = written.get(id) ?? now;
-  written.set(id, now);
-  const since = now - last > 0 && now - last < 1 ? last : now;
+  const last = written.get(id) ?? Infinity;
+  const isGoingOn = now >= last && now - last < 1;
+  // At most 20 points a second stay. In between, each move replaces the one before.
+  if (!isGoingOn || now - last >= 0.05) written.set(id, now);
   edit('Write automation', (p) => {
-    const points = findTrack(p, trackId)?.automation[key] ?? [];
-    return setAutomation(p, trackId, key, [...points.filter((pt) => pt.time <= since - 1e-6 || pt.time > now), { time: now, value }]);
+    const track = findTrack(p, trackId);
+    const points = track?.automation[key] ?? [];
+    const kept = points.filter((pt) => (pt.time <= (isGoingOn ? last : now) && pt.time < now) || pt.time > now);
+    if (!isGoingOn && track && now > 0.01) {
+      // What was there before the move stays as it was, up to here.
+      const time = now - 0.01;
+      const before = automationAt(straightPoints(key, points), time) ?? lanesOf(p, track).find((l) => l.key === key)?.value;
+      if (before !== undefined && !kept.some((pt) => pt.time > time && pt.time < now)) kept.push({ time, value: before });
+    }
+    return setAutomation(p, trackId, key, [...kept, { time: now, value }]);
   }, mergeKey);
   return true;
 }
 export function setVolume(id: Id, volume: number): void {
-  if (!writeAutomation(id, lane.volume, volume, `volume ${id}`)) changeTrack('Change volume', id, { volume }, `volume ${id}`);
+  writeAutomation(id, lane.volume, volume, `volume ${id}`);
+  // Also while writing, so that the fader goes with the hand.
+  changeTrack('Change volume', id, { volume }, `volume ${id}`);
 }
 export function setPan(id: Id, pan: number): void {
-  if (!writeAutomation(id, lane.pan, pan, `pan ${id}`)) changeTrack('Change pan', id, { pan }, `pan ${id}`);
+  writeAutomation(id, lane.pan, pan, `pan ${id}`);
+  changeTrack('Change pan', id, { pan }, `pan ${id}`);
 }
 
 // --- Song -----------------------------------------------------------------------------------

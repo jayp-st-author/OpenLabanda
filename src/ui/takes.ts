@@ -232,13 +232,23 @@ export function putTake(p: Project, comp: Comp, assetId: Id, from: number, to: n
   }]);
 }
 
-/** Choose a take for a stretch of the comp, by default all of it. Where the take has no sound, everything stays. */
-export function chooseTake(p: Project, comp: Comp, assetId: Id, from = comp.start, to = comp.end): Project {
+/** Whether none of the clips there are is where the take has sound. */
+export const isBeyond = ({ clips }: Comp, take: Take): boolean => (
+  !clips.some((r) => Math.min(regionEnd(r), take.to - SPARE) - Math.max(r.start, take.from + SPARE) >= SHORTEST)
+);
+
+/** Choose a take for a stretch of the comp, by default all of it, or beyond its clips. Where the take has no sound, everything stays. */
+export function chooseTake(p: Project, comp: Comp, assetId: Id, from?: number, to?: number): Project {
   const take = comp.takes.find((t) => t.assetId === assetId);
   if (!take) return p;
+  const all = isBeyond(comp, take) ? take : { from: comp.start, to: comp.end };
+  from ??= all.from;
+  to ??= all.to;
+  // What touches the comp stays inside its ends. Anywhere else, the take goes as far as it has sound.
+  const [first, last] = Math.min(to, comp.end) - Math.max(from, comp.start) >= SHORTEST ? [comp.start, comp.end] : [0, Infinity];
   // Inside the comp, it needs a little sound left to fade with.
-  let at = Math.max(from, comp.start, take.from > comp.start + SAME ? take.from + SPARE : comp.start);
-  const end = Math.min(to, comp.end, take.to < comp.end - SAME ? take.to - SPARE : comp.end);
+  let at = Math.max(from, first, take.from > first + SAME ? take.from + SPARE : first);
+  const end = Math.min(to, last, take.to < last - SAME ? take.to - SPARE : last);
   let next = p;
   // Where the take plays already, its clips stay as they are, with the notes that were moved in each.
   for (const own of [...partsOf(comp).filter((x) => originalId(p, x.clip.assetId) === assetId), null]) {
@@ -253,7 +263,8 @@ export function chooseTake(p: Project, comp: Comp, assetId: Id, from = comp.star
 /** The comp as if there were only this take. */
 export function onlyTake(p: Project, comp: Comp, assetId: Id): Project {
   const take = comp.takes.find((t) => t.assetId === assetId);
-  const [from, to] = [Math.max(comp.start, take?.from ?? 0), Math.min(comp.end, take?.to ?? 0)];
+  const beyond = take && isBeyond(comp, take);
+  const [from, to] = [Math.max(beyond ? 0 : comp.start, take?.from ?? 0), Math.min(beyond ? Infinity : comp.end, take?.to ?? 0)];
   if (to - from < SHORTEST) return build(p, comp, []);
   const { pitchEdits: _, ...bare } = clipsOf(p, comp, assetId)[0] ?? comp.clips[0]!;
   return build(p, comp, [{ from, to, clip: { ...bare, ...playing(p, comp, assetId, from, to), muted: false }, fadeIn: 0, fadeOut: 0, inCut: 0, outCut: 0, join: 0 }]);

@@ -13,7 +13,7 @@ import { loopAround, originalId, originalOf, takesOf, trackOf } from '../edits.t
 import type { IconName } from '../icons.tsx';
 import { showKeys } from '../keys.ts';
 import type { LaneInfo } from '../lanes.ts';
-import { chooseTake, type Comp, compOf, findComp, type Join, joinNear, moveJoin, setJoin } from '../takes.ts';
+import { chooseTake, type Comp, compOf, findComp, isBeyond, type Join, joinNear, moveJoin, setJoin } from '../takes.ts';
 import { flatten, openComp, toggleTakes } from '../takes-view.ts';
 import { gridSeconds, setNudge, showDock, toast, transport, useView } from '../session.ts';
 import { canPastePoints, choosePoints, deletePoints, pastePoints, usePoints } from './points.ts';
@@ -45,6 +45,9 @@ export function takeMenu(region: Region): MenuItem[] {
       // Only for this clip, so that splitting and choosing puts takes together without a mouse.
       run: () => edit(`Choose take ${number}`, (p) => {
         const now = compOf(p, trackId, region.id);
+        const take = now?.takes.find((t) => t.assetId === assetId);
+        // One that no clip reaches goes where it was recorded.
+        if (now && take && isBeyond(now, take)) return chooseTake(p, now, assetId);
         return now ? chooseTake(p, now, assetId, region.start, regionEnd(region)) : mapRegions(p, new Set([region.id]), (r) => (r.type === 'audio' && originalId(p, r.assetId) !== assetId ? { ...withoutEdits(withNoise(p, r)), assetId } : r));
       }),
     })),
