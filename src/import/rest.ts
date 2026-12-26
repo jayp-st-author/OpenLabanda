@@ -233,6 +233,9 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
     const total = (bands: Float64Array) => bands.reduce((sum, v) => sum + v, 0);
     const unlike = await unlikeTracks(heard.map((track, i) => ({ track, there: total(inMix[i]!.there), meant: total(inMix[i]!.meant) })), audio, async (track, file) => {
       const fader = describeTrack(track, project, sampleRate);
+      const heardAs = measured.get(track)!;
+      // How much louder mastering makes this track. The rest is what mastering left, without the main volume.
+      const loud = Math.sqrt(total(held(heardAs, gains, 1).meant) / Math.max(1e-12, total(heardAs.power)));
       const sides = sidesOf(file);
       let [more, power, all] = [0, 0, 0];
       for (const [part, wav] of files.entries()) {
@@ -245,9 +248,10 @@ export async function measureRest(project: Project, audio: AudioSource, mix: Aud
         ours.forEach((data, c) => (theirs[c] ?? theirs[0]!).forEach((v, i) => {
           if (Math.abs(v) <= FULL) return;
           const l = ((left[i * 2 + c] ?? 0) / 32767) * peak;
-          more += l * data[i]!;
+          const own = data[i]! * loud;
+          more += l * own;
           power += l * l;
-          all += data[i]! ** 2;
+          all += own * own;
         }));
       }
       return { more: more / Math.max(1e-12, all), left: power / Math.max(1e-12, all) };

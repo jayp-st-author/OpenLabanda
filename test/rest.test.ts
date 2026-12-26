@@ -363,17 +363,22 @@ test('a file that is cut off is only named when the finished mix has something e
   const quiet = wave(90, 0.3);
   const other = bursts(5, 5).getChannelData(0).slice(0, frames);
   const another = bursts(8, 5).getChannelData(0).slice(0, frames);
-  const named = async (file: Float32Array<ArrayBuffer>[], inMix: Float32Array<ArrayBuffer>[], voice = other) => {
+  const hiss = (seed: number) => noise(frames, seed).map((v) => v * 0.7);
+  const named = async (file: Float32Array<ArrayBuffer>[], inMix: Float32Array<ArrayBuffer>[], voice = other, loud = 1, own = other) => {
     const store = new AudioStore();
     store.put('drums', audio(...file));
-    store.put('other', audio(other));
-    const mix = audio(...inMix.map((x) => x.map((v, i) => 0.3 * v + 0.3 * voice[i]!)));
+    store.put('other', audio(own));
+    const mix = audio(...inMix.map((x) => x.map((v, i) => loud * (0.3 * v + 0.3 * voice[i]!))));
     store.put('mix', mix);
     const p: Project = {
       ...song(...['drums', 'other'].map((id) => audioTrack(id, [], { volume: 0.3, playback: 'exact', exact: { assetId: id } }))),
       assets: Object.fromEntries(['mix', 'drums', 'other'].map((id) => [id, { id, name: id, kind: 'audio', ext: 'wav' }])), mastering: null, exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1 },
     };
-    return (await measureRest(p, store, mix))!.rest.unlike;
+    if (loud === 1) return (await measureRest(p, store, mix))!.rest.unlike;
+    const origin = { app: 'bandlab' as const, revisionId: 'r', importedAt: '', mixdownAssetId: 'mix', notes: [] };
+    const learned = await finishImport({ project: { ...p, origin, exactMix: null, mastering: newMastering('balanced') }, assets: new Map(p.tracks.map((t) => [t.id, encodeWav(store.get(t.id)!, 32)] as const).concat([['mix', encodeWav(mix, 32)]])) });
+    expect(learned.mastering?.preset).toBe('learned');
+    return (await measureRest(learned, store, mix))!.rest.unlike;
   };
   const [clipped, whole] = [wave(90, 2, 1), wave(90, 2)];
   const square = wave(90, 1000, 1);
@@ -385,6 +390,8 @@ test('a file that is cut off is only named when the finished mix has something e
   expect(await named([clipped, clipped], [later, later])).toEqual([{ id: 'drums', why: 'cut' }]);
   // Another track that differs doesn't make this one differ.
   expect(await named([clipped, clipped], [clipped, clipped], another)).toEqual([{ id: 'other', why: 'other' }]);
+  // However loud the finished mix is.
+  expect(await named([clipped, clipped], [clipped, clipped], hiss(8), 3, hiss(5))).toEqual([{ id: 'other', why: 'other' }]);
   expect(await named([quiet, clipped], [quiet, whole])).toEqual([{ id: 'drums', why: 'cut' }]);
 });
 
