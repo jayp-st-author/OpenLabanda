@@ -7,6 +7,7 @@ import { plural } from '../format.ts';
 import { toast, toastError } from '../session.ts';
 import { download } from '../song.ts';
 import { type Chain, effectName, replaceChain, toChain } from './chain.ts';
+import { makePresetLink } from './presetLink.ts';
 import { PRESET_GROUPS, type Preset, presets } from './presets.ts';
 import { type UserPreset, freeName, parsePresets, updatePresets, useUserPresets, writePresets } from './userPresets.ts';
 import { Choice, Pop, changeChain } from './shared.tsx';
@@ -69,6 +70,20 @@ function PresetList({ track, bus, close }: { track: Track; bus?: boolean; close(
       setTab('Mine');
     } catch (e) { toastError(e); }
   };
+  const copyLink = async (preset: UserPreset) => {
+    try {
+      // Start the clipboard write while the click still grants access.
+      const link = makePresetLink(preset, location.origin + location.pathname);
+      const data = link.then((text) => new Blob([text], { type: 'text/plain' }));
+      // A browser that denies clipboard access may never read the item's promise.
+      void data.catch(() => {});
+      const write = async () => navigator.clipboard.write([new ClipboardItem({ 'text/plain': data })]);
+      const [made, copied] = await Promise.allSettled([link, write()]);
+      if (made.status === 'rejected') throw made.reason;
+      if (copied.status === 'rejected') throw new Error('The browser didn\'t allow copying.');
+      toast({ text: 'Preset link copied.' });
+    } catch (e) { toastError(e); }
+  };
 
   // A search goes through every group, and also finds presets by the effects in them.
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -90,6 +105,7 @@ function PresetList({ track, bus, close }: { track: Track; bus?: boolean; close(
             {shownMine.map((p) => (
               <div key={p.name} className="dock-preset">
                 <button type="button" onClick={() => use(p, p.name)}><strong>{p.name}</strong><span>{contents(p) || 'No effects'}</span></button>
+                <IconButton small icon="copy" label="Copy link" aria-label={`Copy link for ${p.name}`} onClick={() => void copyLink(p)} />
                 <IconButton small icon="pencil" label={`Rename ${p.name}`} onClick={() => rename(p)} />
                 <IconButton small icon="trash" label={`Delete ${p.name}`} onClick={() => remove(p)} />
               </div>
