@@ -42,8 +42,11 @@ let stop: (() => void) | null = null;
 let request = 0;
 /** Filled in by the beats, which have a player of their own and are only fetched when their tab opens. */
 export const beatPreview = { pause(): void {} };
+/** The same for what is heard from Splice before it is got. */
+export const splicePreview = { pause(): void {} };
 export function stopListening(): void {
   beatPreview.pause();
+  splicePreview.pause();
   request++;
   stop?.();
   stop = null;
@@ -135,7 +138,7 @@ export async function listen(sound: Sound): Promise<void> {
   const cancel = new AbortController();
   stop = () => cancel.abort(new Error('Cancelled.'));
   try {
-    await Promise.all([player.unlock(), prepareWorklets(player.ctx)]);
+    await Promise.all([player.unlock(), prepareWorklets(player.ctx), sound.type === 'audio' && sound.measure?.()]);
     if (mine !== request) return;
     const now = surroundings(sound);
     const enter = () => {

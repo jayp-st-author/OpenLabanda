@@ -21,6 +21,8 @@ interface Kept {
   collections: Collection[];
   /** Put into a song, the last first. */
   recent: string[];
+  /** The view for Splice was opened once, so it has its tab. Nobody else hears of it. */
+  splice: boolean;
 }
 
 const number = (v: unknown, usual: number, min: number, max: number) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, min, max) : usual);
@@ -31,7 +33,7 @@ function read(): Kept {
   const collections = Array.isArray(saved.collections) ? saved.collections as Partial<Collection>[] : [];
   return {
     width: number(saved.width, 380, WIDTH.min, WIDTH.max), volume: number(saved.volume, 0.8, 0, 1), listening: saved.listening !== false,
-    favourites: ids(saved.favourites), recent: ids(saved.recent),
+    favourites: ids(saved.favourites), recent: ids(saved.recent), splice: saved.splice === true,
     collections: collections.flatMap((c) => (typeof c?.id === 'string' && typeof c.name === 'string' ? [{ id: c.id, name: c.name, sounds: ids(c.sounds) }] : [])),
   };
 }
@@ -58,6 +60,7 @@ export function showSounds(): void {
 
 export const setSoundsWidth = (width: number): void => keep({ width: Math.round(clamp(width, WIDTH.min, WIDTH.max)) });
 export const setVolume = (volume: number): void => keep({ volume: clamp(volume, 0, 1) });
+export const showSplice = (): void => keep({ splice: true });
 export const setListening = (listening: boolean): void => keep({ listening });
 
 const toggled = (list: readonly string[], id: string): string[] => (list.includes(id) ? list.filter((x) => x !== id) : [id, ...list]);

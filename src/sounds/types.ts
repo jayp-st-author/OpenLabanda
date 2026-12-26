@@ -45,12 +45,17 @@ export interface Single extends Common {
 /** A recording: the user's own, or one of a pack of audio files. */
 export interface Recording extends Common {
   type: 'audio';
+  /** 0 while it isn't known, see `measure`. */
   seconds: number;
   /** Goes into the song's key when its own is known. Off for drums, which have none. */
   follows: boolean;
+  /** Tempo and key came with it and weren't guessed, so in an empty song it sets them as a loop does. */
+  given?: true;
   /** File extension without the dot. */
   ext: string;
   file(): Promise<Blob>;
+  /** There if the length may not be known yet: finds it out, as `file` does too. A glance leaves it at 0 if it isn't at the beginning of the file. */
+  measure?(glance?: boolean): Promise<void>;
 }
 
 export type Sound = Loop | Single | Recording;

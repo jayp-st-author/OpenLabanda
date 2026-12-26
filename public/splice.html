@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" />
+    <title>Back to OpenLabanda.Studio</title>
+    <style>body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #171412; color: #f2ebe3; font: 16px/1.5 system-ui, sans-serif; } p { max-width: 32ch; padding: 16px; text-align: center; }</style>
+  </head>
+  <body>
+    <p>You can close this window and go back to the studio.</p>
+    <!-- Where Splice's sign-in comes back to. src/splice/account.ts opened this window and listens. -->
+    <script>
+      const query = new URLSearchParams(location.search);
+      // The code works only once, but it needn't stay in the history either.
+      history.replaceState(null, '', location.pathname);
+      const channel = new BroadcastChannel('openlab-splice');
+      channel.postMessage({ state: query.get('state'), code: query.get('code'), error: query.get('error') });
+      channel.close();
+      window.close();
+    </script>
+  </body>
+</html>

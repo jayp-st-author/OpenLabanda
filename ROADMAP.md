@@ -303,6 +303,7 @@ These work today, and automatic tests check them:
 - Record as many tracks at once as your sound card has inputs.
 - Takes are saved with the song and stay there.
 - Save the whole song with every sound in one file, and open it on any computer.
+- Browse the sounds that Splice keeps on your computer, if you use it, beside your own. We aren't partners of Splice and earn nothing from it.
 - Put tracks in a group with one fader, and markers in the song. BandLab's help pages mention neither.
 - Drum patterns in any time signature, not only 4/4.
 - Lock notes to a scale while you draw and move them.

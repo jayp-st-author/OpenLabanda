@@ -8,7 +8,7 @@ export async function audioDuration(blob: Blob, audio: AudioStore, id: Id): Prom
 }
 
 /** Reads headers only, so a song's worth of renders costs nothing. */
-async function wavDuration(blob: Blob): Promise<number | undefined> {
+export async function wavDuration(blob: Blob): Promise<number | undefined> {
   const view = async (at: number, size: number) => new DataView(await blob.slice(at, at + size).arrayBuffer());
   const tag = (v: DataView, at: number) => String.fromCharCode(...new Uint8Array(v.buffer, at, 4));
   const head = await view(0, 12);

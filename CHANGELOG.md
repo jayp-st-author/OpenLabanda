@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- If you already use Splice, the Sounds panel can show the sounds it keeps on your computer: under Your sounds, press Use your Splice sounds and choose the folder. Browse, search, hear and drag them like all others. Nothing in the folder is changed or uploaded. Chrome and Edge remember the folder; in Firefox and Safari you choose it on each visit. OpenLabanda.Studio isn't a partner of Splice and earns nothing from it.
 - While you drag a file or a sound over the studio, the timeline shows which track it will land on, or that it gets a new one, and at which bar it will start.
 - Your own sounds can follow you to your other devices: turn on Keep my sounds online in Sounds, under Your sounds. Up to 500 MB a person. For people who were invited.
 - Practice, in the bottom bar and the song menu: play a part of the song slower (25 to 100 %) at the same pitch, round and round, a little faster each time if you like, and without the track you play yourself. Your song doesn't change.

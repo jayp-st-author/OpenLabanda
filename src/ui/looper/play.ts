@@ -327,7 +327,7 @@ async function getReady({ id, sound }: Pad): Promise<boolean> {
   pending.set(id, mine);
   show();
   try {
-    await Promise.all([player.unlock(), prepareWorklets(player.ctx)]);
+    await Promise.all([player.unlock(), prepareWorklets(player.ctx), sound.type === 'audio' && sound.measure?.()]);
     if (pending.get(id) !== mine) return false;
     // Pads pressed together share what the first one brings.
     if (!clock && pending.keys().next().value === id) hear(settingFor(sound, song()));

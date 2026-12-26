@@ -34,14 +34,15 @@ export const importDeps: ImportDeps = {
 
 const busy = (text: string, fraction = 0) => useApp.setState({ busy: { text, fraction } });
 
-/** Ask for files with the browser's own dialog. */
-export function chooseFiles(accept = ACCEPT, multiple = true): Promise<File[]> {
+/** Ask for files with the browser's own dialog, or for a folder, which gives all files in it. */
+export function chooseFiles(accept = ACCEPT, multiple = true, folder = false): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     // iPhones grey out files whose ending they don't know, .olab among them. What can't be opened says so.
     if (!matchMedia('(pointer: coarse)').matches) input.accept = accept;
     input.multiple = multiple;
+    input.webkitdirectory = folder;
     input.onchange = () => resolve([...input.files ?? []]);
     input.oncancel = () => resolve([]);
     input.click();

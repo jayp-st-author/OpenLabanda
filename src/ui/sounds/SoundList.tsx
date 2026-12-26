@@ -4,7 +4,7 @@ import type { KeyboardEvent } from 'react';
 import { instrumentName } from '../../sounds/catalogue.ts';
 import type { Sound } from '../../sounds/types.ts';
 import { song } from '../actions.ts';
-import { IconButton, type MenuItem, openMenu } from '../controls.tsx';
+import { Button, IconButton, type MenuItem, openMenu } from '../controls.tsx';
 import { askSure, askText, showDialog } from '../dialogs/ask.tsx';
 import { keyName } from '../dock/music.ts';
 import { formatTime, plural } from '../format.ts';
@@ -21,13 +21,13 @@ import { addCollection, toggleFavourite, toggleInCollection, useSounds } from '.
 
 export function facts(s: Sound): string {
   return [
-    ...(s.type === 'audio' ? [s.pack, formatTime(s.seconds)] : [instrumentName(s) === s.name ? s.kind : instrumentName(s)]),
+    ...(s.type === 'audio' ? [s.pack, ...(s.seconds ? [formatTime(s.seconds)] : [])] : [instrumentName(s) === s.name ? s.kind : instrumentName(s)]),
     ...(s.type === 'loop' ? [plural(s.bars, 'bar')] : []),
     ...(s.bpm ? [`${Math.round(s.bpm)} bpm`] : []), ...(s.key ? [keyName(s.key)] : []), ...(s.type === 'audio' ? s.moods : []),
   ].join(', ');
 }
 
-async function add(sound: Sound): Promise<void> {
+export async function add(sound: Sound): Promise<void> {
   const clip = await addSound(sound);
   // On a phone the panel covers the song.
   if (clip && useView.getState().size === 'phone') toast({ text: `“${sound.name}” added at bar ${Math.floor(clip.start / barLength(song()) + 1e-6) + 1}` });
@@ -56,7 +56,14 @@ function menuOf(sound: Sound): MenuItem[] {
   ];
 }
 
-export function SoundList({ sounds, empty }: { sounds: readonly Sound[]; empty: string }) {
+/** Rows drawn at first, and again with each press of the button at the end: a folder can have thousands of sounds. */
+const ROWS = 500;
+/** So that its length is known before it is dragged. Whoever uses it hears of a problem. */
+const glance = (sound: Sound): void => { if (sound.type === 'audio') sound.measure?.(true).catch(() => {}); };
+
+export function SoundList({ sounds: all, empty }: { sounds: readonly Sound[]; empty: string }) {
+  const [limit, setLimit] = useState(ROWS);
+  const sounds = all.length > limit ? all.slice(0, limit) : all;
   const grid = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState('');
   const playing = useListening((s) => s.id);
@@ -78,13 +85,14 @@ export function SoundList({ sounds, empty }: { sounds: readonly Sound[]; empty: 
     // The buttons in a row answer Enter themselves.
     if (e.key === 'Enter' && !(e.target as Element).closest('button')) { e.preventDefault(); listenOrStop(sounds[at]!).catch(toastError); }
   };
-  return (
+  const list = (
     <div ref={grid} className="sounds-list" role="grid" aria-label="Sounds. Arrow keys move, Enter plays or stops, Tab goes to the buttons of a sound." onKeyDown={onKeyDown}>
       {sounds.map((s, i) => {
         const on = playing === s.id, liked = favourites.includes(s.id), tab = i === at ? 0 : -1;
         return (
           <div
             key={s.id} role="row" data-row={i} tabIndex={tab} className={on ? 'on' : ''} aria-selected={i === at} aria-label={`${s.name}, ${facts(s)}${on ? ', playing' : ''}`}
+            onPointerEnter={() => glance(s)} onFocus={() => glance(s)}
             draggable onDragStart={(e) => startDrag(e, s)}
             onClick={(e) => { if ((e.target as Element).closest('button')) return; setChosen(s.id); listenOrStop(s).catch(toastError); }}
             onDoubleClick={(e) => { if (!(e.target as Element).closest('button')) add(s).catch(toastError); }}
@@ -100,4 +108,5 @@ export function SoundList({ sounds, empty }: { sounds: readonly Sound[]; empty: 
       })}
     </div>
   );
+  return all.length > limit ? <>{list}<Button onClick={() => setLimit(limit + ROWS)}>{`Show more, ${plural(all.length - limit, 'sound')} left`}</Button></> : list;
 }
