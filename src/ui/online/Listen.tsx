@@ -1,7 +1,7 @@
 /** The page behind `#listen/<id>`: one published song, to hear and, if its owner allows it, to open as a copy. */
 import { useEffect, useState } from 'react';
-import { copySong, listen, mixOf, type Published } from '../../online/published.ts';
-import { Button, Dialog, Progress } from '../controls.tsx';
+import { copySong, listen, mixOf, type Published, type Reason, REASONS, report } from '../../online/published.ts';
+import { Button, Dialog, Progress, Select } from '../controls.tsx';
 import { closeDialog, showDialog } from '../dialogs/ask.tsx';
 import { formatTime } from '../format.ts';
 import { transport } from '../session.ts';
@@ -53,10 +53,34 @@ export function ListenDialog({ id }: { id: string }) {
             {it.text && <p className="online-text">{it.text}</p>}
             {it.copy && !it.mine && <Button icon="copy" disabled={busy} onClick={copy}>Open my own copy</Button>}
             <Failed>{error}</Failed>
+            {!it.mine && <span className="online-links"><button type="button" className="dim" onClick={() => { showDialog(<ReportDialog id={id} name={it.name} />); }}>Report</button></span>}
             {it.mine && <CopyField label="Link to this page. It works for people who are invited to this online studio." value={listenLink(id)} />}
           </>
         )}
       </div>
+    </Dialog>
+  );
+}
+
+function ReportDialog({ id, name }: { id: string; name: string }) {
+  const [reason, setReason] = useState<Reason>('rights');
+  const [text, setText] = useState('');
+  const { busy, error, run } = useJob();
+  const back = () => showDialog(<ListenDialog id={id} />);
+  const send = () => void run(async () => {
+    await report(id, reason, text.trim());
+    back();
+    toast({ text: 'Your report was sent.' });
+  });
+  return (
+    <Dialog title={`Report "${name}"`} onClose={back}>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <p>Whoever runs this online studio reads your report, sees your name with it and decides whether the song stays. The person who published it isn't told.</p>
+        <Select label="What is wrong" value={reason} options={(Object.keys(REASONS) as Reason[]).map((value) => ({ value, label: REASONS[value] }))} onChange={(v) => setReason(v)} />
+        <label className="ctl-field wide"><span>{reason === 'other' ? 'What is it' : 'Anything that helps to check it, if you like'}</span><textarea className="ctl-input" rows={4} maxLength={500} required={reason === 'other'} value={text} onChange={(e) => setText(e.target.value)} /></label>
+        <Failed>{error}</Failed>
+        <div className="ctl-dialog-actions"><Button onClick={back}>Cancel</Button><Button primary type="submit" disabled={busy || (reason === 'other' && !text.trim())}>Send report</Button></div>
+      </form>
     </Dialog>
   );
 }

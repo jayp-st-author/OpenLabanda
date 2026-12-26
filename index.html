@@ -4,7 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#171412" />
-    <meta name="description" content="A free, open-source music studio in your browser." />
+    <meta name="description" content="Record, arrange, play instruments, mix and export songs in your browser, free and without an account." />
+    <link rel="canonical" href="https://openlabanda.studio/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://openlabanda.studio/" />
+    <meta property="og:title" content="OpenLabanda.Studio" />
+    <meta property="og:description" content="Record, arrange, play instruments, mix and export songs in your browser, free and without an account." />
+    <meta property="og:image" content="https://openlabanda.studio/preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="OpenLabanda, a free music studio in your browser, with colourful clips on a timeline" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
@@ -12,6 +22,33 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript><p style="max-width: 40ch; margin: 20vh auto 0; padding: 16px; color: #f3eadb; font: 17px/1.5 system-ui, sans-serif">OpenLabanda.Studio needs JavaScript. Turn it on for this page and load it again.</p></noscript>
+    <!-- In old words, because the browsers this is for know no others. src/main.tsx starts only while the page is empty. -->
+    <script>
+      (function () {
+        try {
+          // The newest the build leaves in, see build.target in vite.config.ts.
+          new Function('class A { static { } #b; c(o) { return #b in o; } }');
+          // Asking for localStorage already throws where the browser blocks what sites store.
+          if ('noModule' in document.createElement('script') && [].toSorted && window.indexedDB && window.localStorage && window.AudioWorkletNode) return;
+        } catch (e) { /* Too old, or its storage is turned off. */ }
+        var p = document.createElement('p');
+        p.setAttribute('role', 'alert');
+        p.style.cssText = 'max-width: 40ch; margin: 20vh auto 0; padding: 16px; color: #f3eadb; font: 17px/1.5 system-ui, sans-serif';
+        p.appendChild(document.createTextNode(window.isSecureContext === false
+          ? 'OpenLabanda.Studio only works over a secure connection. '
+          : 'OpenLabanda.Studio doesn\'t work in this browser. It needs a current Chrome, Edge, Firefox or Safari that may store data. Songs that are already here stay.'));
+        if (window.isSecureContext === false) {
+          var a = document.createElement('a');
+          a.href = 'https:' + location.href.slice(location.protocol.length);
+          a.style.color = '#b9a5f0';
+          a.appendChild(document.createTextNode('Open it with https'));
+          p.appendChild(a);
+        }
+        document.getElementById('root').appendChild(p);
+        document.body.style.background = '#171412';
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

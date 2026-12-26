@@ -41,10 +41,15 @@ export function useJob() {
 }
 export const Failed = ({ children }: { children: string }) => (children ? <p className="form-error" role="alert">{children}</p> : null);
 
+/** The two pages next to the studio. In a tab of their own, because a song may be open. */
+export const PrivacyLink = () => <a href="./privacy.html" target="_blank" rel="noreferrer">Privacy</a>;
+export const TermsLink = () => <a href="./terms.html" target="_blank" rel="noreferrer">Terms</a>;
+
 /** What the server says, in words that help. */
 export function plain(message: string): string {
   const known: [RegExp, string][] = [
     [/fetch|network|load failed/i, 'There is no connection. Check the internet and try again.'],
+    [/user-mismatch/i, 'That was another account. Choose the one you are signed in with.'],
     [/invalid-credential|wrong-password|user-not-found|invalid-login/i, 'That email and password don\'t belong together. Try again, or choose "Forgot the password".'],
     [/email-already-in-use/i, 'There is already an account with this email. Sign in instead.'],
     [/weak-password|password-does-not-meet/i, 'This password is too easy to guess. Use at least 8 characters.'],

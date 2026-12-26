@@ -23,8 +23,8 @@ function offline(): Plugin {
           const file = bundle[f];
           return !online && file?.type === 'chunk' && file.isDynamicEntry && file.moduleIds.some((id) => id.includes('/node_modules/@firebase/'));
         };
-        // Browsers old enough for .woff have no service workers.
-        const names = [...new Set([...Object.keys(bundle), ...readdirSync(publicDir)])].filter((f) => !/\.(woff|map)$/.test(f) && !needless(f)).sort();
+        // Browsers old enough for .woff have no service workers. The last three are for other sites and search engines.
+        const names = [...new Set([...Object.keys(bundle), ...readdirSync(publicDir)])].filter((f) => !/\.(woff|map)$|^(404\.html|preview\.png|robots\.txt)$/.test(f) && !needless(f)).sort();
         const files = Object.fromEntries(names.map((f) => [f, `sha256-${createHash('sha256').update(readFileSync(join(dir!, f))).digest('base64')}`]));
         const version = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 12);
         const code = readFileSync(new URL('./src/ui/offline-worker.js', import.meta.url), 'utf8')
