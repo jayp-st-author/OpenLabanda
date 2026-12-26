@@ -263,6 +263,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
     const hit = find(point, false);
     const over = laneRow(row, point.y);
     e.currentTarget.style.cursor = over ? (pointAt(over, lane(over)!, point) ? 'grab' : 'crosshair') : hit ? CURSORS[hit.part] : 'default';
+    e.currentTarget.title = !over && hit?.part === 'loop' ? 'Drag to repeat' : '';
   };
   const finish = (letGo: boolean) => {
     const g = gesture.current;

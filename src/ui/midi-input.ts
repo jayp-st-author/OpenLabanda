@@ -9,11 +9,12 @@ import { playsKeys } from './dock/shared.tsx';
 import { anyGiven, trackOf, useKeyboards } from './keyboards.ts';
 import { holdTab, lift, press, setPedal, silence, usePlaying } from './play.ts';
 import { player, toast, toastError, useView } from './session.ts';
-import { armedTracks } from './recording.ts';
+import { armedTracks, isRecording, useInput } from './recording.ts';
 
 function target(): Id | null {
   // Next to armed audio tracks, the notes go to the armed instrument: the chosen one when there are several.
-  const armed = armedTracks();
+  // What Record armed by itself counts only while it records.
+  const armed = useInput.getState().byRecord && !isRecording() ? [] : armedTracks();
   const chosen = currentTrack();
   const track = armed.length ? armed.find((t) => t.kind !== 'audio' && t.id === chosen?.id) ?? armed.find((t) => t.kind !== 'audio') : chosen;
   return track && track.kind !== 'audio' ? track.id : null;

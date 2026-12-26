@@ -1,8 +1,10 @@
 /** Edits the interface needs on top of `model/ops.ts`. Pure: a song in, a new song out. */
 import type { Asset, AudioRegion, Id, Marker, Project, Region, Track, TrackGroup } from '../model/types.ts';
 import {
-  addRegion, clamp, editTrack, mapRegions, MIN_LENGTH, moveTrack, newId, phaseOf, regionEnd, renderToClips, trimEnd, trimStart, updateTrack, withFades, withLoop,
+  addRegion, clamp, editTrack, mapRegions, MIN_LENGTH, moveTrack, newId, originalId, originalOf, phaseOf, regionEnd, renderToClips, takeNumber, trimEnd, trimStart, updateTrack, withFades, withLoop,
 } from '../model/ops.ts';
+
+export { originalId, originalOf, takeNumber } from '../model/ops.ts';
 
 // --- Clips ----------------------------------------------------------------------------------
 
@@ -101,24 +103,7 @@ export function replaceRegions(p: Project, trackId: Id, ids: ReadonlySet<Id>, re
 // What can be done with takes is in takes.ts.
 // The sound of a take without its noise counts as that take, and isn't listed as another one.
 
-const TAKE = /^take-([0-9a-f-]{36})-(\d+)(?:-[0-9a-f-]{36})?$/;
 export const takeAssetId = (family: Id, number: number, recording?: Id): Id => `take-${family}-${number}${recording ? `-${recording}` : ''}`;
-
-/** The sound that one without its noise was made from, and at which second of it that begins, while the song still has it. */
-export function originalOf(p: Project, assetId: Id): { assetId: Id; at: number } | null {
-  const cleaned = p.assets[assetId]?.cleaned;
-  return cleaned && Object.hasOwn(p.assets, cleaned.assetId) ? cleaned : null;
-}
-/** The same for any sound: itself when it has its noise. */
-export const originalId = (p: Project, assetId: Id): Id => originalOf(p, assetId)?.assetId ?? assetId;
-
-/** The recording that a sound is a take of, and which one it is. Null for sounds that can't have takes. */
-export function takeNumber(p: Project, assetId: Id): { family: Id; number: number } | null {
-  assetId = originalId(p, assetId);
-  const m = TAKE.exec(assetId);
-  if (m) return { family: m[1]!, number: Number(m[2]) };
-  return p.assets[assetId]?.takeAt === undefined ? null : { family: assetId, number: 1 };
-}
 
 /** All takes recorded so far, in order, when there are at least two. */
 export function takesOf(p: Project, r: Region): { assetId: Id; number: number }[] {

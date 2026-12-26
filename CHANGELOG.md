@@ -135,6 +135,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
 - Clips from BandLab start on the exact sample BandLab starts them on, and the learned mastering also learns delays. On its own, our mixer now leaves -17.2, -19.8 and -13.4 dB of difference in three test songs, instead of -16.7, -17.5 and -12.3 dB.
 - Exports of long songs use several cores of a computer. Before, a song of 15 minutes or more was mixed on one core, which could take as long as the song plays.
+- With the grid on Fit to zoom, sounds, loops and files you drop on the timeline begin on a beat. A grid you chose yourself stays as it is.
+- When you pull a clip with notes or a beat longer and the new part is empty, a message offers to repeat what was there. The corner that repeats a clip says so.
 
 ### Fixed
 
@@ -258,3 +260,6 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Cancel really ends an export. Before, the work on a long song could go on in the background for minutes.
 - A MIDI file with an impossible tempo gets the nearest one a song can have, from 1 to 1000 BPM, so the song can still be saved as a project file.
 - MIDI files with a great many notes of one pitch held at once open without a long wait.
+- Record goes to the track you have chosen, also when it recorded on another one before. A track you armed yourself stays the one it records on.
+- Pieces of one recording that meet, such as the best parts of several takes, stay together when you change the tempo. Before, a voice could get holes.
+- When you stop a loop recording before the middle of a round, you go on hearing the last whole take. The unfinished round is kept as a take.

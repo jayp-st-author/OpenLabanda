@@ -109,6 +109,11 @@ it('leaves the last whole take under a round that was stopped early', async () =
   // Setting the loop was a step of its own.
   expect(studio().past.length).toBe(steps + 2);
 });
+it('keeps the last whole take when the next round was stopped before its middle, and that round as a take', async () => {
+  const regions = await record([0.5, 2.2], 2.7, { loop: { start: 0, end: 2 }, jumps: [[2, 0]] });
+  expect(regions.map((r) => [spanOf(r), heard(r)])).toEqual([[[0, 2], [0.5]]]);
+  expect(takesOf(studio().project, regions[0]!).map((t) => clicksOf(t.assetId))).toEqual([[0.5], [0.2]]);
+});
 it('makes no clip of silence when no round was whole', async () => {
   const regions = await record([0.5, 2.2], 3, { from: 2, loop: { start: 0, end: 4 }, jumps: [[2, 0]] });
   regions.sort((a, b) => a.start - b.start);

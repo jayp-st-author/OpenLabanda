@@ -673,23 +673,75 @@ export const inTempo = (t: Track, r: AudioRegion): boolean => !!r.inTempo || (r.
 /** Whether there are clips that a new tempo leaves at their own speed, other than those of an original render. */
 export const hasOwnSpeed = (p: Project): boolean => p.tracks.some((t) => !hasRender(thawed(t)) && t.regions.some((r) => r.type === 'audio' && !inTempo(t, r)));
 
+const TAKE = /^take-([0-9a-f-]{36})-(\d+)(?:-[0-9a-f-]{36})?$/;
+
+/** The sound that one without its noise was made from, and at which second of it that begins, while the song still has it. */
+export function originalOf(p: Project, assetId: Id): { assetId: Id; at: number } | null {
+  const cleaned = p.assets[assetId]?.cleaned;
+  return cleaned && Object.hasOwn(p.assets, cleaned.assetId) ? cleaned : null;
+}
+/** The same for any sound: itself when it has its noise. */
+export const originalId = (p: Project, assetId: Id): Id => originalOf(p, assetId)?.assetId ?? assetId;
+
+/** The recording that a sound is a take of, and which one it is. Null for sounds that can't have takes. */
+export function takeNumber(p: Project, assetId: Id): { family: Id; number: number } | null {
+  assetId = originalId(p, assetId);
+  const m = TAKE.exec(assetId);
+  if (m) return { family: m[1]!, number: Number(m[2]) };
+  return p.assets[assetId]?.takeAt === undefined ? null : { family: assetId, number: 1 };
+}
+
+/** Second of the time that the takes of a recording share at which a sound begins. */
+export function startOf(p: Project, assetId: Id): number {
+  const original = originalOf(p, assetId);
+  return (p.assets[original?.assetId ?? assetId]?.takeAt ?? 0) + (original?.at ?? 0);
+}
+
+/** Timeline second at which that time begins for a clip. Turned-around clips count from the end of their sound. */
+export function zeroOf(p: Project, r: AudioRegion): number {
+  const from = startOf(p, r.assetId);
+  if (r.reversed) return r.start + ((p.assets[r.assetId]?.duration ?? 0) - r.offset + from) / r.playbackRate;
+  return r.start - (r.offset + from) / r.playbackRate;
+}
+
+/** For each of these clips where the first one begins that it goes on from without a gap, as pieces of one recording or of its takes do. */
+function firstStarts(p: Project, clips: readonly AudioRegion[]): Map<Id, number> {
+  let runs: { of: string; zero: number; start: number; end: number }[] = [];
+  return new Map([...clips].sort((a, b) => a.start - b.start).map((r) => {
+    const of = [takeNumber(p, r.assetId)?.family ?? originalId(p, r.assetId), r.playbackRate, r.reversed].join();
+    const zero = zeroOf(p, r);
+    // Those that have ended go, so that thousands of clips stay quick.
+    runs = runs.filter((x) => r.start < x.end + 1e-6);
+    let run = runs.find((x) => x.of === of && Math.abs(x.zero - zero) < 1e-3);
+    if (!run) runs.push(run = { of, zero, start: r.start, end: 0 });
+    run.end = Math.max(run.end, regionEnd(r));
+    return [r.id, run.start];
+  }));
+}
+
 /** The playback loop on the same bars at another tempo. */
 export const loopAt = ({ loop, bpm }: Project, to: number): Project['loop'] => (
   bpm === to ? loop : { ...loop, start: loop.start * (bpm / to), end: loop.end * (bpm / to) }
 );
 
 /**
- * Change the tempo and keep everything on its beat. Notes and loops follow. Other audio keeps its speed unless
- * `stretchAudio` is set; 'own' leaves out the tracks of an original render, as `hasOwnSpeed` does. Tracks whose finished render doesn't fit are editable for as long as that is so.
+ * Change the tempo and keep everything on its beat. Notes and loops follow. Other audio keeps its speed, and pieces of
+ * one recording that meet move together, unless `stretchAudio` is set; 'own' leaves out the tracks of an original render, as `hasOwnSpeed` does. Tracks whose finished render doesn't fit are editable for as long as that is so.
  */
 export function setTempo(p: Project, bpm: number, stretchAudio: boolean | 'own' = false): Project {
   const k = p.bpm / bpm;
   if (k === 1) return p;
   p = thaw(p);
   const stretches = (t: Track) => stretchAudio === true || (stretchAudio === 'own' && !hasRender(t));
-  const scaleRegion = (t: Track, r: Region): Region => {
-    const moved = { ...r, start: r.start * k };
-    return r.type === 'midi' || stretches(t) || inTempo(t, r) ? stretchTo(moved, r.duration * k) : moved;
+  const follows = (t: Track, r: Region) => r.type === 'midi' || stretches(t) || inTempo(t, r);
+  const scaleRegions = (t: Track): Region[] => {
+    // An original render finds what its clips play by where each of them is, so there every clip moves by itself.
+    const first = t.exact ? null : firstStarts(p, t.regions.filter((r): r is AudioRegion => !follows(t, r)));
+    return t.regions.map((r) => {
+      if (follows(t, r)) return stretchTo({ ...r, start: r.start * k }, r.duration * k);
+      const from = first?.get(r.id) ?? r.start;
+      return { ...r, start: from * k + (r.start - from) };
+    });
   };
   // Back at the tempo a song was imported at, its times are what they were to the last digit, and its finished mix fits again.
   const { untouched } = p.exactMix ?? {};
@@ -703,7 +755,7 @@ export function setTempo(p: Project, bpm: number, stretchAudio: boolean | 'own' 
     tracks: p.tracks.map((t) => atTempo({
       ...t,
       ...playbackAt(t, bpm, stretches(t)),
-      regions: t.regions.map((r) => settled(scaleRegion(t, r), old.get(t.id)?.regions.find((x) => x.id === r.id))),
+      regions: scaleRegions(t).map((r) => settled(r, old.get(t.id)?.regions.find((x) => x.id === r.id))),
       ...(t.sparePatterns && { sparePatterns: t.sparePatterns.map((r) => ({ ...r, duration: r.duration * k, notes: scaleNotes(r.notes, k) })) }),
       automation: Object.fromEntries(Object.entries(t.automation).map(([key, pts]) => [key, settled(pts.map((pt) => ({ ...pt, time: pt.time * k })), lanesOf(t)[key])])),
     }, bpm)),

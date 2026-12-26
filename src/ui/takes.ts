@@ -6,7 +6,7 @@
  * straight lines that always add up to 1. For that, both need sound there, so a join sits where they have it.
  */
 import type { Asset, AudioRegion, Id, Project, Region, Track } from '../model/types.ts';
-import { clamp, editTrack, findTrack, newId, regionEnd, sliceRegion, withFades } from '../model/ops.ts';
+import { clamp, editTrack, findTrack, newId, regionEnd, sliceRegion, startOf, withFades, zeroOf } from '../model/ops.ts';
 import { usedAssets } from '../storage/validate.ts';
 import { originalId, originalOf, soundsOf, takeNumber } from './edits.ts';
 
@@ -44,17 +44,6 @@ export interface Comp {
 /** What finds a comp again after an edit. */
 export type CompKey = Pick<Comp, 'trackId' | 'family' | 'zero'>;
 
-function startOf(p: Project, assetId: Id): number {
-  const original = originalOf(p, assetId);
-  return (p.assets[original?.assetId ?? assetId]?.takeAt ?? 0) + (original?.at ?? 0);
-}
-
-/** Turned-around clips count from the end of their sound. */
-function zeroOf(p: Project, r: AudioRegion): number {
-  const from = startOf(p, r.assetId);
-  if (r.reversed) return r.start + ((p.assets[r.assetId]?.duration ?? 0) - r.offset + from) / r.playbackRate;
-  return r.start - (r.offset + from) / r.playbackRate;
-}
 /** The offset with which a clip of another take plays the same moment of the performance. */
 function offsetAt(p: Project, assetId: Id, start: number, zero: number, like: AudioRegion): number {
   const time = (start - zero) * like.playbackRate;

@@ -102,6 +102,36 @@ describe('trimming several clips', () => {
   });
 });
 
+describe('pulling a clip with notes longer', () => {
+  const keys = () => studio().project.tracks[2]!;
+  const pull = (from: number, to: number) => {
+    const y = rows()[2]!.y + 40, g = grab(from, y);
+    g.move({ x: to, y }, none);
+    g.end();
+  };
+  it('offers to repeat the notes instead, as a step of its own', () => {
+    pull(198, 800);
+    expect(keys().regions[0]).toMatchObject({ duration: 8, loopLength: 0 });
+    const [message] = ui.toast.useToasts.getState().toasts;
+    expect([message!.text, message!.actions![0]!.label]).toEqual(['The new part is empty.', 'Repeat the notes']);
+    message!.actions![0]!.run();
+    expect(keys().regions[0]).toMatchObject({ duration: 8, loopLength: 2 });
+    expect(told()).toBe('');
+    expect(studio().past.map((s) => s.label)).toEqual(['Trim clip', 'Loop clip']);
+    studio().undo();
+    expect(keys().regions[0]).toMatchObject({ duration: 8, loopLength: 0 });
+  });
+  it('says beat for drums, and nothing for less than a bar or a clip that had empty bars already', () => {
+    studio().edit('x', (p) => ({ ...p, tracks: p.tracks.map((t) => (t.id === keys().id ? { ...t, kind: 'drums' as const } : t)) }));
+    pull(198, 250);
+    expect(told()).toBe('');
+    pull(248, 600);
+    expect(ui.toast.useToasts.getState().toasts.map((t) => t.actions![0]!.label)).toEqual(['Repeat the beat']);
+    pull(598, 1000);
+    expect(told()).toBe('');
+  });
+});
+
 describe('nudging', () => {
   const press = (key: string, more = {}) => ui.shortcuts.handleKey({
     key, code: key, ...none, ctrlKey: true, repeat: false, defaultPrevented: false, target: null, preventDefault() {}, ...more,
