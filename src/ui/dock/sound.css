@@ -36,7 +36,7 @@
 .dock-keyboard { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; }
 .dock-keys { position: relative; flex: 1; height: 76px; touch-action: none; user-select: none; }
 .dock-keys button { position: absolute; top: 0; padding: 0 0 3px; border: 1px solid var(--bg); border-radius: 0 0 4px 4px; display: flex; align-items: flex-end; justify-content: center; font-size: 11px; cursor: pointer; }
-.dock-keys .white { height: 100%; background: #d8cebd; color: #6b6057; }
+.dock-keys .white { height: 100%; background: #d8cebd; color: #574d45; }
 .dock-keys .black { height: 60%; z-index: 1; background: #14110f; }
 .dock-keys button.dock-lit { background: var(--lamp); color: var(--ink); }
 .dock-keys button:focus-visible { z-index: 2; outline-offset: -3px; }

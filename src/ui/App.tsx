@@ -50,6 +50,8 @@ const LooperPanel = lazy(() => import('./looper/LooperPanel.tsx'));
 const SoundsPanel = lazy(() => import('./sounds/SoundsPanel.tsx'));
 
 const openFiles = (files: File[], place?: DropPlace): void => void takeFiles(files, askStems, openReport, place);
+/** The song's name is a field or a menu, so the page has its heading here, for screen readers. */
+const SongHeading = () => <h1 className="sr-only">{useStudio((s) => s.project.name)}</h1>;
 /** Reading a large folder takes a moment, and what is in it belongs to the song it was dropped on. */
 const takeDrop = (data: DataTransfer, place?: DropPlace): void => {
   const at = () => `${useApp.getState().screen} ${useStudio.getState().project.id}`, was = at();
@@ -119,6 +121,7 @@ export function App() {
     >
       {ready && !receiving && (screen === 'start' ? <Home openFiles={openFiles} /> : (
         <div className="studio">
+          <SongHeading />
           <TopBar openFiles={openFiles} />
           <main className="studio-main">
             {!phone && <TimelineTools />}

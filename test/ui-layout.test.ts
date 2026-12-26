@@ -70,7 +70,7 @@ it('names the preset a track still has, until a setting is changed', () => {
   expect(presetOf([{ ...first!, bypass: true }, ...rest], [])).toBeUndefined();
   open('audio');
   const ui = show(TrackHeads, {});
-  expect(ui.get('Effects of audio: none').words).toBe('+ FX');
+  expect(ui.get('Add effects (FX) to audio').words).toBe('+ FX');
   studio().edit('Add effects', (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, effects })) }));
   refresh();
   expect(ui.get(/^Effects of audio/).words).toBe(name);

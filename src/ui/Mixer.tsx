@@ -37,8 +37,9 @@ const removeBus = (id: Id) => (p: Project): Project => ({
 
 /** What is in a chain; opens it in the dock. */
 function EffectList({ of, onOpen }: { of: Track | Bus; onOpen(): void }) {
+  const names = of.effects.map((e) => `${effectById(e.type)?.name ?? 'Unavailable'}${e.bypass ? ', off' : ''}`).join('; ');
   return (
-    <button type="button" className="strip-effects" aria-label={`Effects of ${of.name}`} onClick={() => { onOpen(); showDock('effects'); }}>
+    <button type="button" className="strip-effects" aria-label={names ? `Effects of ${of.name}: ${names}` : `Add effects to ${of.name}`} onClick={() => { onOpen(); showDock('effects'); }}>
       {of.effects.map((e) => <span key={e.id} className={e.bypass ? 'off' : ''}>{effectById(e.type)?.name ?? 'Unavailable'}</span>)}
       {!of.effects.length && <span className="dim">Add effects</span>}
     </button>

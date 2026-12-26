@@ -118,7 +118,7 @@ export function MenuHost() {
     >
       {menu.items.map((item, i) => (
         <Fragment key={i}>
-          {item === 'line' ? <hr /> : 'heading' in item ? <h3>{item.heading}</h3> : (
+          {item === 'line' ? <hr /> : 'heading' in item ? <h3 role="presentation">{item.heading}</h3> : (
             <button
               type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.more && 'menu'}
               disabled={item.disabled} onClick={() => run(item)}

@@ -200,7 +200,7 @@ function EffectsButton({ track: t }: { track: Track }) {
   const text = t.effects.length ? preset ?? plural(t.effects.length, 'effect') : '+ FX';
   return (
     <Tooltip text={t.effects.length ? 'Open the effects' : 'Add effects'}>
-      <button type="button" className={`head-fx${t.effects.length ? ' on' : ''}`} aria-label={`Effects of ${t.name}: ${t.effects.length ? text : 'none'}`} onClick={() => { chooseTrack(t.id); showDock('effects'); }}>{text}</button>
+      <button type="button" className={`head-fx${t.effects.length ? ' on' : ''}`} aria-label={t.effects.length ? `Effects of ${t.name}: ${text}` : `Add effects (FX) to ${t.name}`} onClick={() => { chooseTrack(t.id); showDock('effects'); }}>{text}</button>
     </Tooltip>
   );
 }

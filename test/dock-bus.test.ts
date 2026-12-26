@@ -33,7 +33,7 @@ beforeEach(() => {
   useView.setState({ dockTab: 'mixer', dockOpen: true });
 });
 const openBus = () => {
-  fire(show(Mixer, {}).get('Effects of Shared reverb'), 'onClick');
+  fire(show(Mixer, {}).get(/^Effects of Shared reverb: /), 'onClick');
   return show(Dock, { tab: 'effects', onTab() {} });
 };
 
