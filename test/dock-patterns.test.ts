@@ -95,6 +95,7 @@ describe('patterns as clips', () => {
     expect(paste([chorus.id, again.id])).toEqual(['AVerse', 'BChorus,Last']);
     // The other clip of the slot isn't linked and stays as it was, so this one leaves it.
     expect(paste([again.id])).toEqual(['AVerse,Last', 'BChorus']);
+    expect(keepSlot(all, new Set([verse.id]), (r) => ({ ...r, notes: [...r.notes] }))(verse)).toBe(verse);
   });
 
   test('where the content starts does not change the pattern', () => {

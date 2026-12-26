@@ -207,9 +207,12 @@ export function freeBar(regions: readonly Region[], from: number, length: number
 /** Changed clips stay in the slot they were in. When others with the same pattern stay as they were, the slot is theirs. */
 export function keepSlot(regions: readonly Region[], ids: ReadonlySet<string>, run: (r: MidiRegion) => MidiRegion): (r: MidiRegion) => MidiRegion {
   const own = patternSlots(regions).find((s) => s.clips.some((c) => ids.has(c.id)));
-  const whole = own?.clips.every((c) => ids.has(c.id));
+  const whole = own?.clips.every((c) => ids.has(c.id)) && SLOT_NAMES.some((name) => name === own.name);
   return (r) => {
-    const { slot: _, ...rest } = run(r);
+    const next = run(r);
+    // Emptying an empty step changes nothing, and mustn't count as an edit of an imported song.
+    if (JSON.stringify(next) === JSON.stringify(r)) return r;
+    const { slot: _, ...rest } = next;
     return whole ? { ...rest, slot: own!.name } : rest;
   };
 }
