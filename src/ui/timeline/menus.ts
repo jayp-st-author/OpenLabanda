@@ -109,7 +109,7 @@ export function clipMenu(region: Region, time: number): MenuItem[] {
     'line',
     { label: 'Cut', icon: 'cut', shortcut: showKeys('Ctrl+X'), run: cut },
     { label: 'Copy', icon: 'copy', shortcut: showKeys('Ctrl+C'), run: copy },
-    { label: 'Duplicate', run: duplicateSelection },
+    { label: 'Duplicate', shortcut: showKeys('Ctrl+D'), run: duplicateSelection },
     { label: 'Delete', icon: 'trash', shortcut: 'Delete', run: deleteSelection },
     'line',
     { label: chosen.some((r) => !r.muted) ? 'Mute' : 'Unmute', icon: 'mute', run: toggleClipMute },

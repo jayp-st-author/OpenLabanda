@@ -57,7 +57,7 @@ html[data-size='phone'] {
   /* Clear of a dialog's Close button, however high the dialog is. */
   .ctl-dialog > .toasts { top: calc(var(--pan, 0px) + var(--up) + 72px); }
   .toast { flex-wrap: wrap; }
-  .toast > span { flex: 1 1 60%; }
+  .toast > span { flex: 1 1 40%; }
 
   /* Studio, upright: the song above, the thumb's things below. */
   .studio { grid-template: 'bar' auto 'main' minmax(0, 1fr) 'dock' auto 'foot' auto / minmax(0, 1fr); }
@@ -79,6 +79,11 @@ html[data-size='phone'] {
   .bar-record.ctl-icon svg { width: 24px; height: 24px; }
   .bar-position { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; width: 84px; height: 44px; padding: 0 8px; line-height: 1.1; }
   .bar-position span:first-child { flex: none; }
+  @media (max-width: 359px) {
+    .foot, .foot .bar-group { gap: 0; }
+    .foot { padding-inline: 2px; }
+    .bar-position { width: 76px; padding: 0 6px; }
+  }
   .more .dock-row > .ctl-input { width: 84px !important; }
   .more-master .ctl-fader, .more-master .ctl-meter { width: 100%; }
   .more-master .ctl-value { align-self: flex-end; margin-top: -8px; }
@@ -148,6 +153,8 @@ html[data-size='phone'] {
   .strip-sends { max-height: none; }
 
   .dock-tools { min-height: 52px; }
+  .dock-effects .dock-tools { gap: 2px; padding-inline: 4px; }
+  .dock-tools .dock-pop-button > svg:last-child { display: none; }
   .dock-push { flex: 1 0 0; }
   .dock-fx header { height: 46px; }
   .dock-grip { width: 44px; height: 44px; }
@@ -178,11 +185,13 @@ html[data-size='phone'] {
   .mastering { width: auto; }
 }
 
-/* In a song, messages stand over the tabs or the open panel, so what was just recorded or added stays in sight. While typing they stay above. */
+/* In a song, messages stand above the tabs and what can be done with the clip, over the open panel, so all of that stays in reach. While typing they are at the top. */
 html[data-size='phone']:not([data-keyboard]):has(.studio) .toasts:not(.ctl-dialog > *) {
-  inset: auto calc(8px + var(--right)) calc(73px + var(--down)) calc(8px + var(--left));
+  inset: auto calc(8px + var(--right)) calc(123px + var(--down)) calc(8px + var(--left));
 }
+html[data-size='phone']:not([data-side], [data-keyboard]):has(.clipbar):not(:has(.dock.open)) .toasts:not(.ctl-dialog > *) { bottom: calc(181px + var(--down)); }
 html[data-size='phone'][data-side]:not([data-keyboard]):has(.studio) .toasts:not(.ctl-dialog > *) { bottom: calc(8px + var(--down)); }
+html[data-size='phone'][data-side]:not([data-keyboard]):has(.clipbar) .toasts:not(.ctl-dialog > *) { bottom: calc(66px + var(--down)); }
 
 /* On its side: one row above, and tabs and sheet beside the timeline, so the clips get the height. */
 html[data-size='phone'][data-side] {

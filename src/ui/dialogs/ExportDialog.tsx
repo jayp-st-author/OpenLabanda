@@ -151,7 +151,7 @@ export function ExportDialog({ trackId }: { trackId?: string }) {
       </div>
       <div className="ctl-dialog-actions">
         {working && kind !== 'olab' ? <Button onClick={() => abort.current?.abort()}>Cancel</Button> : <Button onClick={closeDialog}>Close</Button>}
-        <Button primary icon="send" disabled={working || kind === 'stems' && !options.trackIds?.length} onClick={() => void start()}>Export {label}</Button>
+        <Button primary icon="send" disabled={working || kind === 'stems' && !options.trackIds?.length} onClick={() => void start()}>Export {/^(Tracks|Project|Video)/.test(label) ? label[0]!.toLowerCase() + label.slice(1) : label}</Button>
       </div>
     </Dialog>
   );

@@ -278,4 +278,14 @@ describe('recording', () => {
     taker.on(62, 0.8, 5);
     expect(taker.finish(5.5, 8).map((n) => [n.pitch, n.start, n.duration])).toEqual([[60, 7, 1], [62, 5, 0.5]]);
   });
+  it('leaves out what was played to warm up during the count-in', () => {
+    let ahead = Infinity;
+    const taker = new NoteTaker(() => ahead);
+    const play = (pitch: number, down: number, up: number) => { ahead = down; taker.on(pitch, 0.8, 4); return () => { ahead = up; taker.off(pitch, 4 - Math.min(0, up), 8); }; };
+    play(60, 1.5, 1.2)();
+    // Held into the song, and struck a moment too soon.
+    play(62, 0.9, -0.5)();
+    play(64, 0.1, 0.05)();
+    expect(taker.finish(5, 8).map((n) => [n.pitch, n.start])).toEqual([[62, 4], [64, 4]]);
+  });
 });

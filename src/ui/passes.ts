@@ -70,18 +70,25 @@ export function arrange(passes: Pass[], loopStarts: Iterable<number>): Arrangeme
   return { clips: only === first ? [first] : [...before, only], takes: [], start, length };
 }
 
+/** Seconds by which people come in before the beat. */
+const EARLY = 0.15;
 /** Notes played live, as they come and go. Positions may jump back when the loop goes round. */
 export class NoteTaker {
   readonly notes: Note[] = [];
-  private readonly held = new Map<number, { start: number; velocity: number }>();
+  private readonly held = new Map<number, { start: number; velocity: number; early: boolean }>();
+
+  /** `ahead` tells how many seconds there are until the song begins, while it counts in. */
+  constructor(private readonly ahead: () => number = () => 0) {}
 
   on(pitch: number, velocity: number, at: number): void {
-    this.held.set(pitch, { start: Math.max(0, at), velocity });
+    this.held.set(pitch, { start: Math.max(0, at), velocity, early: this.ahead() > EARLY });
   }
   off(pitch: number, at: number, loopEnd: number): void {
     const n = this.held.get(pitch);
     if (!n) return;
     this.held.delete(pitch);
+    // Warming up. What is still down when the song begins belongs to it, and so does what was struck a moment too soon.
+    if (n.early && this.ahead() > 0) return;
     const end = at >= n.start ? at : Math.max(loopEnd, n.start);
     this.notes.push({ pitch, velocity: n.velocity, start: n.start, duration: Math.max(0.02, end - n.start) });
   }

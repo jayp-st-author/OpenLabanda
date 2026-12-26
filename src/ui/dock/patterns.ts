@@ -158,8 +158,12 @@ export function patternNotes(r: MidiRegion): Note[] {
   return r.notes.filter((n) => n.start >= r.offset - 1e-6 && n.start < end).map((n) => ({ ...n, start: Math.max(0, n.start - r.offset) }));
 }
 
-/** Two clips with the same key play the same pattern. */
+/** The slot a clip was started in, which its name says. */
+const letterOf = (r: MidiRegion): string => /^Pattern ([A-H])$/.exec(r.name)?.[1] ?? '';
+
+/** Two clips with the same key play the same pattern. One pasted into another slot stays apart, so it can be varied. */
 export const patternKey = (r: MidiRegion): string => JSON.stringify([
+  letterOf(r),
   Math.round(patternLength(r) * 1000),
   patternNotes(r).map((n) => [Math.round(n.start * 1000), n.pitch, Math.round(n.duration * 1000), Math.round(n.velocity * 100)]),
 ]);
@@ -167,7 +171,7 @@ export const patternKey = (r: MidiRegion): string => JSON.stringify([
 export const SLOT_NAMES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
 export interface Slot { name: string; key: string; clips: MidiRegion[] }
 
-/** The track's distinct patterns in the order they are first heard. The first eight are slots A to H. */
+/** The track's distinct patterns in the order they are first heard. One started in a slot stays there, the others fill the rest of A to H, and then get numbers. */
 export function patternSlots(regions: readonly Region[]): Slot[] {
   const slots = new Map<string, Slot>();
   for (const r of [...regions].sort((a, b) => a.start - b.start)) {
@@ -175,9 +179,19 @@ export function patternSlots(regions: readonly Region[]): Slot[] {
     const key = patternKey(r);
     const slot = slots.get(key);
     if (slot) slot.clips.push(r);
-    else slots.set(key, { name: SLOT_NAMES[slots.size] ?? `${slots.size + 1}`, key, clips: [r] });
+    else slots.set(key, { name: '', key, clips: [r] });
   }
-  return [...slots.values()];
+  const all = [...slots.values()];
+  const free = new Set<string>(SLOT_NAMES);
+  for (const s of all) if (free.delete(letterOf(s.clips[0]!))) s.name = letterOf(s.clips[0]!);
+  let more = SLOT_NAMES.length;
+  for (const s of all) {
+    if (s.name) continue;
+    const [letter] = free;
+    s.name = letter ?? `${++more}`;
+    free.delete(s.name);
+  }
+  return all;
 }
 
 /** The first bar at or after a time with room for a clip of this length. */

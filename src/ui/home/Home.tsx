@@ -137,7 +137,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
             <button type="button" aria-haspopup="dialog" onClick={() => run(import('../voice/VoiceDialog.tsx').then((v) => v.openVoice()))}><Icon name="mic" /><span>Voice training</span></button>
           </nav>
           <p className="dim">
-            {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
+            {songs && `${plural(songs.length, 'song')}${space && songs.length ? `, ${formatSize(space)} in this browser` : ''}. `}
             {goesOnline || wentOnline
               ? `Songs are kept in this browser, on this ${phone ? 'device' : 'computer'}. What you share is online too, and so are ${goesOnline ? 'your songs from BandLab, one after the other' : 'songs from BandLab that went online before'}. Only you can open those until you share one.`
               : `Songs stay in this browser, on this ${phone ? 'device' : 'computer'}. ${onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'}`} <PrivacyLink />, <TermsLink />
@@ -180,7 +180,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           )}
         </main>
       </div>
-      <footer className="home-foot"><PlayerBar />{phone && whole}{phone && create}</footer>
+      <footer className="home-foot"><PlayerBar />{phone && !isFirst && whole}{phone && create}</footer>
     </div>
   );
 }

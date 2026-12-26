@@ -85,6 +85,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   const slots = useMemo(() => patternSlots(track.regions), [track.regions]);
   const slot = slots.find((s) => s.clips.some((c) => c.id === clip.id));
   const twins = slot?.clips.length ?? 1;
+  const more = slots.filter((s) => Number(s.name)).length;
 
   /** Change the pattern here, and in every clip that plays the same one when they are linked. A drag keeps the clips it began with. */
   const group = useRef<{ key: string; ids: Set<string> } | null>(null);
@@ -354,8 +355,8 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
         </div>
       )}
       <div className="dock-slots" role="group" aria-label="Patterns">
-        {SLOT_NAMES.map((name, i) => {
-          const s = slots[i];
+        {SLOT_NAMES.map((name) => {
+          const s = slots.find((x) => x.name === name);
           const plays = (id?: string) => !!s && !!id && s.clips.some((c) => c.id === id);
           const now = live ? plays(nowId) : !!s && s === slot;
           return (
@@ -380,7 +381,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
             </span>
           );
         })}
-        {slots.length > 8 && <span className="dim">{plural(slots.length - 8, 'more pattern')} in the song{slot && slots.indexOf(slot) >= 8 ? `, this is number ${slot.name}` : ''}</span>}
+        {more > 0 && <span className="dim">{plural(more, 'more pattern')} in the song{slot && Number(slot.name) ? `, this is number ${slot.name}` : ''}</span>}
         {track.sparePatterns?.map((pattern) => (
           <Button key={pattern.name} title="Place this saved pattern in the next free bar"
             onClick={() => place(pattern.notes, pattern.duration, pattern.name, 'Place pattern')}>+ {pattern.name}</Button>

@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dialog, MenuHost, OnTop, Progress, topDialog } from './controls.tsx';
-import { DialogHost, showDialog } from './dialogs/ask.tsx';
+import { closeDialog, DialogHost, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
 import { BottomBar, DockFrame } from './DockFrame.tsx';
@@ -57,6 +57,8 @@ const takeDrop = (data: DataTransfer, place?: DropPlace): void => {
   const at = () => `${useApp.getState().screen} ${useStudio.getState().project.id}`, was = at();
   droppedFiles(data, true).then((files) => {
     if (at() !== was) throw new Error('Another song was opened while the folder was being read, so nothing was added. Drop it again where you want it.');
+    // The file is the new track, so the question which one it should be is answered.
+    if (files.length && document.querySelector('dialog .new-track')) closeDialog();
     openFiles(files, place);
   }).catch(toastError);
 };

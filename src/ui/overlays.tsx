@@ -107,6 +107,8 @@ export function MenuHost() {
       [...buttons.slice(i + 1), ...buttons].find((b) => b.textContent?.toLowerCase().startsWith(key))?.focus();
     }
   };
+  // Then the words of all of them start at the same place.
+  const icons = menu.items.some((item) => item !== 'line' && 'icon' in item && item.icon);
   const run = (item: Exclude<MenuItem, 'line' | { heading: string }>) => {
     close();
     item.run({ x: menu.x, y: menu.y });
@@ -125,7 +127,7 @@ export function MenuHost() {
             >
               <span className="ctl-menu-mark">{item.checked && <Icon name="check" size={14} />}</span>
               {item.swatch && <span className="ctl-swatch" style={{ background: item.swatch }} />}
-              {item.icon && <Icon name={item.icon} />}
+              {item.icon ? <Icon name={item.icon} /> : icons && !item.swatch && <span className="ctl-menu-gap" />}
               <span className="ctl-menu-text">{item.label}{item.about && <small> {item.about}</small>}</span>
               {item.shortcut && <kbd>{item.shortcut}</kbd>}
               {item.more && <Icon name="chevronRight" size={14} />}
@@ -165,13 +167,14 @@ export function OnTop({ children }: { children: ReactNode }) {
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose(): void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  // Without a field or button in it, the browser goes to Close: a link at the end would scroll the beginning away.
   // Not useEffect: its clean-up comes when the dialog is already off the page, and then the browser can't give the focus back.
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && !el.open) {
       el.showModal();
       useOpen.setState((s) => ({ dialogs: [...s.dialogs, el] }));
-      el.querySelector<HTMLElement>('.ctl-dialog-body :is(input, select, [aria-checked="true"], button, a)')?.focus();
+      el.querySelector<HTMLElement>('.ctl-dialog-body :is(input, select, [aria-checked="true"], button)')?.focus();
     }
     return () => { el?.close(); without(el); };
   }, []);

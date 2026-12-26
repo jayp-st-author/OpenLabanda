@@ -78,6 +78,13 @@ describe('patterns as clips', () => {
     expect(slots.map((s) => [s.name, s.clips.length])).toEqual([['A', 2], ['B', 2]]);
   });
 
+  test('a pattern pasted into another slot stays there, wherever it is heard', () => {
+    const named = (start: number, name: string, notes?: ReturnType<typeof hit>[]) => ({ ...beat(start, notes), name });
+    const slots = patternSlots([beat(4), named(0, 'Pattern B'), named(2, 'Pattern D', []), named(6, 'Pattern E', []), beat(8), beat(10, [hit(1)])]);
+    expect(slots.map((s) => s.name + s.clips.length).sort()).toEqual(['A2', 'B1', 'C1', 'D1', 'E1']);
+    expect(patternSlots(Array.from({ length: 10 }, (_, i) => beat(i * 2, [hit(i / 10)]))).map((s) => s.name).join('')).toBe('ABCDEFGH910');
+  });
+
   test('where the content starts does not change the pattern', () => {
     const shifted = { ...beat(8, [hit(1)]), offset: 1 };
     expect(patternSlots([beat(0), shifted])).toHaveLength(1);

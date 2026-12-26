@@ -147,7 +147,7 @@ function paintClip(s: Scene, row: TrackRow, r: Region): void {
   const selected = s.selected.has(r.id);
   const { ground, strip, wave } = clipColors(row.track.color, r.muted, selected);
   const piece = r.type === 'audio' ? pieceOf(row.track, r) : undefined;
-  const exact = !isOurs(row.track, r);
+  const exact = row.track.playback === 'exact' && !isOurs(row.track, r);
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(left, top, w, h, Math.min(4, w / 2));

@@ -105,8 +105,9 @@ async function start(): Promise<void> {
   leaving.finish();
 
   const from = transport.position();
+  const ahead = () => (session.began ? session.began - player.heard : Infinity);
   const parts = tracks.map((track): Part => (
-    { track, source: track.kind === 'audio' ? sourceOf(track.id) : null, notes: new NoteTaker(), levels: [], copy: null }
+    { track, source: track.kind === 'audio' ? sourceOf(track.id) : null, notes: new NoteTaker(ahead), levels: [], copy: null }
   ));
   const channels: Session['channels'] = new Map();
   for (const { source } of parts) if (source) channels.set(source.recorder, [...new Set([...channels.get(source.recorder) ?? [], ...source.channels])]);

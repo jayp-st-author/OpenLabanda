@@ -20,7 +20,7 @@
   background: var(--raised); color: var(--text); border: 1px solid #4a423b; border-radius: 4px; box-shadow: 0 6px 20px #0009;
 }
 .dock-pop:popover-open { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
-.dock-pop .ctl-button { background: #3a332d; border-color: #4f463e; }
+.dock-pop .ctl-button:where(:not(.primary)) { background: #3a332d; border-color: #4f463e; }
 .dock-pop h3 { color: var(--dim); font-weight: 500; }
 .dock-pop .dock-wrap { max-width: 400px; }
 

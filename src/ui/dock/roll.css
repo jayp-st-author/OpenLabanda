@@ -19,6 +19,7 @@
 .dock-slot.on button:first-child { color: var(--lamp); }
 
 .dock-grid-scroll { flex: 1; min-height: 0; overflow: auto; }
+.dock-grid-scroll > .dock-pads { padding: 8px; }
 .dock-start { padding: 10px 12px 12px; }
 .dock-start > .dock-row { padding-bottom: 6px; }
 .dock-patterns { columns: 210px; column-gap: 16px; }
