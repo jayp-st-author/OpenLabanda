@@ -158,7 +158,8 @@ export async function matchesMeasured(p: Project, signal: AbortSignal, onTrack: 
   ask(1);
   try {
     onTrack(1, due.length);
-    await current;
+    // Cancel doesn't wait for the background, whose track may be another one.
+    await Promise.race([current, new Promise((_, stop) => { signal.addEventListener('abort', () => stop(signal.reason), { once: true }); })]);
     for (const [i, t] of due.entries()) {
       signal.throwIfAborted();
       onTrack(i + 1, due.length);

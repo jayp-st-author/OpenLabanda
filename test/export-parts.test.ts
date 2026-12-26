@@ -125,7 +125,8 @@ it('an m4a skips the encoder\'s delay and ends where the song ends, to the sampl
   const view = new DataView(bytes.buffer);
   const find = (name: string) => Buffer.from(bytes).indexOf(name) - 4;
   const [length, delay] = [view.getUint32(find('elst') + 16), view.getUint32(find('elst') + 20)];
-  expect([length, delay]).toEqual([30_001, 1600]);
+  // The last sample of a frame: players can't make the frame they begin with whole.
+  expect([length, delay]).toEqual([30_001, 2047]);
   // Following the file's own directions gives the sound back.
   const start = view.getUint32(find('stco') + 16);
   expect(start).toBe(find('mdat') + 8);

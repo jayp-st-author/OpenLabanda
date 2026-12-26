@@ -27,7 +27,8 @@ export const bytesOf = (d: AllowSharedBufferSource): Uint8Array => (ArrayBuffer.
 
 interface Aac { frames: Uint8Array<ArrayBuffer>[]; decoder: AudioDecoderConfig }
 
-async function encodeAac(channels: Float32Array[], sampleRate: number, kbps: number, onProgress: (fraction: number) => void = () => {}, signal?: AbortSignal): Promise<Aac> {
+/** `lead` samples of silence, fewer than a frame, come first. */
+async function encodeAac(channels: Float32Array[], lead: number, sampleRate: number, kbps: number, onProgress: (fraction: number) => void = () => {}, signal?: AbortSignal): Promise<Aac> {
   signal?.throwIfAborted();
   const frames: Uint8Array<ArrayBuffer>[] = [];
   let decoder: AudioDecoderConfig | undefined;
@@ -47,13 +48,13 @@ async function encodeAac(channels: Float32Array[], sampleRate: number, kbps: num
   try {
     encoder.configure(config(sampleRate, channels.length, kbps));
     // A little silence at the end pushes the last sound through the encoder.
-    const length = channels[0]!.length + FRAME * 4;
+    const length = lead + channels[0]!.length + FRAME * 4;
     const step = FRAME * 32;
     for (let at = 0; at < length; at += step) {
       signal?.throwIfAborted();
       const count = Math.min(step, length - at);
       const data = new Float32Array(count * channels.length);
-      channels.forEach((c, i) => data.set(c.subarray(at, at + count), i * count));
+      channels.forEach((c, i) => data.set(c.subarray(Math.max(0, at - lead), Math.max(0, at + count - lead)), i * count + Math.max(0, lead - at)));
       for (let i = 0; i < data.length; i++) data[i] = Math.max(-1, Math.min(1, data[i]!));
       const block = new AudioData({ format: 'f32-planar', sampleRate, numberOfFrames: count, numberOfChannels: channels.length, timestamp: Math.round(at / sampleRate * 1e6), data });
       encoder.encode(block);
@@ -76,10 +77,10 @@ async function encodeAac(channels: Float32Array[], sampleRate: number, kbps: num
  * How many samples late the encoder's sound comes out. Browsers don't say and every system's encoder differs, so a
  * short noise goes through it and back, and is looked for in the result.
  */
-async function encoderDelay(channels: number, sampleRate: number, kbps: number): Promise<number> {
+async function encoderDelay(channels: number, sampleRate: number, kbps: number, signal?: AbortSignal): Promise<number> {
   let seed = 1;
   const noise = Float32Array.from({ length: FRAME * 12 }, () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; });
-  const { frames, decoder: how } = await encodeAac(Array.from({ length: channels }, () => noise), sampleRate, kbps);
+  const { frames, decoder: how } = await encodeAac(Array.from({ length: channels }, () => noise), 0, sampleRate, kbps, undefined, signal);
   const heard: Float32Array[] = [];
   let failure: unknown;
   const decoder = new AudioDecoder({
@@ -113,9 +114,12 @@ export async function encodeSound(buffer: AudioBuffer, kbps: M4aBitrate, onProgr
   const { sampleRate, length } = buffer;
   const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c));
   // Without an answer: the usual one. The file then starts a few hundredths of a second off at worst.
-  const delay = await encoderDelay(channels.length, sampleRate, kbps).catch(() => FRAME);
-  const { frames, decoder } = await encodeAac(channels, sampleRate, kbps, onProgress, signal);
-  return { frames, setup: bytesOf(decoder.description!), sampleRate, channels: channels.length, kbps, delay, length };
+  const delay = await encoderDelay(channels.length, sampleRate, kbps, signal).catch(() => FRAME);
+  // Players begin with the frame that has the first sample in it, and can't make that one whole without the frame before.
+  // So the sound begins with the last sample of a frame. Otherwise a song that starts on a beat loses its first 10 ms.
+  const lead = FRAME - 1 - delay % FRAME;
+  const { frames, decoder } = await encodeAac(channels, lead, sampleRate, kbps, onProgress, signal);
+  return { frames, setup: bytesOf(decoder.description!), sampleRate, channels: channels.length, kbps, delay: delay + lead, length };
 }
 
 export const encodeM4a = async (...of: Parameters<typeof encodeSound>): Promise<Blob> => writeM4a(await encodeSound(...of));
@@ -207,6 +211,8 @@ function writeMp4(brand: string, brands: string, type: string, sampleRate: numbe
     ...tracks.map((t, i) => trak(t, i + 1, length, places[i]!.map((p) => at + p))));
   // The places have a fixed size in the file, so a first try tells where they will be.
   const at = head.length + moov(0).length + 8;
+  // Places are numbers of 32 bits, enough for more than two hours of video.
+  if (at + size > 0xffffffff) throw new Error('The file would be larger than 4 GB.');
   return new Blob([head, moov(at), new Uint8Array([...u32(size + 8), ...text('mdat')]), ...body] as BlobPart[], { type });
 }
 

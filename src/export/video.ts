@@ -77,6 +77,8 @@ async function painter(buffer: AudioBuffer, { title, cover, shape }: Look): Prom
   const room = width - 160;
   before.font = font(line);
   before.font = font(Math.max(40, Math.min(line, Math.floor(line * room / before.measureText(title).width) || line)));
+  // As the title reads by itself, whatever the language of the app: by its first letter.
+  if (/^\P{L}*[\p{Script=Hebrew}\p{Script=Arabic}]/u.test(title)) before.direction = 'rtl';
   let words = title;
   while (before.measureText(words).width > room) words = `${[...words].slice(0, -2).join('').trimEnd()}…`;
   before.fillStyle = INK.text;

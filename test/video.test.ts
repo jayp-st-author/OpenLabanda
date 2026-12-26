@@ -118,7 +118,8 @@ it('a video has its pictures and sound where the file says, starting and ending 
 
   const heard = frames('moov/trak2');
   const [, , length, skip] = numbers('moov/trak2/edts/elst');
-  expect([length, skip, numbers('moov/trak/edts/elst').slice(2, 4), numbers('moov/mvhd').slice(3, 5)]).toEqual([sound.length, LATE, [sound.length, 0], [SR, sound.length]]);
+  // The sound begins with the last sample of a frame, because players can't make the frame they begin with whole.
+  expect([length, skip, numbers('moov/trak/edts/elst').slice(2, 4), numbers('moov/mvhd').slice(3, 5)]).toEqual([sound.length, 2047, [sound.length, 0], [SR, sound.length]]);
   const played = new Float32Array(Uint8Array.from(heard.flatMap((f) => [...f])).buffer).slice(skip, skip! + length!);
   expect(played).toEqual(sound);
   // Every byte belongs to one of them.
