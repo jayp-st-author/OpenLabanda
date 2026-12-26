@@ -6,6 +6,7 @@ import { AudioStore } from '../engine/audio-store.ts';
 import { inWords, isNoMemory, letGo } from '../engine/memory.ts';
 import { renderProject } from '../engine/offline.ts';
 import { restFits } from '../engine/rest.ts';
+import { CEILING, levelFor, peakOf, scale } from '../export/level.ts';
 import { exportMidi } from '../export/midi.ts';
 import type { M4aBitrate } from '../export/m4a.ts';
 import { encodeMp3, type Mp3Bitrate } from '../export/mp3.ts';
@@ -45,30 +46,10 @@ export const START = 30;
 class Cancelled extends Error {}
 export const wasCancelled = (e: unknown): boolean => e instanceof Cancelled;
 
-/** Loudest a normalised or compressed mix gets: 1 dB of room, so encoding doesn't clip it. */
-const CEILING = 10 ** (-1 / 20);
-
-export function peakOf(buffer: Pick<AudioBuffer, 'numberOfChannels' | 'getChannelData'>): number {
-  let peak = 0;
-  for (let c = 0; c < buffer.numberOfChannels; c++) for (const v of buffer.getChannelData(c)) peak = Math.max(peak, Math.abs(v));
-  return peak;
-}
-
-/** Make all of a mix louder or quieter. */
-function scale(buffer: AudioBuffer, level: number): void {
-  if (level === 1) return;
-  for (let c = 0; c < buffer.numberOfChannels; c++) {
-    const data = buffer.getChannelData(c);
-    for (let i = 0; i < data.length; i++) data[i]! *= level;
-  }
-}
-
 /** A rendered mix as a file. It gets quieter as a whole where the file couldn't hold its peaks. */
 async function mixFile(buffer: AudioBuffer, { kind, bits, kbps, m4aKbps = 128, normalise = false, look }: MixFormat, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Exported> {
   const peak = peakOf(buffer);
-  // Only 32-bit WAV can hold more than full level. Everything else gets quieter as a whole instead of losing its peaks.
-  const most = kind !== 'wav' ? CEILING : bits === 32 ? Infinity : 1;
-  const level = normalise && peak > 0 ? CEILING / peak : peak > Math.max(1, most) ? most / peak : 1;
+  const level = normalise && peak > 0 ? CEILING / peak : levelFor(peak, kind === 'wav', bits);
   scale(buffer, level);
   const lowered = normalise ? 1 : 1 / level;
   if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, onProgress, signal), ext: 'mp3', lowered, seconds: buffer.duration };

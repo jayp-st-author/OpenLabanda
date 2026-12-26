@@ -81,6 +81,35 @@ describe('stems', () => {
     expect(mix.length).toBe(want.length);
   });
 
+  test('tracks above full level make all files quieter by the same amount, so they still add up', async () => {
+    const loud = new Map([['a', audio(noise(SR, 1))], ['b', audio(noise(SR, 3).map((v) => v * 1.5 / 0.5))]]);
+    const q = song(audioTrack('x', [{ assetId: 'a' }], { name: 'A' }), audioTrack('y', [{ assetId: 'b' }], { name: 'B' }));
+    const make = async (more: Parameters<typeof exportStems>[2]) => {
+      const made = await exportStems(q, loud, { deps: standIns(), tail: 0, ...more });
+      const zip = await openZip(made.blob);
+      return { made, sound: await Promise.all(zip.names.map(async (n) => (await decode(await zip.read(n)))[0]!)) };
+    };
+    const peak = (d: Float32Array) => d.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    const full = await make({ bits: 32 });
+    expect(full.made.lowered).toBe(1);
+    const most = Math.max(...full.sound.map(peak));
+    expect(most).toBeGreaterThan(1.2);
+    const told: number[] = [];
+    for (const bits of [16, 24] as const) {
+      const { made, sound } = await make({ bits, onProgress: (f) => told.push(f) });
+      expect(made.lowered).toBeCloseTo(most, 5);
+      // The first track isn't too loud by itself, and is known before the second.
+      sound.forEach((d, t) => expect(d.every((v, i) => Math.abs(v * most - full.sound[t]![i]!) < most * 2 ** (2 - bits))).toBe(true));
+      expect(told).toEqual([...told].sort((a, b) => a - b));
+      expect(told.splice(0).at(-1)).toBe(1);
+    }
+    expect((await make({ format: 'mp3' })).made.lowered).toBeCloseTo(most * 10 ** (1 / 20), 5);
+    const one = await exportStems(q, loud, { deps: standIns(), tail: 0, trackIds: ['y'] });
+    expect(one.lowered).toBeCloseTo(most, 5);
+    expect(peak((await decode(one.blob))[0]!)).toBeCloseTo(1, 5);
+    expect((await exportStems(q, loud, { deps: standIns(), tail: 0, trackIds: ['x'] })).lowered).toBe(1);
+  });
+
   test('stopping by the signal ends them at once', async () => {
     const stop = new AbortController();
     const told: number[] = [];

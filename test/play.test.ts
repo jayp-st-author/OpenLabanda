@@ -16,7 +16,7 @@ const { giveKeyboard, keyboardChoices } = await import('../src/ui/keyboards.ts')
 const { startMidi, toggleTyping } = await import('../src/ui/midi-input.ts');
 const { toggleRecording } = await import('../src/ui/recording.ts');
 const { setArmed } = await import('../src/ui/inputs.ts');
-const { handleKey } = await import('../src/ui/shortcuts.ts');
+const { handleKey, SHORTCUTS } = await import('../src/ui/shortcuts.ts');
 const { PianoRoll } = await import('../src/ui/dock/PianoRoll.tsx');
 const { PlayBar } = await import('../src/ui/dock/PlayBar.tsx');
 const { PadGrid } = await import('../src/ui/dock/PadGrid.tsx');
@@ -342,4 +342,16 @@ test('the piano roll can leave out the rows outside the scale, but never one wit
   expect((every - height()) / row).toBe(128 - 76);
   expect(localStorage.getItem('openlab:scale-rows')).toBe('true');
   setScaleRows(false);
+});
+
+test('Ctrl+Y and Cmd+Y do an undone step again, also while held', () => {
+  const key = (more: object) => handleKey(Object.assign(new Event('keydown', { cancelable: true }), { key: 'y', code: 'KeyY', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false, ...more }) as KeyboardEvent);
+  for (const name of ['One more', 'Two more', 'Three more']) studio().edit(name, (p) => ({ ...p, name }));
+  for (let i = 0; i < 3; i++) studio().undo();
+  key({ ctrlKey: true });
+  expect(studio().project.name).toBe('One more');
+  key({ ctrlKey: true, repeat: true });
+  key({ metaKey: true });
+  expect(studio().project.name).toBe('Three more');
+  expect(SHORTCUTS.some((s) => s.keys === 'Ctrl+Y')).toBe(true);
 });
