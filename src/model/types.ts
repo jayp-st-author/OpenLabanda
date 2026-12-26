@@ -313,6 +313,8 @@ export interface AudioRegion extends RegionBase {
   pitchShift: number;
   /** When true, `playbackRate` changes speed but not pitch. */
   preservePitch: boolean;
+  /** Its sound has a known tempo and was put in at the song's, so it always follows when that changes. */
+  inTempo?: boolean;
   reversed: boolean;
   /**
    * Sung notes that were moved, steadied or sliced. In order, never overlapping. They belong to the sound and not

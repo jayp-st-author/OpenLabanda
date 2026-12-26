@@ -2,7 +2,7 @@
 import type { AudioRegion, Id, MidiRegion, Project, Region, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
 import {
-  addTrack, barLength, clamp, duplicateRegions, duplicateTrack, findTrack, mapRegions, moveRegions, newAudioRegion, newId, newMidiRegion, newTrack,
+  addTrack, barLength, clamp, duplicateRegions, duplicateTrack, findTrack, hasOwnSpeed, mapRegions, moveRegions, newAudioRegion, newId, newMidiRegion, newTrack,
   quantize, regionEnd, removeRegions, removeTracks, setAutomation, setTempo, snap, splitRegions, TRACK_COLORS, transpose, updateTrack,
 } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
@@ -56,7 +56,11 @@ export function splitAt(time: number, ids: ReadonlySet<Id> = selectedIds()): voi
   const pool = ids.size ? allRegions(song()).filter((r) => ids.has(r.id)) : currentTrack()?.regions ?? [];
   const hit = new Set(pool.filter(under).map((r) => r.id));
   if (!hit.size) { toast({ text: 'Move the playhead over a clip to split it.' }); return; }
+  const before = new Set(allRegions(song()).map((r) => r.id));
   edit(clips(hit.size, 'Split'), (p) => splitRegions(p, hit, time));
+  // Cut inside a repeat, what is right of it is two clips: the rest of that repeat, and the loop. They stay together.
+  const right = allRegions(song()).filter((r) => !before.has(r.id));
+  if (right.length > hit.size) studio().selectRegions(right.map((r) => r.id));
 }
 
 export function deleteSelection(): void {
@@ -381,7 +385,20 @@ export const redo = history('redo');
 /** A new tempo moves every clip, which would leave the one being recorded behind. */
 export function changeTempo(bpm: number): void {
   if (useTransportState.getState().recording) toast({ text: 'You can change the tempo when the recording is over.' });
-  else edit('Change tempo', (p) => setTempo(p, bpm, useView.getState().stretchWithTempo), 'tempo');
+  else {
+    const from = gestureBase('tempo').bpm, stretch = useView.getState().stretchWithTempo;
+    edit('Change tempo', (p) => setTempo(p, bpm, stretch), 'tempo');
+    const after = song();
+    if (stretch || from === bpm || !hasOwnSpeed(after)) return;
+    const dismiss = toast({ text: 'Your recordings kept their speed.', actions: [{ label: 'Stretch them too', run: () => {
+      if (song() !== after) return;
+      // Goes on with the step of the new tempo.
+      useStudio.setState({ mergeKey: 'tempo' });
+      edit('Change tempo', () => setTempo(gestureBase('tempo'), bpm, true), 'tempo');
+      endGesture();
+    } }] });
+    const off = useStudio.subscribe((s) => { if (s.project !== after) { off(); dismiss(); } });
+  }
 }
 export function toggleLoop(): void {
   const p = song();

@@ -68,14 +68,14 @@ describe('into the song', () => {
     expect(song().tracks).toHaveLength(1);
   });
   it('the first loop of a song without clips gives it its tempo, and its key if there is none, in the same step', async () => {
-    const seek = vi.spyOn(transport, 'seek').mockImplementation(() => {});
+    const retime = vi.spyOn(player, 'retime');
     studio().open({ ...newProject('Song'), bpm: 120, key: null });
     at = 5.3;
     const { start } = (await addSound(bass))!;
     const bar = 240 / bass.bpm!;
     expect([song().bpm, song().key, studio().past.length]).toEqual([bass.bpm, 'Dm', 1]);
     // Clip and playhead stay in the third bar.
-    expect([start / bar, seek.mock.calls[0]![0] / bar].map((x) => +x.toFixed(6))).toEqual([2, 2.65]);
+    expect([start / bar, at * retime.mock.calls[0]![0] / bar].map((x) => +x.toFixed(6))).toEqual([2, 2.65]);
     await addSound(packs[4]!.sounds[0]!);
     expect([song().bpm, song().key]).toEqual([bass.bpm, 'Dm']);
     studio().undo();
@@ -86,7 +86,6 @@ describe('into the song', () => {
     expect([song().bpm, song().key]).toEqual([bass.bpm, 'Em']);
   });
   it('the same loop twice is two steps', async () => {
-    vi.spyOn(transport, 'seek').mockImplementation(() => {});
     studio().open({ ...newProject('Song'), bpm: 120, key: null });
     await addSound(bass);
     const after = song();
@@ -97,7 +96,6 @@ describe('into the song', () => {
     expect([song().tracks.length, song().bpm, song().key]).toEqual([1, bass.bpm, 'Dm']);
   });
   it('the first loop with a key sets it while there are only drums, and leaves the tempo', async () => {
-    vi.spyOn(transport, 'seek').mockImplementation(() => {});
     studio().open({ ...newProject('Song'), bpm: 120, key: null });
     await addSound(beat);
     expect([song().bpm, song().key]).toEqual([beat.bpm, null]);
@@ -125,7 +123,7 @@ describe('into the song', () => {
   });
   it('does nothing when another song is open by the time the sound is ready', async () => {
     const sampler = { ...track('sampler', 'drums'), instrument: { id: 'sampler', params: {}, pads: [] } };
-    const clap = sound('hit/house-kit/39') as Parameters<typeof soundToPad>[0];
+    const clap = sound('hit/house-kit/39') as Parameters<typeof soundToDrum>[0];
     const own: Sound = { type: 'audio', id: 'own', name: 'Own', pack: '', kind: null, genres: [], moods: [], bpm: null, key: null, follows: false, seconds: 1, ext: 'wav', file: async () => wav(1, 'own.wav') };
     const kept = unsavedSounds().size;
     for (const put of [
@@ -165,10 +163,19 @@ describe('into the song', () => {
     expect(song().tracks.map((t) => [t.instrument!.id, t.regions.length])).toEqual([['upright-bass', 1], ['dusty-kit', 1], ['sampler', 0], ['grand-piano', 1], ['dusty-kit', 1], ['grand-piano', 1]]);
     expect(studio().past).toHaveLength(4);
   });
+  it('a loop on a pad is played into it, in the tempo of the song', async () => {
+    open({ ...track('sampler', 'drums'), instrument: { id: 'sampler', params: {}, pads: [] } });
+    await soundToPad(bass, song().tracks[0]!.id, 40);
+    const [pad] = song().tracks[0]!.instrument!.pads!;
+    expect([pad!.pitch, pad!.name, song().bpm, studio().past.length]).toEqual([40, bass.name, 120, 1]);
+    // Four bars at 120.
+    expect(song().assets[pad!.assetId]!.duration).toBeCloseTo(8, 2);
+    expect(audio.get(pad!.assetId)!.getChannelData(0).some((v) => Math.abs(v) > 0.01)).toBe(true);
+  });
   it('a single sound takes the place of a drum, or fills a pad', async () => {
     const sampler = { ...track('sampler', 'drums'), instrument: { id: 'sampler', params: {}, pads: [] } };
     open(track('rock-kit', 'drums'), sampler);
-    const clap = sound('hit/house-kit/39') as Parameters<typeof soundToPad>[0];
+    const clap = sound('hit/house-kit/39') as Parameters<typeof soundToDrum>[0];
     await soundToDrum(clap, song().tracks[0]!.id, 38);
     expect(song().tracks[0]!.instrument!.params['sound.38']).toBe('house-kit/39');
     await soundToPad(clap, song().tracks[1]!.id, 40);
@@ -290,12 +297,12 @@ describe('own sounds', () => {
     await audio.loadProject(song());
     const put = vi.spyOn(audio, 'put'), save = db.saveSound.bind(db), loaded: number[] = [];
     vi.spyOn(db, 'saveSound').mockImplementation((s) => { loaded.push(put.mock.calls.filter(([id]) => audio.has(id)).length); return save(s); });
-    expect(await addFiles([wav(1, 'a.wav'), wav(1, 'b.wav'), wav(1, 'c.wav')])).toBe(3);
+    expect(await addFiles([wav(1, 'a.wav'), wav(1, 'b.wav'), wav(1, 'c.wav')])).toHaveLength(3);
     expect([loaded, put.mock.calls.some(([id]) => audio.has(id))]).toEqual([[1, 1, 1], false]);
     for (const { id } of await db.sounds()) await db.deleteSound(id);
   });
   it('are kept, found, changed, put in at the tempo of the song, and come back after deleting', async () => {
-    expect(await addFiles([wav(1, 'Door slam.wav'), new File(['no sound'], 'notes.wav')])).toBe(1);
+    expect(await addFiles([wav(1, 'Door slam.wav'), new File(['no sound'], 'notes.wav')])).toHaveLength(1);
     const texts = useToasts.getState().toasts.map((t) => t.text).join(' ');
     expect(texts).toContain('"notes.wav" can\'t be read as sound');
     const [mine] = useMine.getState().stored;

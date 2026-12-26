@@ -5,6 +5,7 @@ import { FakeDb, openFake } from './fake-db.ts';
 import { addTrack, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
 import type { Project, Track } from '../src/model/types.ts';
+import { exportMidi } from '../src/export/midi.ts';
 import { encodeWav } from '../src/export/wav.ts';
 
 vi.stubGlobal('indexedDB', openFake(new FakeDb()));
@@ -28,6 +29,7 @@ const wav = (name: string) => {
 /** Something on the page. The clip area begins at 300, 100. */
 class Spot {
   timeline: boolean;
+  classList = { contains: () => false };
   constructor(timeline = true) { this.timeline = timeline; }
   closest(what: string) { return this.timeline && /^\.tl/.test(what) ? this : null; }
   getBoundingClientRect() { return { left: 300, top: 100, right: 1100, bottom: 500 }; }
@@ -74,6 +76,33 @@ describe('files', () => {
     expect(shown()!.ghosts.map((g) => [g.top, g.where])).toEqual([[0, 'Voice, bar 2'], [2 * STEP, 'New track, bar 2']]);
     await drop([wav('a.wav'), wav('b.wav')], at);
     expect(places()).toEqual([['Voice', [2]], ['Keys', []], ['b', [2]]]);
+  });
+  it('on the ruler begin at that bar on a new track, and on the head of a track land there at the playhead', async () => {
+    playhead = 4;
+    const ruler = Object.assign(new Spot(), { classList: { contains: () => true } });
+    const head = { closest: (what: string) => (what === '[data-head]' ? { dataset: { head: song().tracks[0]!.id } } : null) };
+    await drop([wav('a.wav')], { ...point(500, 10), target: ruler as never });
+    await drop([wav('b.wav')], { ...point(0, 0), target: head as never });
+    expect(places()).toEqual([['Voice', [4]], ['Keys', []], ['a', [10]]]);
+  });
+  it('with notes that bring their tempo to an empty song begin at the bar they are dropped on', async () => {
+    const notes = [{ start: 0, duration: 1, pitch: 60, velocity: 0.8 }];
+    const midi = exportMidi({ ...newProject('Notes'), bpm: 60, tracks: [{ ...track('instrument', 'Tune'), regions: [newMidiRegion(0, 4, notes)] }] });
+    open();
+    await drop([new File([midi], 'tune.mid')], point(200, 30));
+    // The third bar.
+    expect([song().bpm, song().tracks[0]!.regions[0]!.start]).toEqual([60, 8]);
+  });
+  it('that make a track below the screen are chosen, and the timeline goes there', async () => {
+    open(...Array.from({ length: 12 }, (_, i) => track('drums', `T${i}`)));
+    await drop([wav('a.wav')]);
+    const added = song().tracks[12]!, { scrollY, height } = useView.getState();
+    expect([scrollY, useStudio.getState().selection.trackId, [...useStudio.getState().selection.regionIds]]).toEqual([13 * STEP - height, added.id, [added.regions[0]!.id]]);
+  });
+  it('say so when they start between two beats', () => {
+    useView.setState({ snapOn: false });
+    over(point(412.5, 30), ['audio/wav']);
+    expect(shown()!.ghosts[0]!.where).toBe('Voice, bar 5.1.50');
   });
   it('with notes always get a new track, also when they come first', () => {
     over(point(0, 30), ['audio/mid', 'audio/wav']);

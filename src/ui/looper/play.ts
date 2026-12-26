@@ -13,9 +13,11 @@ import { packs } from '../../sounds/catalogue.ts';
 import { isBare, settingFor } from '../../sounds/fit.ts';
 import type { Loop, Recording, Sound } from '../../sounds/types.ts';
 import { song } from '../actions.ts';
+import { plural } from '../format.ts';
 import { controller } from '../midi-input.ts';
 import { instead, leaving, player, syncPlayer, toast, toastError, transport, useTransportState, useView } from '../session.ts';
 import { stopListening } from '../sounds/listen.ts';
+import { addFiles, useMine } from '../sounds/mine.ts';
 import { addPlayed, type Played, roundFrom, roundsOf } from '../sounds/put.ts';
 import { showLooper, useLooper } from './state.ts';
 import { type Voice, voiceFor } from './voices.ts';
@@ -69,6 +71,16 @@ export function putOnPad(sound: Loop | Recording, index: number): void {
   setPads(usePads.getState().pads.with(index, { id: `${index} ${sound.id}`, sound }));
 }
 export const emptyPad = (index: number): void => setPads(usePads.getState().pads.with(index, null));
+/** Files from the computer become sounds of one's own. The first goes on this pad, the others on empty ones: those after it, then those before. */
+export async function filesToPads(files: File[], index: number): Promise<void> {
+  const ids = await addFiles(files), { sounds } = useMine.getState(), { pads } = usePads.getState();
+  const free = pads.flatMap((p, i) => (i >= HALF && i !== index && !p ? [i] : []));
+  const to = [index, ...free.filter((i) => i > index), ...free.filter((i) => i < index)];
+  const brought = ids.flatMap((id) => sounds.find((s) => s.id === id) ?? []);
+  brought.slice(0, to.length).forEach((sound, i) => putOnPad(sound, to[i]!));
+  const left = brought.length - to.length;
+  if (left > 0) toast({ text: `There was no empty pad for ${plural(left, 'sound')}. You find ${left > 1 ? 'them' : 'it'} in Sounds, under Your sounds.` });
+}
 /** On the first empty pad. */
 export function addToLooper(sound: Loop | Recording): void {
   const free = usePads.getState().pads.findIndex((p, i) => i >= HALF && !p);
@@ -147,7 +159,8 @@ function startClock(): void {
 
 /** Go along when the song starts, is moved, or its loop goes round. */
 function follow(): void {
-  if (!clock || !follows()) return;
+  // Right after a new tempo, the song still goes on in the old one for a moment.
+  if (!clock || !follows() || now() < clock.at) return;
   const { sampleRate } = player.ctx;
   const at = Math.round(now() * sampleRate) / sampleRate, time = player.timeAt(at);
   if (Math.abs(time - timeOf(clock, at)) < 1e-7) return;

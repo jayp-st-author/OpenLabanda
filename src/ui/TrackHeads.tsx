@@ -222,7 +222,7 @@ const TrackHead = memo(({ row, dragging }: { row: TrackRow; dragging: Dragging }
   const armButton = <IconButton small icon="record" rec data-midi={`track/${t.id}/arm`} label={armed ? 'Disarm recording' : 'Arm for recording'} on={armed} onClick={(e) => void arm(t, e.ctrlKey || e.metaKey || undefined)} {...press} />;
   return (
     <div
-      className={`head${selected ? ' selected' : ''}${row.inGroup ? ' in-group' : ''}${small ? ' small' : ''}`} role="group" aria-label={t.name}
+      className={`head${selected ? ' selected' : ''}${row.inGroup ? ' in-group' : ''}${small ? ' small' : ''}`} role="group" aria-label={t.name} data-head={t.id}
       style={{ height: row.height, '--track': t.color } as CSSProperties} onPointerDown={() => chooseTrack(t.id)}
       onContextMenu={(e) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, trackMenu(t), t.name); }}
     >

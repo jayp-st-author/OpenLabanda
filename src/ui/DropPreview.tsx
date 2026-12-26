@@ -22,14 +22,16 @@ type Look = () => Landings | null;
 export const useDrop = create<{ look: Look | null }>(() => ({ look: null }));
 export const preview = (look: Look | null): void => { if (look !== useDrop.getState().look) useDrop.setState({ look }); };
 
-/** Where on the timeline a point is, or nothing when it is elsewhere. */
+/** Where on the timeline a point is, or nothing when it is elsewhere. The ruler says when and a track's head on which track, there at the playhead. */
 export function dropPlace(e: Point): DropPlace | undefined {
-  const el = (e.target as Element).closest('.tl-scroll');
+  const at = e.target as Element, head = at.closest<HTMLElement>('[data-head]');
+  if (head) return { time: startOf(), trackId: head.dataset.head! };
+  const el = at.closest('.tl-scroll, .tl-ruler');
   if (!el) return undefined;
   const box = el.getBoundingClientRect();
   const v = useView.getState();
   const p = song();
-  const row = rowAt(viewRows(p, v), e.clientY - box.top + v.scrollY);
+  const row = el.classList.contains('tl-ruler') ? undefined : rowAt(viewRows(p, v), e.clientY - box.top + v.scrollY);
   return { time: Math.max(0, snap((e.clientX - box.left + v.scrollX) / v.pps, gridSeconds(p))), trackId: row?.type === 'track' ? row.track.id : null };
 }
 
@@ -65,7 +67,7 @@ export function ghostsOf(p: Project, v: Pick<ViewState, 'pps' | 'scrollX' | 'scr
   const [bar, beat, rest] = formatBars(time, p).split('.');
   const ghost = (to: Landing, top: number, height: number): Ghost => ({
     left, top, height, width: clamp(x + (to.seconds ?? barLength(p) * 4) * v.pps, left, v.width) - left, color: to.track?.color, name: to.name,
-    where: `${to.track?.name ?? 'New track'}, bar ${beat === '1' && rest === '00' ? bar : `${bar}.${beat}`}`, open: to.seconds === null,
+    where: `${to.track?.name ?? 'New track'}, bar ${rest !== '00' ? `${bar}.${beat}.${rest}` : beat !== '1' ? `${bar}.${beat}` : bar}`, open: to.seconds === null,
   });
   const ghosts: Ghost[] = [];
   for (const to of all) {

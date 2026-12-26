@@ -86,5 +86,5 @@ export function recordingShift(sound: Recording, songKey: string | null): number
 }
 export function recordingClip(sound: Recording, start: number, bpm: number, songKey: string | null): AudioRegion {
   const playbackRate = speedFor(sound.bpm, bpm);
-  return { ...newAudioRegion(sound.id, start, sound.seconds / playbackRate, sound.name), playbackRate, pitchShift: recordingShift(sound, songKey) };
+  return { ...newAudioRegion(sound.id, start, sound.seconds / playbackRate, sound.name), playbackRate, pitchShift: recordingShift(sound, songKey), ...(sound.bpm && { inTempo: true }) };
 }

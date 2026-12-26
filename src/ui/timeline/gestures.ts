@@ -43,7 +43,7 @@ export function editing(label: string, apply: (base: Project, to: Point, keys: K
       edit(label, () => apply(gestureBase(key), to, keys), key);
     },
     end() { if (moved) endGesture(); else onClick?.(); },
-    cancel() { if (useStudio.getState().mergeKey === key) useStudio.getState().undo(); },
+    cancel() { useStudio.getState().cancelGesture(key); },
   };
 }
 
@@ -276,7 +276,7 @@ export function laneGesture(row: TrackRow, info: LaneInfo, from: Point, keys: Ke
     },
     end: endGesture,
     cancel() {
-      if (useStudio.getState().mergeKey === mergeKey) useStudio.getState().undo();
+      useStudio.getState().cancelGesture(mergeKey);
       choosePoints(null);
     },
   };

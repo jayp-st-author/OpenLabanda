@@ -2,9 +2,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { findTrack, setAutomation } from '../src/model/ops.ts';
+import { findTrack, loopTo, mapRegions, setAutomation } from '../src/model/ops.ts';
 import { MenuHost } from '../src/ui/controls.tsx';
-import { studio, ui } from './ui-kit.ts';
+import { none, studio, ui } from './ui-kit.ts';
 
 const track = (i: number) => studio().project.tracks[i]!;
 const toasts = () => ui.toast.useToasts.getState().toasts;
@@ -103,4 +103,74 @@ it('opens the ruler menu at the playhead with Enter, for keyboards without a men
     Reflect.deleteProperty(globalThis, 'Element');
     Reflect.deleteProperty(globalThis, 'document');
   }
+});
+
+it('Escape in the middle of a drag leaves the song, undo and redo as they were', () => {
+  for (let i = 0; i < 3; i++) { ui.actions.edit('Move', (p) => ({ ...p, notes: `${p.notes}${i}` })); }
+  studio().undo();
+  studio().undo();
+  const { project, past, future } = studio();
+  const drag = ui.gestures.editing('Move clip', (p, to) => ({ ...p, name: `at ${to.x}` }), { x: 0, y: 0 });
+  drag.move({ x: 20, y: 0 }, none);
+  drag.move({ x: 40, y: 0 }, none);
+  expect([studio().project.name, studio().future]).toEqual(['at 40', []]);
+  drag.cancel();
+  expect(studio().project).toBe(project);
+  expect([studio().past, studio().future]).toEqual([past, future]);
+  // Somebody else's change in the middle of it gets into the redo steps as well.
+  const next = ui.gestures.editing('Move clip', (p, to) => ({ ...p, name: `at ${to.x}` }), { x: 0, y: 0 });
+  next.move({ x: 20, y: 0 }, none);
+  studio().receive((p) => ({ ...p, key: 'Am' }));
+  next.cancel();
+  expect([studio().project.name, studio().future.map((s) => [s.label, s.project.key, s.project.notes])]).toEqual([project.name, [['Move', 'Am', '012'], ['Move', 'Am', '01']]]);
+});
+
+it('a new tempo leaves the playhead and what is seen on their bars, and so does undo', () => {
+  const { useView, transport } = ui.session;
+  transport.seek(16);
+  useView.setState({ pps: 100, scrollX: 1400 });
+  const seen = () => [transport.position() * studio().project.bpm / 240, useView.getState().scrollX / useView.getState().pps * studio().project.bpm / 240].map((x) => +x.toFixed(9));
+  expect(seen()).toEqual([8, 7]);
+  ui.actions.changeTempo(60);
+  expect([transport.position(), ...seen()]).toEqual([32, 8, 7]);
+  studio().undo();
+  expect([transport.position(), ...seen()]).toEqual([16, 8, 7]);
+  transport.seek(0);
+});
+
+it('offers once to stretch recordings to a new tempo, as part of the same step', () => {
+  const start = studio().project;
+  ui.actions.changeTempo(60);
+  ui.actions.endGesture();
+  const lengths = () => track(0).regions.map((r) => [r.start, r.duration]);
+  expect(lengths()).toEqual([[0, 2], [8, 2]]);
+  const [offer] = toasts();
+  expect([offer!.text, offer!.actions![0]!.label]).toEqual(['Your recordings kept their speed.', 'Stretch them too']);
+  offer!.actions![0]!.run();
+  expect(lengths()).toEqual([[0, 4], [8, 4]]);
+  expect([studio().past.length, ui.session.useView.getState().stretchWithTempo, toasts()]).toEqual([1, false, []]);
+  studio().undo();
+  expect(studio().project).toBe(start);
+});
+
+it('a slice inside a repeat chooses all that is right of it', () => {
+  const [id] = track(0).regions.map((r) => r.id);
+  ui.actions.edit('Loop', (p) => mapRegions(p, new Set([id!]), (r) => loopTo(r, 20)));
+  ui.actions.splitAt(5, new Set([id!]));
+  const right = track(0).regions.filter((r) => studio().selection.regionIds.has(r.id));
+  expect(right.map((r) => [r.start, r.duration])).toEqual([[5, 1], [6, 14]]);
+});
+
+it('keys do nothing behind the screen that says what is being read', () => {
+  const press = () => ui.shortcuts.handleKey(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Delete', code: 'Delete', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }) as unknown as KeyboardEvent);
+  Object.assign(globalThis, { HTMLElement: class {} });
+  try {
+    studio().selectRegions([track(0).regions[0]!.id]);
+    ui.song.useApp.setState({ busy: { text: 'Reading a.wav', fraction: 0 } });
+    press();
+    expect(track(0).regions).toHaveLength(2);
+    ui.song.useApp.setState({ busy: null });
+    press();
+    expect(track(0).regions).toHaveLength(1);
+  } finally { Reflect.deleteProperty(globalThis, 'HTMLElement'); ui.song.useApp.setState({ busy: null }); }
 });

@@ -124,6 +124,18 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Escape in the middle of a drag leaves everything as it was, also what you could redo.
+- Sound files from your computer can be dropped on the lower pads of the Looper. They are kept under Your sounds, and several fill the next empty pads. Before, they went into the song.
+- A loop dragged from Sounds onto a pad of the sampler is played into that pad, in the key and tempo of the song. Before, the pad lit up and nothing happened.
+- Several files dropped on a pad of the sampler fill that pad and the ones after it, as one step. Before, only the first was used.
+- When the tempo changes, the playhead and the part of the song you see stay on their bars, also while the song plays.
+- Loops stay joined when you change the tempo. Recordings keep their speed as before, and a message now offers to stretch them too.
+- After a slice in the middle of a looped clip, everything right of the cut is chosen together, so you can move or delete it in one go.
+- What you drop into a song with many tracks is chosen and scrolled into view. Before, a new track could appear below the screen.
+- A sound dropped on the ruler begins at that bar, and one dropped on the head of a track goes onto that track.
+- Keys no longer change the song while a screen such as Reading files covers it.
+- While you drag a sound, the label also says when it would begin between two beats.
+- A MIDI file that brings its tempo to an empty song begins at the bar you dropped it on.
 - The studio no longer stops when a message appears in the moment a dialog closes, for example after Add preset. Your song was safe, but you had to reload.
 - On a very busy computer, a recording no longer loses its last few thousandths of a second.
 - A change you make in the moment before another song opens is saved too.

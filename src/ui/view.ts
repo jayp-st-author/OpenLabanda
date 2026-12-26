@@ -107,6 +107,12 @@ export function zoomTo(pps: number, pointerX?: number): void {
   useView.setState({ pps: next, scrollX: scrollForZoom(v.scrollX, pointerX ?? v.width / 2, v.pps, next) });
 }
 
+/** After a new tempo, when seconds are `k` times as long: every bar stays where it is on the screen. */
+export function keepBars(k: number): void {
+  const v = useView.getState(), pps = clamp(v.pps / k, MIN_PPS, MAX_PPS);
+  useView.setState({ pps, scrollX: v.scrollX * k * pps / v.pps });
+}
+
 export function setNudge(ms: number): void {
   const nudge = clamp(ms, 1, 500);
   useView.setState({ nudge });

@@ -366,6 +366,12 @@ describe('changes', () => {
     }
   });
 
+  test('loops that follow a new tempo by themselves don\'t say that recordings were stretched', () => {
+    const regions = [ops.newAudioRegion('a', 0, 4, 'Take'), ...[8, 16].map((at) => ({ ...ops.newAudioRegion('a', at, 8, 'Loop'), loopLength: 2 }))];
+    const p = ops.addTrack(ops.newProject(), { ...ops.newTrack('audio', 'Mixed'), regions });
+    for (const stretch of [false, true]) expect(diff(p, ops.setTempo(p, 90, stretch))).toEqual([{ at: [], tempo: 90, stretch }]);
+  });
+
   test.each([false, true])('merged tempo steps keep only real edits (stretch %s)', (stretch) => {
     const p = smallSong();
     const dragged = ops.setTempo(ops.setTempo(p, 121, stretch), 122, stretch);

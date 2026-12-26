@@ -656,17 +656,24 @@ function playbackAt(t: Track, bpm: number, stretchAudio: boolean): Partial<Track
   return fits ? { playback: 'exact', exact } : { playback: 'editable', exact: { ...exact, left: true } };
 }
 
+/** The original render plays, or waits for its tempo to come back. It only fits clips at their own speed. */
+const hasRender = (t: Track): boolean => t.playback === 'exact' || !!t.exact?.left;
+/** Whether an audio clip follows the tempo by itself. A hole or an overlap between loops is never what is wanted. */
+export const inTempo = (t: Track, r: AudioRegion): boolean => !!r.inTempo || (r.loopLength > 0 && !hasRender(thawed(t)));
+/** Whether there are clips that a new tempo leaves at their own speed, other than those of an original render. */
+export const hasOwnSpeed = (p: Project): boolean => p.tracks.some((t) => !hasRender(thawed(t)) && t.regions.some((r) => r.type === 'audio' && !inTempo(t, r)));
+
 /**
- * Change the tempo and keep everything on its beat. Notes follow. Audio keeps its speed unless
+ * Change the tempo and keep everything on its beat. Notes and loops follow. Other audio keeps its speed unless
  * `stretchAudio` is set. Tracks whose finished render doesn't fit are editable for as long as that is so.
  */
 export function setTempo(p: Project, bpm: number, stretchAudio = false): Project {
   const k = p.bpm / bpm;
   if (k === 1) return p;
   p = thaw(p);
-  const scaleRegion = (r: Region): Region => {
+  const scaleRegion = (t: Track, r: Region): Region => {
     const moved = { ...r, start: r.start * k };
-    return r.type === 'midi' || stretchAudio ? stretchTo(moved, r.duration * k) : moved;
+    return r.type === 'midi' || stretchAudio || inTempo(t, r) ? stretchTo(moved, r.duration * k) : moved;
   };
   // Back at the tempo a song was imported at, its times are what they were to the last digit, and its finished mix fits again.
   const { untouched } = p.exactMix ?? {};
@@ -680,7 +687,7 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
     tracks: p.tracks.map((t) => atTempo({
       ...t,
       ...playbackAt(t, bpm, stretchAudio),
-      regions: t.regions.map((r) => settled(scaleRegion(r), old.get(t.id)?.regions.find((x) => x.id === r.id))),
+      regions: t.regions.map((r) => settled(scaleRegion(t, r), old.get(t.id)?.regions.find((x) => x.id === r.id))),
       ...(t.sparePatterns && { sparePatterns: t.sparePatterns.map((r) => ({ ...r, duration: r.duration * k, notes: scaleNotes(r.notes, k) })) }),
       automation: Object.fromEntries(Object.entries(t.automation).map(([key, pts]) => [key, settled(pts.map((pt) => ({ ...pt, time: pt.time * k })), lanesOf(t)[key])])),
     }, bpm)),
@@ -688,7 +695,7 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
 }
 
 /** What a render was made from only counts through the clips there are now. */
-const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns', 'made', 'fx', 'was', 'tempo', 'left']);
+const SILENT = new Set(['name', 'color', 'groupId', 'importedName', 'importedParams', 'sparePatterns', 'made', 'fx', 'was', 'tempo', 'left', 'inTempo']);
 /** Settings of effects and instruments always count, whatever they are called. */
 const describe = (part: unknown): string => JSON.stringify(part, (key, value: unknown) => (
   key === 'params' ? JSON.stringify(value) : SILENT.has(key) ? undefined : value

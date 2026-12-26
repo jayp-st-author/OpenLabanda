@@ -52,7 +52,7 @@ const pitchEdits: Check = (v, path) => {
     if (e.end <= e.start || (i > 0 && e.start < all[i - 1]!.end)) fail(`${path}[${i}]`);
   });
 };
-const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), stretch: optional(object({ start: num, offset: num, loopLength: min(0), into: min(0) })), assetId: str, playbackRate: positive, pitchShift: between(-120, 120), preservePitch: bool, reversed: bool });
+const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), stretch: optional(object({ start: num, offset: num, loopLength: min(0), into: min(0) })), assetId: str, playbackRate: positive, pitchShift: between(-120, 120), preservePitch: bool, inTempo: optional(bool), reversed: bool });
 const notes = list(object({ start: num, duration: min(0), pitch: num, velocity: between(0, 1) }));
 const midiRegion = object({ ...regionBase, notes });
 const region: Check = (v, path) => {

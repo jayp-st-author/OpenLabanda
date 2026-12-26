@@ -63,9 +63,18 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
     setChosen(pitch);
     edit('Load pad', (p) => fillPad(p, track.id, pitch, asset));
   };
-  const load = async (pitch: number, chosenFile: File | undefined) => {
-    if (!chosenFile) return;
-    try { fill(pitch, await readSound(chosenFile)); } catch (e) { toastError(e); }
+  /** One file for this pad and each one after it. */
+  const load = async (pitch: number, files: readonly File[]) => {
+    const room = [pitch, ...pitches.filter((p) => p > pitch)], read: Asset[] = [];
+    let left = 0;
+    for (const f of files) {
+      if (read.length === room.length) { left++; continue; }
+      try { read.push(await readSound(f)); } catch (e) { toastError(e); }
+    }
+    if (!read.length) return;
+    setChosen(pitch);
+    edit(read.length > 1 ? 'Load pads' : 'Load pad', (p) => read.reduce((x, asset, i) => fillPad(x, track.id, room[i]!, asset), p));
+    if (left) toast({ text: `There was no pad left for ${plural(left, 'file')}.` });
   };
 
   const take = useRef<'none' | 'opening' | 'running'>('none');
@@ -189,13 +198,13 @@ export function SamplerPanel({ track, onParam }: { track: Track; onParam(key: st
 
   return (
     <div className="dock-sampler" data-track={track.id}>
-      <PadGrid track={track} pads={shown} selected={chosen} onSelect={(p) => { setChosen(p); setCuts(null); }} onFile={(pitch, f) => void load(pitch, f)} />
+      <PadGrid track={track} pads={shown} selected={chosen} onSelect={(p) => { setChosen(p); setCuts(null); }} onFiles={(pitch, files) => void load(pitch, files)} />
       <div className="dock-pad-editor">
         <div className="dock-tools">
           <strong className="dock-pad-name">{pad ? pad.name : `Pad ${noteName(chosen)}`}</strong>
           <Button icon="folder" onClick={() => file.current?.click()}>Load sound</Button>
           <Button icon={recording ? 'stop' : 'mic'} danger={recording} aria-pressed={recording} onClick={record}>{recording ? 'Stop recording' : 'Record'}</Button>
-          <input ref={file} type="file" accept="audio/*" hidden onChange={(e) => { void load(chosen, e.target.files?.[0]); e.target.value = ''; }} />
+          <input ref={file} type="file" accept="audio/*" hidden onChange={(e) => { void load(chosen, [...e.target.files ?? []]); e.target.value = ''; }} />
           {pad && (
             <Pop label="Slice across pads">
               {(close) => (

@@ -139,7 +139,8 @@ export function saveKey(e: KeyboardEvent): boolean {
 }
 
 export function handleKey(e: KeyboardEvent): void {
-  if (e.defaultPrevented || saveKey(e) || e.isComposing || isTyping(e.target)) return;
+  // Nobody can see what a key would change behind the screen that says what is being read.
+  if (e.defaultPrevented || saveKey(e) || e.isComposing || isTyping(e.target) || useApp.getState().busy) return;
   const target = e.target instanceof HTMLElement ? e.target : null;
   if (target?.closest('dialog, [popover]')) return;
   // A focused button or tab answers Space and Enter itself.

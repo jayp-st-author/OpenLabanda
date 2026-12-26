@@ -1,5 +1,5 @@
 /** The Looper: a pack of loops on pads that start and stop in time, eight more for one's own choice, and recording what is played. */
-import { type CSSProperties, type KeyboardEvent, useEffect, useRef } from 'react';
+import { type CSSProperties, type DragEvent, type KeyboardEvent, useEffect, useRef } from 'react';
 import { NOTHING } from '../../engine/looper-effects.ts';
 import type { PadState, StartOn } from '../../engine/looper.ts';
 import { TRACK_COLORS } from '../../model/ops.ts';
@@ -15,7 +15,7 @@ import { startIfAllowed } from '../midi-input.ts';
 import { onFrame, useView } from '../session.ts';
 import { showSounds } from '../sounds/state.ts';
 import { Effects } from './Effects.tsx';
-import { choosePack, emptyPad, HALF, hands, leave, letGo, type Pad, pressPad, progressOf, type RecordState, recordOrStop, stopAll, useHeld, useLocks, usePads } from './play.ts';
+import { choosePack, emptyPad, filesToPads, HALF, hands, leave, letGo, type Pad, pressPad, progressOf, type RecordState, recordOrStop, stopAll, useHeld, useLocks, usePads } from './play.ts';
 import { closeLooper, setLooper, useLooper } from './state.ts';
 import './looper.css';
 
@@ -58,6 +58,11 @@ function LoopPad({ pad, index, back }: { pad: Pad; index: number; back(): void }
     </div>
   );
 }
+
+/** The lower pad that files from the computer are over. Sounds from the panel are handled in sounds/drag.ts. */
+const padUnder = (e: DragEvent): HTMLElement | null => (
+  e.dataTransfer.types.includes('Files') && e.target instanceof Element ? e.target.closest<HTMLElement>('[data-loop-pad]') : null
+);
 
 export default function LooperPanel() {
   const { packId, pads, recording, bpm } = usePads();
@@ -118,7 +123,19 @@ export default function LooperPanel() {
         <div className="looper-pads" role="group" aria-label="Loops of the pack">
           {pads.slice(0, HALF).map((pad, i) => pad && <LoopPad key={pad.id} pad={pad} index={i} back={back} />)}
         </div>
-        <div className="looper-pads" role="group" aria-label="Your own choice">
+        <div
+          className="looper-pads" role="group" aria-label="Your own choice"
+          // The window sees these too, and leaves them alone because they are handled.
+          onDragOver={(e) => { const pad = padUnder(e); if (pad) { e.preventDefault(); pad.classList.add('over'); } }}
+          onDragLeave={(e) => padUnder(e)?.classList.remove('over')}
+          onDrop={(e) => {
+            const pad = padUnder(e);
+            if (!pad) return;
+            e.preventDefault();
+            pad.classList.remove('over');
+            run(filesToPads([...e.dataTransfer.files], Number(pad.dataset.loopPad)));
+          }}
+        >
           {pads.slice(HALF).map((pad, i) => (pad ? <LoopPad key={pad.id} pad={pad} index={HALF + i} back={back} /> : (
             <div key={i} className="looper-pad empty" data-loop-pad={HALF + i}>
               <button type="button" aria-label={`Pad ${HALF + i + 1}, empty. Choose a sound`} onClick={showSounds}><Icon name="plus" size={14} />Empty</button>
@@ -129,7 +146,7 @@ export default function LooperPanel() {
           <Select label="Start on" value={startOn} options={START_ON} onChange={(v) => setLooper({ startOn: v })} onDone={back} />
           <Switch label="One drums loop and one bass loop at a time" checked={alone} onChange={(on) => setLooper({ alone: on })} />
           {meter !== '4/4' && <p>This song is in {meter}. The loops are in 4/4, so their bars don't line up with it.</p>}
-          <p className="dim">Drag loops and recordings from Sounds onto the lower pads. The keys 1 to 8 and Q to I play the pads.</p>
+          <p className="dim">Drag loops and recordings from Sounds, or sound files from your computer, onto the lower pads. The keys 1 to 8 and Q to I play the pads.</p>
         </div>
       </div>
     </section>

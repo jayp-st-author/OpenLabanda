@@ -81,7 +81,7 @@ export function ClipAnalysis({ clip }: { clip: AudioRegion }) {
     // Switching from tape speed to time stretch must keep the pitch the listener heard.
     const pitchShift = clip.pitchShift + (clip.preservePitch ? 0 : 12 * Math.log2(clip.playbackRate));
     edit('Fit clip to tempo', (p) => mapRegions(p, new Set([clip.id]), (r) => r === clip
-      ? { ...setSpeed(clip, rate), preservePitch: true, pitchShift } : r));
+      ? { ...setSpeed(clip, rate), preservePitch: true, pitchShift, inTempo: true } : r));
     reset();
   };
 

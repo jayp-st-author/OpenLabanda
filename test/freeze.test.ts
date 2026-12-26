@@ -82,7 +82,8 @@ describe('what unfreezes a track', () => {
     const stop = ui.exact.watchExact();
     const { p } = await frozen();
     ui.actions.changeTempo(90);
-    expect(told()).toEqual(['Keys was unfrozen, because you changed it.']);
+    // The clips of the other tracks are recordings.
+    expect(told()).toEqual(['Keys was unfrozen, because you changed it.', 'Your recordings kept their speed.']);
     const { actions } = ui.toast.useToasts.getState().toasts[0]!;
     expect(actions!.map((a) => a.label)).toEqual(['Undo']);
     actions![0]!.run();

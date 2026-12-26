@@ -1,6 +1,7 @@
 /** Files coming in, by dialog or by drop: project files, BandLab exports, sounds and MIDI. */
 import type { Asset, Id, Project, Track } from '../model/types.ts';
 import { addTrack, barLength, editTrack, findTrack, newAudioRegion, newId, newMidiRegion, newProject, newTrack, setTempo, TRACK_COLORS } from '../model/ops.ts';
+import { useStudio } from '../model/store.ts';
 import { effectForBandlab, resolveParams } from '../effects/registry.ts';
 import { inWords } from '../engine/memory.ts';
 import { finishImport } from '../import/finish.ts';
@@ -13,10 +14,12 @@ import { readBundle } from '../storage/bundle.ts';
 import { openZip } from '../storage/zip.ts';
 import { edit, song } from './actions.ts';
 import { coverFrom } from './cover.ts';
+import { trackOf } from './edits.ts';
 import { plural } from './format.ts';
 import { db, toast, toastError, transport } from './session.ts';
 import { readSound } from './sounds.ts';
 import { openProject, useApp } from './song.ts';
+import { showTrack } from './timeline/Timeline.tsx';
 import { messageOf } from './toast.ts';
 
 export const SOUND = /\.(wav|wave|mp3|m4a|aac|flac|ogg|opus|webm|aiff?|mp4|m4v|mov|3gp)$/i;
@@ -173,6 +176,8 @@ async function addFiles(files: File[], place?: DropPlace): Promise<void> {
     edit(made.length > 1 ? 'Add files' : 'Add file', (p) => {
       const assets = Object.fromEntries(made.flatMap((m) => (m.asset ? [[m.asset.id, m.asset]] : [])));
       let next: Project = tempo ? { ...setTempo(p, tempo.bpm), timeSignature: tempo.timeSignature } : p;
+      // It stays the same bar in the new tempo.
+      for (const { track } of made) track.regions = track.regions.map((r) => ({ ...r, start: at * p.bpm / next.bpm }));
       next = { ...next, assets: { ...p.assets, ...assets } };
       for (const [i, m] of made.entries()) {
         const target = trackForFile(next, i, !!m.asset, place);
@@ -180,6 +185,9 @@ async function addFiles(files: File[], place?: DropPlace): Promise<void> {
       }
       return next;
     });
+    const ids = made.flatMap((m) => m.track.regions.map((r) => r.id)), first = trackOf(song(), ids[0]!)!;
+    useStudio.getState().selectRegions(ids, first.id);
+    showTrack(first.id);
   }
   if (failed.length) toast({ text: failed.length === 1 ? failed[0]! : `${plural(failed.length, 'file')} can't be read: ${failed.join(' ')}`, tone: 'error' });
 }
