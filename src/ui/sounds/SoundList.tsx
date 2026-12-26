@@ -27,7 +27,7 @@ export function facts(s: Sound): string {
   ].join(', ');
 }
 
-async function add(sound: Sound): Promise<void> {
+export async function add(sound: Sound): Promise<void> {
   const clip = await addSound(sound);
   // On a phone the panel covers the song.
   if (clip && useView.getState().size === 'phone') toast({ text: `“${sound.name}” added at bar ${Math.floor(clip.start / barLength(song()) + 1e-6) + 1}` });

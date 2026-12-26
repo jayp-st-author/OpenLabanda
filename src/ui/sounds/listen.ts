@@ -42,8 +42,11 @@ let stop: (() => void) | null = null;
 let request = 0;
 /** Filled in by the beats, which have a player of their own and are only fetched when their tab opens. */
 export const beatPreview = { pause(): void {} };
+/** The same for what is heard from Splice before it is got. */
+export const splicePreview = { pause(): void {} };
 export function stopListening(): void {
   beatPreview.pause();
+  splicePreview.pause();
   request++;
   stop?.();
   stop = null;
