@@ -100,6 +100,8 @@ const melodic = compile([
 ]);
 
 const kits = compile([
+  // The hip hop of Atlanta is trap, with a long 808 for a kick.
+  ['atlanta', 'trap-kit'],
   ['lo ?fi|dusty|vinyl|chill|chillhop|boom bap|tape|jazz ?hop|hip ?hop', 'dusty-kit'],
   ['trap|drill|phonk|rage', 'trap-kit'],
   ['909|club|dance|edm|trance|electro ?house|big room', 'club-kit'],
