@@ -38,12 +38,12 @@ export function radioArrow(e: KeyboardEvent, select: (index: number) => void): v
   const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
   const from = radios.indexOf(e.target as HTMLButtonElement);
   if (from < 0) return;
+  e.preventDefault();
+  e.stopPropagation();
   for (let step = 1; step < radios.length; step++) {
     const next = (from + by * step + radios.length) % radios.length;
     const radio = radios[next]!;
     if (radio.disabled) continue;
-    e.preventDefault();
-    e.stopPropagation();
     select(next);
     radio.focus();
     return;

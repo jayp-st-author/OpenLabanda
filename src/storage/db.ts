@@ -382,8 +382,8 @@ export class ProjectDb {
     const info: Info = { id, name: project.name, savedAt, of, label, assets: Object.keys(project.assets) };
     if (of === null) {
       const old = await result(s('info').get(id)) as Info | undefined;
-      // Each state has a time of its own, also two in the same millisecond.
-      if (old?.savedAt === savedAt) info.savedAt++;
+      // Each state has a time of its own, also several in the same millisecond. Further ahead than that, the clock was wrong.
+      if (old && old.savedAt >= savedAt && old.savedAt < savedAt + 1000) info.savedAt = old.savedAt + 1;
       versions.set(project, info.savedAt);
       // Somebody else may have signed in since an original came, so that says whose it is.
       // Of a song from before that was noted, when it was saved last is the oldest that is known here.

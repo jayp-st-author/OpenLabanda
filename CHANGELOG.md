@@ -264,6 +264,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - A drag on the timeline keeps edits that arrived while the pointer was down.
 - The page no longer stops for a second before a song plays in the Library, nor at the end of a WAV or track export. The files are the same.
 - Cancel really ends an export. Before, the work on a long song could go on in the background for minutes.
+- A drag you take back with Escape stays taken back, also when the song was saved while you held still.
 - Opening one song after another no longer takes more and more of the computer's memory.
 - A save that fails is tried again by itself, first after a second, before any message, and then every half minute.
 - Songs that came over from BandLab with an early version of the bookmark are looked up only once more, and not each time you press it.

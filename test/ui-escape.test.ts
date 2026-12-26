@@ -108,7 +108,11 @@ test('dragging a fader of the song, also right after its wheel was turned', () =
   fire(fader, 'onPointerDown', { clientX: 300 });
   for (const clientX of [250, 200]) fire(fader, 'onPointerMove', { clientX });
   expect(studio().project.masterVolume).toBeLessThan(0.9);
+  // Saved while the mouse was held still, so it has to be saved again.
+  studio().markSaved(studio().project);
+  expect(studio().dirty).toBe(false);
   expect(escape()).toBe(true);
+  expect(studio().dirty).toBe(true);
   fire(fader, 'onPointerMove', { clientX: 100 });
   fire(fader, 'onPointerUp');
   expect(steps()).toEqual(before);

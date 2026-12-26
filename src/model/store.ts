@@ -108,11 +108,11 @@ export const useStudio = create<StudioState>((set) => ({
 
   endGesture: () => set({ mergeKey: null, aside: [] }),
 
-  // `dirty` stays: the song may have been saved in the middle of it.
+  // The song may have been saved in the middle of it, so it is saved again.
   cancelGesture: (key) => set((s) => {
     const step = s.past.at(-1);
     if (s.mergeKey !== key || !step) return s;
-    return { project: step.project, past: s.past.slice(0, -1), future: s.aside, mergeKey: null, aside: [], selection: prune(s.selection, step.project) };
+    return { project: step.project, past: s.past.slice(0, -1), future: s.aside, mergeKey: null, aside: [], selection: prune(s.selection, step.project), dirty: true };
   }),
 
   undo: () => set((s) => {

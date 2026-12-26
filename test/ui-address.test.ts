@@ -103,8 +103,8 @@ it('Back does not leave a song that can\'t be saved', async () => {
   useStudio.getState().edit('Rename song', (p) => ({ ...p, name: 'Other' }));
   vi.spyOn(console, 'error').mockImplementation(() => {});
   tab.back();
-  await quiet();
-  expect(now()).toEqual([id, `#song/${id}`, '']);
+  // Only after the second try.
+  await vi.waitFor(() => expect(now()).toEqual([id, `#song/${id}`, '']));
   vi.mocked(console.error).mockRestore();
 });
 

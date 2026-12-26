@@ -96,7 +96,7 @@ export function saveNow(leaving = false, quiet = false): Promise<void> {
 }
 
 async function write(atOnce: boolean, quiet: boolean): Promise<void> {
-  let again = false;
+  let again = quiet;
   while (useApp.getState().screen === 'studio' && (useStudio.getState().dirty || unsavedSounds().size)) {
     // This tab may have slept while another one took the song. The browser says so before it answers this.
     if (!atOnce && held) await navigator.locks.request(`openlab-awake-${newId()}`, () => {}).catch(console.error);

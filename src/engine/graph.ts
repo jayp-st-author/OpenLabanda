@@ -247,7 +247,7 @@ class SpectrumTap {
     this.source = source;
     if (!source) return;
     if (!this.tap) {
-      this.tap = spareTaps.get(source.context)?.pop() ?? source.context.createAnalyser();
+      this.tap = source.context.createAnalyser();
       this.tap.fftSize = this.bins.length * 2;
       this.tap.smoothingTimeConstant = 0.8;
       this.tap.minDecibels = -90;
@@ -264,7 +264,6 @@ class SpectrumTap {
 
   drop(): void {
     if (this.source && this.tap) try { this.source.disconnect(this.tap); } catch {}
-    if (this.tap) giveBack(this.tap);
     this.source = null;
     this.tap = null;
   }

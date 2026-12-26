@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Project } from '../src/model/types.ts';
 import { newAudioRegion, newProject, newTrack, soundSignature } from '../src/model/ops.ts';
-import { ProjectDb, songLock, type MyKit, type MySound, type TakeInfo } from '../src/storage/db.ts';
+import { ProjectDb, songLock, versionOf, type MyKit, type MySound, type TakeInfo } from '../src/storage/db.ts';
 import { FakeDb, openFake } from './fake-db.ts';
 
 let fake: FakeDb;
@@ -482,4 +482,12 @@ test('drops a new song only if it was saved once and has no versions', async () 
   for (const p of [fresh, again, versioned, full]) await db.dropNew(p.id);
   expect((await db.list()).map((s) => s.name).sort()).toEqual(['B', 'C', 'D']);
   await db.dropNew('unknown');
+});
+
+test('every saved state has a time of its own, however fast they come', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  const states = [1, 2, 3].map((n): Project => ({ ...newProject(), id: 'quick', name: `State ${n}` }));
+  for (const p of states) await db.save(p);
+  expect(new Set(states.map(versionOf)).size).toBe(3);
+  clock.mockRestore();
 });

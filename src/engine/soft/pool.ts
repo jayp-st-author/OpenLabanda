@@ -162,7 +162,10 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
   const send = (worker: Worker, message: Sent, transfer: Transferable[] = []) => worker.postMessage(message, transfer);
   const give = async (worker: Worker, job: Job) => {
     const sounds: Sound[] = [];
-    for (const s of job.sounds) sounds.push(s.clip ? { ...s, clip: await copyOf(s.clip) } : s);
+    for (const s of job.sounds) {
+      if (ended) return;
+      sounds.push(s.clip ? { ...s, clip: await copyOf(s.clip) } : s);
+    }
     if (ended) return;
     send(worker, { job: { ...job, sounds } }, sounds.flatMap((s) => s.clip?.channels.map((c) => c.buffer as ArrayBuffer) ?? []));
   };
@@ -263,7 +266,7 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
     };
     await Promise.all([finished, ...Array.from({ length: most }, () => run(open()))]);
     const out = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
-    for (let piece = made.pop(); piece; piece = made.pop()) {
+    for (let piece = made.pop(); piece && !ended; piece = made.pop()) {
       const { from, sound } = piece;
       sound.forEach((data, c) => out.copyToChannel(data.subarray(Math.max(0, -from)), c, Math.max(0, from)));
       await rest();
