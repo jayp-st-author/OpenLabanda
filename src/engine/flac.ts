@@ -71,7 +71,6 @@ function createSide(precision: number) {
   const lags = new Float64Array(ORDER + 1);
   const factors = new Float64Array(ORDER);
   const sets = Array.from({ length: ORDER + 1 }, () => new Float64Array(ORDER));
-  const errors = new Float64Array(ORDER + 1);
   const coefs = new Float64Array(ORDER);
   const sums = new Float64Array(2 << FINEST);
   const trial = new Uint8Array(1 << FINEST);
@@ -174,8 +173,7 @@ function createSide(precision: number) {
       for (let j = 1; j < m; j++) factors[j - 1] = before[j - 1]! - r * before[m - 1 - j]!;
       sets[m]!.set(factors);
       error *= 1 - r * r;
-      errors[m] = error;
-      if (!(error > 0)) error = errors[m] = lags[0]! * 1e-15;
+      if (!(error > 0)) error = lags[0]! * 1e-15;
       // The bits that so large an error takes, and the numbers of this order.
       const size = Math.max(0, ln(error / n) / (2 * Math.LN2)) * (n - m) + m * (bits + precision);
       if (size < least) { least = size; order = m; }

@@ -38,6 +38,21 @@ test.each(Object.entries(sounds))('%s comes back byte for byte from 16 and 24 bi
   }
 });
 
+test('an odd number of bytes is filled up, and read and packed all the same', async () => {
+  const sound = whole([left.slice(0, 9001)], 24)[0]!;
+  const file = encodeWav(audio(sound), 24);
+  const head = new DataView(await file.arrayBuffer());
+  expect([file.size, head.getUint32(4, true), head.getUint32(40, true), head.getUint8(file.size - 1)]).toEqual([44 + 27_003 + 1, file.size - 8, 27_003, 0]);
+  const decoded = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await file.arrayBuffer());
+  expect(decoded.getChannelData(0)).toEqual(sound);
+  // Files from before have no such byte.
+  for (const x of [file, file.slice(0, -1), new Blob([file, 'LIST\x02\0\0\0ab'])]) {
+    const { data, packed } = await pack(x);
+    expect(packed).toBe('flac');
+    expect(await same(await unpack(data, 'audio/wav'), x)).toBe(true);
+  }
+});
+
 test('the more there is to save, the smaller it gets', async () => {
   const size = async (name: string, bits: WavBits = 16) => { const file = encodeWav(audio(...sounds[name]!), bits); return (await packWav(file))!.size / file.size; };
   expect(await size('silence')).toBeLessThan(0.002);
@@ -54,7 +69,9 @@ test('another program reads the stream inside', async () => {
   for (const bits of [16, 24] as const) for (const name of ['music', 'mono', 'gaps', 'opposite', 'square', 'twenty bits', 'noise']) {
     const sound = whole(sounds[name]!, bits);
     const packed = (await packWav(encodeWav(audio(...sound), bits)))!;
-    const decoded = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await packed.slice(28 + 44).arrayBuffer());
+    // Behind the envelope's head, the WAV's and the byte that fills up an odd size.
+    const at = 28 + 44 + (sound.length * sound[0]!.length * bits / 8) % 2;
+    const decoded = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await packed.slice(at).arrayBuffer());
     expect(decoded.length).toBe(sound[0]!.length);
     sound.forEach((d, c) => expect(Buffer.from(decoded.getChannelData(c).buffer).equals(Buffer.from(d.buffer)), `${name} ${bits}`).toBe(true));
   }

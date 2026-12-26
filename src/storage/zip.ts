@@ -48,8 +48,9 @@ async function deflate(entries: ZipEntry[]): Promise<Map<ZipEntry, Blob>> {
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
       const blob = toBlob(entry.data);
-      // Should it fail, the entry goes in as it is.
-      const packed = await new Response(blob.stream().pipeThrough(new CompressionStream('deflate-raw'))).blob().catch(() => blob);
+      // Should it fail, the entry goes in as it is. Browsers that don't know the format throw right here.
+      let packed = blob;
+      try { packed = await new Response(blob.stream().pipeThrough(new CompressionStream('deflate-raw'))).blob(); } catch { /* As it is. */ }
       if (packed.size < blob.size * 0.9) out.set(entry, packed);
     }
   }));

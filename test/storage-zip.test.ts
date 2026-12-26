@@ -1,6 +1,6 @@
 import * as zlib from 'node:zlib';
 import { unzipSync, zipSync } from 'fflate';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { Project } from '../src/model/types.ts';
 import { newAudioRegion, newMastering, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { readBundle, writeBundle } from '../src/storage/bundle.ts';
@@ -49,6 +49,14 @@ describe('zip', () => {
     for (const [name, was] of [['a', data], ['b', mixed], ['c', data]] as const) expect(await read(await z.read(name))).toEqual(was);
     expect((await z.read('d')).size).toBe(0);
     if (!zip64) expect(unzipSync(await read(zip)).a).toEqual(data);
+  });
+
+  test('a browser that can\'t compress this way still writes the file, uncompressed', async () => {
+    const data = bytes(300_000);
+    vi.stubGlobal('CompressionStream', class { constructor() { throw new TypeError('Unsupported compression format: deflate-raw'); } });
+    const zip = await writeZip([{ name: 'a', data, smaller: true }]).finally(() => vi.unstubAllGlobals());
+    expect(zip.size).toBeGreaterThan(data.length);
+    expect(await read(await (await openZip(zip)).read('a'))).toEqual(data);
   });
 
   test('opens compressed files from another tool, also with something in front', async () => {
