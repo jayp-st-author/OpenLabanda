@@ -39,6 +39,16 @@ async function send(s: Studio, who: Who, song: string, asset: string, data: Uint
     if (body.left <= 1) return s.ask(who, { do: 'finish', song, asset });
   }
 }
+/** Lets `then` happen once, just before the database gets its request number `n` from now. Tells whether it came to that. */
+function meanwhile(s: Studio, n: number, then: () => Promise<unknown>): () => boolean {
+  const { handle } = s.database;
+  let left = n, happened = false;
+  const spy = vi.spyOn(s.database, 'handle').mockImplementation(async (r) => {
+    if (!left--) { happened = true; spy.mockRestore(); await then(); }
+    return handle.call(s.database, r);
+  });
+  return () => { spy.mockRestore(); return happened; };
+}
 const store = (s: Studio) => (s.database.at('store') ?? {}) as { used?: number; open?: Record<string, { bytes: number; gone?: boolean }> };
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -875,12 +885,15 @@ describe('bands', () => {
     let broken = false;
     const fetch = (async (to: string, init?: RequestInit) => {
       if (broken) return new Response(null, { status: 500 });
-      broken = init?.method === 'PATCH' && String(init.body).includes(`"crew/${id}/ed0":null`);
+      broken = init?.method === 'PATCH' && String(init.body).includes(`"bandsongs/${id}/`);
       return s.net(to, init);
     }) as typeof globalThis.fetch;
     expect((await asker(doorman(settings(), { fetch }))(ed, { do: 'bandOut', band: id, person: 'ed0' })).status).toBe(500);
-    expect([broken, database.at('bandsongs'), database.at(`crew/${id}/ed0`), database.at('mybands/ed0')]).toEqual([true, null, null, null]);
+    expect([broken, database.at('bandsongs')]).toEqual([true, null]);
     for (const x of songs) expect([database.at(`songs/${x}/band`), await may(s, ed, x), await may(s, stan, x), await may(s, olga, x)]).toEqual([null, true, false, false]);
+    // He is still in it, so he can ask again.
+    expect((await ask(ed, { do: 'bandOut', band: id, person: 'ed0' })).status).toBe(200);
+    expect([database.at(`crew/${id}/ed0`), database.at('mybands/ed0')]).toEqual([null, null]);
   });
 
   test('links work once, names and pictures have limits, and only so many bands and people fit', async () => {
@@ -1108,6 +1121,43 @@ describe('publishing', () => {
     expect(bucket.bytes).toBe(1);
   });
 });
+
+test('a link that is taken down while a newer version is published stays down, also when publishing breaks off', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  for (const breaks of [false, true]) {
+    for (let n = 0, more = true; more; n++) {
+      const s = await ready();
+      const { ask, song, database, publish } = s;
+      const { body: { id } } = await publish({ copy: true });
+      const asset = await s.mix(bytes(60, 8));
+      let taken = false;
+      const came = meanwhile(s, n, async () => {
+        expect((await ask(olga, { do: 'reportEnd', id, down: true })).status).toBe(200);
+        taken = database.at(`published/${id}`) === null;
+        // The very next change of what is published is the last thing that still arrives.
+        if (breaks) {
+          let over = false;
+          const { handle } = s.database;
+          vi.spyOn(s.database, 'handle').mockImplementation(async (r) => {
+            if (over) return new Response('', { status: 500 });
+            over = r.method === 'PUT' && r.url.includes(`/published/${id}`);
+            return handle.call(s.database, r);
+          });
+        }
+      });
+      const { status, body } = await ask(olga, { do: 'publish', song, asset, seconds: 2, name: 'Louder', picture: PICTURE, copy: true });
+      more = came();
+      if (!more) break;
+      expect([n, taken, database.at(`published/${id}`)]).toEqual([n, true, null]);
+      if (breaks) continue;
+      // Either nothing is out, or a new link, when the song had forgotten the old one before publishing began. With the old one it was taken down after publishing was done.
+      const out = Object.keys((database.at('published') ?? {}) as object);
+      expect(out, `${n}`).toEqual(status === 200 && body.id !== id ? [body.id] : []);
+      expect([Object.keys((database.at('pictures') ?? {}) as object), Object.keys((database.at('masters') ?? {}) as object)], `${n}`).toEqual([out, out]);
+      expect(JSON.stringify(database.at('files')), `${n}`).not.toContain(id);
+    }
+  }
+}, 120_000);
 
 describe('copies', () => {
   test('without the permission the server refuses, and it can be taken back', async () => {
@@ -1575,6 +1625,94 @@ describe('deleting an account', () => {
     await next(s);
     await check(s);
   });
+
+  test('takes along what a request that was already under way still writes', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    interface Base { s: Awaited<ReturnType<typeof ready>>; song: string; band: string; out: string; codes: string[]; sound: string }
+    const all: Record<string, (b: Base) => Record<string, unknown>> = {
+      create: () => ({ do: 'create', title: 'Eds new' }),
+      copy: ({ out }) => ({ do: 'copy', id: out }),
+      bandNew: () => ({ do: 'bandNew', name: 'Eds band', picture: PICTURE }),
+      describe: () => ({ do: 'describe', handle: 'eddy', about: 'About Eddy', picture: PICTURE }),
+      who: () => ({ do: 'who', name: 'Eddy' }),
+      report: ({ out }) => ({ do: 'report', id: out, reason: 'law', text: 'Eddy says' }),
+      song: ({ codes }) => ({ do: 'accept', code: codes[0] }),
+      band: ({ codes }) => ({ do: 'accept', code: codes[1] }),
+      invite: ({ song }) => ({ do: 'invite', song, role: 'editor', mail: 'later@example.test' }),
+      call: ({ song }) => ({ do: 'invite', song, role: 'editor', handle: 'stan' }),
+      ownKeep: () => ({ do: 'ownKeep', id: randomUUID(), name: 'Eddy hum', tags: [], bpm: null, key: null, duration: 1, ext: 'wav', addedAt: 1, changedAt: 1 }),
+      reserve: ({ sound }) => ({ do: 'reserve', mine: true, asset: sound, bytes: 70, sha: sha(bytes(70, 6)), type: 'audio/wav', packed: false }),
+      bandSong: ({ song, band }) => ({ do: 'bandSong', song, band }),
+      publish: ({ song }) => ({ do: 'publish', song, asset: `published-mix-${sha(bytes(40, 5)).slice(0, 16)}`, seconds: 1, name: 'Eds mix', picture: PICTURE, copy: false }),
+    };
+    for (const [what, body] of Object.entries(all)) {
+      for (let n = 0, more = true; more; n++) {
+        const s = await ready();
+        const { ask, database } = s;
+        const { body: { id: out } } = await s.publish({ copy: true });
+        await ask(stan, { do: 'describe', handle: 'stan' });
+        const { body: { band } } = await ask(olga, { do: 'bandNew', name: 'Olgas' });
+        const { body: { band: second } } = await ask(olga, { do: 'bandNew', name: 'Second' });
+        const { body: { song: hers } } = await ask(olga, { do: 'create', title: 'Second' });
+        const { body: { song } } = await ask(ed, { do: 'create', title: 'Eds song' });
+        await ask(ed, { do: 'accept', code: (await ask(olga, { do: 'invite', band, mail: ed.mail })).body.code });
+        const codes = [(await ask(olga, { do: 'invite', song: hers, role: 'editor', mail: ed.mail })).body.code, (await ask(olga, { do: 'invite', band: second, mail: ed.mail })).body.code];
+        const sound = randomUUID(), data = bytes(40, 5), asset = `published-mix-${sha(data).slice(0, 16)}`;
+        await ask(ed, { do: 'ownKeep', id: sound, name: 'Eddy rain', tags: [], bpm: null, key: null, duration: 1, ext: 'wav', addedAt: 1, changedAt: 1 });
+        const { body: { link } } = await reserve(s, ed, song, asset, data, { type: 'audio/mpeg' });
+        await put(s, link, data);
+        await ask(ed, { do: 'finish', song, asset });
+        const request = body({ s, song, band, out, codes, sound });
+        // The sign-in is looked at first, so what comes before that isn't under way yet.
+        const came = meanwhile(s, n + 2, async () => { let done = false; while (!done) ({ body: { done } } = await ask(ed, { do: 'deleteAccount' })); });
+        await ask(ed, request);
+        more = came();
+        if (!more) { expect(n, what).toBeGreaterThan(1); break; }
+        const rest = structuredClone(database.root) as Record<string, any>;
+        expect(rest.people.ed0, `${what} ${n}`).toEqual({ gone: expect.any(Number) });
+        delete rest.people.ed0;
+        for (const x of Object.values(rest.files) as { by: string; key: string; song: string }[]) { x.by = ''; x.key = ''; x.song = ''; }
+        for (const x of Object.values(rest.published) as { people?: string[] }[]) delete x.people;
+        const text = JSON.stringify(rest);
+        expect(text, `${what} ${n}`).not.toMatch(/(?<![0-9a-f])ed0(?![0-9a-f])|"Ed"|ed@example|[Ee]ddy|Eds|later@/);
+        expect(text, `${what} ${n}`).not.toContain(song);
+        // Every song and band that is left has its owner in it.
+        for (const [place, crew] of [['songs', 'members'], ['bands', 'crew']] as const) for (const [id, x] of Object.entries(rest[place]) as [string, { owner: string }][]) expect(rest[crew][id]?.[x.owner]?.role, `${what} ${n} ${place}`).toBe('owner');
+        expect(Object.keys(rest.members).length).toBe(Object.keys(rest.songs).length);
+      }
+    }
+  }, 240_000);
+
+  test('never leaves a band without a working owner, also when whoever gets it leaves at that moment', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const how of ['bandOut', 'deleteAccount', 'bandEnd']) {
+      for (const [first, second] of [['heir', 'owner'], ['owner', 'heir']] as const) {
+        for (let n = 0, more = true; more; n++) {
+          const s = await people();
+          const { ask, database } = s;
+          const { body: { band: id } } = await ask(ed, { do: 'bandNew', name: 'Handed on' });
+          for (const x of [stan, lisa]) {
+            s.clock.ahead += 1000;
+            await ask(x, { do: 'accept', code: (await ask(ed, { do: 'invite', band: id, mail: x.mail })).body.code });
+          }
+          const act = { owner: () => ask(ed, { do: 'deleteAccount' }), heir: () => ask(stan, { do: how, band: id, person: 'stan0' }) };
+          const came = meanwhile(s, n, act[second]);
+          await act[first]();
+          more = came();
+          if (!more) break;
+          const at = `${how}, ${second} at ${n}`;
+          const [it, crew] = [database.at(`bands/${id}`), database.at(`crew/${id}`)] as [{ owner: string; name: string } | null, Record<string, { role: string; name: string }> | null];
+          const mates = Object.entries((database.at('mybands') ?? {}) as Record<string, Record<string, string>>).filter(([, x]) => x[id]).map(([who, x]) => [who, x[id]]);
+          expect(mates, at).toEqual(Object.entries(crew ?? {}).map(([who, x]) => [who, x.role]).sort());
+          if (how !== 'bandEnd') expect(it?.name, at).toBe('Handed on');
+          if (!it) { expect(crew, at).toBeNull(); continue; }
+          expect(Object.entries(crew!).filter(([, x]) => x.role === 'owner').map(([who]) => who), at).toEqual([it.owner]);
+          expect(crew!.ed0, at).toBeUndefined();
+          expect((await ask({ stan0: stan, lisa0: lisa }[it.owner]!, { do: 'bandEdit', band: id, name: 'Works' })).status, at).toBe(200);
+        }
+      }
+    }
+  }, 120_000);
 
   test('is refused with an old sign-in and without one, and changes nothing then', async () => {
     const s = await people();

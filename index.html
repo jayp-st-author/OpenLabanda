@@ -29,7 +29,8 @@
         try {
           // The newest the build leaves in, see build.target in vite.config.ts.
           new Function('class A { static { } #b; c(o) { return #b in o; } }');
-          if ('noModule' in document.createElement('script') && [].toSorted && window.indexedDB && window.AudioWorkletNode) return;
+          // Asking for localStorage already throws where the browser blocks what sites store.
+          if ('noModule' in document.createElement('script') && [].toSorted && window.indexedDB && window.localStorage && window.AudioWorkletNode) return;
         } catch (e) { /* Too old, or its storage is turned off. */ }
         var p = document.createElement('p');
         p.setAttribute('role', 'alert');

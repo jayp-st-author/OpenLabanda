@@ -296,11 +296,11 @@ One bucket belongs to one database. Never let two databases use the same bucket 
 
 Everybody can do this themselves, under **Your account** in the account menu. It works without a pass too. The sign-in has to be at most ten minutes old.
 
-- **First** the doorman writes `gone` under `people/<person>` and takes away the pass. From then on it refuses that account everything but going on with this. An address that was never verified may be somebody else's, so its pass and invitations are left alone.
-- **Then** it goes through everything in an order that can break off anywhere: bands, songs, own sounds, published songs, username and profile, reports, invitations. Files are let go of in the usual way. Each request does as much as fits, and the app asks until all is done. After a stop the person presses the button again, and doesn't have to sign in anew.
+- **First** the doorman writes `gone` under `people/<person>` and takes away the pass. From then on it refuses that account everything but going on with this. A request that was already under way looks for `gone` once more after its last write, and takes back what it wrote. An address that was never verified may be somebody else's, so its pass and invitations are left alone.
+- **Then** it goes through everything in an order that can break off anywhere: bands, songs, own sounds, published songs, username and profile, reports, invitations. Files are let go of in the usual way. Each request does as much as fits, and the app asks until all is done. After a stop the person presses the button again, in the same tab or another, and doesn't have to sign in anew.
 - **Last** it deletes the sign-in at Google. The service account of step 1 may do that. If Google refuses, Vercel's log says so and the app shows an error.
 - **Songs of theirs** go for everyone in them. The dialog names those songs and people before, and the songs that aren't in this browser.
-- **Bands of theirs** go to whoever has been in them longest and still has a pass, going by the band's chat. Open invitations to such a band end. Without anyone like that the band is deleted, and its songs go back to their owners.
+- **Bands of theirs** go to whoever has been in them longest and still has a pass, going by the band's chat. Open invitations to such a band end. Without anyone like that the band is deleted, and its songs go back to their owners. The role in `crew/<band>` decides who owns a band, and `bands/<band>/owner` follows it, so whoever gets a band at the moment they leave it either can't leave or hands it on.
 - **Messages** go in the songs and bands they are in at that moment. Those in songs and bands they left before stay, and so do their edits and sounds in other people's songs, their name on what others published, and copies others made.
 - `people/<person>` keeps only the time in `gone`, because a sign-in still works for up to an hour and mustn't bring anything back.
 

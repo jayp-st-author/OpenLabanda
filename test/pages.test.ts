@@ -13,6 +13,8 @@ it('the privacy page has the numbers and addresses of the code', () => {
   const text = words(privacy);
   const of = (test: RegExp) => { const found = test.exec(door); expect(found, `${test}`).not.toBeNull(); return found!.slice(1).map(Number); };
   const [link] = of(/^const LINK = (\d+) \* MINUTE;/m), [late] = of(/^const LATE = (\d+) \* MINUTE;/m), [named, open] = of(/until: now\(\) \+ \(mail \|\| person \? (\d+) : (\d+)\) \* DAY/);
+  expect(text).toContain("The program doesn't store or log the key, what you search for or what you get.");
+  expect(read('doorman/api/splice.ts')).not.toMatch(/console\.|process\.std|writeFile|node:fs/);
   expect(text).toContain(`stays under Deleted songs for ${KEEP_DAYS} days`);
   expect(text).toContain(`works for up to ${link} minutes`);
   expect(text).toContain(`within about the last ${link! + late!} minutes`);
@@ -42,16 +44,18 @@ it('the link preview is there, and as large as it says', () => {
 
 it('a browser that can\'t run the studio is told so', () => {
   const code = /<script>([^]*?)<\/script>/.exec(shell)![1]!;
-  const look = (change: object = {}, newer = true) => {
+  const look = (change: object = {}, newer = true, blocked = false) => {
     const node = (tag: string) => ({ tag, style: {}, kids: [] as unknown[], setAttribute() {}, appendChild(x: unknown) { this.kids.push(x); }, ...(tag === 'script' && newer ? { noModule: false } : {}) });
     const root = node('div');
-    const page: Record<string, unknown> = { document: { createElement: node, createTextNode: (x: string) => x, getElementById: () => root, body: node('body') }, location: { protocol: 'http:', href: 'http://studio.test/#x' }, indexedDB: {}, AudioWorkletNode() {}, isSecureContext: true, ...change };
+    const page: Record<string, unknown> = { document: { createElement: node, createTextNode: (x: string) => x, getElementById: () => root, body: node('body') }, location: { protocol: 'http:', href: 'http://studio.test/#x' }, indexedDB: {}, localStorage: {}, AudioWorkletNode() {}, isSecureContext: true, ...change };
     page.window = page;
+    // As a browser does it that blocks what sites store.
+    if (blocked) Object.defineProperty(page, 'localStorage', { get() { throw new Error('SecurityError'); } });
     runInNewContext(code, page);
     return JSON.stringify(root.kids);
   };
   expect(look()).toBe('[]');
-  for (const it of [look({ indexedDB: undefined }), look({ AudioWorkletNode: undefined }), look({}, false), look({ Function: () => { throw new SyntaxError('static'); } })]) expect(it).toContain("doesn't work in this browser");
+  for (const it of [look({ indexedDB: undefined }), look({ AudioWorkletNode: undefined }), look({}, false), look({}, true, true), look({ Function: () => { throw new SyntaxError('static'); } })]) expect(it).toContain("doesn't work in this browser");
   expect(look({ AudioWorkletNode: undefined, isSecureContext: false })).toContain('https://studio.test/#x');
   // Only words that a browser of 2015 reads too.
   expect(code).not.toMatch(/=>|`|\b(?:const|let)\b|\?\.|catch \{/);

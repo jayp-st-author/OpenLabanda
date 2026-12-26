@@ -519,6 +519,33 @@ it('an account whose deletion broke off can only be deleted further', async () =
   expect(accountItems().map((x) => (typeof x === 'object' && 'label' in x ? x.label : x))).toEqual(['Your account', 'line', 'Sign out']);
 });
 
+it('goes on in the same tab when deleting the account breaks off', async () => {
+  useOnline.setState({ me: { ...ANNA, email: 'anna@example.test', verified: true, invited: true, admin: false } });
+  answers.at = {};
+  answers.of = { deleteAccount: new Refused('Something went wrong in the online studio.', 500), who: { verified: true, invited: true, admin: false, name: ANNA.name } };
+  const host = show(DialogHost, {});
+  fire(show(AccountDialog, {}).get('Delete account'), 'onClick');
+  await vi.waitFor(() => { refresh(); expect(host.text()).not.toContain('Looking at your songs'); });
+  type(host.all('input')[0]!, 'DELETE');
+  answers.of.who = { verified: true, invited: false, admin: false, name: null, leaving: true };
+  await submit(host);
+  await vi.waitFor(() => { refresh(); expect(host.text()).toContain('was interrupted'); });
+  expect(host.text()).toContain('Something went wrong');
+  expect(attribute(host.get('Delete the rest'), 'disabled')).toBe(false);
+  closeDialog();
+});
+
+it('allows going on when the songs can\'t be looked up because deleting has begun', async () => {
+  useOnline.setState({ me: { ...ANNA, email: 'anna@example.test', verified: true, invited: true, admin: false } });
+  Object.defineProperty(answers, 'at', { get() { throw new Refused('This song is private.', 403); }, configurable: true });
+  answers.of = { who: { verified: true, invited: false, admin: false, name: null, leaving: true } };
+  const host = show(DialogHost, {});
+  fire(show(AccountDialog, {}).get('Delete account'), 'onClick');
+  await vi.waitFor(() => { refresh(); expect(attribute(host.get('Delete the rest'), 'disabled')).toBe(false); });
+  Object.defineProperty(answers, 'at', { value: {}, writable: true, configurable: true });
+  closeDialog();
+});
+
 it('somebody else\'s published song can be reported, and whoever runs the studio decides', async () => {
   const song = { id: 'p1', name: 'Loud', text: '', picture: null, people: [], seconds: 10, at, copy: false, mine: false, by: { name: 'Ben Oh', handle: null } };
   answers.of = { listen: { ...song, mine: true } };

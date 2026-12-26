@@ -10,7 +10,7 @@ import { formatWhen } from '../format.ts';
 import { db } from '../session.ts';
 import { toast, toastError } from '../toast.ts';
 import { Failed, plain, PrivacyLink, TermsLink, Text, useJob } from './bits.tsx';
-import { endAccount, linkedHere, screens } from './session.ts';
+import { endAccount, linkedHere, refreshMe, screens } from './session.ts';
 import { useOnline } from './state.ts';
 
 export function AccountDialog() {
@@ -84,12 +84,14 @@ function DeleteDialog() {
   const [password, setPassword] = useState('');
   const { busy, error, setError, run } = useJob();
   const id = me?.id;
-  useEffect(() => { if (id && me.invited) lost(id).then(setWhat, (e) => setError(plain((e as Error).message))); }, [id]);
+  /** Deleting may have begun, here or in another tab. Then nothing can be looked up any more, and only going on is left. */
+  const look = async () => { if (me) await refreshMe(me.id, me.email).catch(() => {}); return !!useOnline.getState().me?.leaving; };
+  useEffect(() => { if (id && me.invited) lost(id).then(setWhat, async (e) => { if (!await look()) setError(plain((e as Error).message)); }); }, [id]);
   if (!id) return null;
   const go = () => void run(async () => {
     if (again) await signInAgain(again === 'password' ? password : undefined);
     try { await endAccount(id); } catch (e) {
-      if (!(e instanceof Refused) || e.status !== 401) throw e;
+      if (!(e instanceof Refused) || e.status !== 401) { await look(); throw e; }
       setAgain(await hasPassword() ? 'password' : 'google');
       return;
     }
