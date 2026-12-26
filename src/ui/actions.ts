@@ -354,8 +354,9 @@ export function writeAutomation(trackId: Id, key: string, value: number, mergeKe
   const now = transport.position();
   const id = `${trackId} ${key}`;
   const last = written.get(id) ?? Infinity;
-  written.set(id, now);
   const isGoingOn = now >= last && now - last < 1;
+  // At most 20 points a second stay. In between, each move replaces the one before.
+  if (!isGoingOn || now - last >= 0.05) written.set(id, now);
   edit('Write automation', (p) => {
     const track = findTrack(p, trackId);
     const points = track?.automation[key] ?? [];

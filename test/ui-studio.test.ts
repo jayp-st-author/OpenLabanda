@@ -254,7 +254,7 @@ describe('writing automation', () => {
     const at = vi.spyOn(ui.session.transport, 'position');
     ui.session.useView.setState({ armedAutomation: new Set([id]) });
     ui.session.useTransportState.setState({ playing: true });
-    for (const [time, volume] of [[2, 0.9], [2.1, 0.7], [2.2, 0.5], [2.2, 0.4]] as const) { at.mockReturnValue(time); ui.actions.setVolume(id, volume); }
+    for (const [time, volume] of [[2, 0.9], [2.02, 0.8], [2.1, 0.7], [2.2, 0.5], [2.2, 0.4]] as const) { at.mockReturnValue(time); ui.actions.setVolume(id, volume); }
     const lane = () => studio().project.tracks[0]!.automation.volume!.map((pt) => [pt.time, pt.value]);
     expect(lane()).toEqual([[1.99, 1], [2, 0.9], [2.1, 0.7], [2.2, 0.4]]);
     expect(studio().project.tracks[0]!.volume).toBe(0.4);
