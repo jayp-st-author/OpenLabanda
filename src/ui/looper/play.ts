@@ -26,7 +26,7 @@ import { type Voice, voiceFor } from './voices.ts';
 const AHEAD = 2;
 const TICK_MS = 25;
 /** What begins sooner than this is already on its way out. */
-const LEAD = 0.05;
+const LEAD = 0.05 + player.buffer;
 /** Seconds the last notes ring on. */
 const RING = 4;
 /** In each half: the loops of a pack, and what somebody puts there. */
@@ -281,7 +281,7 @@ function rest(): void {
 }
 
 function show(): void {
-  const t = clock ? timeOf(clock, now() - player.outputLatency) : 0;
+  const t = clock ? timeOf(clock, player.heard) : 0;
   const ids = usePads.getState().pads.flatMap((p) => p?.id ?? []);
   const states = Object.fromEntries(ids.map((id) => [id, pending.has(id) ? 'waiting' : stateOf(stretches, id, t)]));
   const recording: RecordState = !rec ? 'off' : rec.from === null ? 'first pad' : t < rec.from ? 'waiting' : rec.to < Infinity ? 'stopping' : 'recording';
@@ -295,7 +295,7 @@ function show(): void {
 export function progressOf(id: string): number | null {
   const v = voices.get(id);
   if (!clock || !v) return null;
-  const t = timeOf(clock, now() - player.outputLatency);
+  const t = timeOf(clock, player.heard);
   const s = stretches.find((x) => x.pad === id && x.from <= t && x.to > t);
   return s ? intoRound(t - s.from, v.round.loopLength) / v.round.loopLength : null;
 }

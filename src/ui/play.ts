@@ -161,7 +161,7 @@ onLiveNote((n) => { if (n.on && n.at === undefined && !soundsOn(n.trackId, n.pit
  * Seconds that steps are given to the player in advance, and how often that is looked after. A step can't be taken back
  * without a tick once the player has it, so the last one may still come this long after the keys are up.
  */
-const AHEAD = 0.06;
+const AHEAD = 0.06 + player.buffer;
 const EVERY_MS = 15;
 /** A step that a busy page missed by less than this still plays. */
 const LATE = 0.15;
@@ -214,7 +214,7 @@ function startArp(trackId: Id): void {
 
 function run(): void {
   const at = player.ctx.currentTime;
-  tell(at - player.outputLatency);
+  tell(player.heard);
   const { pattern, length, swing, ...arp } = now().arp;
   const rate = noteLength(arp.rate, song().bpm);
   for (const [trackId, a] of arps) {

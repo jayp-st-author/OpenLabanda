@@ -12,6 +12,8 @@ const AHEAD = 2;
 const TICK_MS = 200;
 /** Time between asking for playback and the first sound, to get it all scheduled. */
 const LEAD = 0.05;
+/** Seconds of sound worked out at once in safe sound. Browsers take the nearest they can do. */
+const SAFE = 0.2;
 /** Milliseconds a released key may ring before the finished mix is heard again. */
 const RING = 3000;
 /** Loops shorter than this are ignored. */
@@ -21,6 +23,8 @@ export interface PlayerOptions {
   /** By default a new one at 44.1 kHz. */
   context?: AudioContext;
   deps?: GraphDeps;
+  /** Give the device more time to work out the sound. Everything played live answers later. */
+  safe?: boolean;
 }
 
 export type ClickAccent = 'accent' | 'normal' | 'silent';
@@ -35,6 +39,9 @@ export interface ClickStyle {
 
 export class Player {
   readonly ctx: AudioContext;
+  readonly safe: boolean;
+  /** Seconds that the context works out at once in safe sound, by which its clock can jump at any moment. Otherwise 0, because it is hardly anything. */
+  readonly buffer: number;
   /** Called when playback reaches the end of the song by itself. */
   onEnded: (() => void) | null = null;
   /** Called when audio of the song can't be loaded or prepared. Everything else keeps playing. */
@@ -81,7 +88,9 @@ export class Player {
   constructor(audio: AudioStore, options: PlayerOptions = {}) {
     this.audio = audio;
     this.deps = options.deps ?? realDeps;
-    this.ctx = options.context ?? new AudioContext({ sampleRate: 44100, latencyHint: 'interactive' });
+    this.ctx = options.context ?? new AudioContext({ sampleRate: 44100, latencyHint: options.safe ? SAFE : 'interactive' });
+    this.safe = options.safe ?? false;
+    this.buffer = this.safe ? this.ctx.baseLatency || 0 : 0;
     if (typeof document !== 'undefined') {
       // Browsers keep audio silent until the first click or key press.
       for (const type of ['pointerdown', 'keydown'] as const) {
@@ -100,9 +109,20 @@ export class Player {
   /** Seconds between when the context processes sound and when it is heard. */
   get outputLatency(): number { return this.ctx.outputLatency || this.ctx.baseLatency || 0; }
 
+  /**
+   * Context time that is being heard right now. In safe sound the context's clock goes in steps of up to 0.2 seconds, which
+   * would show in the playhead and in the timing of played notes, so there the browser says what was heard when.
+   */
+  get heard(): number {
+    const { ctx } = this;
+    const stamp = this.safe && ctx.state === 'running' ? ctx.getOutputTimestamp?.() : undefined;
+    if (!stamp?.performanceTime) return ctx.currentTime - this.outputLatency;
+    return Math.min(ctx.currentTime, stamp.contextTime! + (performance.now() - stamp.performanceTime) / 1000);
+  }
+
   /** What is being heard right now, in timeline seconds. */
   get position(): number {
-    const heard = this.ctx.currentTime - this.outputLatency;
+    const { heard } = this;
     const before = !this.runs[0] || (this.pinned && heard < this.runs[0].at + this.graph!.latency);
     return before ? this.from : this.timeAt(heard);
   }
@@ -127,7 +147,7 @@ export class Player {
     const old = this.project;
     this.project = project;
     this.opening ??= prepareWorklets(this.ctx).then(() => {
-      this.graph = new Graph(this.ctx, this.project!, this.audio, { deps: this.deps });
+      this.graph = new Graph(this.ctx, this.project!, this.audio, { deps: this.deps, buffer: this.buffer });
       this.graph.onMixHeard = () => this.onHeardMix?.(this.heardMix);
       if (this.heardMix) this.onHeardMix?.(true);
       for (const s of this.spectra) s.active ??= this.graph.watchSpectrum(s.ownerId, s.effectId);
@@ -209,7 +229,7 @@ export class Player {
     const { loop } = this.project!;
     if (this.clickOn || wait) this.makeClicks();
     // A few ms later at most, the song gets the place within the blocks that effects work in that it has in an export.
-    const { sampleRate } = this.ctx, soon = Math.ceil((this.ctx.currentTime + LEAD) * sampleRate);
+    const { sampleRate } = this.ctx, soon = Math.ceil((this.ctx.currentTime + LEAD + this.buffer) * sampleRate);
     const off = from === undefined || this.runs.length ? 0 : Math.round((from - wait) * sampleRate) - soon;
     const at = (soon + (((off % QUANTUM) + QUANTUM) % QUANTUM)) / sampleRate;
     // The timeline second that belongs at `at`; before the first sound during a count-in.

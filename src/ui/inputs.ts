@@ -11,7 +11,7 @@ import { inputLost } from './recording.ts';
 import { player, toast, toastError, useTransportState } from './session.ts';
 
 /** The first input in use. Sampler pads and the tuner listen to it too. */
-export let recorder = new Recorder(player.ctx);
+export let recorder = new Recorder(player.ctx, player.buffer);
 /** That one, and one more for each further device that armed tracks use. */
 const all = [recorder];
 export const recorders = (): readonly Recorder[] => all;
@@ -43,7 +43,7 @@ interface Input extends TrackInput {
   tracks: Readonly<Record<Id, TrackInput>>;
   /** How each track is heard while it is armed; not at all when it isn't here. Never remembered, because it can howl. */
   monitoring: Readonly<Record<Id, Monitoring>>;
-  /** Seconds, by device, for equipment that reports its delay wrongly. */
+  /** Seconds, by `correctionKey`, for equipment that reports its delay wrongly. */
   calibration: Readonly<Record<string, number>>;
 }
 
@@ -72,8 +72,19 @@ function remember(): void {
 }
 
 export const inputOf = (trackId: Id | null, s: Input = useInput.getState()): TrackInput => (trackId && s.tracks[trackId]) || s;
-/** The correction of a device, or else that of the default input. */
-export const correctionOf = (deviceId: string, { calibration } = useInput.getState()): number => calibration[deviceId] ?? calibration[''] ?? 0;
+/** Safe sound has corrections of its own: what a browser leaves out of the delay it reports can differ there. */
+export const correctionKey = (deviceId: string, safe = player.safe): string => (safe ? `safe ${deviceId}` : deviceId);
+/**
+ * The correction of a device, or else that of the default input. Until it is tested, the one from before safe sound was
+ * switched: what the equipment itself leaves out is the same in both.
+ */
+export const correctionOf = (deviceId: string, { calibration } = useInput.getState()): number => (
+  [deviceId, ''].flatMap((id) => [calibration[correctionKey(id)], calibration[correctionKey(id, !player.safe)]]).find((c) => c !== undefined) ?? 0
+);
+/** Whether safe sound was switched and nobody has tested or set the correction since. */
+export const needsTest = (deviceId: string, { calibration } = useInput.getState()): boolean => (
+  calibration[correctionKey(deviceId)] === undefined && (player.safe || calibration[correctionKey(deviceId, true)] !== undefined)
+);
 
 export const monitoringOf = (trackId: Id, { monitoring } = useInput.getState()): Monitoring => monitoring[trackId] ?? 'off';
 
@@ -122,7 +133,7 @@ export async function openInput(): Promise<void> {
   for (const want of list) {
     if ([...jobs.values()].includes(want)) continue;
     let r = free.find((x) => !jobs.get(x));
-    if (!r) all.push(r = new Recorder(player.ctx));
+    if (!r) all.push(r = new Recorder(player.ctx, player.buffer));
     jobs.set(r, want);
   }
   for (const r of recorders()) r.onLost = () => void inputLost();

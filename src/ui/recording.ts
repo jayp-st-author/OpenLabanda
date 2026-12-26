@@ -76,7 +76,7 @@ export function beatsLeft(): number {
   // Until the sounds are ready, the count is still to come.
   if (!now?.began) return now?.count ?? 0;
   // Counted when the clicks are heard. The first one comes a moment after the count begins.
-  const seconds = now.began + player.outputLatency - player.ctx.currentTime;
+  const seconds = now.began - player.heard;
   return clamp(Math.ceil(seconds / countLength(song()) - 1e-6), 0, now.count);
 }
 

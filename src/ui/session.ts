@@ -15,7 +15,15 @@ export { gridSeconds, setNudge, showDock, useView, view } from './view.ts';
 /** Songs and their sounds, kept in this browser. */
 export const db = new ProjectDb();
 export const audio = new AudioStore((id) => db.asset(id));
-export const player = new Player(audio);
+const SAFE = 'openlab:safe-sound';
+/** Whether safe sound is chosen on this device. What runs is `player.safe`, which only a reload can change. */
+export const wantsSafeSound = (): boolean => { try { return localStorage.getItem(SAFE) === '1'; } catch { return false; } };
+/** False when the browser doesn't let the studio keep it. */
+export function chooseSafeSound(on: boolean): boolean {
+  try { if (on) localStorage.setItem(SAFE, '1'); else localStorage.removeItem(SAFE); } catch { /* Then it reads as before. */ }
+  return wantsSafeSound() === on;
+}
+export const player = new Player(audio, { safe: wantsSafeSound() });
 
 interface Transport {
   playing: boolean;

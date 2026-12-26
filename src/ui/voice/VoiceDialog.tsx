@@ -246,7 +246,7 @@ function WarmUps() {
   useFrame(() => {
     const p = playing.current;
     if (!p) return;
-    const at = player.ctx.currentTime - player.outputLatency - p.zero;
+    const at = player.heard - p.zero;
     const now = Math.min(rounds.length - 1, Math.max(0, Math.floor(at / seconds)));
     if (now !== round) { setRound(now); setLine(''); joined.current = false; }
     if (head.current) head.current.style.left = `${Math.min(100, Math.max(0, x(at - now * seconds)))}%`;

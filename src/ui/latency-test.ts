@@ -1,7 +1,7 @@
 /** Plays clicks, records them the way a song is recorded and works out the correction that puts recordings in their place. */
 import type { Id } from '../model/types.ts';
 import { clickRow, findDelay } from '../engine/latency.ts';
-import { borrowInput, closeInputs, inputOf, setInput, useInput } from './inputs.ts';
+import { borrowInput, closeInputs, correctionKey, inputOf, setInput, useInput } from './inputs.ts';
 import { player, transport } from './session.ts';
 
 /** Seconds until the first click, for the row to be ready and nobody's own sound to be left. */
@@ -54,6 +54,6 @@ export async function testLatency(trackId: Id, signal: AbortSignal): Promise<Mea
     return { total: found.delay, reported };
   });
   signal.throwIfAborted();
-  await setInput({ calibration: { ...useInput.getState().calibration, [deviceId]: measured.total - measured.reported } });
+  await setInput({ calibration: { ...useInput.getState().calibration, [correctionKey(deviceId)]: measured.total - measured.reported } });
   return measured;
 }
