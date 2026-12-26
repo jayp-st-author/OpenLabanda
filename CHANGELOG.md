@@ -136,7 +136,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Several files dropped on a pad of the sampler fill that pad and the ones after it, as one step. Before, only the first was used.
 - When the tempo changes, the playhead and the part of the song you see stay on their bars, also while the song plays.
 - Loops stay joined when you change the tempo. Recordings keep their speed as before, and a message now offers to stretch them too.
-- After a slice in the middle of a looped clip, everything right of the cut is chosen together, so you can move or delete it in one go.
+- Trimming or pulling out the start of a looped clip keeps its rhythm where it was, and a slice in the middle of a repeat makes two clips instead of three.
 - What you drop into the song is chosen and scrolled into view. Before, it could land below or beside what you saw.
 - When a dragged sound would land beside what you see, its label stays at that edge.
 - Dragging the edge of a clip no longer leaves a sliver too short to see. The shortest is one snap step, or a sixteenth with snap off.

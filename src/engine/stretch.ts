@@ -1,6 +1,6 @@
 /** Stretched and pitch-shifted copies of audio, made ahead of time and shared by playback and export. */
 import type { AudioRegion, PitchEdit } from '../model/types.ts';
-import { clamp, stretchStart } from '../model/ops.ts';
+import { clamp, phaseOf, stretchStart } from '../model/ops.ts';
 import { frameAt, isHeard, stretchRate, type Clip } from './regions.ts';
 import { HOP, stretchFrames, type Frames } from './stretch-frames.ts';
 import { withEdits } from './stretch-notes.ts';
@@ -47,7 +47,7 @@ export function spanOf(r: AudioRegion, { length, sampleRate }: AudioBuffer): Spa
     };
     return from >= length || reachOf(span, loop) <= 0 ? null : span;
   }
-  const played = (r.loopLength > 1e-3 ? Math.min(r.loopLength, r.duration) : r.duration) * r.playbackRate;
+  const played = (r.loopLength > 1e-3 ? Math.min(r.loopLength, phaseOf(r) + r.duration) : r.duration) * r.playbackRate;
   // Reversed clips count from the end.
   const start = r.reversed ? length / sampleRate - r.offset - played : r.offset;
   if (start * sampleRate >= length || start + played <= 0) return null;

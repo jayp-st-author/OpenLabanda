@@ -3,7 +3,7 @@
  * themselves: edits share what they don't touch, which keeps the set valid, also across undo.
  */
 import type { MidiRegion, Note, Project, Region } from '../../model/types.ts';
-import { MIN_LENGTH, clamp, mapRegions, regionEnd, sortNotes } from '../../model/ops.ts';
+import { MIN_LENGTH, clamp, loopStart, mapRegions, regionEnd, sortNotes } from '../../model/ops.ts';
 import { inScale, toScale } from './music.ts';
 
 export type Chosen = ReadonlySet<Note>;
@@ -78,12 +78,12 @@ export function heardNotes(r: MidiRegion): Note[] {
 
 // --- The clip around the notes --------------------------------------------------------------
 
-/** Timeline position of content time 0. */
-export const contentOrigin = (r: Region): number => r.start - r.offset;
+/** Timeline position of content time 0, in the first round of a loop. */
+export const contentOrigin = (r: Region): number => loopStart(r) - r.offset;
 
 /** Where a timeline position lands in the clip's content, folding repeats of a loop back onto the first. */
 export function toContent(r: Region, time: number): number {
-  const into = time - r.start;
+  const into = time - loopStart(r);
   return r.offset + (r.loopLength > 0 && into >= 0 ? into % r.loopLength : into);
 }
 

@@ -299,7 +299,7 @@ beforeAll(async () => {
 
 describe('changes', () => {
   // Only a chain of tempo conversions can round times. Single forward operations and agreement stay exact.
-  const times = new Set(['start', 'time', 'duration', 'offset', 'loopLength', 'fadeIn', 'fadeOut', 'playbackRate']);
+  const times = new Set(['start', 'time', 'duration', 'offset', 'loopLength', 'loopPhase', 'fadeIn', 'fadeOut', 'playbackRate']);
   const rounded = (p: Project) => JSON.parse(JSON.stringify(p, (k, v) => times.has(k) && typeof v === 'number' ? +v.toPrecision(10) : v));
   /** There and back, over the wire. Sound signatures count too: they decide whether the original mix plays. */
   function check(before: Project, after: Project, name = ''): Change[] {

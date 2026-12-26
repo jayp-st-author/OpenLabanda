@@ -89,7 +89,7 @@ export function withinReach({ tracks, markers, assets, exactMix }: Pick<Project,
   const limit = 86_400;
   for (const t of tracks) {
     for (const r of [...t.regions, ...t.exact?.made?.regions ?? []]) {
-      if (r.start + r.duration > limit || Math.abs(r.offset) > limit || r.loopLength > limit) return false;
+      if (r.start + r.duration > limit || Math.abs(r.offset) > limit || r.loopLength > limit || (r.loopPhase ?? 0) > limit) return false;
       if ([r.fadeIn, r.fadeOut, r.fadeInCut ?? 0, r.fadeOutCut ?? 0].some((x) => x > limit)) return false;
       if (r.type === 'audio' && r.playbackRate > 1_000) return false;
       if (r.type === 'midi' && r.notes.some((n, i) => Math.abs(n.start) > limit || n.duration > limit || (i && n.start < r.notes[i - 1]!.start))) return false;

@@ -42,7 +42,7 @@ const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) =
 // --- Finding changes ------------------------------------------------------------------------
 
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
-const scaled = new Set(['start', 'duration', 'fadeIn', 'fadeOut', 'fadeInCut', 'fadeOutCut', 'offset', 'loopLength', 'playbackRate']);
+const scaled = new Set(['start', 'duration', 'fadeIn', 'fadeOut', 'fadeInCut', 'fadeOutCut', 'offset', 'loopLength', 'loopPhase', 'playbackRate']);
 
 /** Speed distinguishes a tempo stretch from a trim. With no shared audio clips there is no evidence for stretching, and loops always do. */
 export function stretches(before: Project, after: Project): boolean {

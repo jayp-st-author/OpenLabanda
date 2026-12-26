@@ -91,7 +91,7 @@ test('so do the parts of a clip that stretches as BandLab does', async () => {
     const [a, b] = [play(one, 9 * SR, soundOf), play(many, 1000 + d.int(50_000), soundOf)];
     for (const c of [0, 1]) expect(a[c]!.findIndex((x, i) => x !== b[c]![i]), `clip ${seed}, side ${c}: first sample that differs`).toBe(-1);
   }
-  expect(parts).toBeGreaterThan(150);
+  expect(parts).toBeGreaterThan(130);
 }, 60_000);
 
 test.each([

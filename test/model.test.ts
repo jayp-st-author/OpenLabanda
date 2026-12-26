@@ -8,7 +8,7 @@ import { lane } from '../src/model/types.ts';
 function contentAt(regions: Region[], time: number): number | null {
   const r = regions.find((x) => time >= x.start && time < x.start + x.duration);
   if (!r) return null;
-  const into = r.loopLength ? (time - r.start) % r.loopLength : time - r.start;
+  const into = r.loopLength ? (time - r.start + (r.loopPhase ?? 0)) % r.loopLength : time - r.start;
   return r.offset + into * (r.type === 'audio' ? r.playbackRate : 1);
 }
 

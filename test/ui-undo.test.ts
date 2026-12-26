@@ -153,12 +153,11 @@ it('offers once to stretch recordings to a new tempo, as part of the same step',
   expect(studio().project).toBe(start);
 });
 
-it('a slice inside a repeat chooses all that is right of it', () => {
+it('a slice inside a repeat makes two clips', () => {
   const [id] = track(0).regions.map((r) => r.id);
   ui.actions.edit('Loop', (p) => mapRegions(p, new Set([id!]), (r) => loopTo(r, 20)));
   ui.actions.splitAt(5, new Set([id!]));
-  const right = track(0).regions.filter((r) => studio().selection.regionIds.has(r.id));
-  expect(right.map((r) => [r.start, r.duration])).toEqual([[5, 1], [6, 14]]);
+  expect(track(0).regions.filter((r) => r.start < 20 && r.loopLength).map((r) => [r.start, r.duration, r.loopPhase])).toEqual([[0, 5, undefined], [5, 15, 1]]);
 });
 
 it('keys do nothing behind the screen that says what is being read', () => {

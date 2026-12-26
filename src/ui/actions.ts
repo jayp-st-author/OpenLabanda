@@ -14,6 +14,7 @@ import {
   trackOf, trimTogether, usedContent,
 } from './edits.ts';
 import { plural } from './format.ts';
+import { contentOrigin } from './dock/noteEdits.ts';
 import { divisionSeconds } from './grid.ts';
 import { lanesOf } from './lanes.ts';
 import { audio, gridSeconds, toast, toastError, transport, useTransportState, useView } from './session.ts';
@@ -57,11 +58,7 @@ export function splitAt(time: number, ids: ReadonlySet<Id> = selectedIds()): voi
   const pool = ids.size ? allRegions(song()).filter((r) => ids.has(r.id)) : currentTrack()?.regions ?? [];
   const hit = new Set(pool.filter(under).map((r) => r.id));
   if (!hit.size) { toast({ text: 'Move the playhead over a clip to split it.' }); return; }
-  const before = new Set(allRegions(song()).map((r) => r.id));
   edit(clips(hit.size, 'Split'), (p) => splitRegions(p, hit, time));
-  // Cut inside a repeat, what is right of it is two clips: the rest of that repeat, and the loop. They stay together.
-  const right = allRegions(song()).filter((r) => !before.has(r.id));
-  if (right.length > hit.size) studio().selectRegions(right.map((r) => r.id));
 }
 
 export function deleteSelection(): void {
@@ -216,7 +213,7 @@ export function quantizeSelection(): void {
   // The grid belongs to the song, so count from where the clip's content sits on the timeline.
   change('Quantize notes', (r) => {
     if (r.type !== 'midi') return r;
-    const shift = r.start - r.offset;
+    const shift = contentOrigin(r);
     const notes = quantize(r.notes.map((n) => ({ ...n, start: n.start + shift })), grid);
     return { ...r, notes: notes.map((n) => ({ ...n, start: n.start - shift })) };
   });

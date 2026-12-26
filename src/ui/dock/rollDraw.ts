@@ -1,6 +1,6 @@
 /** The piano roll's picture: where things are on the canvas, and painting them. */
 import type { MidiRegion, Note, Project } from '../../model/types.ts';
-import { barLength, clamp, regionEnd } from '../../model/ops.ts';
+import { barLength, clamp, loopStart, regionEnd } from '../../model/ops.ts';
 import { barStride, gridLines } from '../grid.ts';
 import { inScale, isBlackKey, noteName } from './music.ts';
 import { type Chosen, type ScaleLock, contentOrigin } from './noteEdits.ts';
@@ -115,11 +115,11 @@ export function drawRoll(ctx: CanvasRenderingContext2D, s: Scene): void {
   shadeOutside(ctx, s);
   const rowOf = new Map(s.rows.map((p, i) => [p, i]));
   const origin = contentOrigin(clip);
-  const repeats = clip.loopLength > 0 ? Math.ceil(clip.duration / clip.loopLength - 1e-6) : 1;
+  const repeats = clip.loopLength > 0 ? Math.ceil((regionEnd(clip) - loopStart(clip)) / clip.loopLength - 1e-6) : 1;
   const viewEnd = xToTime(s, width);
   // The first round is drawn whole; of the others only those on screen, and some when they are too narrow to tell apart.
   const step = clip.loopLength > 0 ? Math.max(1, Math.ceil(2 / (clip.loopLength * s.pps))) : 1;
-  const from = clip.loopLength > 0 ? Math.max(1, Math.floor((xToTime(s, KEYS) - clip.start) / clip.loopLength)) : 1;
+  const from = clip.loopLength > 0 ? Math.max(1, Math.floor((xToTime(s, KEYS) - loopStart(clip)) / clip.loopLength)) : 1;
   for (let k = 0; k < repeats; k = k ? k + step : from) {
     const shift = origin + k * clip.loopLength;
     if (shift + clip.offset > viewEnd) break;
@@ -165,9 +165,10 @@ function shadeOutside(ctx: CanvasRenderingContext2D, s: Scene): void {
   ctx.fillRect(Math.round(a), RULER, 1, s.height);
   ctx.fillRect(Math.round(b) - 1, RULER, 1, s.height);
   if (clip.loopLength * s.pps < 4) return;
-  const hidden = Math.max(0, Math.floor((xToTime(s, KEYS) - clip.start) / clip.loopLength));
+  const first = loopStart(clip);
+  const hidden = Math.max(0, Math.floor((xToTime(s, KEYS) - first) / clip.loopLength));
   const end = Math.min(regionEnd(clip) - 1e-6, xToTime(s, s.width));
-  for (let t = clip.start + Math.max(1, hidden) * clip.loopLength; t < end; t += clip.loopLength) {
+  for (let t = first + Math.max(1, hidden) * clip.loopLength; t < end; t += clip.loopLength) {
     const x = Math.round(timeToX(s, t));
     for (let y = RULER; y < s.height; y += 8) ctx.fillRect(x, y, 1, 4);
   }

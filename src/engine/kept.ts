@@ -8,7 +8,7 @@
  */
 import type { AudioRegion, AutomationPoint, Effect, MidiRegion, Region, Track } from '../model/types.ts';
 import { effectById } from '../effects/registry.ts';
-import { addedTo, clipWork, digest, isFrozen, isGuided, isMoved, isOn, MOST_MADE, playsClips, regionEnd } from '../model/ops.ts';
+import { addedTo, clipWork, digest, isFrozen, isGuided, isMoved, isOn, loopStart, MOST_MADE, playsClips, regionEnd } from '../model/ops.ts';
 import { borrow, type Played } from './borrow.ts';
 import { envelope, frameAt, regionNotes, repeats, silentAt, struckAt } from './regions.ts';
 
@@ -81,7 +81,7 @@ export function audioSounds(r: AudioRegion): Sound[] {
   ];
   const out: Sound[] = [];
   for (const repeat of repeats(r, start, end)) {
-    const anchor = repeat.start - r.offset / r.playbackRate;
+    const anchor = repeat.zero - r.offset / r.playbackRate;
     for (const { a, b, what, edge } of parts) {
       const from = Math.max(a, repeat.start), to = Math.min(b, repeat.end);
       if (to > from) out.push({ from, to, what, anchor, edge });
@@ -167,7 +167,13 @@ const byTime = (regions: readonly Region[]): Region[] => regions.filter((r) => !
 /** How far `r` is from where `old`, which plays the same recording, has the same sound. Null when `old` doesn't have all of it. */
 function distance(r: AudioRegion, old: AudioRegion): number | null {
   if (!near(r.loopLength, old.loopLength) || (r.loopLength && !near(r.offset, old.offset))) return null;
-  const d = r.loopLength ? r.start - old.start : anchorOf(r) - anchorOf(old);
+  let d = r.loopLength ? loopStart(r) - loopStart(old) : anchorOf(r) - anchorOf(old);
+  if (r.loopLength) {
+    // Every repeat sounds the same. Best is the one in its own place; the first may lack what this clip begins with.
+    const there = near(d, Math.round(d / r.loopLength) * r.loopLength) && r.start > old.start - NEAR && regionEnd(r) < regionEnd(old) + NEAR;
+    if (there) d = 0;
+    else if (r.start - d < old.start - NEAR) d -= r.loopLength;
+  }
   const start = r.start - d, end = regionEnd(r) - d;
   if (start < old.start - NEAR || end > regionEnd(old) + NEAR) return null;
   // A fade that isn't in the render, or one in it that the clip no longer has.
