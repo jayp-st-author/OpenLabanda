@@ -1,6 +1,6 @@
 import type { MidiRegion, Project, Track } from '../model/types.ts';
 import { withOriginals } from '../model/ops.ts';
-import { safeColors, tooMuch, validateProject } from '../storage/validate.ts';
+import { safeColors, safeFade, tooMuch, validateProject } from '../storage/validate.ts';
 import { applyOne, byTime, settle, type Change } from './changes.ts';
 import type { Batch } from './session.ts';
 
@@ -133,7 +133,7 @@ export function applyBatch(before: Project, changes: Change[], history?: { their
       return { ...t, regions: t.regions.filter((r, j) => r !== old.regions[j]) };
     });
     validateProject({ ...p, tracks });
-    return withinReach({ tracks, markers: p.markers, assets: p.assets, exactMix: p.exactMix === before.exactMix ? null : p.exactMix }) ? safeColors(p) : null;
+    return withinReach({ tracks, markers: p.markers, assets: p.assets, exactMix: p.exactMix === before.exactMix ? null : p.exactMix }) ? safeColors(safeFade(p)) : null;
   } catch {
     return null;
   }

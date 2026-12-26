@@ -93,7 +93,8 @@ export async function compareWithMixdown(): Promise<void> {
     const theirs = await loadMixdown(id);
     signal.throwIfAborted();
     const measure = async (p: Project, sounds: AudioSource, text: string) => {
-      const ours = await renderProject(p, sounds, {
+      // BandLab's mix doesn't have the song's fade-out.
+      const ours = await renderProject({ ...p, fadeOut: undefined }, sounds, {
         signal, onProgress: (fraction) => { if (mine()) useComparison.setState({ working: { text, fraction } }); },
       });
       return withSums(theirs.sampleRate, (sums) => compareMixes(ours, theirs, signal, { sums: sums.offsets }), signal);

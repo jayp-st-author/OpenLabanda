@@ -295,6 +295,12 @@ test('after an edit the song still lasts until the finished mix has rung out', a
     return graph.end;
   };
   expect(await endOf(p)).toBeCloseTo(SECONDS, 3);
+  // Its fade-out ends there too, and not with the clips, also when only a part is exported.
+  const [whole, plain] = [await renderProject({ ...p, fadeOut: 2 }, store), out].map((x) => x.getChannelData(0));
+  const part = (await renderProject({ ...p, fadeOut: 2 }, store, { start: 3, end: 4.5, tail: 0 })).getChannelData(0);
+  const wanted = (i: number) => plain![i]! * Math.min(1, (SECONDS - i / SR) / 2);
+  expect(whole!.every((v, i) => Math.abs(v - wanted(i)) < 1e-6)).toBe(true);
+  expect(part.every((v, i) => Math.abs(v - wanted(3 * SR + i)) < 1e-4)).toBe(true);
   // Cut short, it ends with its clips instead of after silence.
   const short: Project = { ...p, tracks: p.tracks.map((t) => ({ ...t, regions: t.regions.map((r) => ({ ...r, duration: 1 })) })) };
   expect((await renderProject(short, store)).duration).toBeLessThan(1.2);

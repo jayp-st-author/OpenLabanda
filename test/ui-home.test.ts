@@ -204,6 +204,18 @@ it('plays BandLab\'s finished mix at once while it still counts', async () => {
   expect([sound!.paused, sound!.src, useListening.getState().song]).toEqual([true, '', null]);
 });
 
+it('plays a song that fades out with its fade, also over BandLab\'s finished mix', async () => {
+  await db.save({ ...imported('Café'), fadeOut: 1 }, new Map([['x', tone(0.1)], ['mix', tone(0.5)]]));
+  const s = await home();
+  fire(s.get('Play Café'), 'onClick');
+  await until(() => useListening.getState().playing).toBe(true);
+  const pcm = new Int16Array((await blobs.get(Sound.all[0]!.src)!.arrayBuffer()).slice(44));
+  const peak = (part: Int16Array) => part.reduce((m, v) => Math.max(m, Math.abs(v)), 0) / 32768;
+  expect(peak(pcm.subarray(0, 4410))).toBeGreaterThan(0.45);
+  expect(peak(pcm.subarray(-4410))).toBeLessThan(0.06);
+  s.close();
+});
+
 it('mixes any other song as Export would, once for as long as it stays the same, and one at a time', async () => {
   const [one, two] = [song('One'), song('Two')];
   await db.save(one, new Map([['x', tone(0.5)]]));

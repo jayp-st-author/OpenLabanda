@@ -51,6 +51,11 @@ describe('what is chosen', () => {
 });
 
 describe('how it sounds', () => {
+  it('leaves out the fade-out of the song, like the loop', async () => {
+    const stretch = { start: 38, end: 40 }, p = twoTracks();
+    const [faded, plain] = [await mixOf({ ...p, fadeOut: 8 }, sounds, stretch, 'b'), await mixOf(p, sounds, stretch, 'b')];
+    expect(faded.sound.getChannelData(0)).toEqual(plain.sound.getChannelData(0));
+  });
   it.each([0.25, 0.5, 0.75, 1])('at %d of the speed it keeps its pitch and lasts as long as it should', async (speed) => {
     const p = twoTracks(), stretch = { start: 2, end: 4 };
     const { buffer, lead, seconds } = await roundOf(await mixOf(p, sounds, stretch, 'b'), stretch, speed);

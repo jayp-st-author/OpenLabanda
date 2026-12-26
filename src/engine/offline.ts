@@ -5,7 +5,7 @@ import { isMeasured, measureLeft } from './added.ts';
 import type { EffectCategory } from '../effects/types.ts';
 import { tuningShape } from '../effects/autopitch.ts';
 import { effectById } from '../effects/registry.ts';
-import { createGraph, hearing, heardBuses, heardMix, isPlain, keepCopies, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
+import { createGraph, fadeLevel, hearing, heardBuses, heardMix, isPlain, keepCopies, projectEnd, realDeps, type Graph, type GraphDeps, type GraphOptions } from './graph.ts';
 import { neededAssets } from './audio-store.ts';
 import { isUncut, isWhole } from './kept.ts';
 import { letGo, takeOut } from './memory.ts';
@@ -19,7 +19,7 @@ export interface RenderOptions {
   /** Timeline seconds. By default the whole song. */
   start?: number;
   end?: number;
-  /** Seconds after the end for effects to ring out. By default 2 if the song has any, else 0. */
+  /** Seconds after the end for effects to ring out. By default 2 if the song has any, else 0, and 0 when the song fades out. */
   tail?: number;
   sampleRate?: number;
   onlyTracks?: Id[];
@@ -145,6 +145,17 @@ async function play(
   return out;
 }
 
+/** The song's fade-out, over the `seconds` before song second `end`; `out` begins at `start`. It is silent from there on, whatever effects let ring. */
+function fadeSong(out: AudioBuffer, seconds: number, start: number, end: number): AudioBuffer {
+  if (!(seconds > 0)) return out;
+  const over = Math.min(seconds, end);
+  for (let c = 0; c < out.numberOfChannels; c++) {
+    const data = out.getChannelData(c);
+    for (let i = Math.max(0, Math.floor((end - over - start) * out.sampleRate)); i < data.length; i++) data[i]! *= fadeLevel(end - start - i / out.sampleRate, over);
+  }
+  return out;
+}
+
 /**
  * What you hear when you press play. While the original app's finished mix stands in for the tracks that is
  * the file itself, sample for sample; `onlyTracks` and `includeMaster: false` always play the tracks.
@@ -159,6 +170,8 @@ export async function renderProject(project: Project, audio: AudioSource, option
     project = { ...project, exactMix: { ...project.exactMix, delay: 0 } };
   }
   const finished = heardMix(project, audio, { onlyTracks, includeMaster });
+  // Last of all, so that no limiter can undo it. Tracks by themselves don't have it.
+  const fade = includeMaster && !onlyTracks ? project.fadeOut ?? 0 : 0;
   // Scheduling a source through Web Audio can round samples at block boundaries. Keep an unchanged
   // whole mix out of the graph, and copy it so normalising the export can never change the original.
   if (finished && options.start === undefined && options.end === undefined && !options.tail
@@ -178,7 +191,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
       }
     }
     options.onProgress?.(1);
-    return out;
+    return fadeSong(out, fade, 0, finished.end);
   }
   keepCopies(project, audio);
   const tracks = finished ? [] : project.tracks.filter((t) => !onlyTracks || onlyTracks.includes(t.id));
@@ -200,18 +213,19 @@ export async function renderProject(project: Project, audio: AudioSource, option
   const rings = processed || editable.some((t) => t.kind !== 'audio' && t.regions.length);
   const whole = tracks.filter(isUncut).map((t) => t.exact!.assetId);
   const renders = whole.map((id) => audio.clip?.(id) ?? audio.get(id));
-  const shares = rest && options.end === undefined && audio.shares?.(rest.assetId);
+  const shares = rest && (options.end === undefined || fade) && audio.shares?.(rest.assetId);
   const whatElse = shares && (audio.clip?.(rest.assetId) ?? audio.get(rest.assetId));
   // The finished mix may ring on after the last clip, and what it has besides the tracks does too.
   const ringing = rest && shares && whatElse ? restEnd(keptParts(project, rest, shares, whatElse.sampleRate), shares, whatElse) : 0;
-  const end = options.end ?? finished?.end ?? Math.max(ringing, projectEnd({ ...project, tracks }), ...renders.map((r) => (r ? r.length / r.sampleRate : 0)));
+  const songEnd = finished?.end ?? Math.max(ringing, projectEnd({ ...project, tracks }), ...renders.map((r) => (r ? r.length / r.sampleRate : 0)));
+  const end = options.end ?? songEnd;
   // What the rest is still good for has to be known before any part of the render begins.
   for (const t of rest ? heard : []) {
     const render = t.exact && (audio.clip?.(t.exact.assetId) ?? audio.get(t.exact.assetId));
     if (render && !isMeasured(t, project.bpm)) await measureLeft(project, t, 'channels' in render ? render : clipOf(render), hearing(audio, deps ?? realDeps));
     signal?.throwIfAborted();
   }
-  const frames = Math.round((end - start + (options.tail ?? (rings ? 2 : 0))) * sampleRate);
+  const frames = Math.round((end - start + (options.tail ?? (rings && !fade ? 2 : 0))) * sampleRate);
   if (!(frames > 0)) throw new Error('There is nothing to export yet. Add a clip, or choose a longer range.');
 
   // The song keeps its place on that grid, so that a part of it sounds like in the whole.
@@ -318,7 +332,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
     signal?.throwIfAborted();
     const out = await Promise.race([work(), cancelled]);
     onProgress(1);
-    return out;
+    return fadeSong(out, fade, start, songEnd);
   } catch (error) {
     if (error !== LATE) throw error;
   } finally {

@@ -107,6 +107,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - The letter keys have a second layout, in which every letter is a step of the song's key. Holding Tab sustains while the letter keys play notes.
 - A track with notes can have a MIDI keyboard of its own, so two people can play and record two tracks. An unplugged keyboard keeps its place.
 - The piano roll can show only the rows of the scale. Notes outside it keep their row.
+- Fade out the whole song with one slider, Fade out in the Mastering panel, instead of a volume lane on each track. You hear it when you play the song and it is in the exported file; the loop and tracks exported by themselves play without it.
 
 ### Changed
 

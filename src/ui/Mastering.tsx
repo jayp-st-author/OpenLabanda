@@ -7,7 +7,7 @@ import { autoMasteringInput, BANDS, MASTERING_PRESETS, measureReference } from '
 import { letGo } from '../engine/memory.ts';
 import { renderProject } from '../engine/offline.ts';
 import { edit, endGesture, song } from './actions.ts';
-import { Button, Knob, Select, Switch, Tooltip } from './controls.tsx';
+import { Button, Fader, Knob, Select, Switch, Tooltip } from './controls.tsx';
 import { Pop } from './dock/shared.tsx';
 import { chooseFiles } from './files.ts';
 import { formatDb, formatPercent, signed } from './format.ts';
@@ -45,6 +45,15 @@ const change = (part: Partial<Mastering>): void => edit(
   'Change mastering', (p) => (p.mastering ? { ...p, mastering: { ...p.mastering, ...part } } : p), `mastering ${Object.keys(part).join()}`,
 );
 
+/** At 0 the song is again as if it had never had one. */
+export const setSongFade = (seconds: number): void => edit('Change song fade-out', (p) => {
+  const next = Math.round(seconds * 10) / 10;
+  if (next === (p.fadeOut ?? 0)) return p;
+  const { fadeOut: _, ...rest } = p;
+  return next > 0 ? { ...rest, fadeOut: next } : rest;
+}, 'song fade-out');
+const formatFade = (v: number) => (v > 0 ? `${+v.toFixed(1)} s` : 'Off');
+
 /** Render the song before mastering so loudness and reference matching measure the raw mix. */
 async function renderDry(): Promise<AudioBuffer> {
   await syncWhole();
@@ -54,6 +63,7 @@ async function renderDry(): Promise<AudioBuffer> {
 
 export function MasteringPanel() {
   const m = useStudio((s) => s.project.mastering);
+  const fadeOut = useStudio((s) => s.project.fadeOut ?? 0);
   const [busy, setBusy] = useState<'auto' | 'reference' | null>(null);
   const learned = learnedOf(m);
   const reference = referenceOf(m);
@@ -148,6 +158,11 @@ export function MasteringPanel() {
       </div>
       <Switch label="Bypass" checked={!!m?.bypass} disabled={!m} onChange={(bypass) => change({ bypass })} />
       <p className="dim">Switch Bypass on and off while the song plays to hear before and after.</p>
+      <div className="mastering-fade">
+        <span aria-hidden="true">Fade out</span>
+        <Fader showValue label="Fade out" value={fadeOut} min={0} max={20} defaultValue={0} format={formatFade} onChange={setSongFade} onCommit={endGesture} />
+      </div>
+      <p className="dim">The whole song gets quieter over its last seconds.</p>
     </div>
   );
 }

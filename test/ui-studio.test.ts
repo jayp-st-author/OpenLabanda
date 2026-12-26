@@ -222,6 +222,23 @@ describe('saving', () => {
 });
 
 describe('mastering', () => {
+  it('fades the song out, with one undo step for a drag, and leaves no trace when it is off', () => {
+    const before = JSON.stringify(studio().project);
+    const steps = studio().past.length;
+    expect(renderToString(createElement(ui.mastering.MasteringPanel))).toMatch(/aria-label="Fade out"[^>]*aria-valuetext="Off"/);
+    for (const v of [2, 5.04, 8.01]) ui.mastering.setSongFade(v);
+    studio().endGesture();
+    expect([studio().project.fadeOut, studio().past.length]).toEqual([8, steps + 1]);
+    expect(renderToString(createElement(ui.mastering.MasteringPanel))).toMatch(/aria-label="Fade out"[^>]*aria-valuetext="8 s"/);
+    ui.mastering.setSongFade(0);
+    expect(JSON.stringify(studio().project)).toBe(before);
+    studio().undo();
+    expect(studio().project.fadeOut).toBe(8);
+    studio().undo();
+    expect(JSON.stringify(studio().project)).toBe(before);
+    studio().redo();
+    expect(studio().project.fadeOut).toBe(8);
+  });
   const panel = () => renderToString(createElement(ui.mastering.MasteringPanel)).replaceAll('&#x27;', '\'');
   const mastering = () => studio().project.mastering;
   it('starts off, and goes back to nothing', () => {

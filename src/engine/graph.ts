@@ -6,6 +6,7 @@
  *                                                                    \-> send -> bus effects -> return ^      |
  *   the original app's finished mix, heard instead of the tracks while nothing has changed ------------------+
  *
+ * The song's own fade-out comes last, at `out` while playing; a render gets it when it is done, see offline.ts.
  * Where effects in a render have been changed, the guide plays the difference they make on it; see guide.ts.
  * After a change, what that mix has besides our tracks (the rest, see rest.ts) joins them in the mastering step.
  */
@@ -13,7 +14,7 @@ import type { EffectEnv, EffectNode } from '../effects/types.ts';
 import type { InstrumentDef, InstrumentNode } from '../instruments/types.ts';
 import type { AudioRegion, AutomationPoint, AutoPitch, Bus, Chain, Effect, ExactMix, Id, MixRest, Project, Track, TrackKind } from '../model/types.ts';
 import { lane } from '../model/types.ts';
-import { addedTo, alone, automationAt, isAudible, isGuided, isOn, mixesAdded, regionEnd, soundOf, straightPoints, usableMix } from '../model/ops.ts';
+import { addedTo, alone, automationAt, clamp, isAudible, isGuided, isOn, mixesAdded, regionEnd, soundOf, straightPoints, usableMix } from '../model/ops.ts';
 import { buildChain } from '../effects/chain.ts';
 import { createAutoPitch, tuningShape } from '../effects/autopitch.ts';
 import { type Hear, isMeasured, measureLeft } from './added.ts';
@@ -121,6 +122,9 @@ export function projectEnd(project: Project): number {
   });
   return ends.reduce((a, b) => Math.max(a, b), 0);
 }
+
+/** How open the song's fade-out is this long before the end. The same straight line as the fades of clips. */
+export const fadeLevel = (left: number, seconds: number): number => clamp(left / seconds, 0, 1);
 
 const loadedClip = (audio: AudioSource, id: Id): Clip | undefined => {
   const clip = audio.clip?.(id);
@@ -709,9 +713,13 @@ export class Graph {
   /** The finished mix ends up here. It has the master volume built in, so it reaches `out` untouched. */
   readonly finished: GainNode;
   private readonly out: GainNode;
+  /** What `out` does: `level`, until it fades out over the `seconds` before context time `end`. */
+  private fade = { level: 1, end: Infinity, seconds: 1 };
   /** The finished mix that runs along, heard or not, and what its timing depends on. */
   playable: FinishedMix | null = null;
   private playableKey = '';
+  /** Whether the song is just as that mix has it, whatever is heard. */
+  private fits = false;
   private finishedLevel = 0;
   private liveLevel = 1;
   /** Called when `mixHeard` changes. */
@@ -914,7 +922,8 @@ export class Graph {
     const key = playable ? `${playable.mix.assetId} ${playable.mix.delay} ${this.latency}` : '';
     if (key !== this.playableKey) for (const run of this.runs) run.restartMix(now + LEAD);
     this.playableKey = key;
-    const heard = !this.tracksFirst && playable && usableMix(this.project);
+    this.fits = !!playable && !!usableMix(this.project);
+    const heard = !this.tracksFirst && this.fits && playable;
     const level = heard ? this.project.masterVolume / playable.mix.masterVolume : 0;
     const open = heard ? 0 : 1;
     if (!smooth) {
@@ -944,6 +953,48 @@ export class Graph {
   get end(): number {
     if (this.mixHeard && this.playable) return this.playable.end;
     return Math.max(projectEnd(this.project), this.restUntil);
+  }
+
+  /** Where an export of the whole song ends, without what effects let ring. Keys played by hand don't move it. */
+  get songEnd(): number {
+    if (this.fits) return this.playable!.end;
+    const renders = this.project.tracks.filter(isUncut).map((t) => this.clip(t.exact!.assetId));
+    return Math.max(projectEnd(this.project), this.restUntil, ...renders.map((c) => (c ? c.length / c.sampleRate : 0)));
+  }
+
+  /** Fade the song out where `run` gets to its end, or with `off` leave all of it open. Cheap when nothing has changed. */
+  fadeSong(run: Run, off = false): void {
+    const { fadeOut = 0 } = this.project;
+    const end = off || !(fadeOut > 0) ? 0 : this.songEnd;
+    const from = run.at + this.latency;
+    // Behind the end there is nothing of the song to fade, only what is played by hand.
+    if (run.from >= end) this.setFade({ level: 1, end: Infinity, seconds: 1 }, from);
+    else this.setFade({ level: 1, end: run.contextTime(end) + this.latency, seconds: Math.min(fadeOut, end) }, from);
+  }
+
+  /** Stay as open as it is now, so that nothing rings on louder than the song was, or go to `level`. */
+  holdFade(level = this.fadeAt(this.ctx.currentTime)): void {
+    this.setFade({ level, end: Infinity, seconds: 1 });
+  }
+
+  // Not read from the node, because Firefox doesn't tell where a ramp has got to.
+  private fadeAt = (time: number): number => this.fade.level * fadeLevel(this.fade.end - time, this.fade.seconds);
+
+  /** Go over to another fade, which is right from context time `from` on, or as soon as it can be. */
+  private setFade(next: Graph['fade'], from = 0): void {
+    const { level, end, seconds } = next;
+    if (level === this.fade.level && end === this.fade.end && seconds === this.fade.seconds) return;
+    const { gain } = this.out;
+    const now = this.ctx.currentTime;
+    const at = Math.max(now + GLIDE, from);
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(this.fadeAt(now), now);
+    gain.linearRampToValueAtTime(this.fadeAt(at - GLIDE), at - GLIDE);
+    this.fade = next;
+    gain.linearRampToValueAtTime(this.fadeAt(at), at);
+    if (end === Infinity) return;
+    if (end - seconds > at) gain.setValueAtTime(level, end - seconds);
+    if (end > at) gain.linearRampToValueAtTime(0, end);
   }
 
   private tracks(): Track[] {

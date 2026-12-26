@@ -23,6 +23,8 @@ export interface Project {
   /** e.g. "C", "F#m"; null when unknown. */
   key: string | null;
   masterVolume: number;
+  /** Seconds over which the end of the whole song fades out, after mastering and the master volume. Absent when it doesn't. */
+  fadeOut?: number;
   mastering: Mastering | null;
   tracks: Track[];
   groups: TrackGroup[];
