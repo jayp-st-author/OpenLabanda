@@ -315,6 +315,8 @@ export function deleteTrack(id = currentTrack()?.id): void {
   const before = song();
   const isLast = () => studio().past.at(-1)?.project === before;
   edit('Delete track', (p) => dropEmptyGroups(removeTracks(p, new Set([track.id]))));
+  const { tracks } = song(), i = before.tracks.indexOf(track);
+  if (!currentTrack()) studio().selectTrack((tracks[i] ?? tracks[i - 1])?.id ?? null);
   const dismiss = toast({ text: `Deleted ${track.name}.`, actions: [{ label: 'Undo', run: () => { if (isLast()) undo(); } }] });
   const off = useStudio.subscribe(() => { if (!isLast()) { off(); dismiss(); } });
 }

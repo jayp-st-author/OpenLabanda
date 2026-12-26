@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import { clamp } from '../model/ops.ts';
+import { useStudio } from '../model/store.ts';
+import { useEscape } from './escape.ts';
 import { type Curve, fromPosition, keyStep, toPosition, valueFromText } from './range.ts';
 
 export interface RangeProps {
@@ -31,7 +33,9 @@ function useRange(props: RangeProps, travel: () => number, axis: 'x' | 'y') {
   const latest = useRef(props);
   latest.current = props;
   const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ at: number; position: number } | null>(null);
+  /** `from` is the value before it, null until it moves. `key` is that of its edits, for controls that change the song. */
+  const drag = useRef<{ at: number; position: number; from: number | null; key: string | null } | null>(null);
+  const wheel = useRef(0);
   const [typing, setTyping] = useState<string | null>(null);
 
   const setPosition = (position: number) => {
@@ -43,22 +47,33 @@ function useRange(props: RangeProps, travel: () => number, axis: 'x' | 'y') {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    let timer = 0;
     const onWheel = (e: WheelEvent) => {
       const p = latest.current;
       if (p.disabled || e.ctrlKey || e.metaKey || e.timeStamp - scrolledAt < 300) return;
       e.preventDefault();
       const delta = -(e.deltaY || -e.deltaX) * (e.deltaMode === 1 ? 33 : 1);
       setPosition(clamp(toPosition(p.value, p) + delta * (e.shiftKey ? 0.00002 : 0.0002), 0, 1));
-      clearTimeout(timer);
-      timer = window.setTimeout(() => latest.current.onCommit?.(), 400);
+      clearTimeout(wheel.current);
+      wheel.current = window.setTimeout(() => latest.current.onCommit?.(), 400);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => { el.removeEventListener('wheel', onWheel); clearTimeout(timer); };
+    return () => { el.removeEventListener('wheel', onWheel); clearTimeout(wheel.current); };
   }, []);
 
   const at = (e: PointerEvent) => (axis === 'x' ? e.clientX : -e.clientY);
   const end = () => { if (drag.current) { drag.current = null; latest.current.onCommit?.(); } };
+  useEscape(() => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return false;
+    if (d.from !== null) {
+      // First for what isn't in the song, such as the volume of the metronome.
+      latest.current.onChange(d.from);
+      if (d.key) useStudio.getState().cancelGesture(d.key);
+      latest.current.onCommit?.();
+    }
+    return true;
+  });
   /** Delete never means the chosen clip while a control has the focus, also when the control is locked. */
   const swallow = (e: KeyboardEvent) => { e.preventDefault(); e.stopPropagation(); };
   const isDelete = (e: KeyboardEvent) => e.key === 'Delete' || e.key === 'Backspace';
@@ -67,14 +82,21 @@ function useRange(props: RangeProps, travel: () => number, axis: 'x' | 'y') {
       if (e.button !== 0) return;
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { at: at(e), position: toPosition(props.value, props) };
+      // What the wheel just did is a step of its own.
+      clearTimeout(wheel.current);
+      props.onCommit?.();
+      drag.current = { at: at(e), position: toPosition(props.value, props), from: null, key: null };
     },
     onPointerMove(e: PointerEvent) {
       const d = drag.current;
       if (!d || at(e) === d.at) return;
       d.position += (at(e) - d.at) / travel() * (e.shiftKey ? 0.1 : 1);
       d.at = at(e);
+      d.from ??= latest.current.value;
+      const { project } = useStudio.getState();
       setPosition(d.position);
+      const now = useStudio.getState();
+      if (now.project !== project) d.key = now.mergeKey;
     },
     onPointerUp: end,
     onPointerCancel: end,

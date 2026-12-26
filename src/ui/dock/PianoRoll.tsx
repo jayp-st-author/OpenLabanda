@@ -6,6 +6,7 @@ import { barLength, clamp, regionEnd, snap } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { formatBars, formatPercent, plural } from '../format.ts';
 import { openMenu } from '../controls.tsx';
+import { useEscape } from '../escape.ts';
 import { transport, useTransportState, view } from '../session.ts';
 import { type Chosen, contentOrigin, drawVelocity, moveNotes, resizeNotes, toContent } from './noteEdits.ts';
 import { noteName, toScale } from './music.ts';
@@ -15,7 +16,7 @@ import {
 import {
   addNotes, choose, chosenIn, commit, copyChosen, deleteNotes, duplicateNotes, freshClip, lockScale, pasteNotes, quantizeNotes, rollKey, stampFor,
 } from './rollActions.ts';
-import { activeScale, rollGrid, rollSnap, useRoll } from './rollState.ts';
+import { type RollState, activeScale, rollGrid, rollSnap, useRoll } from './rollState.ts';
 import { endGesture, hear, holdNote, padsOf, useFrame } from './shared.tsx';
 import { RollTools } from './RollTools.tsx';
 
@@ -40,6 +41,8 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
   const canvas = useRef<HTMLCanvasElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
+  /** What a drag changes besides the song, as it was before. */
+  const before = useRef<Pick<RollState, 'chosen' | 'length'> | null>(null);
   const [size, setSize] = useState({ width: 800, height: 200 });
   const [marquee, setMarquee] = useState<Scene['marquee']>(null);
   const [pressed, setPressed] = useState<number | null>(null);
@@ -184,6 +187,7 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     const { x, y } = point(e);
     const s = scene();
     const key = `roll-${++gestures}`;
+    before.current = { chosen: roll.chosen, length: roll.length };
     if (y < RULER && x >= KEYS) {
       drag.current = { kind: 'seek', x, y, key };
       transport.seek(snap(xToTime(s, x), rollSnap(project, e)));
@@ -292,6 +296,16 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     if (d?.kind === 'resize') useRoll.setState({ length: [...useRoll.getState().chosen][0]?.duration ?? 0 });
     if (d && d.kind !== 'seek' && d.kind !== 'marquee') endGesture();
   };
+
+  useEscape(() => {
+    const d = drag.current;
+    if (!d || d.kind === 'seek') return false;
+    drag.current = null;
+    setMarquee(null);
+    useStudio.getState().cancelGesture(d.key);
+    useRoll.setState(before.current!);
+    return true;
+  });
 
   const onDoubleClick = (e: MouseEvent) => {
     const { x, y } = point(e);

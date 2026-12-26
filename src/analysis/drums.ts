@@ -78,7 +78,8 @@ interface Hit {
 function measure(bands: Float64Array[], at: number, next: number, low: boolean, bright: boolean, soon: Float64Array): Hit {
   const top = (b: Float64Array, from: number, to: number) => { let m = 0; for (let f = Math.max(0, from); f < Math.min(b.length, to); f++) m = Math.max(m, b[f]!); return m; };
   const mean = (b: Float64Array, from: number, to: number) => { let m = 0; for (let f = from; f < to; f++) m += b[f] ?? 0; return m / (to - from); };
-  const before = bands.map((b) => mean(b, Math.max(0, at - 5), Math.max(1, at - 2)));
+  // Frames before the sound began count as silence, so a hit right at its start is new too.
+  const before = bands.map((b) => mean(b, at - 5, at - 2));
   const peak = bands.map((b) => top(b, at - 1, at + 5));
   // What rang before has faded a little by then.
   const added = (power: number, i: number) => dB(Math.max(0, power - 0.7 * before[i]!));

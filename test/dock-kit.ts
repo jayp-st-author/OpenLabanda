@@ -19,7 +19,8 @@ export class Stand extends EventTarget {
   style: Any = {};
   dataset: Record<string, string> = {};
   classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
-  clientWidth = 600; clientHeight = 200; offsetWidth = 600; offsetHeight = 200; scrollLeft = 0; scrollTop = 0; scrollWidth = 600;
+  clientWidth = 600; clientHeight = 200; offsetWidth = 600; offsetHeight = 200; scrollLeft = 0; scrollTop = 0;
+  get scrollWidth() { return 600; }
   selectionStart = 0;
   value = '';
   fiber: Fiber;

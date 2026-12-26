@@ -9,7 +9,9 @@ import { type DrumPattern, drumNotes, PATTERN_STYLES, patternsFor } from './drum
 import { hearNotes, stopPreview } from './preview.ts';
 import { padsOf } from './shared.tsx';
 
-export function PatternList({ track, onPick }: { track: Track; onPick(pattern: DrumPattern): void }) {
+export function PatternList({ track, bpmFor, onPick }: {
+  track: Track; /** The tempo the song has once it is chosen. */ bpmFor(pattern: DrumPattern): number; onPick(pattern: DrumPattern): void;
+}) {
   const project = useStudio((s) => s.project);
   const [heard, setHeard] = useState('');
   const timer = useRef(0);
@@ -19,10 +21,11 @@ export function PatternList({ track, onPick }: { track: Track; onPick(pattern: D
     quiet();
     if (heard === d.name) return;
     setHeard(d.name);
-    const bar = barLength(project);
-    const notes = drumNotes(d, bar, project.bpm, new Set(padsOf(track).map((p) => p.pitch)));
+    const bpm = bpmFor(d);
+    const bar = barLength({ ...project, bpm });
+    const notes = drumNotes(d, bar, bpm, new Set(padsOf(track).map((p) => p.pitch)));
     try {
-      const seconds = await hearNotes(track, notes, d.bars * bar, project.bpm);
+      const seconds = await hearNotes(track, notes, d.bars * bar, bpm);
       if (seconds) timer.current = window.setTimeout(() => setHeard(''), seconds * 1000);
     } catch (e) { quiet(); toastError(e); }
   };

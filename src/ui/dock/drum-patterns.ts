@@ -8,7 +8,7 @@ export const PATTERN_STYLES = ['Hip-hop', 'Electronic', 'Pop and rock', 'Funk an
 export interface DrumPattern {
   name: string;
   style: (typeof PATTERN_STYLES)[number];
-  /** Where it feels at home. Only a hint: the song keeps its own tempo. */
+  /** Where it feels at home. A song that is still new takes it over; any other keeps its own. */
   bpm: number;
   meter: [number, number];
   bars: 1 | 2;

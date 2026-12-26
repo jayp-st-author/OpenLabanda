@@ -134,6 +134,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Additional amp, cabinet and room choices for imported tracks, a large hall among them. Their editable sound is an approximation.
 - Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
 - Clips from BandLab start on the exact sample BandLab starts them on, and the learned mastering also learns delays. On its own, our mixer now leaves -17.2, -19.8 and -13.4 dB of difference in three test songs, instead of -16.7, -17.5 and -12.3 dB.
+- The first ready-made beat in a new song brings its tempo along: choose Hip-hop at 92 BPM and the song plays at 92. In a song with other clips, or with a tempo you chose, the tempo stays.
 
 ### Fixed
 
@@ -251,3 +252,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - The first step of a drum pattern is clickable again.
 - Missing audio no longer blocks saving a song. The affected clips keep their positions.
 - A drag on the timeline keeps edits that arrived while the pointer was down.
+- Escape also takes back a drag of notes in the piano roll, of effects in the Effects tab, and of faders, knobs and sliders, with everything you could undo or redo.
+- On phones and touch screens, a line at the drum machine says once that two fingers move the grid sideways.
+- Screen readers hear the right bar for each step of a longer drum pattern on a phone. Before, every page began at bar 1.
+- Turn into notes finds the drum hit at the very start of a sound.
+- After you delete a track, the one below it is chosen, or the one above if it was the last.
+- On phones, the kinds of sounds in the Sounds panel are at least 44 pixels high, and the handle for a clip's fade-out no longer lies over the zoom buttons.

@@ -54,6 +54,21 @@ it('offers to undo a deleted track only while that was the last step', () => {
   expect(studio().project.name).toBe('Kept');
 });
 
+it('chooses the track below a deleted one, or the one above, and leaves another choice alone', () => {
+  const [a, b, c] = studio().project.tracks.map((t) => t.id);
+  const chosen = () => studio().selection.trackId;
+  studio().selectTrack(b!);
+  ui.actions.deleteTrack();
+  expect(chosen()).toBe(c);
+  ui.actions.deleteTrack();
+  expect(chosen()).toBe(a);
+  studio().undo();
+  ui.actions.deleteTrack(c);
+  expect(chosen()).toBe(a);
+  ui.actions.deleteTrack();
+  expect(chosen()).toBeNull();
+});
+
 it('undoes nudges of different clips one by one', () => {
   const [one, two] = track(0).regions.map((r) => r.id);
   const starts = () => track(0).regions.map((r) => r.start);
