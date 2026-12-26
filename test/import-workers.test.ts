@@ -32,8 +32,14 @@ test('recorded tracks added up in parts are the render, sample for sample', asyn
   const project: Project = song(
     exact('long', { pan: -0.4, volume: 0.7 }), exact('gaps', { volume: 0.83 }), exact('short', { pan: 0.9 }),
     exact('mono', { automation: { volume: [{ time: 1, value: 0.2 }, { time: 9, value: 1 }], pan: [{ time: 2, value: -1 }, { time: 10, value: 0.8 }] } }),
-    audioTrack('clips', [{ id: 'one', assetId: 'clips', duration: 3.3, fadeOut: 0.5 }, { id: 'two', assetId: 'clips', start: 5.21, offset: 1.7, duration: 6, gain: 0.6 }], { volume: 0.61 }),
+    audioTrack('clips', [{ id: 'one', assetId: 'clips', duration: 3.3, fadeOut: 0.5 }, { id: 'two', assetId: 'clips', start: 5.21, offset: 1.7, duration: 6, gain: 0.6 }, { id: 'over', assetId: 'clips', start: 2.4, offset: 4, duration: 4.1 }],
+      { volume: 0.61, sends: [{ busId: 'silent', level: 0.5 }] }),
+    exact('long', { id: 'muted', muted: true }), exact('gaps', { id: 'not soloed' }),
   );
+  for (const t of project.tracks) t.solo = t.id !== 'not soloed';
+  project.masterVolume = 0.8;
+  // One that is heard has its song rendered on the page.
+  project.buses = [{ id: 'silent', name: 'Silent', effects: [], returnLevel: 0 }];
   const store = new AudioStore(async (id) => files.get(id));
   await store.loadProject(project);
   const length = SECONDS * SR - 777;
@@ -60,6 +66,36 @@ test('recorded tracks added up in parts are the render, sample for sample', asyn
   expect(started).toHaveLength(3);
   const [a, b] = [theirs.getChannelData(0), mine.getChannelData(0)];
   expect(a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i]!)), 0)).toBeLessThan(1e-6);
+}, 60_000);
+
+test('many tracks go to the workers in shorter parts, so the copies stay under 96 MB', async () => {
+  let [held, most] = [0, 0];
+  class Counted extends NodeWorker {
+    private readonly given: number[] = [];
+    override postMessage(message: unknown, transfer: ArrayBuffer[] = []): void {
+      if (typeof (message as unknown[])[0] === 'string') {
+        this.given.push(transfer.reduce((sum, b) => sum + b.byteLength, 0));
+        held += this.given.at(-1)!;
+        most = Math.max(most, held);
+        const answer = this.onmessage!;
+        this.onmessage = (event) => { this.onmessage = answer; held -= this.given.shift()!; answer(event); };
+      }
+      super.postMessage(message, transfer);
+    }
+  }
+  const project = song(...Array.from({ length: 40 }, (_, i) => audioTrack(`t${i}`, [{ assetId: 'one', duration: SECONDS }], { volume: 0.02 * (i + 1) })));
+  const file = encodeWav(sound(1), 16);
+  const store = new AudioStore(async () => file);
+  await store.loadProject(project);
+  const good = await renderProject(project, store, { includeMaster: false, start: 0, end: SECONDS, tail: 0 });
+  useWorkers(Counted);
+  vi.stubGlobal('navigator', { hardwareConcurrency: 16, maxTouchPoints: 0 });
+  const mine = await withSums(SR, ({ add }) => dryMix(project, store, { length: SECONDS * SR, sampleRate: SR, add }));
+  expect(started).toHaveLength(8);
+  expect(held).toBe(0);
+  expect(most).toBeGreaterThan(0);
+  expect(most).toBeLessThanOrEqual(96 * 2 ** 20);
+  for (const c of [0, 1]) expect(Buffer.from(mine.getChannelData(c).buffer).equals(Buffer.from(good.getChannelData(c).buffer))).toBe(true);
 }, 60_000);
 
 test('only effects that change nothing are left out', () => {

@@ -16,8 +16,10 @@ export const withoutOff = (t: Track): Track => (
   t.effects.length && !isWhole(t) && !t.effects.some(isOn) && t.fxMix === 1 && !t.automation[lane.fxMix]?.length ? { ...t, effects: [] } : t
 );
 
-/** Frames in a part, about six seconds. */
+/** Most frames in a part, about six seconds. */
 const PART = 1 << 18;
+/** Bytes a worker is given at once: 96 MB for eight of them, 48 for the four of a phone, which closes pages that take too much. */
+const GIVEN = 12 * 2 ** 20;
 
 /**
  * `length` frames from the start of the song. Tracks that are nothing but recorded sound, which is what most imported songs
@@ -38,15 +40,17 @@ export async function dryMix(
   // Never plays; it is here for what it knows about the tracks.
   const graph = await createGraph(new OfflineAudioContext(2, 128, sampleRate), { ...project, exactMix: null }, audio, { deps, includeMaster: false, render: true });
   try {
-    const parts = Math.ceil(length / PART);
+    // Every track goes along as a copy, at most stereo samples of four bytes, so many tracks go in shorter parts.
+    const size = Math.min(PART, Math.max(1, Math.floor(GIVEN / (heard.length * 8 * 128))) * 128);
+    const parts = Math.ceil(length / size);
     const sounds = await add(parts, (part) => {
-      const [from, to] = [part * PART, Math.min(length, (part + 1) * PART)];
+      const [from, to] = [part * size, Math.min(length, (part + 1) * size)];
       onProgress(part / parts);
       return [graph.voices(from, to, null, true), from, to - from, sampleRate, graph.values?.slice()];
     });
     if (graph.starved.size) throw new Error('Some audio of the song isn\'t loaded.');
     const out = new AudioBuffer({ length, numberOfChannels: 2, sampleRate });
-    sounds.forEach((sound, part) => sound?.forEach((data, c) => out.copyToChannel(data, c, part * PART)));
+    sounds.forEach((sound, part) => sound?.forEach((data, c) => out.copyToChannel(data, c, part * size)));
     // As much as the mix itself.
     free(soundsIn(sounds));
     return out;
