@@ -42,10 +42,11 @@ interface Stored { key: string; by: string; bytes: number; sha: string; type: st
 /**
  * How full the bucket is. `used` counts what is settled. A file is in `open` as long as a link to send it may still work,
  * and until its objects are deleted when nobody wants it any more. It counts all that time, with every version that was
- * seen of it. `done`: it has arrived. `day`: the bytes that everybody together asked room for on that day (UTC), also for
+ * seen of it. `by`: who is sending it, until
+ * it is there; entries from before that was kept don't say. `done`: it has arrived. `day`: the bytes that everybody together asked room for on that day (UTC), also for
  * files that never came.
  */
-interface Store { used?: number; day?: { on: string; bytes: number }; open?: Record<string, { bytes: number; until: number; done?: boolean; gone?: boolean }> }
+interface Store { used?: number; day?: { on: string; bytes: number }; open?: Record<string, { bytes: number; until: number; by?: string; done?: boolean; gone?: boolean }> }
 /**
  * `owner`: runs the studio. `since`: when they signed in. `gone`: they are deleting their account. `undo`: takes back what this
  * request made and what deleting the account might not find, should that have begun meanwhile.
@@ -74,6 +75,11 @@ const CLEAR = 200;
 const SPAN = 3000;
 /** The app never sends a larger sound. */
 const LARGEST = 1_000_000_000;
+/**
+ * Of one person, begun and not all there. It takes room from everybody, so one account must not fill the whole with it. The
+ * app sends two sounds at a time, so this is two of the largest and one that broke off before.
+ */
+const UNFINISHED = 3 * LARGEST;
 const SONGS = 500;
 const BAND_SONGS = 100;
 /** Own sounds of one person: their bytes, and how many. As many deleted ones are remembered. */
@@ -551,18 +557,33 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
   /** What there really is of a file whose links still work. */
   const count = (file: string, bytes: number, done = false) => change<Store>('store', (s) => {
     const open = s?.open?.[file];
-    return open && (open.bytes !== bytes || done) ? { ...s, open: { ...s!.open, [file]: { ...open, bytes, ...(done ? { done } : {}) } } } : undefined;
+    return open && (open.bytes !== bytes || done) ? { ...s, open: { ...s!.open, [file]: { ...open, bytes, ...(done ? { done, by: undefined } : {}) } } } : undefined;
   });
+  /**
+   * Refuses `bytes` more when this person has begun too much that isn't all there. Each file counts for as long as it takes
+   * room, so also one that was given up or deleted: otherwise beginning and deleting in turn would fill the space.
+   */
+  function mayBegin(s: Store | null, person: string, file: string, bytes: number): void {
+    const begun = Object.entries(s?.open ?? {}).reduce((sum, [f, x]) => sum + (f !== file && x.by === person && !x.done && x.until + LATE > now() ? x.bytes : 0), 0);
+    if (begun + bytes > UNFINISHED) throw new Refusal(429, `You have begun to send ${inGb(begun)} of sounds that aren't all there yet, and ${inGb(UNFINISHED)} is the most. Let them finish, or try again in an hour.`);
+  }
+  /** Its links work for another while. It is counted already, unless it broke off so long ago that it has to fit in again. */
+  function renewed(s: Store, file: string): Store {
+    const open = s.open![file]!;
+    if (open.by && open.until + LATE <= now()) mayBegin(s, open.by, file, open.bytes);
+    return { ...s, open: { ...s.open, [file]: { ...open, until: now() + LINK } } };
+  }
   const QUEUE_ROOM = Math.floor(ROOM * SHARE);
   /** `queued`: it goes online by itself, so it gets only a part of the room, and waits for tomorrow when everybody together has sent enough today. */
-  async function hold(file: string, bytes: number, mine: boolean, queued: boolean): Promise<void> {
+  async function hold(file: string, bytes: number, by: string, mine: boolean, queued: boolean): Promise<void> {
     let full = false;
     const add = () => change<Store>('store', (s) => {
+      mayBegin(s, by, file, bytes);
       full = taken(s) + bytes > ROOM;
       if (full || (queued && taken(s) + bytes > QUEUE_ROOM)) return undefined;
       const day = dayOf(s);
       if (queued && day.bytes + bytes > DAY_ROOM) throw new Refusal(429, `Everybody together sends at most ${inGb(DAY_ROOM)} a day by themselves. This goes on tomorrow.`, { again: nextDay(day.on) });
-      return { ...s, day: { ...day, bytes: day.bytes + bytes }, open: { ...s?.open, [file]: { bytes, until: now() + LINK } } };
+      return { ...s, day: { ...day, bytes: day.bytes + bytes }, open: { ...s?.open, [file]: { bytes, until: now() + LINK, by } } };
     });
     if (await add()) return;
     // Room is needed now, so this is the time to find some.
@@ -832,9 +853,10 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     if (own && !next) await deleteBand(band);
     if (next) {
       const ownerNow = async () => Object.entries(await read<Record<string, Mate>>(`crew/${band}`) ?? {}).find(([, x]) => x.role === 'owner')?.[0];
+      // Before the band says so too: from then on it isn't known any more who handed it on, and this couldn't be made up for.
+      await write({ [`mybands/${next}/${band}`]: 'owner', ...Object.fromEntries((await find<Invite>('invites', 'band', band)).filter(([, i]) => i.by === person).map(([i]) => [`invites/${i}`, null])) });
       // The crew is read after the band: if the band was handed on again since, that changes the band too, and this starts over.
       await change<Band>(`bands/${band}`, async (b) => { const owner = b && !b.gone ? await ownerNow() : undefined; return owner ? { ...b!, owner } : undefined; });
-      await write({ [`mybands/${next}/${band}`]: 'owner', ...Object.fromEntries((await find<Invite>('invites', 'band', band)).filter(([, i]) => i.by === person).map(([i]) => [`invites/${i}`, null])) });
       // They left or deleted it just now.
       if (await ownerNow() !== next) await write({ [`mybands/${next}/${band}`]: null });
     }
@@ -1387,6 +1409,8 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
      */
     async deleteAccount(me) {
       const { id } = me;
+      // The sign-in goes on working for up to an hour, and looking through everything again each time would cost a lot.
+      if (await read(`people/${id}/done`)) return { done: true };
       if (!me.gone) {
         if (now() - me.since > RECENT) throw new Refusal(401, 'Sign in again first, so that it is certain that this is you.');
         // An address that isn't verified may be somebody else's, so its pass and invitations stay.
@@ -1397,6 +1421,8 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       if (me.gone) await recount();
       await sweep(1000).catch(tell('deleteAccount'));
       await deleteSignIn(id);
+      // Only now, so that asking again goes on after whatever broke off before.
+      await write({ [`people/${id}/done`]: true });
       return { done: true };
     },
 
@@ -1515,7 +1541,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
           const open = s?.open?.[there.file];
           if (!open || open.gone) return undefined;
           if (!same) { if (old.by !== me.id && open.until > now()) throw new Refusal(409, 'Someone else is sending this sound.'); return undefined; }
-          return { ...s, open: { ...s!.open, [there.file]: { ...open, until: now() + LINK } } };
+          return renewed(s!, there.file);
         });
         if (more) {
           const list = await versionsOf(there.file);
@@ -1538,7 +1564,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         }
       }
       const file = randomUUID();
-      await hold(file, bytes, mine, ask.queued === true);
+      await hold(file, bytes, me.id, mine, ask.queued === true);
       const made: Stored = { key, by: me.id, bytes, sha, type, packed, song, asset, in: { [user]: true } };
       await write({ [`files/${file}`]: made });
       return await add(soundOf(file, false)) ? next(file, bytes, []) : again();
@@ -1554,7 +1580,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         // So that nobody clears it away while it is looked at.
         const held = await change<Store>('store', (s) => {
           const open = s?.open?.[file];
-          return open && !open.gone ? { ...s, open: { ...s!.open, [file]: { ...open, until: now() + LINK } } } : undefined;
+          return open && !open.gone ? renewed(s!, file) : undefined;
         });
         if (!held) throw new Refusal(409, 'Sending this sound took too long. It starts again.');
         const list = await versionsOf(file);
