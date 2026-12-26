@@ -11,6 +11,17 @@ html:not([data-size='phone']) .studio {
 /* The same rows as the column of tracks, so a row put above the tracks moves the lanes down with them. */
 .studio-main > .tl { grid-area: 1 / 2 / 4 / 3; grid-template-rows: subgrid; }
 .app-drop { position: fixed; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--lamp); border-radius: 8px; background: #171412c0; pointer-events: none; font: 300 28px var(--display); }
+/* Over the ruler and the clips. --on is the colour of the track, and a new track has none yet. */
+.drop-preview { position: fixed; z-index: 5; overflow: hidden; pointer-events: none; }
+.drop-preview > div { position: absolute; inset: 0; overflow: hidden; }
+.drop-preview > i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--lamp); }
+.drop-ghost { position: absolute; }
+.drop-ghost::before { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--on, var(--lamp)) 30%, transparent); border: 1px solid var(--on, var(--lamp)); border-radius: 3px; }
+.drop-ghost.open::before { border-right: 0; border-radius: 3px 0 0 3px; mask-image: linear-gradient(to right, #000, transparent); }
+.drop-ghost > span { position: absolute; display: flex; gap: 6px; width: max-content; padding: 0 6px; background: var(--on, var(--lamp)); color: var(--ink); font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+.drop-ghost > span > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The name of the sound gives way first. */
+.drop-ghost b { flex-shrink: 1000; }
 .app-busy { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: #0c0a09b8; }
 .app-busy > div { width: min(380px, 80vw); padding: 24px; background: var(--panel); border: 1px solid #4a423b; border-radius: 8px; font-size: 15px; }
 .app-busy p { margin-bottom: 12px; }
