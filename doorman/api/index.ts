@@ -35,8 +35,8 @@ interface Sound { file: string; bytes: number; ready: boolean; hold?: string; go
  */
 interface About { name: string; tags?: string[]; bpm?: number; key?: string; follows?: boolean; duration: number; ext: string; addedAt: number; changedAt: number; sent: number; gone?: undefined }
 type Own = About | { gone: true; changedAt: number };
-/** A stored file, in one or more parts. `in`: the songs, published songs and own sounds that use it. `gone`: nobody does, so it is on its way out. */
-interface Stored { key: string; by: string; bytes: number; sha: string; type: string; packed: boolean; song: string; asset: string; in?: Record<string, true>; ready?: boolean; gone?: boolean; versions?: string[] }
+/** A stored file, in one or more parts. `packed`: true for gzip, 'flac' for FLAC in the app's envelope. `in`: the songs, published songs and own sounds that use it. `gone`: nobody does, so it is on its way out. */
+interface Stored { key: string; by: string; bytes: number; sha: string; type: string; packed: boolean | 'flac'; song: string; asset: string; in?: Record<string, true>; ready?: boolean; gone?: boolean; versions?: string[] }
 /**
  * How full the bucket is. `used` counts what is settled. A file is in `open` as long as a link to send it may still work,
  * and until its objects are deleted when nobody wants it any more. It counts all that time, with every version that was
@@ -1190,7 +1190,8 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const sha = text(ask.sha, HASH, 'sound');
       if (mixed && asset !== MIXED + sha.slice(0, 16)) throw new Refusal(400, 'This isn\'t a valid mix.');
       const type = text(ask.type, /^[\w/+.;= -]{0,100}$/, 'sound');
-      const packed = ask.packed === true;
+      const { packed } = ask;
+      if (typeof packed !== 'boolean' && packed !== 'flac') throw new Refusal(400, 'This isn\'t a valid sound.');
       const bytes = Number.isSafeInteger(ask.bytes) ? ask.bytes as number : 0;
       if (bytes < 1 || bytes > LARGEST) throw new Refusal(400, 'This sound is too large for the online studio.');
       if (mine) await pair();

@@ -1,5 +1,5 @@
 import * as zlib from 'node:zlib';
-import { zipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { describe, expect, test } from 'vitest';
 import type { Project } from '../src/model/types.ts';
 import { newAudioRegion, newMastering, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
@@ -39,6 +39,16 @@ describe('zip', () => {
     expect((await z.read('empty')).size).toBe(0);
     expect(await (await z.read('b.txt')).text()).toBe('hi');
     await expect(z.read('c')).rejects.toThrow('not in this file');
+  });
+
+  test.each([false, true])('compresses what asks for it and gets smaller, large-file format: %s', async (zip64) => {
+    const [data, mixed] = [bytes(300_000), new Uint8Array(zlib.deflateRawSync(bytes(300_000, (i) => (i * i * 7919) >>> 3)))];
+    const zip = await writeZip([{ name: 'a', data, smaller: true }, { name: 'b', data: mixed, smaller: true }, { name: 'c', data }, { name: 'd', data: '', smaller: true }], { zip64 });
+    expect(zip.size).toBeLessThan(300_000 + mixed.length + 20_000);
+    const z = await openZip(zip);
+    for (const [name, was] of [['a', data], ['b', mixed], ['c', data]] as const) expect(await read(await z.read(name))).toEqual(was);
+    expect((await z.read('d')).size).toBe(0);
+    if (!zip64) expect(unzipSync(await read(zip)).a).toEqual(data);
   });
 
   test('opens compressed files from another tool, also with something in front', async () => {

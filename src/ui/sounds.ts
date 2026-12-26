@@ -15,10 +15,11 @@ export function keepFile(id: Id, blob: Blob): void {
 }
 export const soundFile = async (id: Id): Promise<Blob | undefined> => unsaved.get(id) ?? await db.asset(id);
 
-/** Keep a recording or a render, at full quality. Add the returned asset to the song's `assets`. */
+/** Keep a recording or a render with every sample as it is. Add the returned asset to the song's `assets`. */
 export async function storeSound(id: Id, name: string, buffer: AudioBuffer): Promise<Asset> {
+  const bits = await audio.bitsFor(buffer);
   audio.put(id, buffer);
-  keepFile(id, encodeWav(buffer, 32));
+  keepFile(id, encodeWav(buffer, bits));
   return { id, name, kind: 'audio', ext: 'wav', duration: buffer.duration };
 }
 

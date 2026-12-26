@@ -344,6 +344,18 @@ describe('invitations', () => {
 });
 
 describe('sounds', () => {
+  test('say how they are packed, in one of three ways', async () => {
+    const s = await people();
+    for (const [i, packed] of [true, false, 'flac'].entries()) {
+      const data = bytes(100, i + 1);
+      const { body } = await reserve(s, ed, s.song, `p${i}`, data, { packed });
+      expect((await put(s, body.link, data)).status).toBe(200);
+      expect((await s.ask(ed, { do: 'finish', song: s.song, asset: `p${i}` })).status).toBe(200);
+      expect((await s.ask(lisa, { do: 'link', song: s.song, asset: `p${i}` })).body.packed).toBe(packed);
+    }
+    for (const packed of ['gzip', 'FLAC', '', 1, null, undefined, {}, ['flac']]) expect((await reserve(s, ed, s.song, 'bad', bytes(100, 9), { packed })).status, String(packed)).toBe(400);
+  });
+
   test('go up through a signed link, are there once they are finished, and only for people in the song', async () => {
     const s = await people();
     const { ask, song, bucket, database } = s;

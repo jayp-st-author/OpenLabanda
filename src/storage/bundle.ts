@@ -12,7 +12,8 @@ export async function writeBundle(project: Project, getBytes: (id: Id) => Promis
   const files = await Promise.all(Object.values(project.assets).map(async (a) => {
     const data = await getBytes(a.id);
     if (!data && used.has(a.id)) throw new Error(`The audio of "${a.name}" is missing, so the project file would be incomplete. Import that file again, or remove its clips.`);
-    return data ? [{ name: pathOf(a), data }] : [];
+    // Imported tracks shrink to about half this way, and every version of the studio can open it.
+    return data ? [{ name: pathOf(a), data, smaller: a.ext === 'wav' }] : [];
   }));
   const zip = await writeZip([{ name: 'project.json', data: JSON.stringify(project) }, ...files.flat()]);
   return new Blob([zip], { type: 'application/x-openlab-project' });
