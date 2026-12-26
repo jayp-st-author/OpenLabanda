@@ -527,7 +527,8 @@ test('a listener can\'t edit, a stranger sees nothing, and whoever is removed is
   console.log(`From being removed to being out: ${(performance.now() - start).toFixed(0)} ms.`);
   // Hers now, and only here.
   expect(shared(c)).toEqual(shared(a));
-  expect(await c.run((x) => x.keep.keep.links())).toEqual([]);
+  // It is written down a moment after the room is gone.
+  await expect.poll(() => c.run((x) => x.keep.keep.links()), wait).toEqual([]);
   await strangers(c);
   // With the very same sign-in as before, straight at the database and at the doorman.
   const direct = await fetch(`http://${DATABASE}/.json?ns=${PROJECT}-default-rtdb&auth=${token}`, { method: 'PATCH', body: JSON.stringify({ [`edits/${id}/last`]: last + 1 }) });

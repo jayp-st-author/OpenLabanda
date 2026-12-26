@@ -14,7 +14,7 @@ import { type Original, whileClosed } from '../../storage/db.ts';
 import { usedAssets } from '../../storage/validate.ts';
 import { edit, song } from '../actions.ts';
 import { db, syncPlayer, toast, transport, useTransportState } from '../session.ts';
-import { keepSong, openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
+import { keepSong, onlyHere, openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
 import { keepFile, unsavedSounds } from '../sounds.ts';
 import { messageOf, toastError } from '../toast.ts';
 import { choiceOf, choose, keep, type Link, type Outgoing } from './keep.ts';
@@ -227,7 +227,7 @@ function leaveRoom(): void {
 async function unlink(): Promise<void> {
   const id = now?.link.id;
   leaveRoom();
-  if (id) { await db.belong([id], ''); await keep.remove(id); }
+  if (id) { await db.belong([id], ''); await keep.remove(id); await onlyHere(); }
 }
 
 // --- Keeping what isn't sent -----------------------------------------------------------------
@@ -704,7 +704,7 @@ export function watchRoom(): void {
   // The Library knows nothing of the shared song. The name in the storage can't tell, because it may simply be older.
   const rename = db.rename.bind(db);
   db.rename = async (id, name) => { await rename(id, name); await keep.rename(id, name); };
-  Object.assign(sharing, { load, opened, flush, closing: leaveRoom, keepVersion: (title: string) => keepVersion(title).catch(toastError), goBack: (p: Project) => { if (!now) return false; goBack(p); return true; } } satisfies typeof sharing);
+  Object.assign(sharing, { load, opened, isOnline: () => !!now, flush, closing: leaveRoom, keepVersion: (title: string) => keepVersion(title).catch(toastError), goBack: (p: Project) => { if (!now) return false; goBack(p); return true; } } satisfies typeof sharing);
 }
 /** For the tests. */
 export const liveSong = () => now?.live;
