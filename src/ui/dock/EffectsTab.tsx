@@ -9,6 +9,7 @@ import type { EffectCategory } from '../../effects/types.ts';
 import { writeAutomation } from '../actions.ts';
 import { formatPercent, plural } from '../format.ts';
 import { Button, IconButton, Knob, openMenu } from '../controls.tsx';
+import { useEscape } from '../escape.ts';
 import { toast, transport, useView } from '../session.ts';
 import { type Chain, appendChain, effectName, putPoint, replaceChain, toChain, toEffect } from './chain.ts';
 import { EffectCard } from './EffectCard.tsx';
@@ -44,6 +45,13 @@ export function EffectsTab({ track, bus }: { track: Track; bus?: boolean }) {
     count.current = track.effects.length;
   }, [track.effects.length]);
 
+  /** Ends the drag of an effect without moving it. */
+  const letGo = useRef<(() => void) | null>(null);
+  useEscape(() => {
+    const drop = letGo.current;
+    drop?.();
+    return !!drop;
+  });
   const grab = (id: Id, from: number) => (e: PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
     const el = e.currentTarget;
@@ -57,13 +65,15 @@ export function EffectsTab({ track, bus }: { track: Track; bus?: boolean }) {
       if (m.clientX > view.right - 30) box.current!.scrollLeft += 16;
       if (m.clientX < view.left + 30) box.current!.scrollLeft -= 16;
     };
-    const stop = (u: Event) => {
+    const stop = (u?: Event) => {
+      letGo.current = null;
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', stop);
       el.removeEventListener('pointercancel', stop);
       setDrop(null);
-      if (u.type === 'pointerup' && to !== from) change('Move effect', (p) => moveEffect(p, track.id, id, to));
+      if (u?.type === 'pointerup' && to !== from) change('Move effect', (p) => moveEffect(p, track.id, id, to));
     };
+    letGo.current = stop;
     el.addEventListener('pointermove', onMove);
     el.addEventListener('pointerup', stop);
     el.addEventListener('pointercancel', stop);

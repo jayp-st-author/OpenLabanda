@@ -1,6 +1,6 @@
 /** Ready-made patterns, choosing and clearing them, a sound for each drum, and what a new track can be. */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { closeAll, fire, refresh, show, type Shown } from './dock-kit.ts';
+import { closeAll, fire, refresh, show, type Shown, Stand } from './dock-kit.ts';
 import type { MidiRegion, Note, Project } from '../src/model/types.ts';
 import { barLength, loopTo, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
@@ -17,6 +17,7 @@ vi.mock('../src/ui/files.ts', async (load) => ({ ...await load<object>(), choose
 vi.mock('../src/ui/sounds.ts', async (load) => ({ ...await load<object>(), readSound: async (file: { name: string }) => ({ id: 'file', name: file.name, kind: 'audio', ext: 'wav', duration: 1 }) }));
 
 const session = await import('../src/ui/session.ts');
+const { useToasts } = await import('../src/ui/toast.ts');
 const { StepGrid } = await import('../src/ui/dock/StepGrid.tsx');
 const { SoundTab } = await import('../src/ui/dock/SoundTab.tsx');
 const { drumNotes, drumPatterns, patternsFor } = await import('../src/ui/dock/drum-patterns.ts');
@@ -83,8 +84,8 @@ describe('the ready-made patterns', () => {
 });
 
 describe('in the step grid', () => {
-  test('an empty drum track offers patterns; choosing one is one undo step and leaves the tempo', () => {
-    open([newMidiRegion(0, 2)]);
+  test('an empty drum track offers patterns; choosing one is one undo step and leaves the tempo of a song with other clips', () => {
+    open([newMidiRegion(0, 2), newMidiRegion(8, 2)]);
     const ui = grid();
     expect(ui.text()).toContain('Start with a pattern');
     expect(ui.all('[role=gridcell]')).toHaveLength(0);
@@ -101,6 +102,25 @@ describe('in the step grid', () => {
     // Not again: whoever takes a pattern back is in the middle of something.
     expect(ui.text()).not.toContain('Start with a pattern');
   });
+  test('the first pattern of a new song brings its tempo, in the same undo step', () => {
+    open([newMidiRegion(2, 2)]);
+    useToasts.setState({ toasts: [] });
+    const said = () => useToasts.getState().toasts.map((t) => t.text);
+    const ui = grid();
+    expect(ui.text()).toContain('Your song takes it over.');
+    fire(ui.get(/^Hip-hop.*92/), 'onClick');
+    const bar = 240 / 92;
+    expect([studio().project.bpm, studio().past.length, label(), said()]).toEqual([92, 1, 'Pattern: Hip-hop', ['The song\'s tempo is 92 BPM now.']]);
+    expect([clip().start, clip().duration % bar]).toEqual([expect.closeTo(bar), expect.closeTo(0)]);
+    expect(ui.text()).not.toContain('off the grid');
+    studio().undo();
+    expect([studio().project.bpm, clip().start, clip().notes]).toEqual([120, 2, []]);
+    // Somebody chose this tempo.
+    closeAll();
+    open([newMidiRegion(0, 2)], { bpm: 100 });
+    fire(grid().get(/^Hip-hop.*92/), 'onClick');
+    expect([studio().project.bpm, said().length]).toEqual([100, 1]);
+  });
   test('Empty leads to an empty grid without touching the song', () => {
     open([newMidiRegion(0, 2)]);
     const ui = grid();
@@ -109,7 +129,7 @@ describe('in the step grid', () => {
     expect(studio().past).toHaveLength(0);
   });
   test('a pattern replaces the notes of a looping clip and keeps its length; a trap pattern shows its fine steps', () => {
-    open([loopTo(newMidiRegion(0, 2, [note(0, 36)]), 8) as MidiRegion]);
+    open([loopTo(newMidiRegion(0, 2, [note(0, 36)]), 8) as MidiRegion, newMidiRegion(16, 2)]);
     const ui = grid();
     expect(ui.text()).not.toContain('Start with a pattern');
     const pop = ui.all('[popover]').find((el) => el.fiber.props['aria-label'] === 'Patterns')!;
@@ -333,6 +353,28 @@ describe('a finger on the grid', () => {
       expect([ui.text().includes('Bar 1 of 2'), ui.all('[data-row="0"]').length]).toEqual([true, 16]);
       fire(ui.get('Later bars'), 'onClick');
       expect(ui.text()).toContain('Bar 2 of 2');
+      expect(ui.all('[data-step="0"]')[0]!.fiber.props['aria-label']).toContain(', bar 2, step 1,');
     } finally { session.useView.setState({ size: 'wide' }); }
+  });
+  test.each(['closed', 'moved'])('says once how the grid moves sideways, until it is %s', (how) => {
+    localStorage.removeItem('openlab:grid-moved');
+    session.useView.setState({ size: 'phone' });
+    const wide = vi.spyOn(Stand.prototype, 'scrollWidth', 'get').mockReturnValue(764);
+    const says = (ui: Shown) => ui.text().includes('Two fingers move the grid sideways.');
+    try {
+      const { ui, scroller } = begin();
+      expect(says(ui)).toBe(true);
+      fire(scroller, 'onScroll');
+      expect(says(ui)).toBe(true);
+      if (how === 'closed') fire(ui.get('Close this hint'), 'onClick');
+      else { scroller.scrollLeft = 40; fire(scroller, 'onScroll'); }
+      expect(says(ui)).toBe(false);
+      closeAll();
+      expect(says(begin().ui)).toBe(false);
+      localStorage.removeItem('openlab:grid-moved');
+      wide.mockReturnValue(600);
+      closeAll();
+      expect(says(begin().ui)).toBe(false);
+    } finally { wide.mockRestore(); session.useView.setState({ size: 'wide' }); }
   });
 });

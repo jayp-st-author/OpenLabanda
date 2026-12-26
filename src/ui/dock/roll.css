@@ -51,6 +51,7 @@
 .dock-grid-cells b { position: absolute; bottom: 1px; width: 4px; background: var(--text); border-radius: 1px; pointer-events: none; }
 .dock-grid-over { position: absolute; left: var(--pads); right: 8px; top: 18px; bottom: 8px; pointer-events: none; }
 .dock-grid-playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--lamp); visibility: hidden; }
+.dock-grid-hint { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; border-bottom: 1px solid var(--line); color: var(--dim); }
 .dock-lit, .dock-grid-pad > button.dock-lit, .dock-pads button.dock-lit { background: var(--lamp); color: var(--ink); }
 .dock-turn-left svg { transform: rotate(90deg); }
 

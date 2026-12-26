@@ -81,6 +81,16 @@ describe('drums in a recording', () => {
     }
   }, 60_000);
 
+  it('are heard at the very start of a sound, and not made up where it begins with silence or fades in', async () => {
+    const played = notesOf(BEATS[0]!).filter((n) => n.start < 2);
+    const sound = await render(kits.find((k) => k.id === 'studio-kit')!, 2.2, (node) => { for (const n of played) node.play(n.pitch, n.velocity, n.start, n.duration); });
+    const first = (sides: Float32Array[]) => soundToDrums(sides, RATE).filter((n) => n.start < 0.09).map((n) => n.pitch).sort();
+    expect(first(sound.map((side) => side.slice(0.1 * RATE)))).toEqual([36, 42]);
+    expect(first(sound)).toEqual([]);
+    // The hit that is faded away isn't one, only what comes after it.
+    expect(first(sound.map((side) => side.slice(0.42 * RATE).map((v, i) => v * Math.min(1, i / RATE / 0.2))))).toEqual([]);
+  });
+
   it('are louder where they were struck harder', async () => {
     const [soft, hard] = [0.3, 0.9];
     const sound = await render(kits[0]!, 2.5, (node) => [soft, hard, soft, hard].forEach((v, i) => node.play(38, v, 0.1 + i * 0.5, 0.1)));

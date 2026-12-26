@@ -1,9 +1,10 @@
 /** Drum patterns as rows of steps. The cells are a view of the clip's notes; see patterns.ts. */
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import type { MidiRegion, Note, Project, Track } from '../../model/types.ts';
-import { addRegion, barLength, mapRegions, regionEnd } from '../../model/ops.ts';
+import { addRegion, barLength, mapRegions, newProject, regionEnd, setTempo } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
+import { inOneStep } from '../actions.ts';
 import { formatPercent, plural } from '../format.ts';
 import { Button, IconButton, Knob, NumberField, Switch, openMenu } from '../controls.tsx';
 import { toast, transport, useTransportState, useView } from '../session.ts';
@@ -28,6 +29,10 @@ const BARS = [1, 2, 4] as const;
 const PAGE = { computer: 4, phone: 1 };
 /** Pixels a finger may wander and still be a tap. */
 const SLOP = 8;
+
+/** Set once somebody knows how the grid moves sideways under a finger. */
+const MOVED = 'openlab:grid-moved';
+const knowsMoving = (): boolean => { try { return localStorage.getItem(MOVED) !== null; } catch { return false; } };
 
 let copied: { notes: Note[]; length: number } | null = null;
 let strokes = 0;
@@ -217,13 +222,23 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
     if (document.activeElement?.closest('.dock-start')) requestAnimationFrame(() => table.current?.querySelector<HTMLElement>('[data-step][tabindex="0"]')?.focus());
     setBegun(clip.id);
   };
+  /** With nothing else in it, a song at the tempo every new one has takes over that of the pattern. */
+  const isNew = useTransportState((s) => !s.recording) && project.bpm === newProject().bpm && project.tracks.every((t) => t.regions.every((r) => r.id === clip.id));
+  const bpmFor = (d: DrumPattern) => (isNew ? d.bpm : project.bpm);
   const choosePattern = (d: DrumPattern) => {
     begin();
-    const notes = drumNotes(d, bar, project.bpm, new Set(padsOf(track).map((p) => p.pitch)));
-    change(`Pattern: ${d.name}`, (r) => {
-      const long = roomFor(track.regions, r, d.bars * bar, bar);
-      return { ...setPatternLength(r, long), offset: 0, notes: notes.filter((n) => n.start < long - 1e-6) };
+    const label = `Pattern: ${d.name}`, bpm = bpmFor(d), long = barLength({ ...project, bpm });
+    const notes = drumNotes(d, long, bpm, new Set(padsOf(track).map((p) => p.pitch)));
+    inOneStep(() => {
+      edit(label, (p) => setTempo(p, bpm));
+      const { regions } = useStudio.getState().project.tracks.find((t) => t.id === track.id)!;
+      change(label, (r) => {
+        const room = roomFor(regions, r, d.bars * long, long);
+        return { ...setPatternLength(r, room), offset: 0, notes: notes.filter((n) => n.start < room - 1e-6) };
+      });
     });
+    endGesture();
+    if (bpm !== project.bpm) toast({ text: `The song's tempo is ${bpm} BPM now.` });
     setKind(d.steps);
     setPlannedSwing(d.swing);
     setPage(0);
@@ -283,6 +298,19 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   openSound.current = (el, pad) => openMenu(el, soundMenu(track, pad), `Sound of ${pad.name}`);
   const next = Math.min(Infinity, ...track.regions.filter((r) => r.id !== clip.id && r.start >= regionEnd(clip) - 1e-6).map((r) => r.start));
   const start = !live && pads.length > 0 && begun !== clip.id && !track.regions.some((r) => r.type === 'midi' && r.notes.length > 0);
+  const [hint, setHint] = useState(false);
+  useLayoutEffect(() => {
+    const el = scroller.current!;
+    const measure = () => setHint(!start && !live && el.scrollWidth > el.clientWidth && !knowsMoving() && (phone || matchMedia('(pointer: coarse)').matches));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [start, live, phone, steps, pads.length]);
+  const endHint = () => {
+    setHint(false);
+    try { localStorage.setItem(MOVED, '1'); } catch { /* Storage can be disabled. It comes back then. */ }
+  };
   /** First on a phone, where the tools are one line that scrolls. */
   const turn = pages > 1 && (
     <>
@@ -319,7 +347,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
           <span className="dock-push" />
           {loose > 0 && <Button title="Move them to the nearest step" onClick={() => changeNotes('Snap to steps', snapToSteps)}>{plural(loose, 'hit')} off the grid: snap</Button>}
           {!phone && turn}
-          {pads.length > 0 && <Pop label="Patterns">{(close) => <PatternList track={track} onPick={(d) => { close(); choosePattern(d); }} />}</Pop>}
+          {pads.length > 0 && <Pop label="Patterns">{(close) => <PatternList track={track} bpmFor={bpmFor} onPick={(d) => { close(); choosePattern(d); }} />}</Pop>}
           <Button icon="trash" disabled={!clip.notes.length} onClick={clearPattern}>Clear pattern</Button>
           <IconButton icon="copy" label="Copy pattern" onClick={copy} />
           <IconButton icon="bring" label="Paste pattern here" onClick={paste} />
@@ -359,16 +387,22 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
         ))}
         {twins > 1 && <Switch label={`Change all ${twins} clips with this pattern`} checked={linked} onChange={setLinked} />}
       </div>
-      <div ref={scroller} className="dock-grid-scroll">
+      {hint && (
+        <div className="dock-grid-hint" role="note">
+          Two fingers move the grid sideways.
+          <IconButton small icon="close" label="Close this hint" onClick={endHint} />
+        </div>
+      )}
+      <div ref={scroller} className="dock-grid-scroll" onScroll={(e) => { if (hint && e.currentTarget.scrollLeft) endHint(); }}>
         {pads.length === 0 ? <p className="dim dock-pad">Choose a drum kit for this track to get pads here.</p> : live ? <PadGrid track={liveTrack} pads={pads} /> : start ? (
           <div className="dock-start">
             <div className="dock-row">
               <h3>Start with a pattern</h3>
               <span className="dim">or</span>
               <Button title="Start with an empty grid" onClick={begin}>Empty</Button>
-              <span className="dim">Each shows the tempo it is made for. Your song keeps its own.</span>
+              <span className="dim">Each shows the tempo it is made for. {isNew ? 'Your song takes it over.' : 'Your song keeps its own.'}</span>
             </div>
-            <PatternList track={track} onPick={choosePattern} />
+            <PatternList track={track} bpmFor={bpmFor} onPick={choosePattern} />
           </div>
         ) : (
           <div
@@ -392,7 +426,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
             <div className="dock-grid-head" aria-hidden="true"><Counts grid={grid} project={project} first={at * perPage} /></div>
             {pads.map((pad, i) => (
               <Row
-                key={pad.pitch} pad={pad} index={i} trackId={track.id} grid={grid} notes={notesFor(clip.notes, pad.pitch)}
+                key={pad.pitch} pad={pad} index={i} trackId={track.id} grid={grid} first={at * perPage} notes={notesFor(clip.notes, pad.pitch)}
                 cursor={cursor.row === i ? cursor.step : -1} count={countLengthOf(project, grid)}
                 menu={openRow} sound={changedSound(track, pad.pitch)} soundMenu={openSound}
               />
@@ -456,8 +490,8 @@ function Counts({ grid, project, first }: { grid: Grid; project: Project; first:
   return out;
 }
 
-const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count, menu, sound, soundMenu: openSound }: {
-  pad: PadInfo; index: number; trackId: string; grid: Grid; notes: Note[]; cursor: number; count: number; menu: RefObject<(el: Element, pad: PadInfo) => void>;
+const Row = memo(function Row({ pad, index, trackId, grid, first, notes, cursor, count, menu, sound, soundMenu: openSound }: {
+  pad: PadInfo; index: number; trackId: string; grid: Grid; /** Bars of the pattern before the ones shown. */ first: number; notes: Note[]; cursor: number; count: number; menu: RefObject<(el: Element, pad: PadInfo) => void>;
   /** Where its sound is from when it isn't the kit's own; null when it can't be changed here. */
   sound: string | null; soundMenu: RefObject<(el: Element, pad: PadInfo) => void>;
 }) {
@@ -474,7 +508,7 @@ const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count,
       <div
         key={s} role="gridcell" className={look} data-row={index} data-step={s} tabIndex={cursor === s ? 0 : -1}
         style={{ width: `${(size / total) * 100}%` }} aria-selected={!!note}
-        aria-label={`${pad.name}, bar ${Math.floor(s / grid.perBar) + 1}, step ${inBar + 1}${note ? `, level ${formatPercent(note.velocity)}` : ', off'}`}
+        aria-label={`${pad.name}, bar ${first + Math.floor(s / grid.perBar) + 1}, step ${inBar + 1}${note ? `, level ${formatPercent(note.velocity)}` : ', off'}`}
       >
         {note && <i style={{ height: `${25 + 75 * note.velocity}%`, opacity: 0.45 + 0.55 * note.velocity }} />}
       </div>,
@@ -511,7 +545,7 @@ const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count,
       </div>
     </div>
   );
-}, (a, b) => a.notes === b.notes && a.grid === b.grid && a.sound === b.sound && a.pad.name === b.pad.name && a.pad.pitch === b.pad.pitch && a.cursor === b.cursor
+}, (a, b) => a.notes === b.notes && a.grid === b.grid && a.first === b.first && a.sound === b.sound && a.pad.name === b.pad.name && a.pad.pitch === b.pad.pitch && a.cursor === b.cursor
   && a.index === b.index && a.trackId === b.trackId && a.count === b.count);
 
 function tapNote(trackId: string, pitch: number, velocity = 0.85): void {

@@ -138,6 +138,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Exports of long songs use several cores of a computer. Before, a song of 15 minutes or more was mixed on one core, which could take as long as the song plays.
 - With the grid on Fit to zoom, sounds, loops and files you drop on the timeline begin on a beat. A grid you chose yourself stays as it is.
 - When you pull a clip with notes or a beat longer and the new part is empty, a message offers to repeat what was there. The corner that repeats a clip says so.
+- The first ready-made beat in a new song brings its tempo along: choose Hip-hop at 92 BPM and the song plays at 92. In a song with other clips, or with a tempo you chose, the tempo stays.
 
 ### Fixed
 
@@ -264,3 +265,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Record goes to the track you have chosen, also when it recorded on another one before. A track you armed yourself stays the one it records on.
 - Pieces of one recording that meet, such as the best parts of several takes, stay together when you change the tempo. Before, a voice could get holes.
 - When you stop a loop recording before the middle of a round, you go on hearing the last whole take. The unfinished round is kept as a take.
+- Escape also takes back a drag of notes in the piano roll, of effects in the Effects tab, and of faders, knobs and sliders, with everything you could undo or redo.
+- On phones and touch screens, a line at the drum machine says once that two fingers move the grid sideways.
+- Screen readers hear the right bar for each step of a longer drum pattern on a phone. Before, every page began at bar 1.
+- Turn into notes finds the drum hit at the very start of a sound.
+- After you delete a track, the one below it is chosen, or the one above if it was the last.
+- On phones, the kinds of sounds in the Sounds panel are at least 44 pixels high, and the handle for a clip's fade-out no longer lies over the zoom buttons.
