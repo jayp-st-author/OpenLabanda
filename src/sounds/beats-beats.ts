@@ -108,7 +108,7 @@ export const beatTexts: BeatText[] = [
         V: { [KICK]: 'X--- ---- ---- --7-  ---- 8--- ---- ----', [SNARE]: '---- ---- 9--- ----  ---- ---- 9--- ----', [HAT]: '7--- 5--- 7--- 5---  7--- 5--- 7--- 5-55' },
         F: { [KICK]: 'X--- ---- ---- ----', [SNARE]: '---- ---- 9--- 5-79', [HAT]: '8-5- 8-5- 8555 ----' },
         S: { [KICK]: 'X--- ---- ---- ----', [HAT]: '8-5- 8--- ---- ----' },
-        H: { [HAT]: '6--- 4--- 6--- 4---  6--- 4--- 6--- 4-44' },
+        H: { [RIM]: '---- ---- 7--- ----  ---- ---- 7--- --4-', [HAT]: '9--- 7--- 9--- 7---  9--- 7--- 9--- 7-77' },
       }],
       ['Woodblock', 'percussion-kit', { db: -16, pan: 0.4, room: 0.15 }, { A: { loop: 'Woodblock triplet feel' } }],
       ['Bass', 'boom-bass', { db: -5 }, {
@@ -186,37 +186,37 @@ export const beatTexts: BeatText[] = [
     ],
   },
   {
-    name: 'Borrowed Shoes', pack: 'Heel and Toe', drive: 16.5,
+    name: 'Borrowed Shoes', pack: 'Heel and Toe', drive: 21.5,
     about: 'The verse stays on one chord and leaves every other bar open. The hook finally goes somewhere.',
     chords: { a9: 'E4 G#4 B4 C#5', b6: 'F#4 G#4 B4 D#5', ah: 'C#5 E5 A5', bh: 'B4 D#5 F#5', one: 'E4 G#4 C#5' },
     tracks: [
-      ['Drums', 'studio-kit', { db: -10.5, room: 0.06 }, {
+      ['Drums', 'studio-kit', { db: -13, room: 0.06 }, {
         A: { loop: 'Ghosts between the snares' }, B: { loop: 'Four on the floor, open hats' }, C: crash, Z: end,
         F: { [KICK]: '9--7 ---- ---- ----', [SNARE]: '---- 9--4 6-66 ----', [HIGH]: '---- ---- ---- 8-8-', [LOW]: '---- ---- ---- -7-9' },
         S: { [KICK]: '9--- ---- ---- ----', [SNARE]: '---- 9--- ---- ----', [HAT]: '8465 8--- ---- ----' },
         K: { [KICK]: '9--- 9--- 9--- 9---', [HAT]: '--6- --6- --6- --6-' },
       }],
-      ['Cowbell and congas', 'percussion-kit', { db: -19, pan: 0.35, room: 0.1 }, { A: { loop: 'Cowbell and congas' } }],
-      ['Bass', 'electric-bass', { db: -9 }, {
+      ['Cowbell and congas', 'percussion-kit', { db: -22.5, pan: 0.35, room: 0.1 }, { A: { loop: 'Cowbell and congas' } }],
+      ['Bass', 'electric-bass', { db: -10.5 }, {
         A: { loop: 'All on the one' },
         V: 'C#2/2! -/6 B1/1 C#2/2. -/5 | C#2/2! -/6 G#1/2. B1/2. -/4',
         H: 'A1/2! -/1 A1/1? A2/1. -/1 A1/2 E2/2. -/2 F#2/2 G#2/2 | B1/2! -/1 B1/1? B2/1. -/1 B1/2 F#2/2. -/2 G#2/2 B2/2 | C#2/2! -/1 C#2/1? C#3/1. -/1 C#2/2 G#2/2. -/2 B2/2 G#2/2 | C#2/2! -/2 E2/2. F#2/2. -/2 F#2/1 E2/1 C#2/2 B1/2',
         Z: 'C#2/2! -/14',
       }],
-      ['Guitar', 'muted-guitar', { db: -21, pan: -0.45, room: 0.08, dip: 2 }, {
+      ['Guitar', 'muted-guitar', { db: -26, pan: -0.45, room: 0.08, dip: 2 }, {
         A: { loop: 'Sixteenths, mostly muted' },
         V: 'm9/1! -/1 m9/1? m9/1. -/12 | -/8 x13/1! -/1 x13/1? x13/1. -/4',
         H: ['a9', 'b6', 'm9', 'x13'].map((c) => `${c}/1! -/1 ${c}/1? ${c}/1. -/2 ${c}/2. -/2 ${c}/1! ${c}/1? -/2 ${c}/2.`).join(' | '),
         Z: 'one/1! -/15',
       }],
-      ['Clavinet', 'funk-keys', { db: -16, pan: 0.3, room: 0.1, dip: 3 }, { A: { loop: 'Wound-up strings' }, V: '-/16 | C#3/2! E4+G#4/1. C#3/1? B3+E4/2. -/10' }],
-      ['Horns', 'soul-horns', { db: -17, pan: 0.15, room: 0.15 }, {
+      ['Clavinet', 'funk-keys', { db: -21, pan: 0.3, room: 0.1, dip: 5 }, { A: { loop: 'Wound-up strings' }, V: '-/16 | C#3/2! E4+G#4/1. C#3/1? B3+E4/2. -/10' }],
+      ['Horns', 'soul-horns', { db: -20, pan: 0.15, room: 0.15 }, {
         A: { loop: 'Two hits and a fall' },
         H: 'ah/2! -/6 ah/2. -/6 | bh/2! -/6 bh/2. bh/2. -/4 | hit/2! -/14 | -/8 hit/2. low/2. F#4+A#4*+C#5/4',
         Z: 'hit/2! -/14',
       }],
-      ['Organ', 'rock-organ', { db: -19, pan: -0.2, room: 0.15, dip: 3 }, { A: { loop: 'Organ keeps teasing' }, D: 'm9/16? | m9/16? | x13/16? | x13/12? -/4' }],
-      ['Strings', 'disco-strings', { db: -20, pan: 0.05, room: 0.25, dip: 2 }, { H: 'C#5/4 E5/4 G#5/8 | B4/4 D#5/4 F#5/8 | G#5/12 E5/4 | C#5/8 -/8' }],
+      ['Organ', 'rock-organ', { db: -21.5, pan: -0.2, room: 0.15, dip: 3 }, { A: { loop: 'Organ keeps teasing' }, D: 'm9/16? | m9/16? | x13/16? | x13/12? -/4' }],
+      ['Strings', 'disco-strings', { db: -22.5, pan: 0.05, room: 0.25, dip: 2 }, { H: 'C#5/4 E5/4 G#5/8 | B4/4 D#5/4 F#5/8 | G#5/12 E5/4 | C#5/8 -/8' }],
     ],
     form: [
       ['Intro', 8, { Guitar: 'A*4', Drums: '-3 F A*2', Bass: '-4 A*2', 'Cowbell and congas': '-4 A*2' }],
@@ -230,39 +230,39 @@ export const beatTexts: BeatText[] = [
     ],
   },
   {
-    name: 'Second Plate', pack: 'Standing All Night', drive: 16,
+    name: 'Second Plate', pack: 'Standing All Night', drive: 22,
     about: 'The guitar never sits down. Verses keep to two chords, and the hook opens up to four.',
     chords: { Dbs: 'F4 Ab4 Db5', Ebs: 'G4 Bb4 Eb5', db: 'F4 Ab4 Db5', eb: 'G4 Bb4 Eb5', fm: 'Ab4 C5 F5', bbm: 'F4 Bb4 Db5', cm: 'G4 C5 Eb5' },
     tracks: [
-      ['Drums', 'afrobeat-kit', { db: -8.5, room: 0.06 }, {
+      ['Drums', 'afrobeat-kit', { db: -11.5, room: 0.06 }, {
         A: { loop: 'Snare talks back' }, B: { loop: 'Log drum pulse' }, C: crash, Z: end,
         V: { [KICK]: '8--- ---- --8- ----  8--- ---- --8- ----', [RIM]: '---7 ---7 ---- 7---  ---7 ---7 ---- 7---', [HAT]: '6-4- 6-4- 6-4- 6-4-  6-4- 6-4- 6-4- 6-4-' },
         F: { [KICK]: '8--- --6- 8--- ----', [SNARE]: '---7 ---- 7-77 ----', [HIGH]: '---- ---- ---- 8-7-', [MID]: '---- ---- ---- -7-8' },
         S: { [KICK]: '8--- ---- ---- ----', [RIM]: '---7 ---7 ---- ----' },
       }],
-      ['Agogo and shaker', 'percussion-kit', { db: -20, pan: 0.35, room: 0.1 }, { A: { loop: 'Agogo and shaker' } }],
-      ['Bass', 'electric-bass', { db: -9 }, {
+      ['Agogo and shaker', 'percussion-kit', { db: -24, pan: 0.35, room: 0.1 }, { A: { loop: 'Agogo and shaker' } }],
+      ['Bass', 'electric-bass', { db: -10.5 }, {
         A: { loop: 'Asks, then answers' },
         V: 'F1/3 -/5 C2/2. Eb2/2. -/4 | Bb1/3 -/5 F1/2. Ab1/2. -/4',
         H: 'Db2/3 -/1 Db2/2. F2/2 -/2 Ab2/2 F2/2. -/2 | Eb2/3 -/1 Eb2/2. G2/2 -/2 Bb2/2 G2/2. -/2 | F2/3 -/1 F2/2. C2/2 -/2 Eb2/2 C2/2. -/2 | Bb1/3 -/1 Bb1/2. Db2/2 -/2 F2/2 Eb2/2 C2/2',
         Z: 'F1/4! -/12',
       }],
-      ['Log drum', 'log-drum', { db: -13, room: 0.08 }, { A: 'F1/3 F1/3 Ab1/2 -/2 C2/2 Ab1/4 | Bb1/3 Bb1/3 Db2/2 -/2 C2/2 Ab1/4', H: '-/8 Db2/2 -/2 Ab1/4 | -/8 Eb2/2 -/2 Bb1/4 | -/8 F2/2 -/2 C2/4 | -/8 Bb1/2 -/2 F1/4' }],
-      ['High guitar', 'clean-guitar', { db: -17, pan: -0.4, room: 0.15, dip: 2 }, {
+      ['Log drum', 'log-drum', { db: -14.5, room: 0.08 }, { A: 'F1/3 F1/3 Ab1/2 -/2 C2/2 Ab1/4 | Bb1/3 Bb1/3 Db2/2 -/2 C2/2 Ab1/4', H: '-/8 Db2/2 -/2 Ab1/4 | -/8 Eb2/2 -/2 Bb1/4 | -/8 F2/2 -/2 C2/4 | -/8 Bb1/2 -/2 F1/4' }],
+      ['High guitar', 'clean-guitar', { db: -21, pan: -0.4, room: 0.15, dip: 2 }, {
         A: { loop: 'High single notes' }, V: 'C5/2 Ab4/1. C5/1 -/12 | -/8 Db5/2 Bb4/1. Db5/1 -/4', Z: 'Ab4/1 C5/1 F5/2 -/12',
       }],
-      ['Chops', 'muted-guitar', { db: -21, pan: 0.45, room: 0.1, dip: 3 }, {
+      ['Chops', 'muted-guitar', { db: -28, pan: 0.45, room: 0.1, dip: 5 }, {
         A: { loop: 'Chops on the off-beat' },
         H: ['Dbs', 'Ebs', 'Fm7', 'Bbm'].map((c) => `-/2 ${c}/1! ${c}/1? -/2 ${c}/2. -/2 ${c}/1! ${c}/1? -/2 ${c}/2.`).join(' | '),
       }],
-      ['Horns', 'brass-section', { db: -18, pan: 0.15, room: 0.2 }, {
+      ['Horns', 'brass-section', { db: -21, pan: 0.15, room: 0.2 }, {
         A: { loop: 'Section call' }, H: 'db/4! -/8 db/2. db/2. | eb/4! -/12 | fm/4! -/8 fm/2. fm/2. | bbm/4! cm/4 bbm/4 -/4', Z: 'fm/4! -/12',
       }],
-      ['Saxophone', 'reed-lead', { db: -18, pan: -0.1, room: 0.25 }, {
+      ['Saxophone', 'reed-lead', { db: -20.5, pan: -0.1, room: 0.25 }, {
         A: { loop: 'Tenor goes round' },
         H: 'F4/2 Ab4/2 Db5/4 C5/2 Ab4/6 | G4/2 Bb4/2 Eb5/4 Db5/2 Bb4/6 | C5/3 Ab4/3 F4/4 -/6 | Db5/2 C5/2 Bb4/2 Ab4/2 F4/4 -/4',
       }],
-      ['Choir', 'choir', { db: -22, room: 0.35, dip: 3 }, { R: 'db/16? | eb/16? | fm/16? | fm/16? | db/16? | eb/16? | cm/16? | bbm/12? -/4' }],
+      ['Choir', 'choir', { db: -24, room: 0.35, dip: 3 }, { R: 'db/16? | eb/16? | fm/16? | fm/16? | db/16? | eb/16? | cm/16? | bbm/12? -/4' }],
     ],
     form: [
       ['Intro', 8, { 'High guitar': 'A*4', 'Agogo and shaker': '-2 A*3', Bass: '-4 V*2', Drums: '-4 V V/1 F' }],

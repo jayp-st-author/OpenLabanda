@@ -23,7 +23,7 @@ export const bandTexts: BeatText[] = [
         S: { [KICK]: '9--- ---- ---- ----', [SNARE]: '---- X--- ---- ----' },
         T: { [KICK]: '9--- 9--- 9--- 9---', [LOW]: '6-6- 6-6- 7-7- 8-8-' },
       }],
-      ['Tambourine', 'percussion-kit', { db: -20, pan: 0.35, room: 0.1 }, { A: { loop: 'Tambourine, two and four' } }],
+      ['Tambourine', 'percussion-kit', { db: -16, pan: 0.35, room: 0.1 }, { A: { loop: 'Tambourine, two and four' } }],
       ['Bass', 'pick-bass', { db: -8 }, {
         A: { loop: 'Walks between chords' },
         V: 'C2/6! C2/2? C2/8 | B1/6! B1/2? B1/8 | E2/6! E2/2? E2/8 | D2/6! D2/2? D2/4 A1/2 B1/2',
@@ -140,11 +140,11 @@ export const bandTexts: BeatText[] = [
     ],
   },
   {
-    name: 'Auntie Goes First', pack: 'Small Steps', drive: 15.3,
+    name: 'Auntie Goes First', pack: 'Small Steps', drive: 16.8,
     about: 'Everybody knows the steps by the second hook. The trumpets wait until you have finished your line.',
     chords: { Fm: 'Ab4 C5 F5', Bb7: 'F4 Bb4 D5', Eb: 'G4 Bb4 Eb5', fm: 'C3 Ab3 F4', bb: 'Bb2 F3 D4', eb: 'Eb3 Bb3 G4', one: 'C3 G3 C4 Eb4' },
     tracks: [
-      ['Drums', 'studio-kit', { db: -10, room: 0.08 }, {
+      ['Drums', 'studio-kit', { db: -12, room: 0.08 }, {
         A: { loop: 'Bell on the beat' }, B: { loop: 'Fuller, for the chorus' }, C: crash, Z: end,
         V: { [KICK]: '9--- ---- 9--- ----', [RIM]: '---- 6--- ---- 6---', [SHAKER]: '6-45 6-45 6-45 6-45' },
         F: { [KICK]: '9--- ---- ---- ----', [SNARE]: '---- 6--- 7-77 ----', [HIGH]: '---- ---- ---- 7-7-', [LOW]: '---- ---- ---- -7-8' },
@@ -188,11 +188,11 @@ export const bandTexts: BeatText[] = [
     ],
   },
   {
-    name: 'Sand in Everything', pack: 'Pulled onto the Floor', drive: 15.5,
+    name: 'Sand in Everything', pack: 'Pulled onto the Floor', drive: 17.5,
     about: 'Sunny from the first strum. The lift holds its breath before each hook, and the last one brings the whole street.',
     chords: { Dm: 'F3 A3 D4 E4', G: 'F3 G3 B3 D4', dm: 'F4 A4 D5', g: 'G4 B4 D5', Em: 'E3 G3 B3 D4', em: 'E4 G4 B4', one: 'C3 G3 C4 E4' },
     tracks: [
-      ['Drums', 'studio-kit', { db: -10, room: 0.06 }, {
+      ['Drums', 'studio-kit', { db: -12.5, room: 0.06 }, {
         A: { loop: 'Radio beat' }, B: { loop: 'Kick with a skip' }, C: crash, Z: end,
         V: { [KICK]: '9--- --7- 9--- ----  9--- --7- 9--- ----', [RIM]: '---- 7--- ---- 7---  ---- 7--- ---7 ----', [SHAKER]: '5-43 5-43 5-43 5-43  5-43 5-43 5-43 5-43' },
         P: { [KICK]: '9--- 9--- 9--- 9---', [CLAP]: '---- 6--- ---- 6---' },

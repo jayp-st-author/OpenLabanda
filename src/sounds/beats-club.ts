@@ -11,7 +11,7 @@ const eighths = (low: string, high: string): string => `${low}/2! ${low}. ${low}
 
 export const clubTexts: BeatText[] = [
   {
-    name: 'One More Stop', pack: 'Coat Still On', drive: 12,
+    name: 'One More Stop', pack: 'Coat Still On', drive: 11.4,
     about: 'Kick and bass carry the verses. The build takes the kick away, and the hook gives it back with the piano.',
     chords: { am: 'E4 A4 C5', low: 'A3 C4 E4' },
     tracks: [
@@ -180,11 +180,11 @@ export const clubTexts: BeatText[] = [
     ],
   },
   {
-    name: 'Ceiling Fan', pack: 'Lying Down', drive: 16,
+    name: 'Ceiling Fan', pack: 'Lying Down', drive: 15.2,
     about: 'Slow and nearly empty. The one dark chord is kept for the bridge.',
     chords: { em: 'E4 G4 B4', Em9: 'D3 G3 B3 F#4', one: 'D3 A3 D4 F#4' },
     tracks: [
-      ['Drums', 'brushed-kit', { db: -8, room: 0.2 }, {
+      ['Drums', 'brushed-kit', { db: -10, room: 0.2 }, {
         A: { loop: 'Slow half-time' }, B: { loop: 'Heartbeat, brushed' },
         H: { [KICK]: '7--- ---- ---- --4-  7--- --4- ---- ----', [SNARE]: '---- ---- 6--- ----  ---- ---- 6--- ---3', [HAT]: '4-2- 3-2- 4-2- 3-2-  4-2- 3-2- 4-2- 3-2-', [SHAKER]: '3-2- 3-2- 3-2- 3-2-  3-2- 3-2- 3-2- 3-2-' },
         F: { [KICK]: '7--- ---- ---- ----', [SNARE]: '---- ---- 5--- --34', [LOW]: '---- ---- ---- 5---' },
