@@ -164,7 +164,7 @@ async function once(me: string, signal: AbortSignal): Promise<void> {
 }
 
 /** Refused for a reason that is the same for the next one. */
-const HOPELESS = [401, 403, 507];
+const HOPELESS = [401, 403, 429, 507];
 async function send(list: Plan<MySound>['send'], me: string, signal: AbortSignal): Promise<void> {
   const failed: string[] = [];
   try {

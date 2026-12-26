@@ -26,6 +26,12 @@ export interface Link {
   messages: Message[];
   /** The time of the last message that was read. */
   seen: number;
+  /**
+   * Whose each sound is that the song names or has named: true when this browser's own person brought it, false when it
+   * came from others. Whoever was first counts. Only the own ones are ever sent from here, because all songs share one
+   * store, and others can write any id into the song. Missing in songs that were online before this was kept.
+   */
+  brought?: Map<Id, boolean>;
   /** A new name from the Library, for when the song is opened. */
   renamed?: string;
   /** It went online from this browser, and not all of its sounds are known to be there. */
@@ -69,7 +75,17 @@ export const keep = {
   links: () => transact<Link[]>('readonly', (links) => links.getAll()),
   slots: async (id: Id): Promise<string[]> => (await transact<IDBValidKey[]>('readonly', (_, states) => states.getAllKeys())).filter(isOf(id)).map((key) => String(key).slice(0, SLOT)),
   state: (id: Id, slot: string) => transact<Kept | undefined>('readonly', (_, states) => states.get(keyOf(id, slot))),
-  put: (link: Link, slot?: string, state?: Kept) => transact<void>('readwrite', (links, states) => { links.put(link, link.id); if (slot && state) states.put(state, keyOf(link.id, slot)); }),
+  put: (link: Link, slot?: string, state?: Kept) => transact<void>('readwrite', (links, states) => {
+    const before = links.get(link.id);
+    before.onsuccess = () => {
+      const old = before.result as Link | undefined;
+      const brought = new Map(link.brought);
+      // Another tab with the same song may have brought others.
+      if (old?.song === link.song) for (const [id, own] of old.brought ?? []) if (own || !brought.has(id)) brought.set(id, own);
+      links.put(link.brought || brought.size ? { ...link, brought } : link, link.id);
+    };
+    if (slot && state) states.put(state, keyOf(link.id, slot));
+  }),
   rename: (id: Id, renamed: string) => transact<void>('readwrite', (links) => {
     const link = links.get(id);
     link.onsuccess = () => { if (link.result) links.put({ ...link.result, renamed }, id); };

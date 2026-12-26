@@ -590,6 +590,41 @@ describe('sounds', () => {
     expect([store(s).used, store(s).open]).toEqual([2500, undefined]);
   });
 
+  test('one person can\'t fill the space with sounds that never come, whatever becomes of them', async () => {
+    const s = await people();
+    const { song, clock } = s;
+    const GB = 1_000_000_000;
+    const claim = (who: Who, name: string, size = GB, to = song) => s.ask(who, { do: 'reserve', song: to, asset: name, bytes: size, sha: sha(name), type: 'audio/wav', packed: false });
+    // What was begun before it was kept who did is nobody's.
+    await s.net('http://database.test/.json', { method: 'PATCH', headers: { authorization: 'Bearer owner' }, body: JSON.stringify({ 'store/open/old': { bytes: GB, until: s.now() + 60_000 } }) });
+    for (const name of ['a', 'b', 'c']) expect((await claim(ed, name)).status).toBe(200);
+    const no = await claim(ed, 'd', 1);
+    expect([no.status, no.body]).toEqual([429, { error: 'You have begun to send 3 GB of sounds that aren\'t all there yet, and 3 GB is the most. Let them finish, or try again in an hour.' }]);
+    // Going on with one counts it once, and others aren't held up.
+    for (let i = 0; i < 3; i++) expect((await claim(ed, 'a')).status).toBe(200);
+    expect((await claim(olga, 'hers')).status).toBe(200);
+    // A link that ran out still takes room, and so does a sound whose song was deleted.
+    clock.ahead += 15 * 60_000;
+    expect((await claim(ed, 'd', 1)).status).toBe(429);
+    const { body: { song: other } } = await s.ask(stan, { do: 'create', title: 'Short' });
+    for (const name of ['x', 'y', 'z']) expect((await claim(stan, name, GB, other)).status).toBe(200);
+    expect((await s.ask(stan, { do: 'delete', song: other })).status).toBe(200);
+    const { body: { song: next } } = await s.ask(stan, { do: 'create', title: 'Next' });
+    expect((await claim(stan, 'w', GB, next)).status).toBe(429);
+    // Later there is room again, but then the old ones have to fit in anew.
+    clock.ahead += 70 * 60_000;
+    for (const name of ['d', 'e', 'f']) expect((await claim(ed, name)).status, name).toBe(200);
+    expect((await claim(ed, 'a')).status).toBe(429);
+    expect((await s.ask(ed, { do: 'finish', song, asset: 'a' })).status).toBe(429);
+  });
+
+  test('what has arrived doesn\'t count as begun', async () => {
+    const s = await people();
+    for (const name of ['a', 'b']) expect((await s.ask(ed, { do: 'reserve', song: s.song, asset: name, bytes: 1_000_000_000, sha: sha(name), type: 'audio/wav', packed: false })).status).toBe(200);
+    expect((await send(s, ed, s.song, 'small', bytes(100))).status).toBe(200);
+    expect((await s.ask(ed, { do: 'reserve', song: s.song, asset: 'c', bytes: 1_000_000_000, sha: sha('c'), type: 'audio/wav', packed: false })).status).toBe(200);
+  });
+
   test('when room is needed, uploads that broke off give theirs back, objects first', async () => {
     const s = await people({ total: 1000 });
     const { song, bucket, database } = s;
@@ -1683,7 +1718,7 @@ describe('deleting an account', () => {
   /** All that is left of him, and that the others have what they had. */
   async function check(s: Full) {
     const { database, song, handed, alone, olgas, eds, stans, out, ours, ask, bucket } = s;
-    expect(database.at('people/ed0')).toEqual({ gone: expect.any(Number) });
+    expect(database.at('people/ed0')).toEqual({ gone: expect.any(Number), done: true });
     const rest = structuredClone(database.root) as Record<string, any>;
     delete rest.people.ed0;
     // Whoever reported something of his can't do it twice, which says only a number.
@@ -1725,6 +1760,11 @@ describe('deleting an account', () => {
     expect(s.database.root).toEqual(before);
     // Pressed again in another tab.
     expect((await s.ask(ed, { do: 'deleteAccount' })).body).toEqual({ done: true });
+    // That costs next to nothing, however often it is asked.
+    const asked = vi.spyOn(s.database, 'handle');
+    expect((await s.ask(ed, { do: 'deleteAccount' })).body).toEqual({ done: true });
+    expect(asked.mock.calls.length).toBeLessThan(4);
+    asked.mockRestore();
     // The username is free.
     expect((await s.ask(stan, { do: 'describe', handle: 'eddy' })).status).toBe(200);
   });
@@ -1732,7 +1772,8 @@ describe('deleting an account', () => {
   test('goes on wherever it broke off, also with an older sign-in', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     let whole = false;
-    for (let after = 4; !whole; after += 7) {
+    // Each place it can break off at.
+    for (let after = 4; !whole; after++) {
       const s = await full();
       const { handle } = s.database;
       const token = tokenOf(ed, {}, s.now());
@@ -1742,7 +1783,8 @@ describe('deleting an account', () => {
       cut.mockRestore();
       s.clock.ahead += 30 * MINUTES;
       if (!whole) {
-        expect(s.ended).toEqual([]);
+        // Only noting that it is done may come after the sign-in is gone.
+        if (s.ended.length) expect(s.database.at('people/ed0')).toEqual({ gone: expect.any(Number) });
         // From the first write on he is out.
         if (s.database.at('people/ed0/gone')) expect((await s.ask(ed, { do: 'title', song: s.song, title: 'x' })).status).toBe(403);
         expect((await s.ask(s.database.at('people/ed0/gone') ? token : ed, { do: 'deleteAccount' })).body, `after ${after}`).toEqual({ done: true });
@@ -1807,9 +1849,11 @@ describe('deleting an account', () => {
         more = came();
         if (!more) { expect(n, what).toBeGreaterThan(1); break; }
         const rest = structuredClone(database.root) as Record<string, any>;
-        expect(rest.people.ed0, `${what} ${n}`).toEqual({ gone: expect.any(Number) });
+        expect(rest.people.ed0, `${what} ${n}`).toMatchObject({ gone: expect.any(Number) });
         delete rest.people.ed0;
         for (const x of Object.values(rest.files) as { by: string; key: string; song: string }[]) { x.by = ''; x.key = ''; x.song = ''; }
+        // One that never came keeps his number as long as its file does.
+        for (const x of Object.values(rest.store.open ?? {}) as { by?: string; done?: boolean }[]) if (!x.done) delete x.by;
         for (const x of Object.values(rest.published) as { people?: string[] }[]) delete x.people;
         const text = JSON.stringify(rest);
         expect(text, `${what} ${n}`).not.toMatch(/(?<![0-9a-f])ed0(?![0-9a-f])|"Ed"|ed@example|[Ee]ddy|Eds|later@/);
@@ -1868,7 +1912,7 @@ describe('deleting an account', () => {
     const before = structuredClone(database.root) as Record<string, any>;
     const forger: Who = { uid: 'forger0', mail: stan.mail, verified: false };
     expect((await ask(forger, { do: 'deleteAccount' })).body).toEqual({ done: true });
-    before.people.forger0 = { gone: expect.any(Number) };
+    before.people.forger0 = { gone: expect.any(Number), done: true };
     expect([database.root, s.ended]).toEqual([before, ['forger0']]);
   });
 

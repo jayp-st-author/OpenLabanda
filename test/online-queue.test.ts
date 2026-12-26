@@ -10,7 +10,7 @@ const olga: Who = { uid: 'olga0', mail: 'olga@example.test' };
 const stan: Who = { uid: 'stan0', mail: 'stan@example.test' };
 const net = vi.hoisted(() => ({
   ask: async (_what: string, _about: object, _as?: string | null): Promise<unknown> => ({}), read: async (_path: string): Promise<unknown> => null, write: async (_: object): Promise<void> => {},
-  lines: [] as { onLine(up: boolean): void }[],
+  lines: [] as { onLine(up: boolean): void; onChange(change: (p: Project) => Project): void }[],
 }));
 vi.mock('../src/online/client.ts', () => ({
   Refused: class extends Error { constructor(message: string, readonly status: number, readonly again?: number) { super(message); } }, DENIED: 'private', holdLine: () => () => {},
@@ -19,7 +19,7 @@ vi.mock('../src/online/client.ts', () => ({
 }));
 vi.mock('../src/online/live.ts', () => ({
   MESSAGES: 500,
-  goLive: (_song: string, hooks: { start: { project: Project; shown: Project }; onLine(up: boolean): void }) => {
+  goLive: (_song: string, hooks: { start: { project: Project; shown: Project }; onLine(up: boolean): void; onChange(change: (p: Project) => Project): void }) => {
     net.lines.push(hooks);
     return { song: { project: hooks.start.shown, waiting: 0, settled: false, kept: { ...hooks.start }, edit() {} }, people: { show() {} }, connected: true, close() {} };
   },
@@ -596,4 +596,35 @@ it('starts once the line has been there for twenty seconds, counting only while 
   expect(useQueue.getState().choice.told).toBe(true);
   vi.useRealTimers();
   choice({ paused: true });
+});
+
+it('what others added while the song was open isn\'t sent when the queue goes on with it, and unused sounds stay out', async () => {
+  const other = await fromBandlab('Other', 1, ['Other secret']);
+  const id = await fromBandlab('Shared', 9, ['Shared one', 'Shared two']);
+  const p = await db.load(id);
+  await db.save({ ...p, assets: { ...p.assets, unused: { id: 'unused', name: 'unused', kind: 'audio', ext: 'mp3' } } }, new Map([['unused', new Blob(['unused'])]]));
+  onPut = async (x) => { if (x === 'Shared two') await new Promise(() => {}); };
+  start();
+  await expect.poll(() => puts.length, wait).toBe(2);
+  const [song] = online();
+  expect(JSON.stringify(s.database.at(`saves/${song}`))).not.toContain('unused');
+  await openSaved(id);
+  net.lines.at(-1)!.onChange((now) => addRegion({ ...now, assets: { ...now.assets, 'Other-secret': { id: 'Other-secret', name: 'x', kind: 'audio', ext: 'mp3' } } }, now.tracks[0]!.id, newAudioRegion('Other-secret', 3, 1, 'x')));
+  await db.bin(other);
+  onPut = async () => {};
+  await closeSong();
+  expect((await db.load(id)).assets).toHaveProperty('Other-secret');
+  await done();
+  expect(Object.values(s.database.at(`sounds/${song}`) as object)).toHaveLength(2);
+  expect(puts).not.toContain('Other secret');
+});
+
+it('too much that broke off lets it rest for an hour', async () => {
+  await fromBandlab('Much');
+  const real = net.ask;
+  net.ask = async (what, about, as) => { if (what === 'reserve') throw new Refused('You have begun to send 3 GB.', 429); return real(what, about, as); };
+  start();
+  await expect.poll(() => useQueue.getState().rest?.why, wait).toBe('full');
+  expect(useQueue.getState().rest!.until - Date.now()).toBeGreaterThan(50 * 60_000);
+  expect(show(UploadLine, { songs: null }).text()).toContain('You have begun to send 3 GB. 1 song waits');
 });

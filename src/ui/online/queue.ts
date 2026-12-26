@@ -128,7 +128,8 @@ async function send({ id, link }: Waiting, me: Me, signal: AbortSignal): Promise
   const used = usedAssets(project);
   const left: { asset: Id; file: Blob }[] = [];
   for (const asset of soundsOf(project)) {
-    if (there.has(asset)) continue;
+    // Somebody may have opened it since, and then others may have added sounds that aren't this person's to send.
+    if (there.has(asset) || (link?.brought && !link.brought.get(asset))) continue;
     const file = await localSound(asset);
     if (file) left.push({ asset, file }); else if (used.has(asset)) throw new Error('One of its sounds is missing here.');
   }
@@ -165,6 +166,8 @@ async function send({ id, link }: Waiting, me: Me, signal: AbortSignal): Promise
   } catch (e) {
     own.abort(e);
     if (e instanceof Refused && e.status === 429 && e.again) throw tomorrow(e.again, day.total);
+    // Too much of this person's that broke off. It would be the same for the next song.
+    if (e instanceof Refused && e.status === 429) throw inAnHour('full', e.message);
     if (e instanceof Refused && e.status === 507) throw inAnHour('full', /by themselves/.test(e.message) ? SHARE : undefined);
     throw e;
   }

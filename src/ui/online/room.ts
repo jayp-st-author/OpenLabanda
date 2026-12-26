@@ -73,6 +73,32 @@ function claim(slot: string): Promise<Place | null> {
 const ownPlace = async (): Promise<Place> => (await claim(crypto.randomUUID()))!;
 const dropNext = (): void => { next?.place.free(); next = null; };
 
+/** Every sound a song names in a way that could get it played or sent, whether or not it is on its list. */
+function named(p: Project): Set<Id> {
+  const ids = usedAssets(p);
+  for (const [id, { takeAt, cleaned }] of Object.entries(p.assets)) {
+    if (takeAt !== undefined) ids.add(id);
+    if (cleaned) ids.add(cleaned.assetId);
+  }
+  return ids;
+}
+/** Notes whose the sounds are that this song names for the first time; see `brought` in `Link`. */
+function note(brought: Map<Id, boolean>, project: Project, own: boolean): void {
+  for (const id of named(project)) if (!brought.has(id)) brought.set(id, own);
+}
+/** The song without sounds that nothing in it needs, such as those of deleted clips: others shouldn't even learn that they are there. */
+function onlyNeeded(p: Project): Project {
+  // BandLab's mix is only compared with, and only here. Without its entry it would be deleted from this browser.
+  const kept = new Set<Id | null | undefined>([...soundsOf(p), ...usedAssets(p), p.origin?.mixdownAssetId]);
+  const pick = (assets: Project['assets']) => (Object.keys(assets).every((id) => kept.has(id)) ? assets : Object.fromEntries(Object.entries(assets).filter(([id]) => kept.has(id))));
+  const assets = pick(p.assets);
+  const mix = p.exactMix;
+  // The song as it came gets the same list, because `isAsImported` compares the two.
+  const old = mix?.untouched && pick(mix.untouched.assets);
+  if (assets === p.assets && old === mix?.untouched?.assets) return p;
+  return { ...p, assets, ...(mix?.untouched && old && { exactMix: { ...mix, untouched: { ...mix.untouched, assets: old } } }) };
+}
+
 const unsent = (s: Kept): boolean => !!s.sent || diff(s.project, s.shown, s.rounded).length > 0;
 
 /**
@@ -121,7 +147,9 @@ async function load(id: Id): Promise<Project | null> {
   let { state } = taken;
   const { renamed, unopened, queued, ...rest } = link;
   // Whatever was changed here since it went online is an edit now, like any other.
-  if (unopened) state = fresh(state.project, state.number, await db.load(id).catch(() => state.shown));
+  if (unopened) state = fresh(state.project, state.number, onlyNeeded(await db.load(id).catch(() => state.shown)));
+  // Online since before that was kept: what the song plays as this browser last had it. It can't tell any more who brought it.
+  rest.brought ??= new Map(soundsOf(state.shown).map((sound) => [sound, true]));
   if (renamed) state.shown = { ...state.shown, name: renamed };
   next = { link: rest, state, place, outbox: await keep.outbox(id) };
   return state.shown;
@@ -137,6 +165,10 @@ function opened(project: Project): void {
 function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): void {
   leaveRoom();
   const { role, messages: old, seen, song: s } = link;
+  const brought = link.brought ??= new Map();
+  // What the server has and isn't known to be from here came from others. What goes beyond that was changed here.
+  note(brought, state.project, false);
+  note(brought, state.shown, true);
   // From here on its sounds are sent by the open song. Whoever was at it, in any tab, hears of that and stops.
   navigator.locks?.request(sendingLock(s), { steal: true }, () => {}).catch(quietly);
   useOnline.setState({
@@ -157,7 +189,15 @@ function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): 
     start: state,
     uploaded: (id) => !!mine.files.get(id)?.ready || mine.lost.has(id),
     listening: () => mine.listening,
-    onChange: (change) => { useStudio.getState().receive(change); if (mine.gone.size) syncSounds(); },
+    onChange: (change) => {
+      useStudio.getState().receive((p) => {
+        const next = change(p);
+        // In every undo step too: a clip that others put on a track that was deleted here comes back with that track.
+        if (next !== p) { const before = named(p); for (const id of named(next)) if (!before.has(id) && !brought.has(id)) brought.set(id, false); }
+        return next;
+      });
+      if (mine.gone.size) syncSounds();
+    },
     onRefused: (reason, had) => refused.show(reason, had, useOnline.getState().room?.role === 'listener'),
     onPeople: (others) => setRoom({ others }),
     lastMessage: () => useOnline.getState().room?.messages.at(-1)?.at ?? 0,
@@ -182,10 +222,15 @@ function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): 
   mine.off.push(
     useStudio.subscribe((n, o) => {
       if (n.project === o.project || !here() || n.project.id !== link.id) return;
+      // What others changed was noted before it got here, so whatever is new now was brought by this person.
+      note(brought, n.project, true);
       live.song.edit(n.project);
       keepSoon();
       if (n.project.assets !== assets) {
-        for (const id of Object.keys(assets)) if (!Object.hasOwn(n.project.assets, id)) mine.gone.add(id);
+        for (const id of Object.keys(assets)) {
+          // Only what can be sent again from here, or undo would bring back a clip that others can't hear.
+          if (!Object.hasOwn(n.project.assets, id) && brought.get(id)) mine.gone.add(id);
+        }
         ({ assets } = n.project);
         syncSounds();
       }
@@ -455,7 +500,10 @@ async function exchange(o: Open): Promise<number> {
     const file = await localSound(id);
     if (now !== o) return Infinity;
     const ready = o.files.get(id)?.ready;
-    if (file ? !ready && role !== 'listener' : ready) missing.push({ id, file });
+    const own = !!o.link.brought?.get(id);
+    if (file ? !ready && own && role !== 'listener' : ready) missing.push({ id, file });
+    // It plays here, but it isn't this person's to send, so no edit waits for it.
+    else if (file && !own) o.lost.add(id);
     else if (!file) {
       if (!o.files.has(id)) o.lost.add(id);
       // An old take that no clip plays isn't missed.
@@ -485,7 +533,8 @@ async function exchange(o: Open): Promise<number> {
           through(o, id);
         } catch (e) {
           if (now !== o) return;
-          if (/shared space is full/.test(messageOf(e))) { full = true; setRoom({ problem: messageOf(e) }); return; }
+          // Or too much of this person's broke off. Neither changes in a moment.
+          if (/shared space is full/.test(messageOf(e)) || (e instanceof Refused && e.status === 429)) { full = true; setRoom({ problem: messageOf(e) }); return; }
           failed(o, id, 'send', e, there);
         }
         parts.set(id, file.size);
@@ -551,10 +600,11 @@ async function canGo(project: Project, there: Project, original?: Original): Pro
  * while no tab has the song open, or one tab would go on with it as a song that is only here. `there`: it was online before.
  * Null: nothing was done, because it already belongs to one online or stays here.
  */
-export function begin(project: Project, me: Pick<Me, 'id'>, slot: string, byHand: boolean): Promise<{ link: Link; there: boolean } | null> {
+export function begin(all: Project, me: Pick<Me, 'id'>, slot: string, byHand: boolean): Promise<{ link: Link; there: boolean } | null> {
+  const project = onlyNeeded(all);
   const { id } = project;
   const put = async (song: string, more: Partial<Link>, state: Kept, there: boolean) => {
-    const link: Link = { id, song, person: me.id, name: project.name, role: 'owner', messages: [], seen: 0, ...more };
+    const link: Link = { id, song, person: me.id, name: project.name, role: 'owner', messages: [], seen: 0, brought: new Map(soundsOf(project).map((sound) => [sound, true])), ...more };
     await keep.put(link, slot, state);
     return { link, there };
   };
@@ -608,7 +658,7 @@ async function goOnline(): Promise<void> {
   const me = my();
   if (!me || now) return;
   await saveNow();
-  const project = song();
+  const project = onlyNeeded(song());
   keepSong(project.id);
   for (const id of usedAssets(project)) {
     if (!await localSound(id)) throw new Error(`The sound "${project.assets[id]?.name ?? id}" is missing, so others couldn't hear the song. Add the file again or remove its clips.`);
@@ -622,6 +672,8 @@ async function goOnline(): Promise<void> {
     if ((!made || made.there) && song().id === project.id) await openSaved(project.id);
     return;
   }
+  // Every undo step keeps what it needs itself, so undo still brings a deleted clip back, and only then its sound is sent.
+  useStudio.getState().receive(onlyNeeded);
   enter({ ...made.link, unopened: undefined }, fresh(project, 0, song()), place);
   setRoom({ starting: true });
 }
@@ -662,7 +714,7 @@ export async function openOnline(s: string): Promise<void> {
     }
     const role = all.find((x) => x.id === s)?.role ?? 'listener';
     dropNext();
-    next = { link: { id: project.id, song: s, person: me.id, name: project.name, role, messages: [], seen: 0 }, state: fresh(project, state.number), place: await ownPlace(), outbox: [] };
+    next = { link: { id: project.id, song: s, person: me.id, name: project.name, role, messages: [], seen: 0, brought: new Map() }, state: fresh(project, state.number), place: await ownPlace(), outbox: [] };
     await openProject(project, got);
   } finally {
     dropNext();
@@ -699,7 +751,15 @@ function goBack(old: Project): void {
   edit('Go back to a version', (p) => ({ ...old, id: p.id, loop: loopAt(p, old.bpm), assets: { ...old.assets, ...p.assets } }));
   toast({ text: 'The song is back at that version, for everyone. Undo takes this back.' });
 }
-export const goBackOnline = async (id: string): Promise<void> => { if (now) goBack(await version(now.link.song, id)); };
+export const goBackOnline = async (id: string): Promise<void> => {
+  const o = now;
+  if (!o) return;
+  const old = await version(o.link.song, id);
+  if (now !== o) return;
+  // Others can save versions too, with any sound in them. Those of this person are known, or online as long as a version has them.
+  note(o.link.brought!, old, false);
+  goBack(old);
+};
 
 /** Connects this file to the studio. */
 export function watchRoom(): void {

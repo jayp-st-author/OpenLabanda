@@ -147,6 +147,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- In a shared song, your browser only sends sounds that you brought into that song yourself. Sounds of clips you deleted before sharing stay with you, and others don't see that they were there.
+- One person can have at most 3 GB of sounds on their way at a time, so nobody can hold the shared space with sounds that never arrive. The studio tries again later by itself.
+- Deleting your account again after it is gone is answered at once.
 - Track, bus and master names stay visible when the mixer controls need to scroll.
 - Export, AutoMix and the mastering's Auto work while Hear only take is on, and always use what you put together. Before, they said that some audio wasn't loaded.
 - Sound like another song is as loud as that song, also after you pressed Auto. Before, it could end up far too quiet.
