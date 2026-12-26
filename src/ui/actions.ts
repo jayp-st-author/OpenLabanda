@@ -392,22 +392,26 @@ const history = (step: 'undo' | 'redo') => (): void => {
 export const undo = history('undo');
 export const redo = history('redo');
 
+/** A message with something to do about the last edit. It goes when the song changes again. */
+export function offer(text: string, label: string, run: () => void): void {
+  const after = song();
+  const dismiss = toast({ text, actions: [{ label, run: () => { if (song() === after) run(); } }] });
+  const off = useStudio.subscribe((s) => { if (s.project !== after) { off(); dismiss(); } });
+}
+
 /** A new tempo moves every clip, which would leave the one being recorded behind. */
 export function changeTempo(bpm: number): void {
   if (useTransportState.getState().recording) toast({ text: 'You can change the tempo when the recording is over.' });
   else {
     const from = gestureBase('tempo').bpm, stretch = useView.getState().stretchWithTempo;
     edit('Change tempo', (p) => setTempo(p, bpm, stretch), 'tempo');
-    const after = song();
-    if (stretch || from === bpm || !hasOwnSpeed(after)) return;
-    const dismiss = toast({ text: 'Your recordings kept their speed.', actions: [{ label: 'Stretch them too', run: () => {
-      if (song() !== after) return;
+    if (stretch || from === bpm || !hasOwnSpeed(song())) return;
+    offer('Your recordings kept their speed.', 'Stretch them too', () => {
       // Goes on with the step of the new tempo.
       useStudio.setState({ mergeKey: 'tempo' });
       edit('Change tempo', () => setTempo(gestureBase('tempo'), bpm, 'own'), 'tempo');
       endGesture();
-    } }] });
-    const off = useStudio.subscribe((s) => { if (s.project !== after) { off(); dismiss(); } });
+    });
   }
 }
 export function toggleLoop(): void {

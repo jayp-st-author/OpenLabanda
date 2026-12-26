@@ -123,6 +123,19 @@ describe('files', () => {
     over(point(412.5, 30), ['audio/wav']);
     expect(shown()!.ghosts[0]!.where).toBe('Voice, bar 5.1.50');
   });
+  it('begin on a beat at least when the grid fits the zoom, and on a finer grid only when it was chosen', async () => {
+    // A tenth of a bar, where the grid that fits has eighths.
+    const at = point(10, 30);
+    const where = () => { over(at, ['audio/wav']); return [shown()!.line, dropPlace(at)!.time]; };
+    useView.setState({ snap: 'auto' });
+    expect(where()).toEqual([0, 0]);
+    await drop([wav('a.wav')], at);
+    expect(places()[0]).toEqual(['Voice', [0]]);
+    useView.setState({ snap: '1/8' });
+    expect(where()).toEqual([12.5, 0.25]);
+    useView.setState({ snap: 'auto', snapOn: false });
+    expect(where()).toEqual([10, 0.2]);
+  });
   it('with notes always get a new track, also when they come first', () => {
     over(point(0, 30), ['audio/mid', 'audio/wav']);
     expect(shown()!.ghosts.map((g) => g.where)).toEqual(['New track, bar 1', 'New track, bar 1']);

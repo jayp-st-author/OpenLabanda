@@ -35,6 +35,8 @@ export type Monitoring = 'off' | 'direct' | 'effects';
 interface Input extends TrackInput {
   /** The tracks that R records onto. */
   armed: readonly Id[];
+  /** Record armed it, and not the person: the next recording goes to the track chosen by then. */
+  byRecord: boolean;
   /** Arming a track leaves the others armed. */
   several: boolean;
   /** What was chosen for each track. Devices differ between computers, so this isn't part of the song. */
@@ -62,7 +64,7 @@ const saved = (): Pick<Input, 'deviceId' | 'channels' | 'several' | 'tracks' | '
     calibration: typeof s.calibration === 'number' ? { '': s.calibration } : s.calibration ?? {},
   };
 };
-export const useInput = create<Input>(() => ({ ...saved(), armed: [], monitoring: {} }));
+export const useInput = create<Input>(() => ({ ...saved(), armed: [], byRecord: false, monitoring: {} }));
 
 function remember(): void {
   const { deviceId, channels, several, tracks, calibration } = useInput.getState();
@@ -225,9 +227,9 @@ export async function setTrackInput(trackId: Id, input: TrackInput): Promise<voi
 }
 
 /** A track that is no longer armed isn't heard any more either, also when it is armed again. */
-export function setArmed(next: readonly Id[]): void {
+export function setArmed(next: readonly Id[], byRecord = false): void {
   useInput.setState(({ armed, monitoring }) => ({
-    armed: next, monitoring: Object.fromEntries(Object.entries(monitoring).filter(([id]) => next.includes(id) || !armed.includes(id))),
+    armed: next, byRecord, monitoring: Object.fromEntries(Object.entries(monitoring).filter(([id]) => next.includes(id) || !armed.includes(id))),
   }));
 }
 
@@ -235,12 +237,12 @@ export function setArmed(next: readonly Id[]): void {
  * The arm button: this track alone, or none when it was. With `add` the others stay as they are, and it only
  * joins or leaves them.
  */
-export async function arm(track: Track | null, add = useInput.getState().several): Promise<void> {
+export async function arm(track: Track | null, add = useInput.getState().several, byRecord = false): Promise<void> {
   if (isRecording()) return;
   const { armed } = useInput.getState();
   const was = !!track && armed.includes(track.id);
   const next = !track ? [] : add ? (was ? armed.filter((id) => id !== track.id) : [...armed, track.id]) : was && armed.length === 1 ? [] : [track.id];
-  setArmed(next);
+  setArmed(next, byRecord);
   if (!audioArmed()) closeInputs();
   try {
     if (audioArmed()) await openInput();

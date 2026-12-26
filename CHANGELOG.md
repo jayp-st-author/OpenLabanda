@@ -134,6 +134,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Additional amp, cabinet and room choices for imported tracks, a large hall among them. Their editable sound is an approximation.
 - Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
 - Clips from BandLab start on the exact sample BandLab starts them on, and the learned mastering also learns delays. On its own, our mixer now leaves -17.2, -19.8 and -13.4 dB of difference in three test songs, instead of -16.7, -17.5 and -12.3 dB.
+- With the grid on Fit to zoom, sounds, loops and files you drop on the timeline begin on a beat. A grid you chose yourself stays as it is.
+- When you pull a clip with notes or a beat longer and the new part is empty, a message offers to repeat what was there. The corner that repeats a clip says so.
 
 ### Fixed
 
@@ -251,3 +253,6 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - The first step of a drum pattern is clickable again.
 - Missing audio no longer blocks saving a song. The affected clips keep their positions.
 - A drag on the timeline keeps edits that arrived while the pointer was down.
+- Record goes to the track you have chosen, also when it recorded on another one before. A track you armed yourself stays the one it records on.
+- Pieces of one recording that meet, such as the best parts of several takes, stay together when you change the tempo. Before, a voice could get holes.
+- When you stop a loop recording before the middle of a round, you go on hearing the last whole take. The unfinished round is kept as a take.

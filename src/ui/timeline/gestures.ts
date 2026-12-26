@@ -1,12 +1,12 @@
 /** Everything a pointer can do on the clip area. A gesture starts on pointer down and hears every move until it ends. */
 import type { AutomationPoint, Id, Project, Region } from '../../model/types.ts';
 import {
-  automationAt, clamp, loopTo, mapRegions, moveRegions, newId, regionEnd, setAutomation, snap, straightPoints, stretchTo,
+  automationAt, barLength, clamp, loopTo, mapRegions, moveRegions, newId, regionEnd, setAutomation, snap, straightPoints, stretchTo,
 } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
-import { clips, edit, endGesture, gestureBase, selectedIds, song, soundLength } from '../actions.ts';
+import { clips, edit, endGesture, gestureBase, offer, selectedIds, song, soundLength } from '../actions.ts';
 import { setFade } from '../dock/audioEdits.ts';
-import { trimTogether } from '../edits.ts';
+import { allRegions, trimTogether } from '../edits.ts';
 import { divisionSeconds } from '../grid.ts';
 import type { LaneInfo } from '../lanes.ts';
 import { compOf, findComp, joinAt, moveJoin, setJoin } from '../takes.ts';
@@ -53,6 +53,22 @@ export function editing(label: string, apply: (base: Project, to: Point, keys: K
 }
 
 const one = (id: Id, change: (r: Region) => Region) => (p: Project) => mapRegions(p, new Set([id]), change);
+
+/** Clips with notes that were just pulled out by an empty bar or more, for the first time, could repeat what they had instead. */
+function offerRepeat(before: Project, id: Id, drums: boolean): void {
+  const bar = barLength(song()) - 1e-6;
+  const was = new Map(allRegions(before).map((r) => [r.id, r]));
+  const pulled = new Set(allRegions(song()).flatMap((r) => {
+    const old = was.get(r.id);
+    if (r.type !== 'midi' || !r.notes.length || r.loopLength || !old || !selectedIds().has(r.id)) return [];
+    const end = Math.max(...r.notes.map((n) => n.start + n.duration)) - r.offset;
+    return end > 0 && old.duration - end < bar && r.duration - Math.max(old.duration, end) >= bar ? [r.id] : [];
+  }));
+  if (!pulled.has(id)) return;
+  offer('The new part is empty.', drums ? 'Repeat the beat' : 'Repeat the notes', () => {
+    edit('Loop clip', (p) => mapRegions(p, pulled, (r) => loopTo({ ...r, duration: was.get(r.id)!.duration }, regionEnd(r))));
+  });
+}
 
 export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonly Row[]): Gesture {
   const { region, row, part } = hit;
@@ -101,9 +117,11 @@ export function clipGesture(hit: ClipHit, from: Point, keys: Keys, rows: readonl
         })(p), from);
       }
       return trimming('left');
-    case 'right':
+    case 'right': {
       if (stretching) return editing('Stretch clip', (p, to, k) => one(id, (r) => stretchTo(r, Math.max(leastOf(r, k), at(to, k) - r.start)))(p), from);
-      return trimming('right');
+      const before = song(), drag = trimming('right');
+      return { ...drag, end() { drag.end(); offerRepeat(before, id, row.track.kind === 'drums'); } };
+    }
   }
 
   const tracks = rows.filter((r) => r.type === 'track');

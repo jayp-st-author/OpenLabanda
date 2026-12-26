@@ -205,3 +205,34 @@ it('leaves the channel of the other tracks alone when one gets another', async (
   // A new track begins with the one chosen last.
   expect(inputOf(ui.actions.createTrack('audio')).channels).toEqual([3]);
 });
+
+it('records on the chosen track when only Record had armed another, and on one armed by hand', async () => {
+  pretend();
+  const { NewTrackDialog } = await import('../src/ui/NewTrack.tsx');
+  const { monitoringOf, setMonitoring } = await import('../src/ui/inputs.ts');
+  const armed = () => ui.recording.useInput.getState().armed;
+  const take = async () => { clock = 10; await ui.recording.toggleRecording(); clock = 15; await ui.recording.toggleRecording(); };
+  const clips = () => studio().project.tracks.map((t) => t.regions.length);
+  /** Voice or audio is the first button of the dialog. */
+  const addVoice = () => (NewTrackDialog() as any).props.children.props.children[0].props.onClick();
+  const [had] = [clips()];
+  studio().selectTrack(track(1).id);
+  await take();
+  expect([armed(), mic.open]).toEqual([[track(1).id], true]);
+  setMonitoring([track(1).id], 'direct');
+  addVoice();
+  expect([armed(), mic.open, monitoringOf(track(1).id)]).toEqual([[], false, 'off']);
+  await take();
+  expect(armed()).toEqual([track(3).id]);
+  // Choosing another track is enough, also with several at once.
+  ui.recording.useInput.setState({ several: true });
+  studio().selectTrack(track(0).id);
+  await take();
+  expect([armed(), clips()]).toEqual([[track(0).id], [had![0]! + 1, had![1]! + 1, had![2], 1]]);
+  // By hand it stays, whatever is chosen or added.
+  ui.recording.useInput.setState({ several: false });
+  await ui.recording.arm(track(3));
+  addVoice();
+  await take();
+  expect([armed(), track(4).regions]).toEqual([[track(3).id], []]);
+});

@@ -248,6 +248,24 @@ test('loops and sounds with a tempo stay joined in another tempo, and come back;
   expect([only(ops.setTempo(imported, 150))[0]!.duration, ops.hasOwnSpeed(imported)]).toEqual([24, false]);
 });
 
+test('pieces of one recording that meet stay together in another tempo, and come back', () => {
+  const family = crypto.randomUUID(), second = `take-${family}-2`;
+  const asset = (id: string, takeAt?: number) => ({ id, name: id, kind: 'audio' as const, ext: 'wav', duration: 20, ...(takeAt !== undefined && { takeAt }) });
+  const clip = (id: string, start: number, duration: number, offset: number) => ({ ...ops.newAudioRegion(id, start, duration, id), offset });
+  const regions = [
+    // Two takes with their crossfade, a clip that was cut, the same sound from its beginning, and what is left of the cut one after a gap.
+    clip(family, 4, 1.005, 0), clip(second, 4.995, 1, 0.995), clip('c', 10, 1, 0), clip('c', 11, 1, 1), clip('c', 12, 1, 0), clip('c', 14, 1, 4),
+  ];
+  const p: Project = { ...ops.newProject(), assets: { [family]: asset(family, 0), [second]: asset(second, 0), c: asset('c') }, tracks: [{ ...ops.newTrack('audio', 'Voice'), regions }] };
+  const starts = (x: Project) => only(x).map((r) => expect.closeTo(r.start, 9));
+  const slow = ops.setTempo(p, 96);
+  expect(only(slow).map((r) => r.start)).toEqual([5, 5.995, 12.5, 13.5, 15, 17.5].map((s) => expect.closeTo(s, 9)));
+  expect(only(ops.setTempo(ops.setTempo(slow, 151), 120)).map((r) => r.start)).toEqual(starts(p));
+  // The clips of an original render move one by one, as before.
+  const imported = { ...p, tracks: [{ ...p.tracks[0]!, playback: 'exact' as const, exact: { assetId: 'x', made: { bpm: 120, regions } } }] };
+  expect(only(ops.setTempo(imported, 96)).map((r) => r.start)).toEqual(regions.map((r) => expect.closeTo(r.start * 1.25, 9)));
+});
+
 test('6/8 bars last three quarter notes', () => {
   expect(ops.barLength({ ...ops.newProject(), bpm: 120, timeSignature: [6, 8] })).toBe(1.5);
 });

@@ -80,17 +80,18 @@ export function beatsLeft(): number {
   return clamp(Math.ceil(seconds / countLength(song()) - 1e-6), 0, now.count);
 }
 
-/** The armed tracks, or else the chosen one, or else a new one. Empty when their input can't be opened. */
+/** The tracks armed by hand, or else the chosen one, or else a new one. Empty when their input can't be opened. */
 async function tracksToRecord(): Promise<Track[]> {
   // They may have been deleted since, or belong to a song that was open before.
   const armed = armedTracks();
   if (armed.length !== useInput.getState().armed.length) setArmed(armed.map((t) => t.id));
-  if (armed.length) {
+  const chosen = currentTrack();
+  if (armed.length && !(useInput.getState().byRecord && chosen && chosen.id !== armed[0]!.id)) {
     if (armed.some((t) => t.kind === 'audio')) await openInput();
     return armed;
   }
-  const id = currentTrack()?.id ?? createTrack('audio');
-  await arm(findTrack(song(), id)!);
+  const id = chosen?.id ?? createTrack('audio');
+  await arm(findTrack(song(), id)!, false, true);
   return armedTracks();
 }
 
@@ -302,6 +303,10 @@ async function place(arrangement: Arrangement, take: Take, { id, trackId, name, 
   if (takes.length) {
     const over = underneath(song(), trackId, start, start + length);
     out.over ||= over.length > 0;
+    // Stopped before the middle of another round, most likely a little late: the last whole one stays what is heard.
+    const last = takes.at(-1)!;
+    const late = !over.length && last.length < length / 2 - 1e-3
+      && takes.some((t) => t.start <= start + 1e-3 && t.start + t.length >= start + length - 1e-3);
     const sections: { comp: CompKey; from: number; to: number }[] = over.length ? over : [{ comp: { trackId, family: id, zero: start }, from: start, to: start + length }];
     for (const { comp, from, to } of sections) {
       for (const [i, pass] of takes.entries()) {
@@ -309,7 +314,8 @@ async function place(arrangement: Arrangement, take: Take, { id, trackId, name, 
         const [a, b] = [Math.max(from, pass.start), Math.min(to, pass.start + pass.length)];
         if (b - a < SHORTEST) continue;
         const assetId = over.length ? nextId(comp.family) : takeAssetId(id, i + 1);
-        out.clips.push({ region: clip(assetId, a, b - a, await cut(assetId, `${name} take ${i + 1}`, pass, a, b, comp.zero)), over: comp });
+        const offset = await cut(assetId, `${name} take ${i + 1}`, pass, a, b, comp.zero);
+        if (!(late && pass === last)) out.clips.push({ region: clip(assetId, a, b - a, offset), over: comp });
       }
     }
   }

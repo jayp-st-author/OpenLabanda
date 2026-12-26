@@ -32,7 +32,10 @@ export function dropPlace(e: Point): DropPlace | undefined {
   const v = useView.getState();
   const p = song();
   const row = el.classList.contains('tl-ruler') ? undefined : rowAt(viewRows(p, v), e.clientY - box.top + v.scrollY);
-  return { time: Math.max(0, snap((e.clientX - box.left + v.scrollX) / v.pps, gridSeconds(p))), trackId: row?.type === 'track' ? row.track.id : null };
+  const grid = gridSeconds(p);
+  // Whole beats at least: what is let go a little beside a bar was meant for it.
+  const step = grid && v.snap === 'auto' ? Math.max(grid, barLength(p) / p.timeSignature[0]) : grid;
+  return { time: Math.max(0, snap((e.clientX - box.left + v.scrollX) / v.pps, step)), trackId: row?.type === 'track' ? row.track.id : null };
 }
 
 /** Before files are let go, the browser tells only their types. */
