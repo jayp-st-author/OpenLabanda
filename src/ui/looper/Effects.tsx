@@ -1,6 +1,6 @@
 /** The effects of the Looper that are played live: two fields to touch and two buttons to hold. */
-import { type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from 'react';
-import { filterAt, gateAt, type Point, RATES } from '../../engine/looper-effects.ts';
+import { type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { filterAt, gateAt, NOTHING, type Point, RATES } from '../../engine/looper-effects.ts';
 import { clamp } from '../../model/ops.ts';
 import { formatPercent } from '../format.ts';
 import { hold, useHeld, usePads } from './play.ts';
@@ -14,6 +14,8 @@ interface Field {
   edge: number;
   marks: string[];
   words(at: Point): string;
+  /** The same for narrow panels, where the point shows the rest. */
+  short(at: Point): string;
 }
 const RATE_NAMES = ['1/4', '1/8', '1/8 triplet', '1/16', '1/32'];
 const FILTER: Field = {
@@ -22,14 +24,16 @@ const FILTER: Field = {
     const f = filterAt(at);
     return f ? `${f.pass === 'low' ? 'Low-pass' : 'High-pass'} ${Math.round(f.frequency)} Hz, resonance ${formatPercent(at.y)}` : 'Off in the middle';
   },
+  short(at) { const f = filterAt(at); return f ? `${Math.round(f.frequency)} Hz, ${formatPercent(at.y)}` : 'Off'; },
 };
 const GATE: Field = {
   key: 'gate', name: 'Gate', start: { x: 0.3, y: 1 }, step: 1 / RATES.length, edge: 0.5 / RATES.length, marks: ['1/4', '1/8', '1/8T', '1/16', '1/32'],
   words(at) { const { rate, depth } = gateAt(at); return `${RATE_NAMES[RATES.indexOf(rate)]}, depth ${formatPercent(depth)}`; },
+  short(at) { const { rate, depth } = gateAt(at); return `${GATE.marks[RATES.indexOf(rate)]}, ${formatPercent(depth)}`; },
 };
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, -1], ArrowUp: [0, 1] };
 
-function TouchField({ field: { key, name, start, step, edge, marks, words } }: { field: Field }) {
+function TouchField({ field: { key, name, start, step, edge, marks, words, short } }: { field: Field }) {
   const at = useHeld((s) => s[key]);
   const [stays, setStays] = useState(false);
   const pad = useRef<HTMLDivElement>(null), lock = useRef<HTMLButtonElement>(null);
@@ -65,7 +69,7 @@ function TouchField({ field: { key, name, start, step, edge, marks, words } }: {
   return (
     <div className="looper-touch" onBlur={onBlur}>
       <div className="looper-touch-top">
-        <span><b>{name}</b>{says}</span>
+        <span><b>{name}</b><span className="looper-long">{says}</span><span className="looper-short" aria-hidden="true">{at ? short(at) : 'Off'}</span></span>
         <button
           ref={lock} type="button" className="looper-hold" aria-pressed={stays} aria-label={`Hold ${name}`}
           onClick={() => { setStays(!stays); if (stays && touch.current === null) set(null); }}
@@ -80,7 +84,7 @@ function TouchField({ field: { key, name, start, step, edge, marks, words } }: {
         onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       >
         <span className="looper-dot" style={{ left: `${shown.x * 100}%`, bottom: `${shown.y * 100}%` }} />
-        <span className="looper-marks" aria-hidden="true">{marks.map((m) => <span key={m}>{m}</span>)}</span>
+        <span className={`looper-marks ${key}`} aria-hidden="true">{marks.map((m) => <span key={m}>{m}</span>)}</span>
       </div>
     </div>
   );
@@ -113,8 +117,10 @@ export function Effects() {
   const stutter = useHeld((s) => s.stutter), tape = useHeld((s) => s.tape);
   const records = usePads((s) => s.recording !== 'off');
   const [short, setShort] = useState(false);
+  // Folded away, nobody could see what is still held, or let go of it.
+  useEffect(() => () => hold(NOTHING), []);
   return (
-    <div className="looper-effects" role="group" aria-label="Effects">
+    <div className="looper-effects" role="group" aria-label="Effects to play live">
       <TouchField field={FILTER} />
       <TouchField field={GATE} />
       <div className="looper-holds">

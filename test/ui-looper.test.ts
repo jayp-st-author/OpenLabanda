@@ -106,7 +106,7 @@ beforeEach(() => {
   }
   studio().open(begun());
   play.choosePack(pack.id);
-  setLooper({ startOn: 'bar', alone: true, volume: 1 });
+  setLooper({ startOn: 'bar', alone: true, volume: 1, effects: null });
   useToasts.setState({ toasts: [] });
 });
 afterEach(() => {
@@ -568,6 +568,24 @@ describe('the panel', () => {
     expect([at()?.x, attribute(p.get('Hold Filter'), 'aria-pressed'), attribute(p.get('Hold Gate'), 'aria-pressed')]).toEqual([0.1, true, false]);
     fire(p.get('Hold Filter'), 'onClick');
     expect(at()).toBeNull();
+  });
+  it('folds the effects away, lets go of them then, and remembers it', () => {
+    const p = panel(), open = () => attribute(p.get('Effects'), 'aria-expanded');
+    expect([open(), p.find('Filter') !== undefined]).toEqual([true, true]);
+    fire(p.get('Hold Filter'), 'onClick');
+    press(p.get('Filter'), 'ArrowLeft');
+    expect(play.useHeld.getState().filter).not.toBeNull();
+    fire(p.get('Effects'), 'onClick');
+    expect([open(), p.find('Filter'), play.useHeld.getState().filter]).toEqual([false, undefined, null]);
+    expect(JSON.parse(localStorage.getItem('openlab:looper')!).effects).toBe(false);
+    p.close();
+    // Not chosen yet: folded on a phone.
+    setLooper({ effects: null });
+    useView.setState({ size: 'phone' });
+    const small = panel();
+    expect(attribute(small.get('Effects'), 'aria-expanded')).toBe(false);
+    fire(small.get('Effects'), 'onClick');
+    expect(small.find('Filter')).toBeDefined();
   });
   it('stutters and stops the tape while a key or finger is down', async () => {
     const p = panel(), held = play.useHeld.getState;

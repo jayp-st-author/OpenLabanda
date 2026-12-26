@@ -11,7 +11,7 @@ import { formatPercent } from '../format.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { isTyping } from '../keys.ts';
 import { startIfAllowed } from '../midi-input.ts';
-import { onFrame } from '../session.ts';
+import { onFrame, useView } from '../session.ts';
 import { showSounds } from '../sounds/state.ts';
 import { Effects } from './Effects.tsx';
 import { choosePack, emptyPad, HALF, hands, leave, type Pad, pressPad, progressOf, type RecordState, recordOrStop, stopAll, usePads } from './play.ts';
@@ -60,7 +60,8 @@ function LoopPad({ pad, index, back }: { pad: Pad; index: number; back(): void }
 
 export default function LooperPanel() {
   const { packId, pads, recording, bpm } = usePads();
-  const { startOn, alone, volume } = useLooper();
+  const { startOn, alone, volume, effects } = useLooper();
+  const phone = useView((s) => s.size === 'phone'), effectsOpen = effects ?? !phone;
   const meter = useStudio((s) => s.project.timeSignature.join('/'));
   const box = useRef<HTMLElement>(null);
   const back = () => box.current?.focus();
@@ -100,11 +101,12 @@ export default function LooperPanel() {
         </Button>
         <Button onClick={stopAll}>Stop all</Button>
         <Fader label="Volume of the Looper" value={volume} min={0} max={1} defaultValue={1} format={formatPercent} onChange={(v) => setLooper({ volume: v })} />
+        <Button className="looper-fold" aria-expanded={effectsOpen} onClick={() => setLooper({ effects: !effectsOpen })}>Effects</Button>
         <IconButton icon="close" label="Close the Looper" onClick={closeLooper} />
       </header>
       <p className="looper-says" role="status">{[RECORDING[recording], bpm && `Playing at ${bpm} bpm, like the first loop.`].filter(Boolean).join(' ')}</p>
       <div className="looper-body">
-        <Effects />
+        {effectsOpen && <Effects />}
         <div className="looper-pads" role="group" aria-label="Loops of the pack">
           {pads.slice(0, HALF).map((pad, i) => pad && <LoopPad key={pad.id} pad={pad} index={i} back={back} />)}
         </div>

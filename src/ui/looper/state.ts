@@ -15,14 +15,17 @@ interface Kept {
   /** Only one drums loop and one bass loop play at a time. */
   alone: boolean;
   volume: number;
+  /** The effects are unfolded. Until somebody chooses, null: only on a computer, as a phone has little room for the pads. */
+  effects: boolean | null;
 }
 function read(): Kept {
   let saved: Partial<Record<keyof Kept, unknown>> = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}; } catch { /* As if there were nothing. */ }
-  const { startOn, alone, volume } = saved;
+  const { startOn, alone, volume, effects } = saved;
   return {
     startOn: startOn === 'beat' || startOn === 'now' ? startOn : 'bar', alone: alone !== false,
     volume: typeof volume === 'number' && Number.isFinite(volume) ? clamp(volume, 0, 1) : 1,
+    effects: typeof effects === 'boolean' ? effects : null,
   };
 }
 export const useLooper = create<Kept & { open: boolean }>(() => ({ open: false, ...read() }));
