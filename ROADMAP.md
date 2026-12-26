@@ -16,7 +16,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 |---|--:|--:|--:|--:|--:|
 | [Bringing your songs over](#bringing-your-songs-over) | 9 | 2 | 0 | 0 | 11 |
 | [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
-| [Arranging](#arranging) | 28 | 1 | 0 | 0 | 29 |
+| [Arranging](#arranging) | 29 | 0 | 0 | 0 | 29 |
 | [Notes and drums](#notes-and-drums) | 24 | 0 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 17 | 2 | 0 | 4 | 23 |
 | [Effects](#effects) | 37 | 2 | 0 | 3 | 42 |
@@ -25,7 +25,7 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 3 | 2 | 1 | 0 | 6 |
 | [Later](#later) | 1 | 1 | 2 | 2 | 6 |
-| **All** | 152 | 20 | 6 | 12 | 190 |
+| **All** | 153 | 19 | 6 | 12 | 190 |
 
 ## Milestones
 
@@ -85,7 +85,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Up to 32 tracks ◆ | ✅ | We set no limit. How many run smoothly depends on your computer or phone. Tests; 19 tracks checked by hand. |
-| Songs up to 15 minutes long | 🟡 | We set no limit. A made-up song of 15 minutes came in whole with 8 tracks in Chrome, using 2 GB at most, and with 32 tracks in a test outside the browser, using 3.9 GB. |
+| Songs up to 15 minutes long | ✅ | We set no limit. Tests; a made-up song of 15 minutes with 40 tracks was opened, played and exported in Chromium: 33 to 39 seconds for a WAV or MP3, with 2.5 GB of memory at most. |
 | Slice a clip | ✅ | Tests; checked by hand. |
 | Merge clips | ✅ | Works on a computer, and on a phone via Choose several. Tests. |
 | Copy, cut and paste clips | ✅ | Tests. |
@@ -248,11 +248,11 @@ Most of our effects do the same job as BandLab's and have the same main controls
 |---|:-:|---|
 | Mix as WAV | ✅ | 16, 24 or 32 bits, for the whole song or the loop. Tests; checked by hand. |
 | Mix as MP3 | ✅ | 128 to 320 kbps. Tests; checked by hand. |
-| Mix as M4A | 🟡 | Only in browsers that can make M4A. The others don't show it. Checked by hand in Chromium. |
+| Mix as M4A | 🟡 | Only in browsers that can make M4A. The others say that they can't. Checked by hand in Chromium. |
 | Every track as its own file | ✅ | WAV, MP3 or M4A (when supported), all starting together at equal length, in a ZIP. Tests. |
 | One track by itself | ✅ | Choose Export this track in the track menu or tick one track in Export to get the file directly. Tests. |
 | One clip as sound or MIDI | ✅ | WAV or MIDI for one clip, ZIP for several. Tests; checked by hand. |
-| Video or picture of the song | 🟡 | An MP4 with the song's picture, title and a moving waveform, square, tall or wide. Only in browsers that can make H.264 and AAC; the others don't show it. Tests; checked by hand in Chromium. |
+| Video or picture of the song | 🟡 | An MP4 with the song's picture, title and a moving waveform, square, tall or wide. Only in browsers that can make H.264 and AAC; the others say that they can't. Tests; checked by hand in Chromium. |
 
 ## Sharing and working together
 
