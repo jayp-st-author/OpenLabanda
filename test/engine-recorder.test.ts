@@ -41,7 +41,9 @@ test('records every sample, unprocessed, and says when and how late', async () =
   await recorder.open({ deviceId: 'm' });
   expect(asked!.audio).toMatchObject({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, deviceId: { exact: 'm' } });
   recorder.start();
-  await new Promise((r) => setTimeout(r, 400));
+  // By the sound's own clock: on a busy computer it runs behind the wall clock.
+  const until = ctx.currentTime + 0.4;
+  await vi.waitFor(() => expect(ctx.currentTime).toBeGreaterThan(until), 10_000);
   expect(recorder.level().peak).toBeGreaterThan(0);
   recorder.calibration = 0.005;
   const take = await recorder.stop();
