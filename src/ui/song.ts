@@ -133,8 +133,10 @@ async function write(atOnce: boolean, quiet: boolean): Promise<void> {
       timer = window.setTimeout(() => void saveNow(false, true), AGAIN[1]);
       if (quiet) return;
       const bin = await db.deleted().catch(() => null);
+      savedAgain();
       savedAgain = toast({
-        text: (e as Error).message, tone: 'error',
+        // Until it is saved, or somebody has read it.
+        text: (e as Error).message, tone: 'error', closed: () => {},
         actions: [
           ...(bin?.songs.length ? [{ label: 'Empty deleted songs', run: () => emptyDeleted(bin.songs.length, saveNow) }] : []),
           { label: 'Export project file', run: () => { saveBundle().catch(toastError); } },

@@ -6,7 +6,7 @@ import { addRegion, addTrack, newAudioRegion, newProject, newTrack } from '../sr
 import { useStudio } from '../src/model/store.ts';
 
 const { TakeHeads, TakeLanes } = await import('../src/ui/timeline/TakeLanes.tsx');
-const { useRows } = await import('../src/ui/timeline/Timeline.tsx');
+const { stayWithTrack, useRows, viewRows } = await import('../src/ui/timeline/Timeline.tsx');
 const { takeMenu } = await import('../src/ui/timeline/menus.ts');
 const { audio, instead, player, syncWhole, useView } = await import('../src/ui/session.ts');
 const { toggleTakes, useTakes } = await import('../src/ui/takes-view.ts');
@@ -148,4 +148,18 @@ test('the take menu of a clip moves and fades the join next to the playhead', ()
   studio().undo();
   studio().undo();
   expect(parts()).toEqual([[2, 0], [1, 1], [2, 2.5]]);
+});
+
+test('the chosen track stays where it is on screen when all automation lanes open and close', () => {
+  studio().open(Array.from({ length: 12 }, (_, i) => ({ ...newTrack('audio', `T${i}`), id: `t${i}` })).reduce(addTrack, newProject()));
+  studio().selectTrack('t9');
+  const place = () => { const v = useView.getState(); return viewRows(studio().project, v).find((r) => r.type === 'track' && r.track.id === 't9')!.y - v.scrollY; };
+  useView.setState({ automation: false, height: 400, scrollY: 0 });
+  useView.setState({ scrollY: place() - 100 });
+  const off = useView.subscribe(stayWithTrack);
+  useView.setState({ automation: true });
+  expect(place()).toBe(100);
+  useView.setState({ automation: false });
+  expect(place()).toBe(100);
+  off();
 });

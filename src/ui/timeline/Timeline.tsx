@@ -28,6 +28,15 @@ import { usePinch } from './pinch.ts';
 import { type ViewState, zoomTo } from '../view.ts';
 import './timeline.css';
 
+/** Lanes that open or close above the chosen track don't push it away. */
+export function stayWithTrack(v: ViewState, old: ViewState): void {
+  if (v.automation === old.automation) return;
+  const { trackId } = useStudio.getState().selection;
+  const row = (automation: boolean) => viewRows(song(), { ...v, automation }).find((r) => r.type === 'track' && r.track.id === trackId);
+  const [was, is] = [row(old.automation), row(v.automation)];
+  if (was && is && was.y < v.scrollY + v.height && was.y + was.height > v.scrollY) useView.setState({ scrollY: Math.max(0, v.scrollY + is.y - was.y) });
+}
+
 export const viewRows = (p: Project, v: Pick<ViewState, 'rowScale' | 'automation' | 'size'> & { folded?: ViewState['folded'] }): Row[] => (
   layoutRows(p, v.rowScale, v.automation, v.size === 'phone', laneCounts(p), v.folded)
 );
@@ -135,7 +144,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       apply();
     });
     resize.observe(el);
-    const off = [useView.subscribe(apply), useStudio.subscribe(apply)];
+    const off = [useView.subscribe(apply), useStudio.subscribe(apply), useView.subscribe(stayWithTrack)];
     apply();
     return () => { resize.disconnect(); for (const stop of off) stop(); };
   }, []);
