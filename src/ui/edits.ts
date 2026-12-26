@@ -14,6 +14,17 @@ export function usedContent(r: AudioRegion): [number, number] {
   return [r.offset, r.offset + (r.loopLength || r.duration) * r.playbackRate];
 }
 
+/** The stretches of its sound that are heard, in seconds of a sound of this length: less than `usedContent` when a clip is shorter than its repeat. */
+export function heardContent(r: AudioRegion, contentLength: number): [number, number][] {
+  const phase = phaseOf(r), end = phase + r.duration;
+  const parts = !r.loopLength || end < r.loopLength + 1e-9 ? [[phase, end]]
+    : r.duration >= r.loopLength ? [[0, r.loopLength]] : [[phase, r.loopLength], [0, end - r.loopLength]];
+  return parts.map((part) => {
+    const [a, b] = part.map((t) => r.offset + t * r.playbackRate) as [number, number];
+    return r.reversed ? [contentLength - b, contentLength - a] : [a, b];
+  });
+}
+
 /** Turn a clip's sound around in place, so the same stretch of sound is heard backwards. In a loop, each repeat is turned where it is. */
 export function reverseRegion(r: Region, contentLength: number): Region {
   if (r.type !== 'audio') return r;

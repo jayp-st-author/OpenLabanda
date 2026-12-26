@@ -18,7 +18,7 @@ import { contentOrigin, onSongGrid, toContent } from '../src/ui/dock/noteEdits.t
 import { withPatterns } from '../src/ui/dock/pattern-play.ts';
 import { patternKey, setPatternLength } from '../src/ui/dock/patterns.ts';
 import { drawRoll, KEYS, noteAt, rowY, RULER, type Scene as Roll, timeToX } from '../src/ui/dock/rollDraw.ts';
-import { reverseRegion, trimWithin } from '../src/ui/edits.ts';
+import { heardContent, reverseRegion, trimWithin } from '../src/ui/edits.ts';
 import { layoutRows } from '../src/ui/timeline/layout.ts';
 import { INK, paintTimeline, type Scene } from '../src/ui/timeline/paint.ts';
 import { dice } from './edits-kit.ts';
@@ -238,6 +238,26 @@ describe('notes', () => {
     for (const t of [1.05, 3.05, 7.05]) expect(noteAt(s, timeToX(s, t), rowY(s, 2) + 5)?.note.start, `at ${t}`).toBe(0);
     expect(noteAt(s, timeToX(s, 2.05), rowY(s, 2) + 5)).toBeNull();
   });
+});
+
+test('a slice through a held note plays the rest of it, in a loop as in any other clip', () => {
+  const held = { ...ops.newMidiRegion(1, 2, [hit(0.2, 60, 1.5)], 'Pad') };
+  const p = ops.addRegion(ops.addTrack(ops.newProject(), { ...ops.newTrack('instrument', 'Keys'), id: 't' }), 't', held);
+  const heard = (r: MidiRegion, at: number) => {
+    const q = ops.splitRegions(ops.mapRegions(p, ids(held), () => r), ids(r), at);
+    return (q.tracks[0]!.regions as MidiRegion[]).flatMap((x) => regionNotes(x)).map((n) => [+n.start.toFixed(6), +n.duration.toFixed(6)]);
+  };
+  expect(heard(held, 2)).toEqual([[1.2, 0.8], [2, 0.7]]);
+  expect(heard({ ...held, loopLength: 2, duration: 4 }, 2)).toEqual([[1.2, 0.8], [2, 0.7], [3.2, 1.5]]);
+});
+
+test('only what is heard of a loop counts for its level', () => {
+  const of = (change: Partial<AudioRegion>) => heardContent(loop({ offset: 0.5, ...change }), LONG).map((x) => x.map((t) => +t.toFixed(9)));
+  expect(of({})).toEqual([[0.5, 2.5]]);
+  expect(of({ duration: 0.5 })).toEqual([[0.5, 1]]);
+  expect(of({ duration: 0.5, loopPhase: 1 })).toEqual([[1.5, 2]]);
+  expect(of({ duration: 1, loopPhase: 1.5 })).toEqual([[2, 2.5], [0.5, 1]]);
+  expect(of({ duration: 0.5, loopPhase: 0.5, playbackRate: 0.5, reversed: true })).toEqual([[2, 2.25]]);
 });
 
 describe('songs from outside', () => {

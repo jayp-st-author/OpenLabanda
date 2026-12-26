@@ -134,7 +134,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 ### Fixed
 
 - Escape in the middle of a drag leaves everything as it was, also what you could redo. That goes for clips, automation points, markers, the loop on the ruler and the order of tracks.
-- When someone else changes the tempo of a song you share, your playback loop stays on its bars.
+- When someone else changes the tempo of a song you share, your playback loop stays on its bars. So it does when you go back to a version with another tempo.
+- Recording over a looped recording silences the loop there, and it goes on in its rhythm after it. Before, you heard both.
+- Normalise only listens to the part of a loop that its clip plays.
 - Exported tracks that are louder than full level are no longer cut flat. All files of the export get quieter by the same amount, so they still add up to the mix, and Export says by how much. 32-bit WAV stays as it is.
 - MP3 files start and end exactly where the song does, so loops have no gap and an MP3 put back into a song sits in place. Before, the sound began 25 ms late and the file was 49 ms too long.
 - Ctrl+Y (Cmd+Y on a Mac) does an undone step again, like Ctrl+Shift+Z.

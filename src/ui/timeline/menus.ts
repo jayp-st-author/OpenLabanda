@@ -3,7 +3,7 @@ import type { AudioRegion, Id, Region } from '../../model/types.ts';
 import { mapRegions, regionEnd, setAutomation, snap } from '../../model/ops.ts';
 import {
   canPaste, copy, copyTrack, createClip, createMarker, cut, deleteSelection, deleteTrack, duplicateSelection, edit, mergeSelection,
-  normaliseSelection, nudgeMs, paste, renameClip, reverseSelection, run, selectedRegions, song, splitAt, toggleClipMute, trimToPlayhead,
+  normaliseClips, nudgeMs, paste, renameClip, reverseSelection, run, selectedRegions, song, splitAt, toggleClipMute, trimToPlayhead,
 } from '../actions.ts';
 import { askText } from '../dialogs/ask.tsx';
 import { backToOriginal, clipIntoNotes, clipToPad, exportSelection, guessDrums, removeNoise, STRENGTHS, type Strength, withNoise } from '../clip-work.ts';
@@ -114,7 +114,7 @@ export function clipMenu(region: Region, time: number): MenuItem[] {
     'line',
     { label: chosen.some((r) => !r.muted) ? 'Mute' : 'Unmute', icon: 'mute', run: toggleClipMute },
     ...(sound ? [
-      { label: 'Normalise', icon: 'wave' as const, run: () => run(normaliseSelection()) },
+      { label: 'Normalise', icon: 'wave' as const, run: () => run(normaliseClips(selectedRegions())) },
       { label: 'Reverse', icon: 'reverse' as const, run: () => run(reverseSelection()) },
       submenu('Remove noise', () => Object.keys(STRENGTHS).map((s) => ({ label: s, run: () => run(removeNoise(s as Strength)) }))),
     ] : []),
