@@ -41,7 +41,8 @@ export function holdLine({ fb, db }: Client): () => void {
 
 /** What a request came back with when it wasn't what was asked for. */
 export class Refused extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  /** `again`: when it may be asked for once more, in ms. */
+  constructor(message: string, readonly status: number, readonly again?: number) { super(message); }
 }
 export const DENIED = 'This song is private.';
 
@@ -50,8 +51,8 @@ export async function ask<T = void>(what: string, about: Record<string, unknown>
   const token = await (await person(as)).getIdToken();
   signal?.throwIfAborted();
   const got = await fetch(config.doorman, { signal, method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ do: what, ...about }) });
-  const answer = await got.json().catch(() => ({})) as T & { error?: string };
-  if (!got.ok) throw new Refused(answer.error ?? 'The online studio doesn\'t answer. Try again in a moment.', got.status);
+  const answer = await got.json().catch(() => ({})) as T & { error?: string; again?: number };
+  if (!got.ok) throw new Refused(answer.error ?? 'The online studio doesn\'t answer. Try again in a moment.', got.status, answer.again);
   return answer;
 }
 

@@ -4,8 +4,8 @@ const LIMIT = 1_000_000_000;
 /** `there`: how much of it had already arrived for good. */
 export type Progress = (done: number, total: number, there: number) => void;
 
-/** In bytes, of everybody together. */
-export const room = () => ask<{ used: number; total: number }>('room');
+/** In bytes, of everybody together. `day`: what was sent today, and when the next day begins. An older doorman doesn't say. */
+export const room = () => ask<{ used: number; total: number; day?: { used: number; total: number; again: number } }>('room');
 /** The owner's app asks after saving a state without this sound. The doorman checks every version first. */
 export const dropSound = (song: string, asset: string) => ask<{ dropped: boolean }>('drop', { song, asset });
 /** `ready`: all of it is there. */
@@ -60,13 +60,16 @@ const placed = (place: Place, asset: string) => (typeof place === 'string' ? { s
 const asked = (place: Place, signal?: AbortSignal) => ({ ...(typeof place === 'string' ? {} : place), signal });
 
 interface Reserved { ready: boolean; left: number; from: number; size: number; link: string }
-/** Call it again with the same file to go on where it stopped. The doorman says which part is next and gives a link for just that. */
-export async function upload(song: Place, asset: string, file: Blob, progress?: Progress, signal?: AbortSignal): Promise<void> {
+/**
+ * Call it again with the same file to go on where it stopped. The doorman says which part is next and gives a link for just
+ * that. `queued`: nobody asked for it now, so it is refused when everybody together has sent enough today.
+ */
+export async function upload(song: Place, asset: string, file: Blob, progress?: Progress, signal?: AbortSignal, queued = false): Promise<void> {
   const data = await pack(file);
   const about = { ...placed(song, asset), bytes: data.size, sha: await fingerprint(data), type: file.type, packed: data !== file };
   for (;;) {
     signal?.throwIfAborted();
-    const { ready, left, from, size, link } = await ask<Reserved>('reserve', about, asked(song, signal));
+    const { ready, left, from, size, link } = await ask<Reserved>('reserve', queued ? { ...about, queued } : about, asked(song, signal));
     signal?.throwIfAborted();
     if (ready) return;
     // Without a type of its own, so that nothing is sent that the link doesn't know of.

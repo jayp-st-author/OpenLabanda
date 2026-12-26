@@ -8,6 +8,7 @@ import { songs } from '../../online/songs.ts';
 import { closeSong } from '../song.ts';
 import { toastError } from '../toast.ts';
 import { keep } from './keep.ts';
+import { watchQueue } from './queue.ts';
 import { linkedPerson, openOnline, watchRoom } from './room.ts';
 import { setMe, useOnline } from './state.ts';
 
@@ -111,7 +112,7 @@ export function watchOnline(): () => void {
   /** Until the library has said for the first time who is signed in, nobody has pressed anything. */
   let first = true;
   readAddress();
-  const off: (() => void)[] = [];
+  const off = [watchQueue()];
   let stopped = false;
   let tries: ReturnType<typeof setTimeout> | undefined;
   const watch = () => watchPerson((user) => {

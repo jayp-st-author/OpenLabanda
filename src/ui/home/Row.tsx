@@ -10,6 +10,7 @@ import { exportClosed, exportedText } from '../exporting.ts';
 import { chooseFiles } from '../files.ts';
 import { Icon } from '../icons.tsx';
 import { askEndSharing, endLabel } from '../online/Songs.tsx';
+import { useQueue } from '../online/queue.ts';
 import { openOnline } from '../online/room.ts';
 import { db, toast } from '../session.ts';
 import { download, fileName, KEEP_DAYS, openSaved, saveBundle } from '../song.ts';
@@ -82,13 +83,14 @@ function PlayButton({ song }: { song: Entry & { id: string } }) {
 
 export const Row = memo(function Row({ song, then }: { song: Entry; then(job: Promise<unknown>): void }) {
   const { id, name, about } = song;
+  const way = useQueue((s) => (!id || !s.choice.on || !s.waiting.has(id) ? '' : s.sending === id ? 'Going online' : 'Waiting to go online'));
   const label = `More for ${name}`;
   const items = () => menuOf(song, then);
   const onContextMenu = (e: MouseEvent) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, items(), label); };
   return (
     <li className="home-song" onContextMenu={onContextMenu}>
       <div className="home-picture"><Picture about={about} />{id && <PlayButton song={{ ...song, id }} />}</div>
-      <button type="button" className="home-open" onClick={() => open(song)}><span className="home-name">{name}</span><span className="dim">{about?.isImport && <><span className="home-from"><span className="sr-only">From </span>BandLab</span> · </>}{lineOf(song)}</span></button>
+      <button type="button" className="home-open" onClick={() => open(song)}><span className="home-name">{name}</span><span className="dim">{about?.isImport && <><span className="home-from"><span className="sr-only">From </span>BandLab</span> · </>}{lineOf(song, way)}</span></button>
       <Menu label={label} items={items}><Icon name="more" /></Menu>
     </li>
   );

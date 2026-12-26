@@ -12,7 +12,9 @@ import { formatSize, plural } from '../format.ts';
 import { Icon, Mark } from '../icons.tsx';
 import { LIBRARY_READY, LibraryLine } from '../library.tsx';
 import { AccountButton } from '../online/Account.tsx';
+import { UploadLine } from '../online/BandlabOnline.tsx';
 import { Glyph } from '../online/bits.tsx';
+import { useQueue, who } from '../online/queue.ts';
 import { refreshQuietly } from '../online/session.ts';
 import { Invitations, useLinks } from '../online/Songs.tsx';
 import { useOnline } from '../online/state.ts';
@@ -67,6 +69,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   const bands = useOnline((s) => s.bands.length > 0);
   const space = useSpace(songs);
   const signedIn = onlineAvailable && !!me;
+  const keepsOnline = useQueue((s) => s.choice.on) && !!who();
   const view = signedIn || !ONLINE_PLACES.some((p) => p.view === chosen) ? chosen : 'all';
   const asked = useBand((s) => s.id);
   const band = signedIn ? asked : null;
@@ -121,13 +124,14 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           </nav>
           <p className="dim">
             {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
-            Songs stay in this browser, on this {phone ? 'device' : 'computer'}. {onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'}
+            Songs stay in this browser, on this {phone ? 'device' : 'computer'}. {!onlineAvailable ? 'Nothing is uploaded.' : keepsOnline ? 'Only what you share goes online, and your songs from BandLab, which only you can open until you share one.' : 'Only what you share goes online.'}
           </p>
         </div>
         <main className="home-main">
           {notice && <p className="notice" role="alert">{notice}</p>}
           {problem && <div className="notice home-problem" role="alert"><p>Your songs can't be shown right now. {problem}</p><Button onClick={() => void refresh()}>Try again</Button></div>}
           {LIBRARY_READY && <LibraryLine songs={songs} changed={refresh} />}
+          {signedIn && <UploadLine songs={songs} />}
           {signedIn && <Invitations />}
           {band ? (
             <section aria-label="Band">

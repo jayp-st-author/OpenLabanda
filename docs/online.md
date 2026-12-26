@@ -82,6 +82,13 @@ In the examples the studio is at `https://example.github.io/studio/`. Its *origi
 
    Bands, profiles, published songs, copies and own sounds need no further value here, and nothing more at Backblaze.
 
+   Two more are possible, and neither is secret. Both are in GB, with a point and not a comma, and at least `1`. Missing, or anything else, they are what the table says:
+
+   | Name | Value | Without it |
+   | --- | --- | --- |
+   | `STORE_GB` | How much all sounds of everybody together may take. Above 10 it only helps when you pay Backblaze for more and raise the storage cap from step 2.5 too. Stay about 5 % below that cap | `9.5` |
+   | `DAY_GB` | How much may be sent in a day (UTC) before songs that go online by themselves wait for the next one | `9` |
+
 4. Press **Deploy**. When you change a value later, press **Redeploy** too, or nothing happens.
 5. Open the project's address with `/api` at the end, such as `https://example-doorman.vercel.app/api`. It should say `{"doorman":"here","missing":[]}`. Names in `missing` still need a value. This address is the *doorman address*.
 6. Now delete the key file from step 1.8 from your computer, also from the recycle bin. If it ever gets out, delete the key in the [Google Cloud console](https://console.cloud.google.com/iam-admin/serviceaccounts) and make a new one.
@@ -166,6 +173,10 @@ Everything is refused unless it is listed here. Everyone in the list has a verif
 - A copy is made from the song as it was when it was last published with copies allowed, not from the song as it is now. It is a private song of whoever opened it, and says whose it was. It stays when the original is taken down or deleted.
 - A copy of a song from BandLab doesn't say who worked on it there, nor what the import had to report. It does hold the song as it was when it came over, with takes that were removed since, because its sound depends on that. The Publish window says so.
 
+**Songs from BandLab that go online by themselves**
+
+- They are private to whoever brought them over, exactly like a song put online by hand, until that person invites someone.
+
 **Own sounds**
 
 - What someone keeps online under **Your sounds** is only for them, on every device where they sign in. Nobody else can see that it is there: not the people in their songs, and not an admin in the studio. Whoever runs the studio can get at it in the Firebase console and at Backblaze.
@@ -212,6 +223,10 @@ The browser writes edits, messages, presence and versions straight into the data
 - **Several accounts in one browser** see the same list under **Your sounds**. Each stored sound remembers the account it came from or was first sent to, and never goes up under another one. Sounds that were never sent go to whoever turns the switch on first. Someone who deletes a sound of another account deletes it from this browser only.
 - **When several devices change the same own sound at once,** the doorman replaces or takes away only exactly what it saw before. Each time a sound is put online it keeps its file under a new name, so a deletion that is still tidying up can't take the file from a sound that came back meanwhile.
 - The app asks the doorman for this list and never reads it from the database, so own sounds needed no new rules. A file that a song and an own sound share is stored once, if the same person sent it and owns the song. It goes when neither needs it.
+- **Songs from BandLab** (`src/ui/online/queue.ts`) go online by themselves, one after the other, for whoever is signed in and invited. This is on until someone turns it off, for each account and each browser by itself. Nothing is sent before the Library has said so for 20 seconds, or the choice was there in the dialog where the import starts. What waits isn't written down anywhere: it is every song from BandLab in this browser that isn't online, or not all of it. Songs that are still coming over wait, and one that was taken offline stays offline.
+- **One tab sends,** and it goes on after a reload, without a connection and in another tab when this one closes. Opening a song takes it away from the queue at once, and the open song sends the rest. As long as nobody has opened a song since it went online, what is in the browser counts, so a change made in between is an edit like any other. A song that fails is tried again later and holds up no other.
+- **The limit for a day** counts every sound that anyone asks room for, but only the queue waits for it. Sharing by hand always goes on. The doorman counts it in the same step as the room, under `store/day`, so that two at once can't pass it. A sound that was given up before any of it came is taken off again on the same day, once its links have run out. When the shared space is full, the queue looks again once an hour.
+- **Several accounts in one browser:** a song from BandLab belongs to the account that is signed in when the studio first sees it, and never goes online under another one. Songs that came while nobody was signed in belong to whoever signs in next.
 - **Leftovers.** Backblaze keeps every version of a file. The doorman counts all versions it finds when a sound is finished, and clears away the extra ones, a few with each new sound that anyone sends. In the same way it looks through the bucket, page by page. There it deletes objects older than a day that no file in the database belongs to, and versions of finished sounds that are older than an hour and aren't the ones the database names.
 - **Which bucket belongs to which database.** With the wrong database, every sound would look like a leftover. So before the first song, while the bucket is empty and the database knows no files, the doorman makes up an id. It writes it into the database under `bucket`, and leaves an empty object `studio/<id>` in the bucket. It looks for leftovers only while both are there and equal. If not, Vercel's log says so, and all else goes on.
 - A link can't be made to work only once: Backblaze's [Put Object](https://www.backblaze.com/apidocs/s3-put-object) doesn't list `If-None-Match` among the headers it takes. That is why parts are small and the caps matter.
@@ -220,11 +235,12 @@ The browser writes edits, messages, presence and versions straight into the data
 
 | What | At most |
 | --- | --- |
-| Sounds of everybody together | 9.5 GB (9,500,000,000 bytes), so that leftovers fit below Backblaze's 10 GB. Then the app says so, and songs go on without sending new sounds |
+| Sounds of everybody together | 9.5 GB (9,500,000,000 bytes) unless `STORE_GB` says otherwise, so that leftovers fit below Backblaze's 10 GB. Then the app says so, and songs go on without sending new sounds |
+| Sent in a day before the queue waits | 9 GB (9,000,000,000 bytes) of everybody together, unless `DAY_GB` says otherwise. The day begins at midnight UTC |
 | One sound | 1 GB |
 | Own sounds | 500 MB and 500 sounds a person (`OWN` and `OWN_SOUNDS` in the doorman). They count towards the 9.5 GB like every sound. A file that a song has too counts once there, but also towards the 500 MB. When 500 is reached, those whose file never came make room, a day after sending them was last begun |
 | Deleted own sounds that are remembered | The newest 500 a person. A device that wasn't used for longer than that sends an older one again |
-| Songs | 100 a person |
+| Songs | 500 a person |
 | Invitations without an answer | 50 a song or band |
 | Bands | 20 that one person owns, 30 people and 100 songs in each |
 | A published mix | 40 MB. It counts towards the 9.5 GB like every sound |

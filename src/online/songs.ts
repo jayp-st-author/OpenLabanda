@@ -22,7 +22,7 @@ export const songPeople = async (song: string) => peopleOf(await read(`members/$
 
 export async function songs(): Promise<OnlineSong[]> {
   const mine = Object.entries(await read<Record<string, Role>>(`mine/${(await person()).uid}`) ?? {});
-  const all = await Promise.all(mine.map(async ([id, role]): Promise<OnlineSong[]> => {
+  const about = async ([id, role]: [string, Role]): Promise<OnlineSong[]> => {
     try {
       const [song, at] = await Promise.all([read<{ title: string; by: string; band?: string; listen?: string; from?: { name: string; by: string } }>(`songs/${id}`), read<number>(`edits/${id}/at`)]);
       return song ? [{ id, role, name: song.title, owner: song.by, at: at ?? 0, band: song.band, listen: song.listen, from: song.from }] : [];
@@ -31,8 +31,11 @@ export async function songs(): Promise<OnlineSong[]> {
       if (e instanceof Refused && e.status === 403) return [];
       throw e;
     }
-  }));
-  return all.flat().sort((a, b) => b.at - a.at);
+  };
+  // Someone can have hundreds, and a browser gives up when it has too many requests at once.
+  const all: OnlineSong[] = [];
+  for (let i = 0; i < mine.length; i += 50) all.push(...(await Promise.all(mine.slice(i, i + 50).map(about))).flat());
+  return all.sort((a, b) => b.at - a.at);
 }
 /** `links`: how many open invitation links there are, with which they could leave and come in anew. */
 export const setRole = (song: string, who: string, role: Access) => ask<{ links?: number }>('role', { song, person: who, role });
@@ -41,10 +44,10 @@ export const removeMember = (song: string, who: string) => ask<{ links?: number 
 export const deleteSong = (song: string) => ask('delete', { song });
 export const setTitle = (song: string, title: string) => ask('title', { song, title });
 
-/** Puts a song online without its sounds. Send those with `upload`. */
-export async function newSong(doc: Project): Promise<string> {
+/** Puts a song online without its sounds. Send those with `upload`. `as`: only while that person is signed in. The same `key` never makes a second one. */
+export async function newSong(doc: Project, as?: string, key?: string): Promise<string> {
   const project = checkShared(doc);
-  const { song } = await ask<{ song: string }>('create', { title: project.name });
+  const { song } = await ask<{ song: string }>('create', { title: project.name, ...(key && { key }) }, { as });
   try { await saveVersion(song, { project, number: 0 }); } catch (e) {
     await deleteSong(song).catch(() => {});
     throw e;

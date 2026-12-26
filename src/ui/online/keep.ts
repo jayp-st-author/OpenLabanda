@@ -28,6 +28,10 @@ export interface Link {
   seen: number;
   /** A new name from the Library, for when the song is opened. */
   renamed?: string;
+  /** It went online from this browser, and not all of its sounds are known to be there. */
+  unsent?: boolean;
+  /** Nobody has opened it since, so the song's own storage has the newest of it. */
+  unopened?: boolean;
 }
 
 let opening: Promise<IDBDatabase> | null = null;
@@ -68,6 +72,11 @@ export const keep = {
     const link = links.get(id);
     link.onsuccess = () => { if (link.result) links.put({ ...link.result, renamed }, id); };
   }),
+  /** All of its sounds are online. */
+  sent: (id: Id) => transact<void>('readwrite', (links) => {
+    const link = links.get(id);
+    link.onsuccess = () => { if (link.result) links.put({ ...link.result, unsent: undefined }, id); };
+  }),
   drop: (id: Id, slot: string) => transact<void>('readwrite', (_, states) => { states.delete(keyOf(id, slot)); }),
   outbox: async (id: Id): Promise<Outgoing[]> => (await transact<(Outgoing & { id: Id })[]>('readonly', (_, _states, outbox) => outbox.getAll()))
     .filter((m) => m.id === id).map(({ id: _, ...m }) => m).sort((a, b) => (a.at < b.at ? -1 : 1)),
@@ -81,3 +90,32 @@ export const keep = {
     }
   }),
 };
+
+// --- Songs from BandLab that go online by themselves -------------------------------------------
+
+const BANDLAB = 'openlab:bandlab-online';
+/** What somebody chose in this browser. `told`: they know of it, and nothing is sent before. `making`: with which key a song was last asked for, until the answer is known. */
+export interface Choice { on: boolean; told: boolean; paused: boolean; making?: { id: Id; key: string } }
+/** `songs`: whose each is, so that it never goes up under another account. Empty: it was taken offline, or is somebody else's, and stays here. */
+interface Bandlab { people: Record<string, Partial<Choice>>; songs: Record<Id, string> }
+const bandlab = (): Bandlab => {
+  const none: Bandlab = { people: {}, songs: {} };
+  try { return { ...none, ...JSON.parse(globalThis.localStorage?.getItem(BANDLAB) ?? '{}') as Partial<Bandlab> }; } catch { return none; }
+};
+const write = (all: Bandlab): void => globalThis.localStorage?.setItem(BANDLAB, JSON.stringify(all));
+export const isChoice = (key: string | null): boolean => key === BANDLAB;
+export const choiceOf = (person: string | undefined): Choice => ({ on: true, told: false, paused: false, ...(person ? bandlab().people[person] : {}) });
+export function choose(person: string, change: Partial<Choice>): void {
+  const all = bandlab();
+  write({ ...all, people: { ...all.people, [person]: { ...all.people[person], ...change } } });
+}
+/** Those that are nobody's yet are now this person's. Returns whose each is. */
+export function claim(ids: Id[], person: string): Record<Id, string> {
+  const all = bandlab();
+  const free = ids.filter((id) => all.songs[id] === undefined);
+  if (!free.length) return all.songs;
+  const songs = { ...all.songs, ...Object.fromEntries(free.map((id) => [id, person])) };
+  write({ ...all, songs });
+  return songs;
+}
+export const stayOffline = (id: Id): void => { const all = bandlab(); write({ ...all, songs: { ...all.songs, [id]: '' } }); };

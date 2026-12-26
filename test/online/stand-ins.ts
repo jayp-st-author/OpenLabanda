@@ -175,13 +175,13 @@ export const listen = async (handle: (r: Request) => Promise<Response>): Promise
 };
 
 /** Doorman, database and bucket, with a clock that can be moved. */
-export function studio({ env, part, total, own }: { env?: Record<string, string>; part?: number; total?: number; own?: number } = {}) {
+export function studio({ env, part, total, day, own }: { env?: Record<string, string>; part?: number; total?: number; day?: number; own?: number } = {}) {
   const clock = { ahead: 0 };
   const now = () => Date.now() + clock.ahead;
   const database = new Database(now);
   const bucket = new Bucket(now);
   const net = network({ database: (r) => database.handle(r), bucket: (r) => bucket.handle(r) });
-  const door = doorman(settings(env), { fetch: net, now, ...(part ? { part } : {}), ...(total ? { total } : {}), ...(own ? { own } : {}) });
+  const door = doorman(settings(env), { fetch: net, now, ...(part ? { part } : {}), ...(total ? { total } : {}), ...(day ? { day } : {}), ...(own ? { own } : {}) });
   const ask = asker(door);
   return { clock, now, database, bucket, net, door, ask: (who: Who | string | null, body: Json) => ask(who && typeof who === 'object' ? tokenOf(who, {}, now()) : who, body) };
 }

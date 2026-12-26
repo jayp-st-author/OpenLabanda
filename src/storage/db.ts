@@ -179,6 +179,8 @@ async function locked(prefix: string, ours = false): Promise<Set<Id>> {
   const me = held.find((l) => l.name === probe)?.clientId;
   return new Set([...held, ...pending].flatMap(({ name, clientId }) => ((ours || clientId !== me) && name?.startsWith(prefix) ? [name.slice(prefix.length)] : [])));
 }
+/** Songs that are open in any tab, this one included. */
+export const openAnywhere = (): Promise<Set<Id>> => locked(songLock(''), true);
 /** Songs that other tabs have open, or are waiting to have for themselves. */
 const openElsewhere = () => locked(songLock(''));
 
