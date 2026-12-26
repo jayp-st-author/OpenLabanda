@@ -63,9 +63,9 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
 
 /**
  * Waits for the exporter in `tab`, which this page opened. `receiveLibrary` then answers it. False when the tab is gone
- * or `signal` ended it.
+ * or `signal` ended it. The extension's own greeting on a page that loads counts only while `isExpected`; a press always does.
  */
-export function awaitHello(win: Window, tab: Window, signal: AbortSignal): Promise<boolean> {
+export function awaitHello(win: Window, tab: Window, signal: AbortSignal, isExpected: () => boolean = () => true): Promise<boolean> {
   return new Promise((resolve) => {
     const over = (isThere: boolean) => {
       win.clearInterval(watch);
@@ -75,7 +75,8 @@ export function awaitHello(win: Window, tab: Window, signal: AbortSignal): Promi
     };
     const give = () => over(false);
     const onMessage = ({ source, origin, data }: MessageEvent<unknown>) => {
-      if (source === tab && origin === BANDLAB && isObject(data) && data.openlab === 1 && data.type === 'hello') over(true);
+      if (source !== tab || origin !== BANDLAB || !isObject(data) || data.openlab !== 1 || data.type !== 'hello') return;
+      if (data.quiet !== true || isExpected()) over(true);
     };
     win.addEventListener('message', onMessage);
     signal.addEventListener('abort', give);

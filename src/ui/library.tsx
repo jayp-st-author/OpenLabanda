@@ -65,22 +65,29 @@ export async function receiveSongs(win: Window = window, tab?: Window): Promise<
   const { screen, library } = useApp.getState();
   const text = stopped ?? (library && outcome(library));
   if (screen === 'studio' && text) toast({ text, tone: stopped ? 'error' : 'plain' });
+  // Another press in that tab brings what is new since.
+  if (tab) void waitFor(tab, win, null).catch(waitFailed);
 }
 
 let waiting = new AbortController();
-/** Waits for the exporter in BandLab's tab, which then sends everything here. */
-async function waitFor(tab: Window, win: Window, why: 'bookmark' | 'choosing'): Promise<void> {
+const waitFailed = (e: unknown) => { useApp.setState({ asking: null }); toastError(e); };
+/**
+ * Waits for the exporter in BandLab's tab, which then sends everything here. It goes on for as long as that tab is there,
+ * whatever is on the screen. Without a `why` nothing is said about it.
+ */
+async function waitFor(tab: Window, win: Window, why: 'bookmark' | 'choosing' | null): Promise<void> {
   waiting.abort();
   const { signal } = waiting = new AbortController();
   useApp.setState({ asking: why });
-  const isThere = await awaitHello(win, tab, signal);
+  const isThere = await awaitHello(win, tab, signal, () => !!useApp.getState().asking);
   if (signal.aborted) return;
   if (isThere) { await receiveSongs(win, tab); return; }
+  if (!useApp.getState().asking) return;
   useApp.setState({ asking: 'lost' });
   if (useApp.getState().screen === 'studio') toast({ text: ASKING.lost, tone: 'error' });
 }
+/** A press on the bookmark is still answered. */
 function stopWaiting(): void {
-  waiting.abort();
   useApp.setState({ asking: null });
   toLibrary();
 }
@@ -94,7 +101,7 @@ export async function openBandlab(win: Window = window): Promise<void> {
   closeDialog();
   useApp.setState({ library: null, notice: '' });
   // At once: the bookmark asks for little more than a second. A newer version of the studio is offered when this is over.
-  await waitFor(tab, win, 'bookmark').catch((e) => { useApp.setState({ asking: null }); toastError(e); });
+  await waitFor(tab, win, 'bookmark').catch(waitFailed);
 }
 
 const isHere = (n: number, all: number) => `${n} of ${plural(all, 'song')} ${n === 1 ? 'is' : 'are'} here`;

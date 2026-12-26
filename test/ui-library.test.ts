@@ -316,6 +316,63 @@ it('waits again when BandLab\'s tab goes to another page, and says so when it is
   expect(screen.text()).toBe('');
 });
 
+it('answers another press in BandLab\'s tab on every screen for as long as that tab is there', async () => {
+  vi.stubGlobal('navigator', {});
+  const p = opened();
+  const screen = strip();
+  void openBandlab(p.win);
+  await later();
+  /** One round, which finds these songs. */
+  const round = async (n: number, numbers: number[]) => {
+    p.say({ type: 'hello', quiet: false });
+    await expect.poll(() => p.heard('go')).toBe(n);
+    await expect.poll(() => p.heard('ready')).toBe(n);
+    p.say({ type: 'library', auto: true, songs: numbers.map((i) => songs[i]) });
+    await expect.poll(() => p.heard('have')).toBe(n);
+  };
+  const end = async () => {
+    p.say({ type: 'library-end', stopped: null, failed: [] });
+    await expect.poll(() => useApp.getState().library?.isOver).toBe(true);
+  };
+  await round(1, [0]);
+  send(p, 0);
+  await end();
+  // The extension greets on every page that loads, and nobody asked for more.
+  p.say({ type: 'hello', quiet: true });
+  await later();
+  expect([p.heard('go'), useApp.getState().asking]).toEqual([1, null]);
+
+  await openSaved((await db.list())[0]!.id);
+  await round(2, [1, 0]);
+  p.say({ type: 'hello', quiet: false });
+  await later();
+  expect(p.heard('go'), 'one at a time').toBe(2);
+  send(p, 1);
+  await end();
+  expect([useApp.getState().screen, (await db.list()).map((s) => s.name).sort()]).toEqual(['studio', ['One', 'Two']]);
+  await closeSong();
+
+  // Also after Stop, and after Cancel while it waited.
+  await round(3, [2]);
+  await later();
+  fire(screen.get('Stop'), 'onClick');
+  await expect.poll(() => useApp.getState().library).toBeNull();
+  await round(4, [2]);
+  p.say({ type: 'cancel', why: 'left' });
+  await expect.poll(async () => { await later(); return screen.text(); }).toContain('Press the bookmark');
+  fire(screen.get('Cancel'), 'onClick');
+  p.say({ type: 'hello', quiet: true });
+  await later();
+  expect(p.heard('go')).toBe(4);
+  await round(5, [2]);
+  await end();
+
+  p.t.bandlab.self.closed = true;
+  p.t.openlab.tick();
+  await later();
+  expect([useApp.getState().asking, p.t.openlab.isQuiet()], 'nothing to say about it').toEqual([null, true]);
+});
+
 it('shows the bookmark first, and goes straight to BandLab once something came over with it', async () => {
   const open = vi.fn(() => null);
   Object.assign(globalThis, { open });

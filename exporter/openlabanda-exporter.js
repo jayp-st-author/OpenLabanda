@@ -201,14 +201,16 @@ function createZip(write, at = 0) {
 
 /**
  * Asks the studio that opened this tab whether it waits for BandLab's songs. Nobody else can hear that or answer.
- * @param {any} win @param {string} address @param {number} [tries] @param {number} [ms] between them
+ * @param {any} win @param {string} address @param {boolean} [isQuiet] whether nobody has pressed anything. After a change of
+ * page the studio may still be finishing a song, and a page that loads can wait for that. A person can't.
  * @returns {Promise<{ deleted: string[] } | null>} the ids of songs that were deleted there, or null without an answer.
  * Rejects when another tab of the studio is at it.
  */
-function knock(win, address, tries = 3, ms = 400) {
+function knock(win, address, isQuiet = false) {
   const { opener } = win;
   if (!opener) return Promise.resolve(null);
   const { origin } = new URL(address);
+  let tries = isQuiet ? 40 : 3;
   return new Promise((resolve, reject) => {
     const over = (/** @type {{ deleted: string[] } | null} */ answer) => {
       win.clearInterval(timer);
@@ -220,9 +222,9 @@ function knock(win, address, tries = 3, ms = 400) {
       if (data.type === 'taken') { reject(new Error(TAKEN)); over(null); }
       if (data.type === 'go') over({ deleted: Array.isArray(data.deleted) ? data.deleted : [] });
     };
-    const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello' }, origin); else over(null); };
+    const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello', quiet: isQuiet }, origin); else over(null); };
     win.addEventListener('message', hear);
-    const timer = win.setInterval(hello, ms);
+    const timer = win.setInterval(hello, isQuiet ? 1000 : 400);
     hello();
   });
 }
@@ -1050,9 +1052,11 @@ function openPanel(win = globalThis, settings = {}) {
   const isQuiet = win.openlabandaQuiet === true;
   delete win.openlabandaQuiet;
   if (win.location.hostname !== 'www.bandlab.com') return isQuiet ? undefined : win.alert('Open your project or your Library on www.bandlab.com first, then start the exporter there.');
+  const open = win.document.getElementById(ID);
+  // The studio would wait for a window that is busy, or that somebody is choosing songs in.
+  if (open && !open.quit) return isQuiet ? undefined : open.focus();
   if (win.opener && !revisionIdFrom(win.location.href)) {
-    // After a change of page the studio may still be finishing a song, and a page that loads can wait for that. A person can't.
-    knock(win, settings.openlab ?? OPENLAB, ...(isQuiet ? [40, 1000] : [])).then(
+    knock(win, settings.openlab ?? OPENLAB, isQuiet).then(
       (asked) => { if (asked || !isQuiet) showPanel(win, settings, asked); },
       (error) => { if (!isQuiet) win.alert(error.message); },
     );
@@ -1063,7 +1067,8 @@ function openPanel(win = globalThis, settings = {}) {
 function showPanel(win, settings, asked) {
   const doc = win.document;
   const open = doc.getElementById(ID);
-  if (open) return open.focus();
+  if (open && !(asked && open.quit)) return open.focus();
+  open?.quit();
 
   const el = (/** @type {string} */ tag, /** @type {any} */ props = {}, /** @type {any[]} */ ...children) => {
     const node = Object.assign(doc.createElement(tag), props);
@@ -1363,8 +1368,6 @@ function showPanel(win, settings, asked) {
   };
   /** It goes on when songs are to be chosen from it. @type {Promise<string> | undefined} */
   let listing;
-  /** Ends the line to the studio's tab of the time before, which would answer that it was stopped. */
-  let line = new AbortController();
 
   /** The chosen songs. With `everything`, all of them as soon as they are listed, except those that were deleted in the studio. */
   async function runLibrary(everything = false) {
@@ -1372,8 +1375,8 @@ function showPanel(win, settings, asked) {
     const job = running = new AbortController();
     const { signal } = job;
     const openlab = settings.openlab ?? OPENLAB;
-    line.abort();
-    line = new AbortController();
+    host.quit = null;
+    const line = new AbortController();
     // The studio's tab may have gone on to something else since. When another one is at it, a new tab says so.
     if (asked && !everything && !await knock(win, openlab).catch(() => null)) asked = null;
     const tab = asked ? win.opener : win.open(`${openlab}#receive-library`, '_blank');
@@ -1458,6 +1461,10 @@ function showPanel(win, settings, asked) {
     } finally {
       running = null;
       timers.end();
+      // Or it would tell the studio the next time that it was stopped.
+      line.abort();
+      // From now on another press may begin anew, but not while somebody chooses songs.
+      if (signal.reason?.why !== 'choosing') host.quit = leave;
       setBusy(false);
       // What it does was read before the first time, and the list needs the space.
       about.hidden = room.hidden = true;

@@ -187,11 +187,11 @@ Both sides check `event.source` and `event.origin`. OpenLabanda.Studio accepts o
 
 | From | `type` | Also holds | |
 |---|---|---|---|
-| Exporter | `hello` | | To the tab that opened this one, up to three times in 1.2 seconds. From the extension, which runs when a page loads, once a second for up to 40 seconds. Not on the page of a single song |
+| Exporter | `hello` | `quiet` | To the tab that opened this one, up to three times in 1.2 seconds. From the extension, which runs when a page loads, once a second for up to 40 seconds, and with `quiet: true` because nobody pressed anything. Not on the page of a single song |
 | OpenLabanda.Studio | `go` | `deleted` | BandLab's ids of songs and versions that were deleted in the studio |
 | OpenLabanda.Studio | `taken` | | Instead of `go`: another tab is already receiving a library. The exporter lists nothing |
 
-`awaitHello` in `src/import/receive.ts` waits for `hello`, and `receiveLibrary` in `src/import/library.ts` sends `go` once this tab is the only one that receives. The receiver is `knock` in `exporter/core.js`. OpenLabanda.Studio answers only while it waits, only to `https://www.bandlab.com`, and only to the very window it opened. The exporter takes the answer only from its opener at OpenLabanda.Studio's exact origin. After `go` everything is as below, with the two tabs' roles unchanged: `ready` comes next. Without an answer the exporter shows its list and opens a tab of its own. That is also what happens when signing in cut the two tabs apart. *Which sign-ins do that is not measured.*
+`awaitHello` in `src/import/receive.ts` waits for `hello`, and `receiveLibrary` in `src/import/library.ts` sends `go` once this tab is the only one that receives. The receiver is `knock` in `exporter/core.js`. OpenLabanda.Studio answers a press for as long as the tab it opened is there and no library is coming over, on every screen, and a `quiet` one only while its Library says that it waits. It answers only to `https://www.bandlab.com`, and only to the very window it opened. The exporter takes the answer only from its opener at OpenLabanda.Studio's exact origin. After `go` everything is as below, with the two tabs' roles unchanged: `ready` comes next. Without an answer the exporter shows its list and opens a tab of its own. That is also what happens when signing in cut the two tabs apart. *Which sign-ins do that is not measured.*
 
 A `cancel` from the exporter can have a `why`: `left` when its page went elsewhere, `choosing` when somebody wants to choose the songs. Then OpenLabanda.Studio waits for the next `hello`.
 

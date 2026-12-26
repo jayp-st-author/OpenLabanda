@@ -778,20 +778,22 @@ async function panel(site: Awaited<ReturnType<typeof mock>>, more: object | ((t:
   const { win, call } = page();
   const watched = win.XMLHttpRequest.prototype.open;
   const opened: string[] = [];
-  openPanel({
+  const bandlabPage = {
     ...t.bandlab.self, ...win, setTimeout: () => 0,
     open: (address: string) => { opened.push(address); return t.openlabHandle; },
     CSSStyleSheet: class { replaceSync() {} }, URL: { createObjectURL: (b: Blob) => { blob = b; return 'blob:x'; }, revokeObjectURL() {} },
-    document: { body, getElementById: () => null, createElement: (tag: string) => {
+    document: { body, getElementById: (id: string) => body.children.find((e) => e.id === id && e.tag !== 'removed') ?? null, createElement: (tag: string) => {
       const e = tag === 'iframe' ? new Frame(tag) : new Element(tag);
       if (tag === 'a') links.push(e);
       if (e instanceof Frame) frames.push(e);
       return e;
     } },
     ...(typeof more === 'function' ? more(t) : more),
-  }, { ...site.settings, openlab: `${OPENLAB}/studio/` });
+  };
+  const press = () => openPanel(bandlabPage, { ...site.settings, openlab: `${OPENLAB}/studio/` });
+  press();
   const find = (text: string) => body.all().find((e) => e.textContent === text)!;
-  return { ...t, body, saved: () => links.filter((e) => 'download' in e), find, call, opened, frames, isUntouched: () => win.XMLHttpRequest.prototype.open === watched, blob: () => blob, status: () => body.all().find((e) => e.attributes.role === 'status')!.textContent };
+  return { ...t, body, press, saved: () => links.filter((e) => 'download' in e), find, call, opened, frames, isUntouched: () => win.XMLHttpRequest.prototype.open === watched, blob: () => blob, status: () => body.all().find((e) => e.attributes.role === 'status')!.textContent };
 }
 
 test('the panel explains, waits for a click, then sends the song to OpenLabanda.Studio', async () => {
@@ -1276,6 +1278,26 @@ test('songs can be chosen instead, and then go into the same tab', async () => {
   expect(await p.receive()).toBeNull();
   expect(p.log.findLast(({ data }) => data.type === 'library')!.data).toMatchObject({ auto: false, songs: [{ revisionId: 'rev-000001' }] });
   expect(p.opened).toEqual([]);
+});
+
+test('another press after the end brings what is new, and one while songs are chosen changes nothing', async () => {
+  const p = await askedPanel(['Tune']);
+  await p.wait();
+  expect(await p.receive()).toBeNull();
+  await expect.poll(p.status).toContain('Go on in its tab.');
+  const [first] = p.body.children;
+  const again = p.wait();
+  p.press();
+  expect(await again).toBe(true);
+  p.onPost((data) => { if (data.type === 'library') queueMicrotask(() => void p.body.all().findLast((e) => e.textContent === 'Choose songs instead')!.click()); });
+  expect(await p.receive()).toContain('choosing songs');
+  expect(p.log.filter(({ data }) => data.type === 'library').map(({ data }) => data.auto)).toEqual([true, true]);
+  expect(first!.tag, 'one window').toBe('removed');
+  await new Promise((r) => setTimeout(r, 20));
+  const said = p.log.length;
+  p.press();
+  await new Promise((r) => setTimeout(r, 20));
+  expect([p.log.length, p.opened]).toEqual([said, []]);
 });
 
 test('when another tab of the studio is at it, it says so and lists nothing', async () => {
