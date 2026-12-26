@@ -39,7 +39,8 @@ const { keep, choose } = await import('../src/ui/online/keep.ts');
 const { endSharing, putOnline, watchRoom } = await import('../src/ui/online/room.ts');
 const { choice, pace, stir: stirAgain, useQueue, watchQueue } = await import('../src/ui/online/queue.ts');
 const { KeepBandlabOnline, UploadLine } = await import('../src/ui/online/BandlabOnline.tsx');
-const { db } = await import('../src/ui/session.ts');
+const { SendToOpenLabanda } = await import('../src/ui/bookmarklet.tsx');
+const { db, useView } = await import('../src/ui/session.ts');
 const { closeSong, openSaved } = await import('../src/ui/song.ts');
 watchRoom();
 Object.assign(pace, { look: 5, wait: 40, idle: 200 });
@@ -553,6 +554,24 @@ it('sends nothing before the line was there to be read, and nothing after "Not n
   useOnline.setState({ me: { ...account(olga), invited: false } });
   refresh();
   expect([s1.text(), box.text()]).toEqual(['', '']);
+});
+
+it('on a phone it says that songs come by themselves to whoever is signed in, and has no switch', () => {
+  useView.setState({ size: 'phone' });
+  try {
+    const way = show(SendToOpenLabanda, {});
+    useOnline.setState({ me: { ...account(olga), invited: false } });
+    refresh();
+    expect(way.text()).toContain('choose Export project file');
+    useOnline.setState({ me: account(olga) });
+    refresh();
+    expect(way.text()).toContain('signed in to the same account. They then show up here by themselves.');
+    expect(way.text()).not.toContain('Export project file');
+    const box = show(KeepBandlabOnline, {});
+    expect(box.text()).toBe('');
+    box.close();
+    expect(useQueue.getState().choice.told, 'nobody saw it').toBe(false);
+  } finally { useView.setState({ size: 'wide' }); }
 });
 
 it('starts once the line has been there for twenty seconds, counting only while it can be seen', async () => {

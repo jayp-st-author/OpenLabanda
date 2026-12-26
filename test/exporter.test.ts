@@ -855,9 +855,13 @@ test('reads the list of a library to its end, slowly, one page at a time', async
   const pages = await listed(site);
   expect(pages.map((x) => x.length)).toEqual([30, 30, 5]);
   expect(new Set(pages.flat().map((x) => x.id)).size).toBe(65);
-  expect(site.calls.map((c) => c.path)).toEqual(['limit=30', 'after=30&limit=30', 'after=60&limit=30'].map((q) => `/api/v1.3/users/${ME}/songs?${q}`));
+  expect(site.calls.map((c) => c.path)).toEqual(['limit=100', 'after=30&limit=100', 'after=60&limit=100'].map((q) => `/api/v1.3/users/${ME}/songs?${q}`));
   expect(site.calls.map((c) => c.at)).toEqual([0, 1200, 2400]);
   expect(site.calls.every((c) => c.headers.authorization === SECRET)).toBe(true);
+  // When BandLab refuses pages larger than its own, those do.
+  const strict = await mock((c, n) => (c.path.includes('limit=100') ? { status: 400 } : songsOf([{ name: 'One' }])(c, n)));
+  expect((await listed(strict)).flat().map((x) => x.title)).toEqual(['One']);
+  expect(strict.calls.map((c) => [c.path.split('?')[1], c.at])).toEqual([['limit=100', 0], ['limit=30', 1200]]);
   // Exactly one page, and nothing says that there is no other.
   const full = Array.from({ length: 30 }, (_, i) => ({ id: `song-${idOf(i)}`, name: 'x' }));
   const even = await mock((c) => ({ json: { data: c.path.includes('after') ? [] : full, paging: { cursors: { after: 'next' }, limit: 30 } } }));
@@ -982,7 +986,7 @@ test('brings a library over, shows where it is, and says what is missing', async
     const db = new ProjectDb();
     const estimate = async () => ({ quota: 600e6, usage: 300e6 });
     const receive = (p: Awaited<ReturnType<typeof libraryPanel>>) => receiveLibrary(Object.assign(p.openlab.self, { navigator: { storage: { estimate } } }) as unknown as Window, db, deps, () => {}, new AbortController().signal);
-    const p = await libraryPanel(['Tune', 'Gone', 'Unticked']);
+    const p = await libraryPanel([{ name: 'Tune', modifiedOn: '2026-11-02T10:00:00Z' }, 'Gone', 'Unticked']);
     p.boxes()[2]!.checked = false;
     const seen = new Set<string>();
     const watch = setInterval(() => seen.add(p.words()), 1);
@@ -993,24 +997,26 @@ test('brings a library over, shows where it is, and says what is missing', async
     await sending;
     const during = [...seen].join(' ');
     for (const part of ['Looking up 1 of 2', 'Looking up 2 of 2', 'Song 1 of 2: Tune', 'Track 1 of 2: \'Vox\'', 'Stop', 'Everything that came over is kept', 'about 0.3 GB free', 'may be too little, because about 0.5 GB']) expect(during).toContain(part);
-    expect(p.log.find(({ data }) => data.type === 'library')!.data).toMatchObject({ songs: [{ revisionId: 'rev-000001', title: 'Tune' }, { title: 'Gone' }] });
+    expect(p.log.find(({ data }) => data.type === 'list')!.data).toMatchObject({ songs: [{ id: 'song-000001', title: 'Tune' }, { title: 'Gone' }] });
     expect(p.status()).toBe('1 of 2 songs are in OpenLabanda.Studio. Something is missing. The songs at the top of the list say what. The button tries that again.');
     const row = p.boxes()[0]!;
     expect(p.rows().map((r) => r.all().filter((e) => !e.hidden && !e.children.length).map((e) => e.textContent).filter(Boolean).join(': ')))
-      .toEqual([expect.stringMatching(/^Gone: BandLab didn't find this project/), 'Tune: Already there', 'Unticked']);
+      .toEqual([expect.stringMatching(/^Gone: BandLab didn't find this project/), expect.stringMatching(/^Tune: .*Already there$/), 'Unticked']);
     const about = p.all().find((e) => e.children.some((c) => c.children.some((x) => x.textContent.includes('terms restrict'))))!;
     expect([row.checked, about.hidden]).toEqual([true, true]);
     expect(p.main().hidden).toBe(false);
     expect([p.frames.length, p.isUntouched()], 'signed in once').toEqual([1, true]);
 
     // The second time it learns that the first is there, and stopping leaves everything ready to go on.
-    const again = await libraryPanel(['Tune', 'Other']);
+    const again = await libraryPanel([{ name: 'Tune', modifiedOn: '2026-11-02T10:00:00Z' }, 'Other']);
+    let words = '';
+    again.onPost((data) => { if (data.type === 'library') queueMicrotask(() => { words = again.words(); void again.find('Stop').click(); }); });
     const more = again.main().click();
     const over = receive(again);
-    await expect.poll(() => again.words(), { interval: 1 }).toContain('Already there');
-    await again.find('Stop').click();
     await more;
     await over;
+    expect(words).toContain('Already there');
+    expect(again.site.calls.some((c) => c.path.endsWith('/songs/song-000001')), 'it hasn\'t changed').toBe(false);
     expect(again.status()).toBe('Stopped. Everything that came over is kept. The button goes on from there.');
     expect(again.main().hidden).toBe(false);
   } finally { vi.unstubAllGlobals(); }
@@ -1045,13 +1051,14 @@ test('a song that can\'t be looked up is named, and the others come over at the 
   expect([p.site.isPaced(), p.frames.length], 'signed in once for the list and the songs').toEqual([true, 1]);
 });
 
-test('three songs in a row that can\'t be looked up, or a long pause, end it before anything is sent', async () => {
+test('with an older studio, three songs in a row that can\'t be looked up, or a long pause, end it before anything is sent', async () => {
   const p = await libraryPanel(['A', 'B', 'C', 'D'], (c) => (c.path.includes('/songs/') ? { status: 404 } : undefined));
-  await p.main().click();
+  const begin = async (x: typeof p) => { const over = x.main().click(); x.bandlab.hear(x.openlabHandle, OPENLAB, { openlab: 1, type: 'ready' }); await over; };
+  await begin(p);
   expect(p.status()).toMatch(/^Three songs in a row could not be looked up: 'A', 'B', 'C'\. Try again later, or untick them/);
   expect(p.status()).not.toContain('older version');
   const q = await libraryPanel(['A', 'B'], (c) => (c.path.includes('/songs/') ? { status: 429, headers: { 'Retry-After': '3600' } } : undefined));
-  await q.main().click();
+  await begin(q);
   expect(q.status()).toContain('asked for a pause of 60 minutes');
   for (const x of [p, q]) expect(x.log.map(({ data }) => data.type)).toEqual(['cancel']);
 });

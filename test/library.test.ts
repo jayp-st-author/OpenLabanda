@@ -1,7 +1,7 @@
 /** A whole library of made-up songs on its way from BandLab's tab: the exporter's queue and the studio's receiver, together. */
 import { createHash } from 'node:crypto';
 import { afterAll, beforeEach, expect, test, vi } from 'vitest';
-import { awake, exportLibrary, exportSong, tabSink } from '../exporter/core.js';
+import { awake, exportLibrary, exportSong, libraryPace, listSongs, tabSink } from '../exporter/core.js';
 import { effectForBandlab, resolveParams } from '../src/effects/registry.ts';
 import { type BandlabExport, importBandlab } from '../src/import/bandlab/import.ts';
 import { finishImport } from '../src/import/finish.ts';
@@ -11,7 +11,7 @@ import type { Project } from '../src/model/types.ts';
 import { awaitHello, receiveBandlab } from '../src/import/receive.ts';
 import { ProjectDb } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
-import { madeUpAnswer } from './fixtures/made-up-bandlab.ts';
+import { madeUpAnswer, madeUpSongs } from './fixtures/made-up-bandlab.ts';
 import { deps as standIns } from './fixtures/stand-ins.ts';
 import { OPENLAB, twoTabs } from './fixtures/two-tabs.ts';
 
@@ -63,6 +63,8 @@ beforeEach(() => {
   vi.stubGlobal('indexedDB', fake.factory());
   // Locks would outlive a tab that a test closes.
   vi.stubGlobal('navigator', undefined);
+  // Another test's deleted songs.
+  vi.stubGlobal('localStorage', undefined);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterAll(() => vi.unstubAllGlobals());
@@ -919,4 +921,177 @@ test('a song whose older version was deleted is still welcome in its next one', 
   expect(await db.deletedAtBandlab()).toEqual(['made-up-1']);
   await db.bin(next!);
   expect((await db.deletedAtBandlab()).sort()).toEqual(['made-up-1', 'made-up-2', 'song-made-up']);
+});
+
+// --- Songs that come over while the others are still being looked up ------------------------------
+
+const DAY = 86_400_000;
+/** When made-up song `n` last changed, as the list of BandLab says it. */
+const changedAt = (n: number) => new Date(Date.UTC(2026, 10, 30) - n * DAY).toISOString();
+/** A whole press of the bookmark: the list, and then the songs, as exporter/panel.js does it. */
+function press(count: number, { db = newTab(), changed = 0, oldStudio = false, reply = undefined as ((path: string) => Reply) | undefined } = {}) {
+  const site = bandlab(reply);
+  const { fetch: answer } = site.settings;
+  site.settings.fetch = async (...args) => {
+    const url = new URL(String(args[0]));
+    const res = await answer(...args);
+    if (!/\/songs(\/|$)/.test(url.pathname) || reply?.(url.pathname)) return res;
+    const text = JSON.stringify(madeUpSongs(url.pathname, url.searchParams, count));
+    // A song that changed has a newer version.
+    return Response.json(JSON.parse(changed ? text.replaceAll(changedAt(changed), '2026-12-24T10:00:00.000Z').replace(`"id":"made-up-${changed}"`, `"id":"made-up-9${changed}"`) : text));
+  };
+  const t = twoTabs();
+  const job = new AbortController();
+  const stop = new AbortController();
+  const states: LibraryState[] = [];
+  /** An older studio says nothing of a list. */
+  const win = !oldStudio ? t.bandlab.self : { ...t.bandlab.self, addEventListener: (type: string, f: (e: { data: object }) => void) => (
+    t.bandlab.self.addEventListener(type, (e) => f({ ...e, data: { ...e.data as object, list: undefined } }))) };
+  const sink = tabSink(win, t.openlabHandle, `${OPENLAB}/studio/`, job, undefined, () => 0);
+  const received = receiveLibrary(t.openlab.self as unknown as Window, db, deps, (s) => states.push(s), stop.signal);
+  const net = { ...site.settings, base: `${BANDLAB}/api`, pace: libraryPace() };
+  const sent = (async () => {
+    const songs = [];
+    for await (const page of listSongs({ userId: 'made-up-me', ...net })) songs.push(...page);
+    return exportLibrary({ songs: songs.map(({ id, title, modifiedOn }) => ({ id, title, modifiedOn })), sink, auto: true, signal: job.signal, ...net });
+  })();
+  sent.catch(() => {});
+  const data = (type: string) => t.log.map((m) => m.data).filter((d) => d.type === type);
+  return { t, db, site, stop, states, received, sent, data, last: () => states.at(-1)!, lookUps: () => site.calls.filter((c) => c.path.includes('/songs/')).map((c) => c.path.split('/').at(-1)) };
+}
+/** As if these had come over: everything of them is here. */
+async function comeBefore(db: ProjectDb, numbers: number[], more: (n: number) => object = (n) => ({ modifiedOn: changedAt(n) })) {
+  await db.originals();
+  for (const n of numbers) {
+    fake.stores.get('originals')!.set(`made-up-${n}`, {
+      revisionId: `made-up-${n}`, title: `Tune ${n}`, revision: new Blob(['{}']), manifest: { song: { id: `song-made-up-${n}` } }, files: {}, received: '2026-12-01T00:00:00.000Z',
+      done: 'all', due: false, project: `song of ${n}`, madeAt: 1, ...more(n),
+    });
+  }
+}
+/** All three are here with everything, once each. */
+const expectWhole = async (db: ProjectDb) => expect([(await db.originals()).map((o) => o.done), (await db.list()).length]).toEqual([['all', 'all', 'all'], 3]);
+const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+test('the first of five hundred songs is sent after a handful of requests, and how many are new isn\'t claimed', async () => {
+  const run = press(500);
+  let at = -1;
+  run.t.onPost((d) => { if (d.type === 'begin' && at < 0) { at = run.site.time(); run.stop.abort(); } });
+  await expect(run.sent).rejects.toThrow('stopped');
+  await run.received;
+  expect(run.data('begin')[0]).toMatchObject({ revisionId: 'made-up-1', part: 'project' });
+  expect(run.lookUps()).toEqual(['song-made-up-1']);
+  // Five pages of the list, the song's newest version, and the song.
+  expect([run.site.api().length, at]).toEqual([7, 7200]);
+  const during = run.states.filter((s) => s.songs.length && !s.isEnding);
+  expect(during.map((s) => s.looking?.of)).toEqual(during.map(() => 500));
+  expect(during.at(-1)!.looking!.at).toBe(1);
+});
+
+test('when nothing changed only the list is asked for, also with five hundred songs', async () => {
+  const db = newTab();
+  await comeBefore(db, upTo(500));
+  const run = press(500, { db });
+  expect([await run.sent, await run.received]).toEqual([{ came: 500, stopped: null, failed: [] }, null]);
+  expect(run.site.calls.map((c) => c.path)).toEqual(Array.from({ length: 5 }, () => '/api/users/made-up-me/songs'));
+  expect(run.site.time()).toBeLessThan(10_000);
+  expect([run.last().songs.length, run.last().here, run.last().looking, run.last().songs.every((s) => s.state === 'ready')]).toEqual([500, 500, null, true]);
+});
+
+test('one changed song among five hundred comes, and only that one is looked up', async () => {
+  const db = newTab();
+  await comeBefore(db, upTo(500));
+  const run = press(500, { db, changed: 321 });
+  expect([await run.sent, await run.received]).toEqual([{ came: 500, stopped: null, failed: [] }, null]);
+  expect(run.lookUps()).toEqual(['song-made-up-321']);
+  expect(run.data('begin').map((d) => [d.revisionId, d.part])).toEqual([['made-up-9321', 'project'], ['made-up-9321', 'renders']]);
+  expect([run.last().here, run.last().songs.filter((s) => s.state === 'ready').length, run.last().looking]).toEqual([499, 500, null]);
+  expect(await db.original('made-up-9321')).toMatchObject({ done: 'all', modifiedOn: '2026-12-24T10:00:00.000Z' });
+});
+
+test('songs that came over are known the next time, and those from before that was kept are looked up once', async () => {
+  const db = newTab();
+  const first = press(3, { db });
+  expect([await first.sent, await first.received]).toEqual([{ came: 3, stopped: null, failed: [] }, null]);
+  await expectWhole(db);
+  const second = press(3, { db });
+  await second.sent;
+  await second.received;
+  expect(second.site.calls).toHaveLength(1);
+  await expectWhole(db);
+
+  for (const id of ['made-up-1', 'made-up-2']) await db.changeOriginal(id, (now) => ({ ...now!, modifiedOn: undefined }));
+  const older = press(3, { db });
+  await older.sent;
+  await older.received;
+  expect([older.lookUps(), older.data('begin').length, older.last().here]).toEqual([['song-made-up-1', 'song-made-up-2'], 0, 3]);
+  const last = press(3, { db });
+  await last.sent;
+  await last.received;
+  expect(last.site.calls).toHaveLength(1);
+});
+
+test('new songs go before those that only have to be looked up again, and one that lacks parts gets them', async () => {
+  const db = newTab();
+  await comeBefore(db, [1, 2, 3], () => ({}));
+  await db.changeOriginal('made-up-3', (now) => ({ ...now!, done: 'project', modifiedOn: changedAt(3) }));
+  const run = press(5, { db });
+  expect(await run.sent).toMatchObject({ came: 5, stopped: null, failed: [] });
+  await run.received;
+  expect(run.lookUps()).toEqual([4, 5, 1, 2, 3].map((n) => `song-made-up-${n}`));
+  expect(run.data('begin').map((d) => `${d.revisionId} ${d.part}`)).toEqual(['made-up-4 project', 'made-up-5 project', 'made-up-4 renders', 'made-up-5 renders', 'made-up-3 renders']);
+  const { calls } = run.site;
+  const api = calls.filter((c) => c.path.startsWith('/api/'));
+  api.slice(1).forEach((c, i) => expect(c.at - api[i]!.at).toBeGreaterThanOrEqual(1200));
+  const { fraction } = run.states.reduce((a, b) => { expect(b.fraction).toBeGreaterThanOrEqual(a.fraction); return b; });
+  expect([fraction <= 1, run.last().here]).toEqual([true, 3]);
+});
+
+test('a song that can\'t be looked up is named while the others come, and three in a row or two refused sign-ins end it', async () => {
+  const one = press(3, { reply: (path) => (path.endsWith('/song-made-up-2') ? { status: 404 } : undefined) });
+  expect(await one.sent).toEqual({ came: 2, stopped: null, failed: [{ revisionId: 'song-made-up-2', title: 'Tune 2', reason: expect.stringContaining('didn\'t find this song') }] });
+  await one.received;
+  expect(one.last().songs.map((s) => [s.state, !!s.reason])).toEqual([['ready', false], ['failed', true], ['ready', false]]);
+  fake = new FakeDb();
+  vi.stubGlobal('indexedDB', fake.factory());
+  const none = press(6, { reply: (path) => (path.includes('/songs/') ? { status: 404 } : undefined) });
+  expect(await none.sent).toMatchObject({ came: 0, stopped: expect.stringContaining('Three songs in a row') });
+  expect([none.lookUps().length, await none.received]).toEqual([3, expect.stringContaining('Three songs in a row')]);
+  const out = press(6, { reply: (path) => (path.includes('/songs/') ? { status: 401 } : undefined) });
+  expect(await out.sent).toEqual({ came: 0, stopped: expect.stringContaining('did not accept your sign-in'), failed: [] });
+  expect(new Set(out.lookUps()).size).toBe(2);
+});
+
+test('a deleted song stays away, also when only its version is known', async () => {
+  const kept = new Map([['openlab:deleted', '["made-up-2"]']]);
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+  const run = press(3);
+  expect([await run.sent, await run.received]).toEqual([{ came: 2, stopped: null, failed: [] }, null]);
+  expect([run.data('begin').some((d) => d.revisionId === 'made-up-2'), run.last().songs.map((s) => s.title)]).toEqual([false, ['Tune 1', 'Tune 3']]);
+});
+
+test('an older studio gets all songs at once when all are looked up, and hears until then that this tab is at work', async () => {
+  // A second passes while the songs are looked up.
+  const run: ReturnType<typeof press> = press(3, { oldStudio: true, reply: (path) => { if (path.endsWith('/song-made-up-2')) run.t.openlab.tick(); return undefined; } });
+  expect([await run.sent, await run.received]).toEqual([{ came: 3, stopped: null, failed: [] }, null]);
+  expect([run.data('list').length, run.data('library').length, run.data('busy').length > 0]).toEqual([0, 1, true]);
+  expect(run.data('library')[0]!.songs).toHaveLength(3);
+  await expectWhole(run.db);
+});
+
+const list = { type: 'list', songs: upTo(3).map((n) => ({ id: `song-made-up-${n}`, title: `Tune ${n}`, modifiedOn: changedAt(n) })) };
+const seen = (n: number, revisionId = `made-up-${n}`) => ({ type: 'library', songs: [{ id: `song-made-up-${n}`, revisionId, title: 'x' }] });
+test.each<[string, object[], object[]]>([
+  ['a list that is none', [{ ...list, songs: 'x' }], []], ['an empty list', [{ ...list, songs: [] }], []], ['an odd id', [{ ...list, songs: [{ ...list.songs[0], id: '../me' }] }], []],
+  ['a date that is no text', [{ ...list, songs: [{ ...list.songs[0], modifiedOn: 5 }] }], []], ['a song twice', [{ ...list, songs: [list.songs[0], list.songs[0]] }], []],
+  ['a second list', [list, list], []], ['a version before the answer', [list, seen(1)], []], ['a song that wasn\'t listed', [list], [seen(4)]],
+  ['a song that was looked up before', [list], [seen(1), seen(1, 'made-up-7')]], ['one version for two songs', [list], [seen(1), seen(2, 'made-up-1')]],
+])('OpenLabanda.Studio refuses %s among songs that aren\'t looked up yet', async (_, messages, later) => {
+  const t = twoTabs();
+  const over = receiveLibrary(t.openlab.self as unknown as Window, newTab(), deps, () => {}, new AbortController().signal);
+  for (const m of messages) t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...m });
+  if (later.length) await vi.waitFor(() => expect(t.log.some(({ data }) => data.type === 'known')).toBe(true));
+  for (const m of later) t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...m });
+  expect(await over).toMatch(/doesn't understand/);
+  expect(t.openlab.isQuiet()).toBe(true);
 });

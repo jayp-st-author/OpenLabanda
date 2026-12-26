@@ -89,6 +89,8 @@ export interface Original {
   /** The song made from it, and that song's `savedAt` then. */
   project: Id | null;
   madeAt: number | null;
+  /** When BandLab's list said that the song last changed, as it said it, when this version was found to be the newest. An older exporter doesn't tell. */
+  modifiedOn?: string;
   /** Who was signed in when it began to come over. */
   whose?: string;
 }
@@ -218,11 +220,13 @@ const madeInto = (take: Id, assets: Id[]): boolean => (
   assets.some((id) => id === take || id.startsWith(`take-${take}-`) || (id.startsWith('take-') && id.endsWith(`-${take}`)))
 );
 
-/** BandLab's ids of an original: its version, and its song if the exporter said which that is. */
-const bandlabIds = ({ revisionId, manifest }: Original): string[] => {
+/** BandLab's id of an original's song in all its versions, if the exporter said which that is. */
+export const bandlabSong = ({ manifest }: Original): string | undefined => {
   const id = (manifest.song as { id?: unknown } | undefined)?.id;
-  return typeof id === 'string' ? [revisionId, id] : [revisionId];
+  return typeof id === 'string' ? id : undefined;
 };
+/** BandLab's ids of an original: its version, and its song. */
+const bandlabIds = (o: Original): string[] => [o.revisionId, bandlabSong(o) ?? []].flat();
 
 const gone = () => new Error('This project is no longer stored in this browser.');
 

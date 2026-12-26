@@ -486,3 +486,37 @@ it('"Go on" after a stop opens BandLab', async () => {
   fire(start.get('Go on'), 'onClick');
   expect(open).toHaveBeenCalledWith('https://www.bandlab.com/library/projects/recent', '_blank');
 });
+
+it('shows how many songs BandLab\'s tab has looked at, and says how many are new only when that is known', async () => {
+  await waiting(['One', 'Two']);
+  await db.changeOriginal('made-up-0', (now) => ({ ...now!, due: false, done: 'all', project: 'p0', modifiedOn: 'monday', manifest: { ...manifest, song: { id: 'song-0' } } }));
+  await db.changeOriginal('made-up-1', (now) => ({ ...now!, due: false, done: 'all', project: 'p1', manifest: { ...manifest, song: { id: 'song-1' } } }));
+  const p = open();
+  const screen = strip();
+  const noted = () => JSON.parse(localStorage.getItem('openlab:library') ?? '[]') as string[];
+  p.say({ type: 'list', auto: true, songs: songs.map((s, i) => ({ id: `song-${i}`, title: s.title, modifiedOn: 'monday' })) });
+  await expect.poll(() => p.heard('known')).toBe(1);
+  await later();
+  expect(p.t.log.find(({ data }) => data.type === 'known')!.data.songs).toEqual({ 'song-0': 'made-up-0', 'song-1': null });
+  expect(screen.text()).toContain('Looking at your songs on BandLab: 1 of 3');
+  expect(screen.text()).not.toMatch(/new song|here already/);
+  expect(noted(), 'after a stop here it is still known what is missing').toEqual(['song-2', 'made-up-0', 'made-up-1']);
+
+  p.say({ type: 'library', auto: true, songs: [{ id: 'song-2', ...songs[2] }] });
+  await expect.poll(() => p.heard('have')).toBe(1);
+  p.say({ type: 'begin', revisionId: 'made-up-2', part: 'project', manifest, revision: { name: 'Three' }, total: 1 });
+  await later();
+  expect(screen.text()).toContain('Coming over: Three');
+  expect(screen.text()).toContain('Looking at your songs on BandLab: 2 of 3');
+  p.say({ type: 'end', problems: [], files: {} });
+  await expect.poll(() => p.heard('saved')).toBe(1);
+  p.say({ type: 'library', auto: true, songs: [{ id: 'song-1', ...songs[1] }] });
+  await expect.poll(() => p.heard('have')).toBe(2);
+  await later();
+  expect(screen.text()).toContain('1 new song, the others are here already.');
+  expect(screen.text()).not.toContain('Looking');
+  p.say({ type: 'library-end', stopped: null, failed: [] });
+  await p.done;
+  await later();
+  expect(screen.text()).toContain('1 new song came over from BandLab, the others were here already.');
+});

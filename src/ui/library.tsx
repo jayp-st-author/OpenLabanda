@@ -40,11 +40,12 @@ export async function receiveSongs(win: Window = window, tab?: Window): Promise<
   }
   const control = new AbortController();
   const stop = () => control.abort();
-  let known = 0;
+  let known = '';
   useApp.setState({ asking: null, notice: '' });
   const stopped = await receiveLibrary(win, db, importDeps, (state) => {
-    if (state.songs.length !== known) noteUnfinished(state.songs.map((s) => s.revisionId));
-    known = state.songs.length;
+    const ids = state.songs.map((s) => s.revisionId);
+    if (ids.join() !== known) noteUnfinished(ids);
+    known = ids.join();
     if (state.songs.some((s) => s.state === 'ready')) noteBrought();
     useApp.setState({ library: { ...state, isOver: false, stop } });
   }, control.signal, tab, notRecording);
@@ -124,10 +125,12 @@ function outcome(library: Coming): string {
   return `${plural(came, library.here ? 'new song' : 'song')} came over from BandLab${library.here ? ', the others were here already' : ''}.`;
 }
 function progress(library: Coming): string {
-  const { songs, at, isEnding } = library;
+  const { songs, at, looking, isEnding } = library;
   const { came, all } = countNew(library);
   if (isEnding) return 'Finishing the songs that came over';
   if (!songs.length) return 'Waiting for BandLab\'s tab, which looks up your songs first';
+  // How many are new isn't known yet.
+  if (looking) return songs[at]?.state === 'coming' ? `Coming over: ${songs[at].title}` : 'Looking for what is new';
   if (at < 0) return 'Looking at what is already here';
   return `${came < all ? `${came} of ${plural(all, 'song')}` : 'All songs are here. BandLab\'s sound of their tracks is still coming'}: ${songs[at]!.title}`;
 }
@@ -152,14 +155,15 @@ export function LibraryStrip({ showBookmark }: { showBookmark(): void }) {
     );
   }
   if (!library) return null;
-  const { songs, here, fraction, isEnding, isOver, stop } = library;
+  const { songs, here, looking, fraction, isEnding, isOver, stop } = library;
   const { all } = countNew(library);
   const odd = songs.filter((s) => s.state === 'failed' || s.reason);
   return (
     <section className="library" aria-label={NAME}>
       {/* Once for each song. What happens inside one would be too much to hear. */}
       <p role="status">{isOver ? outcome(library) : progress(library)}</p>
-      {!isOver && here > 0 && all > 0 && <p className="dim">{plural(all, 'new song')}, the others are here already.</p>}
+      {looking && !isEnding && <p className="dim">Looking at your songs on BandLab: {looking.at} of {looking.of}</p>}
+      {!isOver && !looking && here > 0 && all > 0 && <p className="dim">{plural(all, 'new song')}, the others are here already.</p>}
       {!isOver && <Progress value={fraction} label="All songs" />}
       <div key="buttons">
         {/* One element for both, never `disabled`, so that a focus on Stop is on Close at the end. */}
