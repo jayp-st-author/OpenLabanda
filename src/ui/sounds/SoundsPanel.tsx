@@ -16,21 +16,23 @@ import { type Ghost, type PlaceOf, watchDrops } from './drag.ts';
 import { stopListening } from './listen.ts';
 import { addFiles, chooseSounds, readMine, useMine } from './mine.ts';
 import { MyOnline } from './MyOnline.tsx';
+import { start, useSplice } from './folder.ts';
 import { SoundList } from './SoundList.tsx';
+import { Splice } from './Splice.tsx';
 import {
-  addCollection, closeSounds, type Collection, deleteCollection, renameCollection, setListening, setSoundsWidth, setVolume, useSounds, WIDTH,
+  addCollection, closeSounds, type Collection, deleteCollection, renameCollection, setListening, setSoundsWidth, setVolume, showSplice, useSounds, WIDTH,
 } from './state.ts';
 import '../notes.css';
 import './sounds.css';
 
-const VIEWS = ['Beats', 'Packs', 'Loops', 'Single sounds', 'Favourites', 'Collections', 'Your sounds', 'Recently used'] as const;
+const VIEWS = ['Beats', 'Packs', 'Loops', 'Single sounds', 'Favourites', 'Collections', 'Your sounds', 'Splice', 'Recently used'] as const;
 type View = (typeof VIEWS)[number];
 const loops = packs.flatMap((p) => p.sounds);
 const instruments = [...new Set(ours.map(instrumentName))].sort();
 const any = (label: string, values: readonly string[]) => [{ value: '', label }, ...values.map((value) => ({ value, label: value }))];
 
 const EMPTY: Record<View, string> = {
-  Beats: '', Packs: '', Loops: '', 'Single sounds': '',
+  Beats: '', Packs: '', Loops: '', 'Single sounds': '', Splice: '',
   Favourites: 'Sounds you give a heart are here.',
   Collections: 'This collection is empty. Add sounds with the three dots beside them.',
   'Your sounds': 'Add sound files of your own. They are kept in this browser, for all your songs.',
@@ -56,8 +58,9 @@ function BeatsTab() {
 }
 
 export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
-  const { width, volume, listening, favourites, collections, recent } = useSounds();
+  const { width, volume, listening, favourites, collections, recent, splice } = useSounds();
   const { sounds: mine, stored } = useMine();
+  const inFolder = useSplice((s) => s.sounds);
   const phone = useView((v) => v.size === 'phone');
   const songKey = useStudio((s) => s.project.key);
   const bpm = useStudio((s) => s.project.bpm);
@@ -78,18 +81,20 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   // The panel and not its search field: there L would be typed and Space wouldn't play. Tab goes on to the field.
   useEffect(() => { box.current?.focus(); return stopListening; }, []);
   useEffect(() => { readMine().catch(toastError); return db.watch(() => { readMine().catch(toastError); }); }, []);
+  useEffect(() => { if (splice) start().catch(toastError); }, [splice]);
   useEffect(() => watchDrops((e) => place.current(e), setGhost), []);
 
-  const everything = useMemo(() => [...mine, ...ours], [mine]);
+  const everything = useMemo(() => [...mine, ...inFolder, ...ours], [mine, inFolder]);
   const byId = useMemo(() => new Map(everything.map((s) => [s.id, s])), [everything]);
   const known = (ids: readonly string[]): Sound[] => ids.flatMap((id) => byId.get(id) ?? []);
   const pack = view === 'Packs' ? packs.find((p) => p.id === inside) : undefined;
   const collection = view === 'Collections' ? collections.find((c) => c.id === inside) : undefined;
+  const splicePack = view === 'Splice' && inFolder.some((s) => s.pack === inside) ? inside : null;
   const on = filtersOn(filter), looking = on > 0 || filter.words.trim() !== '';
   // Packs and collections are searched through together until one of them is open.
   const from: readonly Sound[] = pack ? pack.sounds : collection ? known(collection.sounds) : {
     Beats: [], Packs: everything, Loops: loops, 'Single sounds': singles, Favourites: known(favourites),
-    Collections: known([...new Set(collections.flatMap((c) => c.sounds))]), 'Your sounds': mine, 'Recently used': known(recent),
+    Collections: known([...new Set(collections.flatMap((c) => c.sounds))]), 'Your sounds': mine, Splice: splicePack ? inFolder.filter((s) => s.pack === splicePack) : inFolder, 'Recently used': known(recent),
   }[view];
   const found = useMemo(() => search(from, filter), [view, inside, filter, everything, favourites, collections, recent]);
   const change = (to: Partial<Filter>) => setFilter((f) => ({ ...f, ...to }));
@@ -133,7 +138,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
         </div>
       )}
       <nav className="sounds-views" aria-label="Kinds of sounds">
-        {VIEWS.map((v) => <button key={v} type="button" aria-current={v === view ? 'page' : undefined} onClick={() => go(v)}>{v}</button>)}
+        {VIEWS.filter((v) => splice || v !== 'Splice').map((v) => <button key={v} type="button" aria-current={v === view ? 'page' : undefined} onClick={() => go(v)}>{v}</button>)}
       </nav>
       <div className="sounds-body">
         {pack && (
@@ -154,6 +159,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
         {view === 'Your sounds' && (
           <div className="sounds-head">
             <Button icon="folder" onClick={() => { chooseSounds().catch(toastError); }}>Add your sounds</Button>
+            {!splice && <Button onClick={() => { showSplice(); go('Splice'); }}>Use your Splice sounds</Button>}
             {stored.length > 0 && <p className="dim">{plural(stored.length, 'sound')} in this browser, {formatSize(stored.reduce((sum, s) => sum + s.file.size, 0))}.</p>}
             <MyOnline />
           </div>
@@ -164,8 +170,9 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
           </div>
         )}
         {inBeats && <BeatsTab />}
-        {looking && !inBeats && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
-        {inBeats ? null : !shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? 'Nothing fits. Try fewer words or clear the filters.' : EMPTY[view]} /> : view === 'Packs' ? (
+        {view === 'Splice' && <Splice found={found} looking={looking} inside={splicePack} open={(name) => go('Splice', name)} />}
+        {looking && !inBeats && view !== 'Splice' && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
+        {inBeats || view === 'Splice' ? null : !shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? 'Nothing fits. Try fewer words or clear the filters.' : EMPTY[view]} /> : view === 'Packs' ? (
           <ul className="sounds-shelf">
             {packs.map((p) => (
               <li key={p.id}><button type="button" onClick={() => go('Packs', p.id)}><b>{p.name}</b><small>{[p.genre, `${p.bpm} bpm`, ...(p.key ? [keyName(p.key)] : [])].join(', ')}</small></button></li>

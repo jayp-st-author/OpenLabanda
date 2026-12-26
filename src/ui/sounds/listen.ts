@@ -135,7 +135,7 @@ export async function listen(sound: Sound): Promise<void> {
   const cancel = new AbortController();
   stop = () => cancel.abort(new Error('Cancelled.'));
   try {
-    await Promise.all([player.unlock(), prepareWorklets(player.ctx)]);
+    await Promise.all([player.unlock(), prepareWorklets(player.ctx), sound.type === 'audio' && sound.measure?.()]);
     if (mine !== request) return;
     const now = surroundings(sound);
     const enter = () => {

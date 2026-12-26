@@ -33,7 +33,7 @@ export async function readMine(): Promise<void> {
 export const showThere = (there: SoundOnline[]): void => show(useMine.getState().stored, there);
 
 /** Shorter ones are single hits: any tempo found in them would be made up, and a stretched hit sounds worse. */
-const HAS_TEMPO = 1.5;
+export const HAS_TEMPO = 1.5;
 /** What the first minute and a half shows is as good as the whole. */
 const LISTEN = 90;
 /** Below this it is a guess that would do more harm than an empty field. */
