@@ -190,7 +190,8 @@ test('one clip far behind the song doesn\'t make its import render all the silen
 });
 
 test('a file that is sent twice doesn\'t stop the song', async () => {
-  const win = Object.assign(new EventTarget(), { opener: { closed: false, postMessage: () => {} }, setInterval: () => 0, clearInterval: () => {} });
+  const opener = { closed: false, postMessage: () => {}, get parent() { return this; } };
+  const win = Object.assign(new EventTarget(), { opener, setInterval: () => 0, clearInterval: () => {} });
   const song = receiveBandlab(win as unknown as Window);
   const hear = (data: object) => win.dispatchEvent(Object.assign(new Event('message'), { source: win.opener, origin: 'https://www.bandlab.com', data: { openlab: 1, ...data } }));
   hear({ type: 'begin', manifest: {}, revision: {} });

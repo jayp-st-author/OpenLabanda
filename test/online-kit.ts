@@ -114,11 +114,18 @@ export class Tab {
   /** The real locks, but each computer has its own, and a tab lets go of its when it is gone. */
   readonly locks = {
     request: (name: string, ...rest: unknown[]) => {
+      // In a browser nothing of a closed tab runs any more.
+      if (this.dead) return new Promise<never>(() => {});
       const work = rest.pop() as (lock: unknown) => unknown;
       const over = new Promise<void>((done) => { this.end.signal.addEventListener('abort', () => done()); });
       return locks.request(`${this.computer.name} ${name}`, (rest[0] ?? {}) as LockOptions, (lock) => tabs.run(this, () => Promise.race([work(lock), over])));
     },
-    query: () => locks.query(),
+    query: async () => {
+      const mine = `${this.computer.name} `;
+      const own = (all: LockInfo[] = []) => all.filter((l) => l.name!.startsWith(mine)).map((l) => ({ ...l, name: l.name!.slice(mine.length) }));
+      const { held, pending } = await locks.query();
+      return { held: own(held), pending: own(pending) };
+    },
   };
   readonly line: Line;
   readonly page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
