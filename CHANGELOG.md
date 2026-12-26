@@ -10,6 +10,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Sounds panel (L, or Sounds at the bottom): 16 packs of 128 loops and 489 single sounds, plus your own sound files kept in this browser. Search and filter by kind, genre, instrument, major or minor and tempo, keep favourites and collections, hear loops in the song's key and tempo, and drag or double-click them into the song, onto a sampler pad or onto a drum row. The first loop in an empty song sets its tempo, and the first loop with a key sets its key while only drums are there. Your own sounds follow the song's key and tempo.
 - The Library is the home page. It shows your songs with their picture, length, tempo, key, last change and people, the one changed last first. You can search and sort them, play one without opening it, give it a picture, and rename, copy, save as a project file or delete it from its menu. Songs from BandLab are marked. Each song has an address of its own, so Back and reloading work, and the logo leads home.
 - Bring your whole BandLab Library over: press the bookmark on BandLab's Library page and choose the songs, and they come one after the other. Songs keep their picture, date and the names of the people on them. After a stop or a reload it goes on where it was. Measured with three real songs of up to 19 tracks: each is as close to BandLab's mix as when it comes alone.
+- Beats, the first tab in Sounds: sixteen finished beats, one for each genre, to sing or rap over. Play one, then use it as your song, with a track for your voice ready on top, or add it to a song in that song's tempo and key.
 - Looper: play the loops of a pack on pads that start and stop in time, add loops and recordings of your own, and record what you play as clips on tracks. Open it at the bottom of the studio, from New track or from a pack in Sounds. The computer's keys and MIDI pads play it too.
 - The Looper has effects to play live: a filter, a gate, a stutter and a tape stop, with mouse, finger or keyboard. Your recording gets them as effects you can still change, except the tape stop.
 - Voice training, in the Library and the song menu: find your vocal range, sing warm-ups that stay inside it and show how close you are, and follow breathing exercises. Nothing is recorded or sent.
@@ -117,6 +118,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- A change you make in the moment before another song opens is saved too.
+- The arrow keys move a slider you have chosen, not the playhead.
 - AutoMix no longer takes a voice for drums when the track's name doesn't say what it is. In real songs that happened to 71 of 138 recordings of voices, now to none, and 10 of 11 drum recordings are recognised, which was 1.
 - Turning a recording into drums tells closed hats, open hats and snares apart better, and a hat keeps ringing when a song has a silent hit after it.
 - M4A files keep their first 10 milliseconds. A song that began right on a beat lost the start of that beat.

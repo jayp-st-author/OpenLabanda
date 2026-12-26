@@ -18,14 +18,14 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Recording](#recording) | 12 | 0 | 0 | 0 | 12 |
 | [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 24 | 0 | 0 | 3 | 27 |
-| [Instruments and sounds](#instruments-and-sounds) | 16 | 2 | 1 | 4 | 23 |
+| [Instruments and sounds](#instruments-and-sounds) | 17 | 2 | 0 | 4 | 23 |
 | [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 2 | 0 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 3 | 2 | 1 | 0 | 6 |
 | [Later](#later) | 1 | 1 | 3 | 1 | 6 |
-| **All** | 149 | 21 | 10 | 9 | 189 |
+| **All** | 150 | 21 | 9 | 9 | 189 |
 
 ## Milestones
 
@@ -168,7 +168,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Find sounds by genre, instrument, tempo and key | ✅ | Search by name, pack, genre, instrument or mood, and filter by kind, genre, instrument, major or minor, and tempo range. Tests. |
 | Listen to sounds and drag them into the song | ✅ | Hear loops in the song's key and tempo, and drag or double-click them into the song or onto a sampler pad or drum row. Press L to open. Tests; adding loops checked by hand. |
 | Your own sounds online, with tags ◆ | 🟡 | Add your own files with tempo, key, genre and mood, and have them follow the song's key and tempo. Kept in this browser, not synced online yet. Tests. |
-| Finished beats to sing or rap over | ⬜ | You can import a beat you have. |
+| Finished beats to sing or rap over | ✅ | Sixteen of our own, one for each genre, in the Sounds panel. Use one as a song with a track for your voice, or add it to yours in its tempo and key. Loudness and peaks are measured. Tests; looked at in a browser. Nobody has listened to all of them yet. |
 | Weekly limits on sounds | ➖ | We have no paid plans, so there is nothing to limit. |
 | SongStarter | ➖ | It makes song ideas for you. Our tools work on what you made. |
 | Palette ◆ | ➖ | It makes loops for you, so the same reason. |
