@@ -46,7 +46,7 @@ const borrowed = (bytes: Uint8Array, at: number): number => bytes[at + 4]! << 1 
  */
 export function join(parts: Uint8Array<ArrayBuffer>[], cuts: { start: number }[], sampleRate: number, kbps: number): Uint8Array<ArrayBuffer>[] | null {
   // Before the sound, a frame has 4 bytes of header and a table that is shorter for one channel.
-  const head = 4 + (parts[0]![3]! >> 6 === 3 ? 17 : 32);
+  const head = infoAt(parts[0]!);
   const starts = parts.map((bytes) => framesOf(bytes, sampleRate, kbps));
   const out: Uint8Array<ArrayBuffer>[] = [];
   let from = 0;
@@ -67,6 +67,73 @@ export function join(parts: Uint8Array<ArrayBuffer>[], cuts: { start: number }[]
     from = atB[k]!;
   }
   return [...out, parts.at(-1)!.subarray(from)];
+}
+
+/** Silence the encoder puts before the sound, and what every decoder adds to that. */
+const DELAY = 576;
+const DECODER = 529;
+const MADE_BY = 'LAME3.100';
+/** Where the Info frame has its parts: after the header and an empty table, which is shorter for one channel. */
+const infoAt = (header: Uint8Array): number => 4 + (header[3]! >> 6 === 3 ? 17 : 32);
+
+/**
+ * The silent frame at the start of a file that says how much of it is the encoder's padding, so that players leave
+ * that out. It is laid out as LAME writes it. `first` is the first frame with sound; `frames` and `bytes` count those.
+ */
+function infoFrame(first: Uint8Array, frames: number, bytes: number, length: number, sampleRate: number, kbps: number): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(Math.floor(FRAME / 8 * kbps * 1000 / sampleRate));
+  const view = new DataView(out.buffer);
+  const text = (at: number, s: string) => out.set(new TextEncoder().encode(s), at);
+  out.set(first.subarray(0, 4));
+  // This one has no extra byte.
+  out[2]! &= ~2;
+  const info = infoAt(out);
+  // "Info" stands for a constant bitrate, "Xing" for a variable one.
+  text(info, 'Info');
+  view.setUint32(info + 4, 15);
+  view.setUint32(info + 8, frames);
+  view.setUint32(info + 12, bytes + out.length);
+  // Where to jump to for each percent of the song.
+  for (let i = 0; i < 100; i++) out[info + 16 + i] = Math.floor(i * 256 / 100);
+  const lame = info + 120;
+  text(lame, MADE_BY);
+  // Constant bitrate. What stays 0 is unknown, such as the checksum of the sound.
+  out[lame + 9] = 1;
+  out[lame + 20] = Math.min(255, kbps);
+  const padding = frames * FRAME - DELAY - length;
+  out.set([DELAY >> 4, (DELAY & 15) << 4 | padding >> 8, padding & 255], lame + 21);
+  view.setUint32(lame + 28, bytes + out.length);
+  let sum = 0;
+  for (const byte of out.subarray(0, lame + 34)) {
+    sum ^= byte;
+    for (let i = 0; i < 8; i++) sum = sum & 1 ? sum >> 1 ^ 0xa001 : sum >> 1;
+  }
+  view.setUint16(lame + 34, sum);
+  return out;
+}
+
+/**
+ * For browsers that play the padding of an MP3 made here: which of the decoded frames are the song. Null for all other
+ * files, because clips of those are already placed by how they were read.
+ */
+export function mp3Trim(file: ArrayBuffer): ((decoded: number, sampleRate: number) => { from: number; length: number }) | null {
+  const bytes = new Uint8Array(file, 0, Math.min(file.byteLength, 200));
+  if (bytes.length < 200 || bytes[0] !== 0xff) return null;
+  const view = new DataView(file);
+  const info = infoAt(bytes);
+  const lame = info + 120;
+  // LAME itself fills in the sound's checksum.
+  if (String.fromCharCode(...bytes.subarray(info, info + 4), ...bytes.subarray(lame, lame + 9)) !== `Info${MADE_BY}` || view.getUint16(lame + 32)) return null;
+  const total = view.getUint32(info + 8) * FRAME;
+  const real = total - DELAY - ((bytes[lame + 22]! & 15) << 8 | bytes[lame + 23]!);
+  const rate = [44100, 48000, 32000][bytes[2]! >> 2 & 3]!;
+  return (decoded, sampleRate) => {
+    const k = sampleRate / rate;
+    const near = (frames: number) => Math.abs(decoded - frames * k) <= 64;
+    // With the silent frame played as well, without it, or with only the start left out.
+    const from = near(total + FRAME) ? FRAME + DELAY + DECODER : near(total) ? DELAY + DECODER : near(total - DELAY - DECODER) ? 0 : null;
+    return near(real) || from === null ? { from: 0, length: decoded } : { from: Math.round(from * k), length: Math.round(real * k) };
+  };
 }
 
 /** An MP3 file, made in the background so the app stays usable, on several cores at once. `signal` ends that work. */
@@ -96,7 +163,10 @@ export async function encodeMp3(buffer: AudioBuffer, kbps: Mp3Bitrate = 320, onP
     })).catch((e) => { failed.abort(); throw e; });
     return join(parts, cuts, sampleRate, kbps);
   };
-  return new Blob((await make(cores) ?? await make(1))!, { type: 'audio/mpeg' });
+  const sound = (await make(cores) ?? await make(1))!;
+  const frames = sound.reduce((n, part) => n + framesOf(part, sampleRate, kbps).length - 1, 0);
+  const bytes = sound.reduce((n, part) => n + part.length, 0);
+  return new Blob([infoFrame(sound[0]!, frames, bytes, length, sampleRate, kbps), ...sound], { type: 'audio/mpeg' });
 }
 
 function inWorker(job: Mp3Job, onProgress: (fraction: number) => void, stop: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {

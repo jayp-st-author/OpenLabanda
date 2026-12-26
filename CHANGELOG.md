@@ -130,6 +130,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Exported tracks that are louder than full level are no longer cut flat. All files of the export get quieter by the same amount, so they still add up to the mix, and Export says by how much. 32-bit WAV stays as it is.
+- MP3 files start and end exactly where the song does, so loops have no gap and an MP3 put back into a song sits in place. Before, the sound began 25 ms late and the file was 49 ms too long.
+- Ctrl+Y (Cmd+Y on a Mac) does an undone step again, like Ctrl+Shift+Z.
 - Escape in the middle of a drag leaves everything as it was, also what you could redo.
 - Sound files from your computer can be dropped on the lower pads of the Looper. They are kept under Your sounds, and several fill the next empty pads. Before, they went into the song.
 - A loop dragged from Sounds onto a pad of the sampler is played into that pad, in the key and tempo of the song. Before, the pad lit up and nothing happened.

@@ -2,6 +2,7 @@
 import type { Id, Project } from '../model/types.ts';
 import { isWhole } from './kept.ts';
 import type { Shares } from './mastering.ts';
+import { mp3Trim } from '../export/mp3.ts';
 import { encodeWav } from '../export/wav.ts';
 import { readWav } from './files.ts';
 import { inWords, isNoMemory, needRoom } from './memory.ts';
@@ -299,6 +300,7 @@ export class AudioStore implements AudioSource {
     const file = await toBuffer(bytes);
     // Tags are read first, because decoding takes the file's memory.
     const trim = tagged(file);
+    const ours = mp3Trim(file);
     const shares = readShares(file);
     if (shares) this.parts.set(id, shares);
     let buffer: AudioBuffer;
@@ -310,8 +312,8 @@ export class AudioStore implements AudioSource {
       needRoom(size * 24);
       throw new Error('This audio file can\'t be read. Convert it to WAV or MP3 and import it again.');
     }
-    if (trim) {
-      const { from, length } = aacTrim(trim, buffer.length, buffer.sampleRate);
+    if (trim || ours) {
+      const { from, length } = ours ? ours(buffer.length, buffer.sampleRate) : aacTrim(trim!, buffer.length, buffer.sampleRate);
       if (length > 0 && length < buffer.length) buffer = part(buffer, buffer.numberOfChannels, from, length);
     }
     buffer = dropTwin(buffer);
