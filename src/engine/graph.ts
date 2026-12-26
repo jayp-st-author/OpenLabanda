@@ -1766,7 +1766,7 @@ export const hearing = (audio: AudioSource, deps: GraphDeps): Hear => async (p, 
   const was = graph.kept(t, first, last, null, stillOf(t)) ?? silence(1, last - first);
   graph.schedule(from, 0, to);
   const late = Math.round(graph.latency * sampleRate);
-  const out = takeOut(await ctx.startRendering(), late, last - first);
+  const out = await takeOut(await ctx.startRendering(), late, last - first);
   graph.dispose();
   return { was, now: [0, 1].map((c) => out.getChannelData(c)) };
 };

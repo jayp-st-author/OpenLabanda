@@ -5,7 +5,8 @@ import { renderProject, type RenderOptions } from '../engine/offline.ts';
 import type { AudioSource } from '../engine/regions.ts';
 import { writeZip } from '../storage/zip.ts';
 import { exportMidi } from './midi.ts';
-import { encodeWav } from './wav.ts';
+import { peakOf } from './level.ts';
+import { encodeLongWav } from './wav.ts';
 
 type Options = Pick<RenderOptions, 'deps' | 'sampleRate' | 'signal' | 'onProgress'>;
 
@@ -19,10 +20,7 @@ export function renderClip(r: AudioRegion, audio: AudioSource, options: Options 
 }
 
 /** 24 bits as in other exports, unless the clip is louder than those can hold. */
-function clipWav(buffer: AudioBuffer): Blob {
-  const over = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c)).some((d) => d.some((v) => Math.abs(v) > 1));
-  return encodeWav(buffer, over ? 32 : 24);
-}
+const clipWav = async (buffer: AudioBuffer, signal?: AbortSignal): Promise<Blob> => encodeLongWav(buffer, await peakOf(buffer) > 1 ? 32 : 24, { signal });
 
 export interface ClipFile { name: string; ext: 'wav' | 'mid'; data: Blob }
 
@@ -34,7 +32,7 @@ export async function exportClips(p: Project, regions: readonly Region[], audio:
   for (const [i, r] of chosen.entries()) {
     if (r.type === 'audio') {
       const sound = await renderClip(r, audio, { ...options, onProgress: (f) => options.onProgress?.((i + f) / chosen.length) });
-      files.push({ name: r.name, ext: 'wav', data: clipWav(sound) });
+      files.push({ name: r.name, ext: 'wav', data: await clipWav(sound, options.signal) });
     } else {
       const track = p.tracks.find((t) => t.regions.includes(r))!;
       files.push({ name: r.name, ext: 'mid', data: exportMidi({ ...p, tracks: [{ ...track, name: r.name, regions: [{ ...r, start: 0, muted: false }] }] }) });

@@ -3,7 +3,7 @@ import type { AudioRegion, Id, MidiRegion, Project, Region, Track, TrackKind } f
 import { lane } from '../model/types.ts';
 import {
   addTrack, automationAt, barLength, clamp, duplicateRegions, duplicateTrack, findTrack, hasOwnSpeed, mapRegions, moveRegions, newAudioRegion, newId, newMidiRegion, newTrack,
-  quantize, regionEnd, removeRegions, removeTracks, setAutomation, setTempo, snap, splitRegions, straightPoints, TRACK_COLORS, transpose, updateTrack,
+  inRange, quantize, regionEnd, removeRegions, removeTracks, setAutomation, setTempo, snap, splitRegions, straightPoints, TRACK_COLORS, transpose, updateTrack,
 } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import { renderProject } from '../engine/offline.ts';
@@ -393,7 +393,8 @@ export const undo = history('undo');
 export const redo = history('redo');
 
 /** A new tempo moves every clip, which would leave the one being recorded behind. */
-export function changeTempo(bpm: number): void {
+export function changeTempo(to: number): void {
+  const bpm = inRange(to);
   if (useTransportState.getState().recording) toast({ text: 'You can change the tempo when the recording is over.' });
   else {
     const from = gestureBase('tempo').bpm, stretch = useView.getState().stretchWithTempo;

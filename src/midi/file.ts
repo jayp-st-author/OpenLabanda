@@ -2,6 +2,7 @@
  * Standard MIDI files, in and out. Times are seconds, velocities 0..1, channels 0..15
  * as stored in the file, so drums ("channel 10") are 9.
  */
+import { inRange } from '../model/ops.ts';
 import type { Note } from '../model/types.ts';
 
 export interface MidiTrack {
@@ -12,7 +13,7 @@ export interface MidiTrack {
 }
 
 export interface MidiSong {
-  /** The first tempo in the file; null when it has none. */
+  /** The first tempo in the file, as far as a song can have it; null when it has none. */
   bpm: number | null;
   timeSignature: [number, number] | null;
   tracks: MidiTrack[];
@@ -114,6 +115,8 @@ function pairNotes(events: RawTrack['events'], end: number, time: (tick: number)
   const notes: Note[] = [];
   type Open = { start: number; velocity: number };
   const held = new Map<number, Open[]>(), ringing = new Map<number, Open[]>();
+  /** How many of a pitch have ended. They stay in the list, because taking the first out of a long one is slow. */
+  const ended = new Map<number, number>();
   let pedal = false;
   const add = (map: Map<number, Open[]>, pitch: number, note: Open) => { const l = map.get(pitch); if (l) l.push(note); else map.set(pitch, [note]); };
   const finish = (pitch: number, { start, velocity }: Open, tick: number) => {
@@ -132,13 +135,16 @@ function pairNotes(events: RawTrack['events'], end: number, time: (tick: number)
     } else if (kind === 0xb) {
       if (a === 64) { pedal = b >= 64; if (!pedal) damp(tick); }
     } else {
-      const note = held.get(a)?.shift();
-      if (note) { if (pedal) add(ringing, a, note); else finish(a, note, tick); }
+      const nr = ended.get(a) ?? 0, note = held.get(a)?.[nr];
+      if (note) {
+        ended.set(a, nr + 1);
+        if (pedal) add(ringing, a, note); else finish(a, note, tick);
+      }
     }
   }
   // Notes that never ended last until the track does.
   damp(end);
-  for (const [pitch, list] of held) for (const n of list) finish(pitch, n, end);
+  for (const [pitch, list] of held) for (const n of list.slice(ended.get(pitch))) finish(pitch, n, end);
   return notes.sort((x, y) => x.start - y.start || x.pitch - y.pitch);
 }
 
@@ -172,7 +178,7 @@ export function readMidi(bytes: Uint8Array): MidiSong {
     })).filter((x) => x.notes.length);
   });
   return {
-    bpm: us ? Math.round((6e7 / us) * 1000) / 1000 : null,
+    bpm: us ? inRange(Math.round((6e7 / us) * 1000) / 1000) : null,
     timeSignature: raw.find((t) => t.signature)?.signature ?? null,
     tracks,
   };

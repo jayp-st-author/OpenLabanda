@@ -21,6 +21,9 @@ export const TRACK_COLORS = [
 ] as const;
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+/** The tempos a song can have, in beats a minute. Ours are brought into it; one from someone else is refused by the check of the project. */
+export const BPM = { min: 1, max: 1000 };
+export const inRange = (bpm: number): number => clamp(bpm, BPM.min, BPM.max);
 export const beatLength = (p: Project): number => 60 / p.bpm;
 /** Tempo counts quarter notes, so a bar of 6/8 lasts three beats. */
 export const barLength = (p: Project): number => (p.timeSignature[0] * 4 / p.timeSignature[1]) * beatLength(p);

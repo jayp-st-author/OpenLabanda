@@ -1,5 +1,7 @@
 /** Telling a full memory from everything else that can go wrong, so nobody takes it for a damaged file. */
 
+import { pacer } from './pacer.ts';
+
 /** What happened and what helps, in words for the user. */
 export class NoMemory extends Error {
   constructor(what: string, cause?: unknown) {
@@ -36,10 +38,17 @@ export function letGo(render: AudioBuffer): void {
 }
 
 /** A stretch of a render in a buffer of its own. The render is empty afterwards. */
-export function takeOut(render: AudioBuffer, from = 0, length = render.length): AudioBuffer {
+export async function takeOut(render: AudioBuffer, from = 0, length = render.length): Promise<AudioBuffer> {
   const { numberOfChannels, sampleRate } = render;
   const out = new AudioBuffer({ length, numberOfChannels, sampleRate });
-  for (let c = 0; c < numberOfChannels; c++) out.copyToChannel(render.getChannelData(c).subarray(from, from + length), c);
+  const rest = pacer();
+  for (let c = 0; c < numberOfChannels; c++) {
+    const data = render.getChannelData(c).subarray(from, from + length);
+    for (let at = 0; at < data.length; at += 1 << 20) {
+      out.copyToChannel(data.subarray(at, at + (1 << 20)), c, at);
+      await rest();
+    }
+  }
   letGo(render);
   return out;
 }

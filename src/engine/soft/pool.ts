@@ -8,6 +8,7 @@
 import type { Id, Project, Track } from '../../model/types.ts';
 import { measured } from '../added.ts';
 import { matches } from '../match.ts';
+import { pacer } from '../pacer.ts';
 import { createGraph, heardBuses, realDeps } from '../graph.ts';
 import { clipOf, needsStretch, type AudioSource, type Clip } from '../regions.ts';
 import { importedSpans } from '../stretch.ts';
@@ -73,7 +74,17 @@ function soundsOf(audio: AudioSource, t: Track): Sound[] {
 
 const bytesOf = ({ channels }: Clip): number => channels.reduce((n, c) => n + c.byteLength, 0);
 /** Copies, because what is sent away is gone. */
-const copyOf = (clip: Clip): Clip => ({ ...clip, channels: clip.channels.map((c) => c.slice()) as Clip['channels'] });
+async function copyOf(clip: Clip): Promise<Clip> {
+  const rest = pacer();
+  const channels = clip.channels.map((c) => new (c.constructor as typeof Float32Array)(c.length));
+  for (const [i, to] of channels.entries()) {
+    for (let at = 0; at < to.length; at += 1 << 20) {
+      to.set(clip.channels[i]!.subarray(at, at + (1 << 20)), at);
+      await rest();
+    }
+  }
+  return { ...clip, channels };
+}
 
 let turn: Promise<unknown> = Promise.resolve();
 
@@ -116,13 +127,14 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
   const sums = new Map<number, Float64Array[]>();
   const missing = Array.from({ length: pieces }, () => heavy.length);
 
-  // The largest that could be at work together.
-  let left = options.room - WORKER - total * 16 * (1 + buses.length) - frames * 8 - whole.sounds.reduce((n, s) => n + bytesOf(s.clip!), 0);
+  // The largest that could be at work together. What is finished takes no more than the sums it came from, which are gone by then.
+  let left = options.room - WORKER - total * 16 * (1 + buses.length) - whole.sounds.reduce((n, s) => n + bytesOf(s.clip!), 0);
   let most = 0;
   for (const { bytes } of jobs.toSorted((a, b) => b.bytes - a.bytes)) if ((left -= bytes) > 0 && most < options.workers) most++;
   if (!most) return null;
 
-  const out = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
+  /** What is finished, and the frame each piece begins at. */
+  const made: { from: number; sound: Float32Array<ArrayBuffer>[] }[] = [];
   const workers: Worker[] = [];
   // Finished, failed or stopped: from then on nothing is started or told any more.
   let ended = false;
@@ -146,8 +158,10 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
     return worker;
   };
   const send = (worker: Worker, message: Sent, transfer: Transferable[] = []) => worker.postMessage(message, transfer);
-  const give = (worker: Worker, job: Job) => {
-    const sounds = job.sounds.map((s) => (s.clip ? { ...s, clip: copyOf(s.clip) } : s));
+  const give = async (worker: Worker, job: Job) => {
+    const sounds: Sound[] = [];
+    for (const s of job.sounds) sounds.push(s.clip ? { ...s, clip: await copyOf(s.clip) } : s);
+    if (ended) return;
     send(worker, { job: { ...job, sounds } }, sounds.flatMap((s) => s.clip?.channels.map((c) => c.buffer as ArrayBuffer) ?? []));
   };
   const listen = (worker: Worker, hear: (reply: Exclude<Reply, { error: string }>) => void) => {
@@ -163,7 +177,7 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
 
   let [tracksDone, lastDone] = [0, 0];
   const tell = () => onProgress(tracksDone / (heavy.length * pieces), lastDone / pieces);
-  const work = async (): Promise<void> => {
+  const work = async (): Promise<AudioBuffer> => {
     // Never plays; it is here for what it knows about plain tracks.
     const light = plain.length ? await createGraph(new OfflineAudioContext(2, 1, sampleRate), { ...project, exactMix: null, tracks: plain }, audio, {
       onlyTracks, includeMaster, render: true, part: { only: new Set(plain.map((t) => t.id)) },
@@ -178,13 +192,13 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
         if (!('at' in reply)) return;
         const { at, sound } = reply;
         const from = at * step - Math.min(reply.late, total - frames);
-        sound?.forEach((data, c) => { if (from < frames && from + data.length > 0) out.copyToChannel(data.subarray(Math.max(0, -from)), c, Math.max(0, from)); });
+        if (sound && from < frames && from + sound[0]!.length > 0) made.push({ from, sound });
         lastDone++;
         tell();
         if (lastDone === pieces) resolve();
       });
     });
-    give(last, whole);
+    give(last, whole).catch(fail);
 
     const add = (at: number, sound: Float32Array[], into: Id[], skip = 0) => {
       let sum = sums.get(at);
@@ -217,11 +231,10 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
             if ('stretch' in reply) {
               // Here, because playback has its copies here too.
               stretching++;
-              realDeps.stretched(audio.get(reply.id)!, reply.stretch).then((clip) => {
+              realDeps.stretched(audio.get(reply.id)!, reply.stretch).then(copyOf).then((stretched) => {
                 stretching--;
                 looks = 0;
                 if (ended) return;
-                const stretched = copyOf(clip);
                 send(worker, { stretched }, stretched.channels.map((c) => c.buffer as ArrayBuffer));
               }).catch(fail);
             } else if ('at' in reply) {
@@ -232,21 +245,27 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
               if (reply.at === pieces - 1) resolve();
             }
           });
-          give(worker, job);
-          void latency.then((l) => send(worker, { latency: l }));
+          give(worker, job).then(() => latency).then((l) => send(worker, { latency: l })).catch(fail);
         });
       }
       // Its memory is needed elsewhere.
       worker.terminate();
     };
     await Promise.all([finished, ...Array.from({ length: most }, () => run(open()))]);
+    const out = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
+    const rest = pacer();
+    for (let piece = made.pop(); piece; piece = made.pop()) {
+      const { from, sound } = piece;
+      sound.forEach((data, c) => out.copyToChannel(data.subarray(Math.max(0, -from)), c, Math.max(0, from)));
+      await rest();
+    }
+    return out;
   };
   // A browser may end a worker without a word. Counted in looks, so that a computer waking up doesn't take its sleep for silence.
   const watch = setInterval(() => { if (!stretching && ++looks >= LOOKS) fail(new Error('The workers have stopped answering.')); }, LOOK * 1000);
   try {
     signal.throwIfAborted();
-    await Promise.race([work(), failed]);
-    return out;
+    return await Promise.race([work(), failed]);
   } finally {
     ended = true;
     clearInterval(watch);

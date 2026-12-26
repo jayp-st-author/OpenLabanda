@@ -170,7 +170,7 @@ async function addFiles(files: File[], place?: DropPlace): Promise<void> {
           const def = instrumentById(matchImported(name, drums ? 'drum-machine' : '').id) ?? fallbackInstrument(track.kind);
           track.instrument = { id: def.id, params: defaultInstrumentParams(def) };
           const notes = part.notes.map((n) => ({ ...n, start: n.start * scale, duration: n.duration * scale }));
-          const end = Math.max(...notes.map((n) => n.start + n.duration));
+          const end = notes.reduce((last, n) => Math.max(last, n.start + n.duration), 0);
           track.regions = [newMidiRegion(at, Math.max(bar, Math.ceil(end / bar - 1e-6) * bar), notes, name)];
           made.push({ track });
         }

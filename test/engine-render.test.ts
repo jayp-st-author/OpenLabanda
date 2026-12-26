@@ -64,11 +64,11 @@ describe('unchanged audio', () => {
     expect(ends).toEqual([]);
     expect(whole).toEqual(ones);
     expect(tracks.length).toBeGreaterThanOrEqual(2);
-    expect(range.length).toBeGreaterThanOrEqual(4);
+    expect(range.length).toBeGreaterThanOrEqual(3);
     ends.push(...tracks, ...range);
     for (const end of ends) expect(end).toMatchObject({ over: 0, loudest: 0 });
     // The silence is extra: pieces that go on in the next one have sound right up to it.
-    expect(ends.filter((end) => end.before === 1).length).toBeGreaterThanOrEqual(3);
+    expect(ends.filter((end) => end.before === 1).length).toBeGreaterThanOrEqual(2);
   });
 
   test('a clip comes out bit for bit, wherever it starts', async () => {

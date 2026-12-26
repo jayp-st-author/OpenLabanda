@@ -1,5 +1,5 @@
 /** Checks a project from outside before the rest of the app trusts it. */
-import { chainWork, clipWork, MIN_LOOP, MOST_MADE, TRACK_COLORS } from '../model/ops.ts';
+import { BPM, chainWork, clipWork, MIN_LOOP, MOST_MADE, TRACK_COLORS } from '../model/ops.ts';
 import { lane, type Id, type Project, type Track } from '../model/types.ts';
 
 type Check = (v: unknown, path: string) => void;
@@ -79,7 +79,7 @@ const lanes: Check = (v, path) => {
 
 const render = object({
   assetId: str, before: optional(orNull(str)), of: optional(str), tempo: optional(between(1, 1000)), left: optional(bool), fx: optional(list(str)),
-  made: optional(object({ bpm: between(1, 1000), regions: list(region) })), was: optional(object({ effects, fxMix: between(0, 1), automation: lanes })),
+  made: optional(object({ bpm: between(BPM.min, BPM.max), regions: list(region) })), was: optional(object({ effects, fxMix: between(0, 1), automation: lanes })),
 });
 const exact: Check = (v, path) => {
   render(v, path);
@@ -104,7 +104,7 @@ const track = object({
 });
 
 const project = object({
-  id: str, name: str, bpm: between(1, 1000), timeSignature: list(whole(1, 255)), key: orNull(str), masterVolume: volume,
+  id: str, name: str, bpm: between(BPM.min, BPM.max), timeSignature: list(whole(1, 255)), key: orNull(str), masterVolume: volume,
   mastering: orNull(object({
     preset: str, intensity: num, bypass: bool, input: optional(num), low: optional(num), mid: optional(num), high: optional(num),
     // The ceiling is before the master fader, so a mix made with that far down has a high one.
