@@ -75,6 +75,8 @@ On a phone, tap a track name for its volume, input and recording controls. Tap a
 
 Select an audio track for the tuner. Select an audio clip and open **Clip** to find the tempo, find the key or turn a single melody into notes.
 
+The studio is tried out by hand in Chromium, the base of Chrome and Edge. It is written for Firefox and Safari too, but nobody has gone through it there yet.
+
 After the production app finishes caching, it can open offline. Songs live in the browser's storage on that device. **Export project file** gives you a backup that survives clearing that storage.
 
 ## What we're building
