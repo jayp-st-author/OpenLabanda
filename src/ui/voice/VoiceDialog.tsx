@@ -231,7 +231,7 @@ function WarmUps() {
     hear(frame, rate) {
       const p = playing.current;
       if (!p) return;
-      const at = player.ctx.currentTime - recorder.latency - HALF_FRAME - p.zero - round * seconds;
+      const at = player.heard + player.outputLatency - recorder.latency - HALF_FRAME - p.zero - round * seconds;
       const target = noteAt(notes, at);
       const note = target === null ? null : sungNote(frame, rate);
       if (target === null || note === null) { joined.current = false; setSung(null); return; }

@@ -911,7 +911,7 @@ export class Graph {
     const { mastering, gate } = this.route;
     this.route = this.openRoute(0);
     // On a busy computer a new mastering step begins a little later than it was asked to.
-    const ready = now + (this.route.mastering ? this.route.mastering.latency + LEAD : 0);
+    const ready = now + (this.route.mastering ? this.route.mastering.latency + this.lead : 0);
     const level = gate.gain.value;
     gate.gain.cancelScheduledValues(now);
     for (const [param, from, to] of [[gate.gain, level, 0], [this.route.gate.gain, 0, 1]] as const) {

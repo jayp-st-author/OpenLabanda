@@ -130,7 +130,7 @@ export async function compareWithMixdown(): Promise<void> {
 
 let source: { node: AudioBufferSourceNode; at: number; from: number } | null = null;
 
-export const abPosition = (): number => (source ? source.from + player.ctx.currentTime - source.at : transport.position());
+export const abPosition = (): number => (source ? source.from + Math.max(0, player.heard - source.at) : transport.position());
 
 export function abStop(): void {
   const position = abPosition();

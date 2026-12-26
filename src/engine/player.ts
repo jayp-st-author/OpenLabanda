@@ -117,7 +117,9 @@ export class Player {
     const { ctx } = this;
     const stamp = this.safe && ctx.state === 'running' ? ctx.getOutputTimestamp?.() : undefined;
     if (!stamp?.performanceTime) return ctx.currentTime - this.outputLatency;
-    return Math.min(ctx.currentTime, stamp.contextTime! + (performance.now() - stamp.performanceTime) / 1000);
+    const { currentTime } = ctx;
+    // Whatever a browser says, it isn't far from what the delay makes it.
+    return Math.min(currentTime, Math.max(currentTime - this.outputLatency - 2 * this.buffer, stamp.contextTime! + (performance.now() - stamp.performanceTime) / 1000));
   }
 
   /** What is being heard right now, in timeline seconds. */
@@ -346,7 +348,7 @@ export class Player {
     const now = this.ctx.currentTime;
     this.silenceClicks(now);
     // They sound `latency` later than the beat is scheduled.
-    this.clickFrom(Math.max(this.clicksSince, now + 0.02 - this.graph!.latency));
+    this.clickFrom(Math.max(this.clicksSince, now + 0.02 + this.buffer - this.graph!.latency));
     this.click(now + AHEAD);
   }
 

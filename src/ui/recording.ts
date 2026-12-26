@@ -115,7 +115,7 @@ async function start(): Promise<void> {
   const loopEnd = () => song().loop.end;
   const offNotes = onLiveNote((n) => {
     // An arpeggio runs during the count-in too, and those steps aren't part of the song.
-    if (n.at === null || (n.at !== undefined && !(session.began && player.ctx.currentTime >= session.began))) return;
+    if (n.at === null || (n.at !== undefined && !(session.began && player.heard >= session.began))) return;
     const part = parts.find((p) => p.track.id === n.trackId && !p.source);
     const at = n.at ?? transport.position();
     if (n.on) part?.notes.on(n.pitch, n.velocity, at); else part?.notes.off(n.pitch, at, loopEnd());

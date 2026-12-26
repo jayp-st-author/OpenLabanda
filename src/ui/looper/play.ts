@@ -222,7 +222,7 @@ function fill(): void {
   for (const [id, v] of voices) {
     if (!v.ready) continue;
     // The page was held up for so long that the sound ran out, or a recording has only now been read.
-    if (v.done < timeOf(clock, now())) v.done = timeOf(clock, now() + LEAD / 2);
+    if (v.done < timeOf(clock, now())) v.done = timeOf(clock, now() + LEAD - 0.025);
     for (const s of stretches) {
       const from = Math.max(v.done, s.from), end = Math.min(to, s.to);
       if (s.pad === id && end > from) v.fill({ ...v.round, start: s.from, duration: s.to - s.from }, from, end, clock);
