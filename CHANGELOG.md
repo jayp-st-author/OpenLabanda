@@ -11,6 +11,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - The Library is the home page. It shows your songs with their picture, length, tempo, key, last change and people, the one changed last first. You can search and sort them, play one without opening it, give it a picture, and rename, copy, save as a project file or delete it from its menu. Songs from BandLab are marked. Each song has an address of its own, so Back and reloading work, and the logo leads home.
 - Bring your whole BandLab Library over: press the bookmark on BandLab's Library page and choose the songs, and they come one after the other. Songs keep their picture, date and the names of the people on them. After a stop or a reload it goes on where it was. Measured with three real songs of up to 19 tracks: each is as close to BandLab's mix as when it comes alone.
 - Looper: play the loops of a pack on pads that start and stop in time, add loops and recordings of your own, and record what you play as clips on tracks. Open it at the bottom of the studio, from New track or from a pack in Sounds. The computer's keys and MIDI pads play it too.
+- Voice training, in the Library and the song menu: find your vocal range, sing warm-ups that stay inside it and show how close you are, and follow breathing exercises. Nothing is recorded or sent.
+- Export can make a video of your song with its picture, title and a moving waveform, square, tall or wide, ready to post. It is made in your browser and nothing is uploaded.
 - Download WAV and Download MP3 in a song's menu in the Library, without opening the song. The file is what Export gives in the studio, and it says so when BandLab's sound couldn't be kept.
 - The import report says for each track how close OpenLabanda.Studio's own instruments and effects come to BandLab's sound, in loudness and tone, the one furthest off first. The switch to Editable says so too when a track is far off.
 - The import report names tracks whose BandLab file isn't what BandLab's finished mix has, for example a drum file with its loudest moments cut off. As long as such a track is unchanged you still hear BandLab's sound.
@@ -112,6 +114,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- M4A files keep their first 10 milliseconds. A song that began right on a beat lost the start of that beat.
+- Export waits until imported tracks you changed are matched to BandLab's sound. An export right after opening a song could sound slightly different before.
 - The import report no longer lines the two mixes up wrongly when a loud bass sounds different in BandLab's mix.
 - When the browser can't open the storage, the Library says so, with a button to try again. Before, it looked empty, as if your songs were gone.
 - The list of your BandLab songs also has the songs of other people that you work on. Before, they were left out without a word: in one real Library 56 of 121 songs. If you already have the bookmark, take the new one from Bring my BandLab songs.

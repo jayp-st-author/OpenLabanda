@@ -21,11 +21,11 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Instruments and sounds](#instruments-and-sounds) | 16 | 2 | 1 | 4 | 23 |
 | [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
-| [Exporting](#exporting) | 5 | 1 | 1 | 0 | 7 |
+| [Exporting](#exporting) | 5 | 2 | 0 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 2 | 2 | 2 | 0 | 6 |
-| [Later](#later) | 0 | 1 | 4 | 1 | 6 |
-| **All** | 147 | 20 | 13 | 9 | 189 |
+| [Later](#later) | 1 | 1 | 3 | 1 | 6 |
+| **All** | 148 | 21 | 11 | 9 | 189 |
 
 ## Milestones
 
@@ -251,7 +251,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Every track as its own file | ✅ | WAV, MP3 or M4A (when supported), all starting together at equal length, in a ZIP. Tests. |
 | One track by itself | ✅ | Choose Export this track in the track menu or tick one track in Export to get the file directly. Tests. |
 | One clip as sound or MIDI | ✅ | WAV or MIDI for one clip, ZIP for several. Tests; checked by hand. |
-| Video or picture of the song | ⬜ |  |
+| Video or picture of the song | 🟡 | An MP4 with the song's picture, title and a moving waveform, square, tall or wide. Only in browsers that can make H.264 and AAC; the others don't show it. Tests; checked by hand in Chromium. |
 
 ## Sharing and working together
 
@@ -290,7 +290,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 |---|:-:|---|
 | Community presets and plugins | ⬜ | Planned after January 22, 2027. |
 | A practice tool that slows a song down to a standstill | 🟡 | Clips play from a quarter of the speed to four times it, in any key. No standstill, and no screen for practising. |
-| Voice training: your range, warm-ups and breathing | ⬜ |  |
+| Voice training: your range, warm-ups and breathing | ✅ | Finds your lowest and highest note, five warm-ups that stay inside them and show your voice beside the notes, and three breathing patterns. Tests; nobody has sung into it yet. |
 | Film yourself with your song | ⬜ |  |
 | Lyric videos | ⬜ |  |
 | Videos made by AI | ➖ | We don't make music, sounds or pictures with AI. |
