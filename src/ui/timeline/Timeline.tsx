@@ -34,7 +34,7 @@ export function stayWithTrack(v: ViewState, old: ViewState): void {
   const { trackId } = useStudio.getState().selection;
   const row = (automation: boolean) => viewRows(song(), { ...v, automation }).find((r) => r.type === 'track' && r.track.id === trackId);
   const [was, is] = [row(old.automation), row(v.automation)];
-  if (was && is && was.y < v.scrollY + v.height && was.y + was.height > v.scrollY) useView.setState({ scrollY: Math.max(0, v.scrollY + is.y - was.y) });
+  if (was && is && was.y < v.scrollY + v.height && was.y + was.height > v.scrollY) useView.setState({ scrollY: Math.max(0, Math.min(is.y, v.scrollY + is.y - was.y)) });
 }
 
 export const viewRows = (p: Project, v: Pick<ViewState, 'rowScale' | 'automation' | 'size'> & { folded?: ViewState['folded'] }): Row[] => (

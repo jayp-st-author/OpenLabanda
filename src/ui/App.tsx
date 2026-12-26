@@ -26,6 +26,7 @@ import { Others } from './online/Others.tsx';
 import { watchOnline } from './online/session.ts';
 import { onFrame, toastError, useView } from './session.ts';
 import { coverKey, handleKey, openers, saveKey } from './shortcuts.ts';
+import { useStudio } from '../model/store.ts';
 import { beginning, useApp, watchLeaving } from './song.ts';
 import { useSounds } from './sounds/state.ts';
 import { Timeline } from './timeline/Timeline.tsx';
@@ -49,6 +50,14 @@ const LooperPanel = lazy(() => import('./looper/LooperPanel.tsx'));
 const SoundsPanel = lazy(() => import('./sounds/SoundsPanel.tsx'));
 
 const openFiles = (files: File[], place?: DropPlace): void => void takeFiles(files, askStems, openReport, place);
+/** Reading a large folder takes a moment, and what is in it belongs to the song it was dropped on. */
+const takeDrop = (data: DataTransfer, place?: DropPlace): void => {
+  const at = () => `${useApp.getState().screen} ${useStudio.getState().project.id}`, was = at();
+  droppedFiles(data, true).then((files) => {
+    if (at() !== was) throw new Error('Another song was opened while the folder was being read, so nothing was added. Drop it again where you want it.');
+    openFiles(files, place);
+  }).catch(toastError);
+};
 
 /** Pressing a button with the mouse leaves the keyboard with the studio, so Space still plays. */
 function keepFocus(e: MouseEvent): void {
@@ -106,7 +115,7 @@ export function App() {
       className="app"
       onDragOver={(e) => { if (hasFiles(e)) { setDragging(!receiving && filesOver(e, screen === 'studio')); e.preventDefault(); } }}
       onDragLeave={(e) => { if (!e.relatedTarget) { setDragging(false); preview(null); } }}
-      onDrop={(e) => { setDragging(false); preview(null); if (e.defaultPrevented || !hasFiles(e)) return; e.preventDefault(); if (receiving) return; const place = dropPlace(e); droppedFiles(e.dataTransfer, true).then((files) => openFiles(files, place), toastError); }}
+      onDrop={(e) => { setDragging(false); preview(null); if (e.defaultPrevented || !hasFiles(e)) return; e.preventDefault(); if (receiving) return; takeDrop(e.dataTransfer, dropPlace(e)); }}
     >
       {ready && !receiving && (screen === 'start' ? <Home openFiles={openFiles} /> : (
         <div className="studio">

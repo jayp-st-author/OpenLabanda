@@ -161,5 +161,11 @@ test('the chosen track stays where it is on screen when all automation lanes ope
   expect(place()).toBe(100);
   useView.setState({ automation: false });
   expect(place()).toBe(100);
+  // Only the end of its open lanes is in sight: closed, the track itself is.
+  useView.setState({ automation: true });
+  const row = viewRows(studio().project, useView.getState()).find((r) => r.type === 'track' && r.track.id === 't9')!;
+  useView.setState({ scrollY: row.y + row.height - 5 });
+  useView.setState({ automation: false });
+  expect(place()).toBe(0);
   off();
 });
