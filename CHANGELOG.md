@@ -11,6 +11,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - The Library is the home page. It shows your songs with their picture, length, tempo, key, last change and people, the one changed last first. You can search and sort them, play one without opening it, give it a picture, and rename, copy, save as a project file or delete it from its menu. Songs from BandLab are marked. Each song has an address of its own, so Back and reloading work, and the logo leads home.
 - Bring your whole BandLab Library over: press the bookmark on BandLab's Library page and choose the songs, and they come one after the other. Songs keep their picture, date and the names of the people on them. After a stop or a reload it goes on where it was. Measured with three real songs of up to 19 tracks: each is as close to BandLab's mix as when it comes alone.
 - Looper: play the loops of a pack on pads that start and stop in time, add loops and recordings of your own, and record what you play as clips on tracks. Open it at the bottom of the studio, from New track or from a pack in Sounds. The computer's keys and MIDI pads play it too.
+- Voice training, in the Library and the song menu: find your vocal range, sing warm-ups that stay inside it and show how close you are, and follow breathing exercises. Nothing is recorded or sent.
+- Export can make a video of your song with its picture, title and a moving waveform, square, tall or wide, ready to post. It is made in your browser and nothing is uploaded.
 - Download WAV and Download MP3 in a song's menu in the Library, without opening the song. The file is what Export gives in the studio, and it says so when BandLab's sound couldn't be kept.
 - The import report says for each track how close OpenLabanda.Studio's own instruments and effects come to BandLab's sound, in loudness and tone, the one furthest off first. The switch to Editable says so too when a track is far off.
 - The import report names tracks whose BandLab file isn't what BandLab's finished mix has, for example a drum file with its loudest moments cut off. As long as such a track is unchanged you still hear BandLab's sound.
@@ -93,6 +95,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Changed
 
+- Imported tracks that play with OpenLabanda.Studio's own sounds are closer to BandLab's. Measured on 53 tracks of six real songs: drums are off by 2.6 dB in loudness and 5.5 in tone, which was 5.6 and 8.4; instruments by 1.6 and 4.6, which was 1.8 and 5.0. For that, the Studio, Rock, Dusty and House kits, Tine Electric Piano, Zither, Boom Bass, Synth Bass and Pizzicato Strings changed, so your own songs with them sound a little different. BandLab's Atlanta kits now play with the Trap Kit, and rap tuning is closer. For the last two, import the song again.
+- Auto Wah sways as far as BandLab's, a quarter of before, and begins at the same point. Songs that use it sound different.
 - After an import, changes keep BandLab's sound sooner: 9 seconds after choosing the file instead of 12 for a song of 408 MB, and 6 instead of 9 for one with 19 tracks. Songs with many tracks take less memory meanwhile.
 - Vocal tuning works the way BandLab's does: it follows the voice from one wave to the next and changes the pitch once per wave. Measured on 14 tuned tracks of four real songs, up to 45 seconds of each: short pieces of the sound match BandLab's by 76.7 % on average instead of 73.3, and the tone is off by 3.07 dB instead of 3.15. On the three tracks with little or nothing besides tuning, the tone is off by 0.74 dB instead of 0.85. Over a whole song the waves still don't line up with BandLab's. Tuning now delays your voice by half a millisecond while you sing, not 22.
 - The Hybrid Reverb's Plate is quieter and narrower, its short tails no longer begin louder than long ones, and a little Spring Reverb is less than before. That is how BandLab's sound: measured on two voices with the Plate, loudness and tone were off by 2.5 and 3.3 dB on average and are now off by 1.0 and 2.2.
@@ -112,6 +116,10 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- AutoMix no longer takes a voice for drums when the track's name doesn't say what it is. In real songs that happened to 71 of 138 recordings of voices, now to none, and 10 of 11 drum recordings are recognised, which was 1.
+- Turning a recording into drums tells closed hats, open hats and snares apart better, and a hat keeps ringing when a song has a silent hit after it.
+- M4A files keep their first 10 milliseconds. A song that began right on a beat lost the start of that beat.
+- Export waits until imported tracks you changed are matched to BandLab's sound. An export right after opening a song could sound slightly different before.
 - The import report no longer lines the two mixes up wrongly when a loud bass sounds different in BandLab's mix.
 - When the browser can't open the storage, the Library says so, with a button to try again. Before, it looked empty, as if your songs were gone.
 - The list of your BandLab songs also has the songs of other people that you work on. Before, they were left out without a word: in one real Library 56 of 121 songs. If you already have the bookmark, take the new one from Bring my BandLab songs.

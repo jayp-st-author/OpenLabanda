@@ -1,0 +1,32 @@
+.voice, .voice-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.voice :is(button, select) { min-height: 44px; }
+.voice-panel > .ctl-switch { align-self: flex-start; }
+.voice-tabs { display: flex; border-bottom: 1px solid var(--line); }
+.voice-tabs button { flex: 1; min-width: 0; padding: 0 4px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); font-size: 15px; font-weight: 500; }
+.voice-tabs button:hover { color: var(--text); }
+.voice-tabs button[aria-selected='true'] { border-color: var(--lamp); color: var(--text); }
+.voice-choices { display: flex; flex-wrap: wrap; gap: 12px; }
+.voice-choices .ctl-field { flex: 1 1 140px; min-width: 0; }
+.voice-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.voice-row:has(.ctl-button) { justify-content: flex-start; }
+
+.voice-now { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-around; gap: 16px; }
+.voice-now strong { min-width: 2.2em; font: 500 76px/1 var(--display); text-align: center; }
+.voice-now dl { display: flex; gap: 32px; margin: 0; }
+.voice-now dt { color: var(--dim); }
+.voice-now dd { margin: 0; font-size: 28px; }
+.voice-result h3 { font: 300 32px/1.2 var(--display); }
+.voice-result p { margin-top: 6px; }
+
+.voice-picture { position: relative; height: 180px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.voice-picture svg { display: block; width: 100%; height: 100%; }
+.voice-bar { stroke: #6b6057; stroke-width: 12px; }
+.voice-line { fill: none; stroke: var(--lamp); stroke-width: 3px; stroke-linecap: round; stroke-linejoin: round; }
+.voice-head { position: absolute; inset-block: 0; left: 0; width: 1px; background: var(--text); }
+.voice-close { color: var(--ok); }
+.voice-off { color: var(--lamp); }
+
+.voice-breath { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 24px; }
+.voice-circle { display: grid; width: 200px; height: 200px; border: 1px solid var(--line); border-radius: 50%; }
+.voice-circle > div { border-radius: 50%; background: var(--lamp); transform: scale(.3); }
+.voice-count { display: block; font: 500 96px/1.1 var(--display); text-align: center; }

@@ -523,7 +523,8 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       pad = p.mode ? this.pads.find((x) => x.pitch === Math.round(p.pad)) || this.pads[0] : this.pads.find((x) => x.pitch === pitch);
       audio = pad && this.audio[pad.assetId];
       if (!audio) return;
-      if (pad.chokeGroup && !p.mode) for (const v of this.voices) if (v.pad.chokeGroup === pad.chokeGroup) v.kill();
+      // The softest hit there is, MIDI velocity 1, is no strike: some songs have one wherever a key was let go.
+      if (pad.chokeGroup && !p.mode && vel > 0.01) for (const v of this.voices) if (v.pad.chokeGroup === pad.chokeGroup) v.kill();
     } else if (p.glide > 0.001 || p.mono) {
       // Overlapping notes slide; notes struck together stay a chord, unless there is only one voice.
       const v = this.voices.find((x) => x.held && (p.mono || x.age > 0.03 * SR));

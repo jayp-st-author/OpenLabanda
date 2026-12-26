@@ -1,5 +1,5 @@
 /** Bringing our own sound of an imported track to the loudness and tone of the original render. */
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { AudioStore, neededAssets } from '../src/engine/audio-store.ts';
 import { createGraph } from '../src/engine/graph.ts';
 import { piecesOf } from '../src/engine/kept.ts';
@@ -217,6 +217,61 @@ test('goes on measuring when working out the rest has failed', async () => {
     expect(measuredOf(project)).toMatchObject({ all: 1, waiting: 1 });
     useRestFailed.setState({ [project.id]: true });
     await expect.poll(() => measuredOf(project), { timeout: 30_000 }).toMatchObject({ waiting: 0, known: [{ name: t.name }], unknown: [] });
+  } finally {
+    stop();
+    useRestFailed.setState({}, true);
+  }
+}, 60_000);
+
+test('exporting the open song waits for what is still being measured, and can be cancelled meanwhile', async () => {
+  const { useRestFailed } = await import('../src/ui/rest-watch.ts');
+  const { watchMatches } = await import('../src/ui/match-watch.ts');
+  const { exportSong, wasCancelled } = ui.exporting;
+  const t = asExact(audioTrack('t', [{ id: 'a', start: 0, duration: 1 }], { effects: [effect('one', 'equalizer')] }));
+  ui.session.audio.put('a', audio(noise(SR, 7).map((v) => v * 0.1)));
+  ui.session.audio.put('render', audio(noise(SR, 7).map((v) => v * 0.2)));
+  const untouched = song(t);
+  const open = () => {
+    matches.clear();
+    localStorage.removeItem('openlab:matches');
+    studio().open({ ...untouched, tracks: [{ ...t, playback: 'editable' }], exactMix: { assetId: 'mix', delay: 0, signature: '', masterVolume: 1, untouched } });
+    useRestFailed.setState({ [studio().project.id]: true });
+  };
+  const run = async (more: object, signal = new AbortController().signal, tell = (_: string) => {}) => {
+    const { blob } = await exportSong(studio().project, { kind: 'wav', bits: 32, kbps: 320, range: 'song', normalise: false, fader: 'post', ...more }, signal, (_, waiting) => { if (waiting) tell(waiting); });
+    return Buffer.from(await blob.arrayBuffer());
+  };
+  ui.song.useApp.setState({ screen: 'studio' });
+  let stop = () => {};
+  try {
+    for (const more of [{}, { kind: 'stems', trackIds: ['t'] }]) {
+      open();
+      const said: string[] = [];
+      const first = await run(more, undefined, (s) => said.push(s));
+      expect(said.at(-1)).toBe('Matching the tracks to their original sound first: 1 of 1.');
+      expect(matches.get('render')!.gains[0]).toBeCloseTo(6, 0);
+      // Now it is known, so there is nothing to wait for and the file is the same.
+      said.length = 0;
+      expect((await run(more, undefined, (s) => said.push(s))).equals(first)).toBe(true);
+      expect(said).toEqual([]);
+    }
+    // What the background has begun isn't measured a second time.
+    open();
+    const known = vi.spyOn(matches, 'set');
+    ui.session.useTransportState.setState({ loading: false });
+    stop = watchMatches();
+    expect(matches.size).toBe(0);
+    await run({});
+    expect(known).toHaveBeenCalledTimes(1);
+    known.mockRestore();
+    stop();
+
+    open();
+    const control = new AbortController();
+    const cancelled = run({}, control.signal, () => control.abort());
+    expect(wasCancelled(await cancelled.catch((e: unknown) => e))).toBe(true);
+    await new Promise((done) => { setTimeout(done, 300); });
+    expect(matches.size).toBe(0);
   } finally {
     stop();
     useRestFailed.setState({}, true);

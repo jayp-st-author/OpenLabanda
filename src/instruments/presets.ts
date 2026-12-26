@@ -201,8 +201,8 @@ export const presets: Preset[] = [
   { ...piano, id: 'bright-piano', name: 'Bright Piano', gain: 0.225, bright: 0.78, decay: 11, release: 0.28, twin: 1.4, tilt: 0.6, knock: 0.3, width: 0.4 },
   { ...piano, id: 'upright-piano', name: 'Upright Piano', gain: 0.255, bright: 0.45, decay: 8, release: 0.3, twin: 3.2, inharm: 0.0008, damp: 1.4, knock: 0.45, width: 0.25, body: [[180, 1.5, 0.6], [420, 2, 0.5]] },
   { ...piano, id: 'felt-piano', name: 'Felt Piano', gain: 0.307, bright: 0.12, decay: 7, release: 0.45, twin: 1.5, damp: 2.2, knock: 0.7, knockhz: 120, width: 0.2 },
-  { id: 'tine-piano', name: 'Tine Electric Piano', category: 'keys', kind: 'fm', gain: 0.212, macros: 'bright decay release drive chorus trem tremrate', bright: 0.5, decay: 1, release: 0.25, drive: 0.12, chorus: 0.15, trem: 0.3, tremrate: 4.5, trempan: true,
-    ops: [[14, 0.15, 0.5, 0, 2, 1.3], [1, 2, 5, 0.6, 3, 0.5], [1, 0.45, 1.5, 0, -1, 0.3], [1, 0.8, 15, 0, -1, 0]] },
+  { id: 'tine-piano', name: 'Tine Electric Piano', category: 'keys', kind: 'fm', gain: 0.129, macros: 'bright decay release drive chorus trem tremrate', bright: 0.5, decay: 1, release: 0.25, drive: 0.12, chorus: 0.15, trem: 0.3, tremrate: 4.5, trempan: true,
+    ops: [[14, 0.15, 0.5, 0, 2, 1.3], [1, 1.1, 5, 0.6, 3, 0.5], [1, 0.45, 1.5, 0, -1, 0.3], [1, 0.8, 15, 0, -1, 0], [2, 0.65, 15, 0, -1, 0.3], [3, 0.25, 12, 0, -1, 0.5], [4, 0.05, 12, 0, -1, 0.5]] },
   { id: 'reed-piano', name: 'Reed Electric Piano', category: 'keys', kind: 'fm', gain: 0.118, macros: 'bright decay release drive chorus trem tremrate', bright: 0.5, decay: 1, release: 0.18, drive: 0.35, chorus: 0, trem: 0.35, tremrate: 5.8,
     ops: [[2, 0.85, 4, 0.3, 1, 1.2], [1, 0.8, 6, 0, -1, 0], [5, 0.3, 0.4, 0, 3, 1], [3, 0.12, 1.5, 0, -1, 1]] },
   { id: 'glass-piano', name: 'Glass Electric Piano', category: 'keys', kind: 'fm', gain: 0.189, macros: 'bright decay release drive chorus trem tremrate', bright: 0.5, decay: 1, release: 0.4, drive: 0, chorus: 0.55, trem: 0, tremrate: 4,
@@ -244,7 +244,7 @@ export const presets: Preset[] = [
   { ...pluckSynth, id: 'soft-pluck', name: 'Soft Pluck', gain: 0.348, oscs: [['tri', 0, 1], ['pulse', 12, 0.15, 0.5]], detune: 0, cutoff: 400, res: 0.1, envamt: 3, fdecay: 0.35, decay: 1.2, release: 0.35, chorus: 0.3 },
   { ...pluckSynth, id: 'square-pluck', name: 'Hollow Pluck', gain: 0.21, oscs: [['pulse', 0, 0.8, 0.5]], detune: 0, cutoff: 300, res: 0.4, envamt: 4, fdecay: 0.3, decay: 1, release: 0.2, chorus: 0.2 },
   { ...guitar, id: 'harp', name: 'Harp', category: 'pluck', gain: 0.0993, bright: 0.45, decay: 5, release: 0.9, damp: 0.1, pick: 0.42, hard: 2600, grit: 0.05, body: [[180, 1.5, 0.4], [420, 1.5, 0.4]] },
-  { ...guitar, id: 'zither', name: 'Zither', category: 'world', gain: 0.11, bright: 0.65, decay: 3, release: 0.6, damp: 0.09, pick: 0.07, hard: 7000, grit: 0.25, sweep: 0.35, sweeptime: 0.05, body: [[350, 2, 0.8], [800, 2, 0.5]] },
+  { ...guitar, id: 'zither', name: 'Zither', category: 'world', gain: 0.085, bright: 0.9, decay: 5, release: 0.6, damp: 0.09, pick: 0.15, hard: 3000, grit: 0.25, sweep: 0.35, sweeptime: 0.05, body: [[350, 2, 0.8], [800, 2, 0.5]] },
 
   // Pads and voices
   { ...pad, id: 'warm-pad', name: 'Warm Pad', gain: 0.129, oscs: [['saw', 0, 1], ['tri', -12, 0.35]], unison: 4, detune: 12, cutoff: 750, attack: 0.35, release: 1.4, wah: 0.25, wahrate: 0.15 },
@@ -258,10 +258,10 @@ export const presets: Preset[] = [
 
   // Basses
   { ...bass, id: 'sub-bass', name: 'Sub Bass', gain: 0.0679, macros: 'cutoff attack release glide drive vibrato', oscs: [['sine', 0, 1], ['tri', 0, 0.5]], cutoff: 450, velf: 4.5, attack: 0.006, release: 0.12, drive: 0.15, vibrato: 0 },
-  { ...bass, id: 'boom-bass', name: 'Boom Bass', gain: 0.072, macros: 'cutoff sweep decay release glide drive knock', oscs: [['sine', 0, 1], ['saw', 0, 0.4]], cutoff: 4500, velf: 2, sweep: 14, sweeptime: 0.018, attack: 0.001, decay: 14, sustain: 0, release: 0.5, glide: 0.03, drive: 0.6, knock: 0.15, knockhz: 1200, knocktime: 0.015 },
+  { ...bass, id: 'boom-bass', name: 'Boom Bass', gain: 0.072, macros: 'cutoff sweep decay release glide drive knock', oscs: [['sine', 0, 1], ['saw', 0, 0.6]], cutoff: 4500, velf: 2, sweep: 14, sweeptime: 0.018, attack: 0.001, decay: 30, sustain: 0, release: 0.5, glide: 0.03, drive: 0.6, knock: 0.15, knockhz: 1200, knocktime: 0.015 },
   { ...bass, id: 'acid-bass', name: 'Squelch Bass', gain: 0.078, oscs: [['saw', 0, 1]], poles: 4, cutoff: 260, res: 0.75, envamt: 3.2, fdecay: 0.45, decay: 3, sustain: 0.4, release: 0.06, glide: 0.05, drive: 0.4, velf: 2.5 },
   { ...bass, id: 'detuned-bass', name: 'Detuned Bass', gain: 0.0798, macros: 'cutoff res detune wah attack release glide drive', oscs: [['saw', 0, 1], ['sine', -12, 0.35]], unison: 3, detune: 32, width: 0.7, poles: 4, cutoff: 1200, velf: 2, res: 0.2, wah: 0.3, wahrate: 0.3, attack: 0.005, release: 0.12, drive: 0.35 },
-  { ...bass, id: 'synth-bass', name: 'Synth Bass', gain: 0.0737, oscs: [['saw', 0, 0.7], ['pulse', 0.05, 0.5, 0.5], ['sine', -12, 0.2]], poles: 2, cutoff: 900, velf: 0.7, res: 0.35, envamt: 2.6, fdecay: 0.5, fsustain: 0.8, decay: 3, sustain: 0.6, release: 0.09, drive: 0.4 },
+  { ...bass, id: 'synth-bass', name: 'Synth Bass', gain: 0.0737, oscs: [['saw', 0, 0.7], ['pulse', 0.05, 0.5, 0.5], ['sine', -12, 0.2]], poles: 2, cutoff: 1500, velf: 0.7, res: 0.35, envamt: 2.6, fdecay: 0.5, fsustain: 0.8, decay: 3, sustain: 0.3, release: 0.09, drive: 0.5, attack: 0.03 },
   { id: 'fm-bass', name: 'Metal Bass', category: 'bass', kind: 'fm', gain: 0.119, macros: 'bright decay release drive glide chorus', bright: 0.5, decay: 1, release: 0.08, drive: 0.25, glide: 0, chorus: 0, ops: [[3, 0.9, 0.35, 0, 1, 1.2], [1, 1.5, 1.2, 0.25, 2, 1.2], [1, 0.9, 4, 0.35, -1, 0]] },
   { ...stringBass, id: 'electric-bass', name: 'Finger Bass', gain: 0.0771, bright: 0.45, decay: 7, release: 0.09, damp: 0.16, pick: 0.2, pickup: 0.13, hard: 1300, knock: 0.15, knockhz: 300, knocktime: 0.02 },
   { ...stringBass, id: 'pick-bass', name: 'Pick Bass', gain: 0.0906, bright: 0.65, decay: 7, release: 0.07, damp: 0.09, pick: 0.09, pickup: 0.11, hard: 3500, grit: 0.12, drive: 0.12, knock: 0.2, knockhz: 1800, knocktime: 0.01 },
@@ -272,7 +272,7 @@ export const presets: Preset[] = [
   { ...bowed, id: 'warm-strings', name: 'Warm Strings', gain: 0.0949, oscs: [['saw', 0, 1], ['saw', -12, 0.25]], unison: 6, detune: 13, width: 0.9, cutoff: 1300, attack: 0.28, release: 0.8, vibrato: 8 },
   { ...bowed, id: 'synth-strings', name: 'Synth Strings', gain: 0.136, macros: 'cutoff attack release detune pwm width chorus', oscs: [['saw', 0, 0.8], ['pulse', 12, 0.3, 0.4]], unison: 4, detune: 11, pwm: 0.6, width: 0.8, cutoff: 3800, attack: 0.1, release: 0.6, chorus: 0.8, body: [], dry: 1 },
   { ...bowed, id: 'solo-strings', name: 'Solo Strings', gain: 0.114, macros: 'cutoff attack release vibrato noise glide resonance', oscs: [['saw', 0, 1]], cutoff: 3600, attack: 0.07, release: 0.18, vibrato: 22, vibdelay: 0.15, vibrate: 5.6, noise: 0.07, noisetrack: 5, chiff: 2, glide: 0.03, dry: 0.5 },
-  { ...guitar, id: 'pizzicato', name: 'Pizzicato Strings', category: 'strings', gain: 0.185, bright: 0.4, decay: 1.4, release: 0.6, damp: 0.15, pick: 0.35, hard: 1000, grit: 0.05, body: violin, chorus: 0.4 },
+  { ...guitar, id: 'pizzicato', name: 'Pizzicato Strings', category: 'strings', gain: 0.15, bright: 0.22, decay: 2.2, release: 1, damp: 0.15, pick: 0.4, hard: 900, grit: 0.05, body: violin, chorus: 0.2 },
 
   // Brass and wind
   { ...horn, id: 'brass-section', name: 'Brass Section', gain: 0.113, oscs: [['saw', 0, 1]], unison: 4, detune: 10, width: 0.7, cutoff: 900, velf: 3.5, envamt: 1.8, fattack: 0.05, fdecay: 1, fsustain: 0.6, attack: 0.03, release: 0.14, vibrato: 6, vibdelay: 0.4, sweep: -0.4, sweeptime: 0.03, noise: 0.03 },

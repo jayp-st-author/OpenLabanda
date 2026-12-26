@@ -9,9 +9,8 @@
 .form-ok { color: var(--text); border-left: 3px solid var(--ok); padding-left: 10px; }
 .notice { border: 1px solid #6b6057; border-radius: 4px; padding: 10px 12px; font-weight: 500; }
 
-.choices { display: flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
-.choices button { flex: 1; height: 32px; padding: 0 8px; border: 0; border-right: 1px solid var(--line); background: var(--bg); color: var(--dim); font-weight: 500; }
-.choices button:last-child { border-right: 0; }
+.choices { display: flex; flex-wrap: wrap; gap: 1px; border: 1px solid var(--line); border-radius: 4px; background: var(--line); overflow: hidden; }
+.choices button { flex: 1 0 auto; height: 32px; padding: 0 8px; border: 0; background: var(--bg); color: var(--dim); font-weight: 500; white-space: nowrap; }
 .choices button:hover:not(:disabled) { color: var(--text); }
 .choices button[aria-checked='true'] { background: var(--text); color: var(--ink); }
 .choices button:focus-visible { outline-offset: -3px; }

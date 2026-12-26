@@ -27,6 +27,14 @@ describe('new modulation and reverb', () => {
     expect(Math.abs(notch(0.15) - notch(0.4))).toBeGreaterThan(100);
   });
 
+  test('auto wah sways from its top, an octave from end to end at most', async () => {
+    const [[out]] = await render([samples(1, () => 0.05 * rand())],
+      fx('auto-wah', { control: 'envelope', mode: 'bpf', sensitivity: 0, depth: 100, speed: 1 })) as [[Float32Array]];
+    const octaves = Math.log2(peakAt(out, 0.02, 0.1) / peakAt(out, 0.46, 0.54));
+    expect(octaves).toBeGreaterThan(0.6);
+    expect(octaves).toBeLessThan(1.4);
+  });
+
   test('pedal wah follows its knob and scheduled automation', async () => {
     const noise = [samples(1, () => 0.12 * rand())];
     const [low, high, moved] = await render(noise,
