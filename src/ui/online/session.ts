@@ -75,10 +75,13 @@ let known: string | null | undefined;
 async function changed(id: string | null, email: string, pressed: boolean): Promise<void> {
   if (id === known) return;
   known = id;
+  // Whatever still goes on for the one before ends now, not only when the new one is known.
+  const before = useOnline.getState().me;
+  if (before && before.id !== id) { setMe(null); useOnline.setState({ songs: null, bands: [], invites: [] }); }
   const person = linkedPerson();
   // Edits of one account must not go out under another.
   if (id && person && person !== id) await closeSong();
-  if (!id) { setMe(null); useOnline.setState({ songs: null, bands: [], invites: [] }); return; }
+  if (!id) return;
   await refreshMe(id, email);
   if (known !== id) return;
   refreshQuietly();

@@ -9,7 +9,7 @@ import { plural } from '../format.ts';
 import { audio, db, toast, toastError } from '../session.ts';
 import { openSound } from '../sounds.ts';
 import { inBackground } from '../toast.ts';
-import { fetchMine, forgetGone, isOn, later, noteGone, syncMine } from './sync.ts';
+import { changedAt, fetchMine, forgetGone, isOn, later, mayGoUp, noteGone, syncMine, who } from './sync.ts';
 
 /** `there`: only online so far. */
 // ponytail: `there` is known only once "Your sounds" was opened, so until then a favourite from another device is missing. Remember the list if that bothers somebody.
@@ -77,38 +77,42 @@ export async function changeSound(id: string, to: Partial<Pick<MySound, 'name' |
   const { stored, there } = useMine.getState();
   const old = stored.find((s) => s.id === id);
   if (old) {
-    await db.saveSound({ ...old, ...to, changedAt: later(old) });
+    // Deleted by a comparison just now, it comes back: the change is the later one.
+    await db.changeSound(id, (now = old) => ({ ...now, ...to, changedAt: later(now) }));
     await readMine();
     void syncMine();
     return;
   }
   const other = there.find((s) => s.id === id);
   if (!other) return;
-  const { kept, changedAt } = await keepMine({ ...other, ...to, changedAt: later(other) });
-  if (kept) showThere(useMine.getState().there.map((s) => (s.id === id ? { ...s, ...to, changedAt } : s)));
+  const answer = await keepMine({ ...other, ...to, changedAt: later(other) }, who());
+  if (answer.kept) showThere(useMine.getState().there.map((s) => (s.id === id ? { ...s, ...to, changedAt: answer.changedAt } : s)));
   else void syncMine();
 }
 export async function deleteSound(id: string): Promise<void> {
-  const old = useMine.getState().stored.find((s) => s.id === id);
+  let old = useMine.getState().stored.find((s) => s.id === id);
   if (!old) return;
   const at = later(old);
+  // That of another account is deleted only here.
+  const everywhere = isOn() && mayGoUp(old, who());
   // First, so that it isn't taken for a new one from another device.
-  noteGone(id, at);
-  try { await db.deleteSound(id); } catch (e) { forgetGone(id); throw e; }
+  if (everywhere) noteGone(id, at);
+  try { await db.changeSound(id, (now) => { old = now ?? old; return null; }); } catch (e) { forgetGone(id); throw e; }
   await readMine();
   void syncMine();
+  const was = old;
   const back = async () => {
     forgetGone(id);
-    await db.saveSound({ ...old, changedAt: Math.max(Date.now(), at + 1) });
+    await db.saveSound({ ...was, changedAt: Math.max(Date.now(), at + 1, changedAt(was) + 1) });
     await readMine();
     void syncMine();
   };
-  toast({ text: `“${old.name}” deleted${isOn() ? ', on your other devices too' : ''}. Songs that use it keep it.`, actions: [{ label: 'Undo', run: () => { back().catch(toastError); } }] });
+  toast({ text: `“${was.name}” deleted${everywhere ? ', on your other devices too' : ''}. Songs that use it keep it.`, actions: [{ label: 'Undo', run: () => { back().catch(toastError); } }] });
 }
 /** One that isn't on this device. There is no way back. */
 export async function deleteThere(id: string): Promise<void> {
   const old = useMine.getState().there.find((s) => s.id === id);
   if (!old) return;
-  await endMine(id, later(old));
+  await endMine(id, later(old), who());
   await syncMine();
 }

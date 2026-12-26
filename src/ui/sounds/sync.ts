@@ -20,7 +20,7 @@ const KEY = 'openlab:own-sounds';
 /** `gone`: sounds deleted here, and when, until that is known online. */
 interface Kept { on: boolean; gone: Record<string, number> }
 const all = (): Record<string, Kept> => { try { return JSON.parse(globalThis.localStorage?.getItem(KEY) ?? '{}') ?? {}; } catch { return {}; } };
-const who = (): string | null => { const { me } = useOnline.getState(); return onlineAvailable && me?.invited ? me.id : null; };
+export const who = (): string | null => { const { me } = useOnline.getState(); return onlineAvailable && me?.invited ? me.id : null; };
 function kept(): Kept { const id = who(); return (id ? all()[id] : undefined) ?? { on: false, gone: {} }; }
 function keep(change: Partial<Kept>): void {
   const id = who();
@@ -34,6 +34,8 @@ export function forgetGone(id: string): void { const { [id]: at, ...gone } = kep
 // --- Comparing -------------------------------------------------------------------------------
 
 export const changedAt = (s: AboutSound): number => s.changedAt ?? s.addedAt;
+/** One of another account that used this browser stays here, and is never sent under this one. */
+export const mayGoUp = (s: Pick<MySound, 'account'>, me: string | null): boolean => (s.account ?? me) === me;
 /** When a change made now happened. Later than the one it changes, also where the clock is slow. */
 export const later = (s: AboutSound): number => Math.max(Date.now(), changedAt(s) + 1);
 
@@ -109,9 +111,12 @@ export function setOn(on: boolean): void {
 export function syncMine(): Promise<void> {
   if (!isOn()) return Promise.resolve();
   again = true;
-  const work = async () => { while (again && isOn()) { again = false; await once(over.signal); } };
+  let { signal } = over;
+  const work = async () => { while (again && isOn()) { again = false; ({ signal } = over); await once(who()!, signal); } };
   // One tab after the other, or two would send the same file.
   return running ??= (async () => { await (navigator.locks ? navigator.locks.request('openlab-own-sounds', work) : work()); })().catch((e: unknown) => {
+    // Turned off, or the account changed. Whoever asked since then still gets an answer.
+    if (signal.aborted) return;
     again = false;
     console.debug('Own sounds:', e);
     if (isOn()) useSync.setState({ looking: false, sending: null, problem: inWords(e) });
@@ -121,34 +126,39 @@ export function syncMine(): Promise<void> {
   });
 }
 
-async function once(signal: AbortSignal): Promise<void> {
+async function once(me: string, signal: AbortSignal): Promise<void> {
   useSync.setState({ looking: true, problem: '' });
-  const online = await myList();
+  const online = await myList(me, signal);
   // Read after the answer, so that nothing changed here meanwhile is overlooked. The account may be another one by now.
-  const here = await db.sounds();
+  const here = (await db.sounds()).filter((s) => mayGoUp(s, me));
   if (signal.aborted) return;
   const { gone } = kept();
   const plan = merge(here, gone, online);
   const count = { sounds: online.sounds.filter((s) => s.ready).length, used: online.used, total: online.total };
-  for (const { ready: _, ...about } of plan.take) await db.saveSound({ ...here.find((s) => s.id === about.id)!, ...about, follows: about.follows ?? true });
-  for (const id of plan.drop) await db.deleteSound(id);
+  const seen = new Map(here.map((s) => [s.id, changedAt(s)]));
+  const asSeen = (now?: MySound): now is MySound => !signal.aborted && !!now && changedAt(now) === seen.get(now.id);
+  let differs = false;
+  for (const { ready: _, ...about } of plan.take) if (!await db.changeSound(about.id, (now) => (asSeen(now) ? { ...now, ...about, follows: about.follows ?? true, account: me } : undefined))) differs = true;
+  for (const id of plan.drop) if (!await db.changeSound(id, (now) => (asSeen(now) ? null : undefined))) differs = true;
   if (plan.take.length + plan.drop.length) await readMine();
   if (signal.aborted) return;
+  // Changed here meanwhile, so the plan is an old one.
+  if (differs) { again = true; return; }
   showThere(plan.there);
   useSync.setState({ looking: false, online: count, failed: [] });
   for (const [id, at] of Object.entries(gone)) {
-    if (plan.end.some(([x]) => x === id)) await endMine(id, at);
+    if (plan.end.some(([x]) => x === id)) await endMine(id, at, me, signal);
     if (signal.aborted) return;
     if (kept().gone[id] === at) forgetGone(id);
   }
   if (plan.end.length) again = true;
   // The small ones first: when the room runs out, as many as possible are there.
-  await send(plan.send.sort((a, b) => a.sound.file.size - b.sound.file.size), signal);
+  await send(plan.send.sort((a, b) => a.sound.file.size - b.sound.file.size), me, signal);
 }
 
 /** Refused for a reason that is the same for the next one. */
 const HOPELESS = [401, 403, 507];
-async function send(list: Plan<MySound>['send'], signal: AbortSignal): Promise<void> {
+async function send(list: Plan<MySound>['send'], me: string, signal: AbortSignal): Promise<void> {
   const failed: string[] = [];
   try {
     for (const [i, { sound, about, file }] of list.entries()) {
@@ -157,15 +167,20 @@ async function send(list: Plan<MySound>['send'], signal: AbortSignal): Promise<v
       const tell = (part: number) => { if (!signal.aborted) useSync.setState({ sending: { name: sound.name, part, left: list.length - i - 1 } }); };
       tell(0);
       try {
+        // Before anything of it is sent, so that it can't go to a second account when this breaks off.
+        if (!sound.account && !await db.changeSound(sound.id, (now) => (now && !signal.aborted && mayGoUp(now, me) ? { ...now, account: me } : undefined))) {
+          if (!signal.aborted) again = true;
+          return;
+        }
         if (about) {
-          const answer = await keepMine(sound);
+          const answer = await keepMine(sound, me, signal);
           if (signal.aborted) return;
           if (!answer.kept) { again = true; return; }
-          await adopt(sound, answer.changedAt);
+          await adopt(sound, answer.changedAt, signal);
         }
         if (!file) continue;
         let bytes = 0;
-        await upload(null, sound.id, sound.file, (done, total) => { bytes = total; tell(done / total); }, signal);
+        await upload({ as: me }, sound.id, sound.file, (done, total) => { bytes = total; tell(done / total); }, signal);
         if (signal.aborted) return;
         useSync.setState((s) => ({ online: s.online && { ...s.online, sounds: s.online.sounds + 1, used: s.online.used + bytes } }));
       } catch (e) {
@@ -181,10 +196,9 @@ async function send(list: Plan<MySound>['send'], signal: AbortSignal): Promise<v
   } finally { if (!signal.aborted) useSync.setState({ sending: null }); }
 }
 /** The time that counts online, which is another one when the clock here is fast. */
-async function adopt(sound: MySound, at: number): Promise<void> {
+async function adopt(sound: MySound, at: number, signal: AbortSignal): Promise<void> {
   if (changedAt(sound) === at) return;
-  const now = (await db.sounds()).find((s) => s.id === sound.id);
-  if (now && changedAt(now) === changedAt(sound)) { await db.saveSound({ ...now, changedAt: at }); await readMine(); }
+  if (await db.changeSound(sound.id, (now) => (now && !signal.aborted && changedAt(now) === changedAt(sound) ? { ...now, changedAt: at } : undefined))) await readMine();
 }
 
 const getting = new Map<string, Promise<Blob>>();
@@ -192,12 +206,15 @@ const getting = new Map<string, Promise<Blob>>();
 export function fetchMine(id: string, name: string): Promise<Blob> {
   let file = getting.get(id);
   if (!file) {
-    const { signal } = over;
+    const { signal } = over, me = who();
     file = (async () => {
-      const got = await download(null, id).catch((e: unknown) => { throw new Error(`“${name}” is kept online and couldn't be fetched. ${inWords(e)}`, { cause: e }); });
+      const got = await download({ as: me }, id, undefined, signal).catch((e: unknown) => { throw new Error(`“${name}” is kept online and couldn't be fetched. ${inWords(e)}`, { cause: e }); });
       const about = useMine.getState().there.find((s) => s.id === id);
       // Without room for it here it can still be used now.
-      if (about && !signal.aborted) { const { ready: _, ...rest } = about; await db.saveSound({ ...rest, file: got }).then(readMine).catch(toastError); }
+      if (about && me) {
+        const { ready: _, ...rest } = about;
+        await db.changeSound(id, (now) => (now || signal.aborted ? undefined : { ...rest, account: me, file: got })).then(readMine).catch(toastError);
+      }
       return got;
     })().finally(() => getting.delete(id));
     getting.set(id, file);

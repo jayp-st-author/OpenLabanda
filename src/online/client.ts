@@ -17,10 +17,12 @@ export async function client(): Promise<Client> {
   }).catch((e) => { loading = undefined; throw e; });
 }
 
-export async function person(): Promise<User> {
+/** With `id` only that one: what was begun under one account must not go on under the next. */
+export async function person(id?: string | null): Promise<User> {
   const { auth } = await client();
   await auth.authStateReady();
   if (!auth.currentUser) throw new Error('Sign in first.');
+  if (id !== undefined && auth.currentUser.uid !== id) throw new Error('Somebody else is signed in now.');
   return auth.currentUser;
 }
 
@@ -43,10 +45,11 @@ export class Refused extends Error {
 }
 export const DENIED = 'This song is private.';
 
-/** Asks the doorman, who decides everything about who may do what. */
-export async function ask<T = void>(what: string, about: Record<string, unknown> = {}): Promise<T> {
-  const token = await (await person()).getIdToken();
-  const got = await fetch(config.doorman, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ do: what, ...about }) });
+/** Asks the doorman, who decides everything about who may do what. `as`: only while that person is signed in. */
+export async function ask<T = void>(what: string, about: Record<string, unknown> = {}, { as, signal }: { as?: string | null; signal?: AbortSignal } = {}): Promise<T> {
+  const token = await (await person(as)).getIdToken();
+  signal?.throwIfAborted();
+  const got = await fetch(config.doorman, { signal, method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ do: what, ...about }) });
   const answer = await got.json().catch(() => ({})) as T & { error?: string };
   if (!got.ok) throw new Refused(answer.error ?? 'The online studio doesn\'t answer. Try again in a moment.', got.status);
   return answer;

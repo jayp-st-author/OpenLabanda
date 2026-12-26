@@ -700,8 +700,7 @@ describe('sounds', () => {
       // The song goes at the moment its new sound is written down.
       const { handle } = database;
       const spy = vi.spyOn(database, 'handle').mockImplementation(async function (this: typeof database, r) {
-        const body = r.method === 'PATCH' ? await r.clone().text() : '';
-        if (body.includes(`sounds/${second}/${asset}`)) { spy.mockRestore(); expect((await ask(olga, { do: 'delete', song: second })).status).toBe(200); }
+        if (r.method === 'PUT' && new URL(r.url).pathname === `/sounds/${second}/${asset}.json`) { spy.mockRestore(); expect((await ask(olga, { do: 'delete', song: second })).status).toBe(200); }
         return handle.call(database, r);
       });
       expect((await reserve(s, olga, second, asset, sound)).status, asset).toBe(403);
@@ -1294,7 +1293,7 @@ describe('own sounds', () => {
 
   test('five hundred are the most, and as many deleted ones are remembered', async () => {
     const s = await people();
-    const many = (gone: boolean) => Object.fromEntries(Array.from({ length: 500 }, (_, i) => [randomUUID(), gone ? { gone: true, changedAt: i + 1 } : { ...about, changedAt: 1 }]));
+    const many = (gone: boolean) => Object.fromEntries(Array.from({ length: 500 }, (_, i) => [randomUUID(), gone ? { gone: true, changedAt: i + 1 } : { ...about, changedAt: 1, sent: s.now() }]));
     const live = many(false);
     await s.net('http://database.test/.json', { method: 'PATCH', headers: { authorization: 'Bearer owner' }, body: JSON.stringify({ 'own/stan0': { ...live, ...many(true) } }) });
     expect((await keepIt(s, stan, randomUUID())).status).toBe(409);
@@ -1352,6 +1351,80 @@ describe('own sounds', () => {
     expect(await list(s, stan)).toMatchObject({ sounds: [], used: 0 });
     await send(s, ed, s.song, 'next', bytes(5));
     expect([bucket.bytes, database.at('sounds/stan0')]).toEqual([5, null]);
+  });
+
+  /** Runs `then` once, right before or after the database gets the first request like this. */
+  const meanwhile = ({ database }: Studio, when: 'before' | 'after', method: string, path: string, then: () => Promise<unknown>) => {
+    const { handle } = database;
+    let done = false;
+    vi.spyOn(database, 'handle').mockImplementation(async (r) => {
+      const hit = !done && r.method === method && decodeURIComponent(new URL(r.url).pathname) === `/${path}.json`;
+      if (hit) done = true;
+      if (hit && when === 'before') await then();
+      const got = await handle.call(database, r);
+      if (hit && when === 'after') await then();
+      return got;
+    });
+    return () => done;
+  };
+
+  test('a sound that came back while its deletion was still tidying up keeps its file', async () => {
+    const s = await people();
+    const { ask, bucket } = s;
+    const id = randomUUID(), data = bytes(100);
+    await both(s, stan, id, data);
+    s.clock.ahead = HOURS;
+    const met = meanwhile(s, 'after', 'PUT', `own/stan0/${id}`, async () => {
+      expect((await keepIt(s, stan, id, { changedAt: 5000 })).body.kept).toBe(true);
+      expect((await sendIt(s, stan, id, data)).body).toEqual({ ready: true });
+    });
+    await ask(stan, { do: 'ownEnd', id, changedAt: 4000 });
+    expect(met()).toBe(true);
+    s.clock.ahead += HOURS;
+    await send(s, ed, s.song, 'next', bytes(5));
+    expect(await list(s, stan)).toMatchObject({ sounds: [{ id, ready: true }], used: 100 });
+    expect((await ask(stan, { do: 'link', mine: true, asset: id })).status).toBe(200);
+    // Nothing of the earlier one is left to keep it when it is deleted for good.
+    await ask(stan, { do: 'ownEnd', id, changedAt: 6000 });
+    s.clock.ahead += HOURS;
+    await send(s, ed, s.song, 'last', bytes(5, 2));
+    expect([bucket.bytes, (await ask(olga, { do: 'room' })).body.used]).toEqual([10, 10]);
+  });
+
+  test('of two devices that send the same sound at once the first one counts, and nothing of the other stays', async () => {
+    for (const own of [true, false]) {
+      const s = await people();
+      const { ask, bucket } = s;
+      const id = randomUUID(), data = bytes(100);
+      await keepIt(s, olga, id);
+      const one = () => (own ? sendIt(s, olga, id, data) : send(s, olga, s.song, id, data));
+      const met = meanwhile(s, 'before', 'PUT', own ? 'sounds/olga0' : `sounds/${s.song}/${id}`, async () => { expect((await one()).status).toBe(200); });
+      expect(await one()).toEqual({ status: 200, body: { ready: true } });
+      expect(met()).toBe(true);
+      s.clock.ahead = 2 * HOURS;
+      await send(s, ed, s.song, 'next', bytes(5));
+      expect([bucket.bytes, (await ask(olga, { do: 'room' })).body.used, Object.keys(s.database.at('files') as object).length]).toEqual([105, 105, 2]);
+      expect((await ask(olga, { do: 'link', asset: id, ...(own ? { mine: true } : { song: s.song }) })).status).toBe(200);
+      vi.restoreAllMocks();
+    }
+  });
+
+  test('uploads that nobody went on with make room for new sounds after a day', async () => {
+    const s = await people();
+    const at = s.now();
+    const waiting = Object.fromEntries(Array.from({ length: 498 }, () => [randomUUID(), { ...about, changedAt: 1, sent: at }]));
+    await s.net('http://database.test/.json', { method: 'PATCH', headers: { authorization: 'Bearer owner' }, body: JSON.stringify({ 'own/stan0': waiting }) });
+    const [there, slow, next] = [randomUUID(), randomUUID(), randomUUID()];
+    await both(s, stan, there, bytes(10));
+    await keepIt(s, stan, slow);
+    expect((await keepIt(s, stan, next)).status).toBe(409);
+    s.clock.ahead = 12 * HOURS;
+    // This one is still being sent.
+    const again = () => s.ask(stan, { do: 'reserve', mine: true, asset: slow, bytes: 20, sha: sha(bytes(20, 2)), type: '', packed: false });
+    expect((await again()).status).toBe(200);
+    s.clock.ahead = 13 * HOURS;
+    expect((await keepIt(s, stan, next)).status).toBe(200);
+    expect((await list(s, stan)).sounds.map((x: { id: string }) => x.id).sort()).toEqual([there, slow, next].sort());
   });
 
   test('a studio whose first sound is an own one still knows its bucket', async () => {

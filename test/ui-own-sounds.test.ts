@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeAll, fire, refresh, show, type Stand } from './dock-kit.ts';
 import { FakeDb, openFake } from './fake-db.ts';
 import { studio, type Who } from './online/stand-ins.ts';
+import { download } from '../src/online/sounds.ts';
 import type { MySound } from '../src/storage/db.ts';
 
 const olga: Who = { uid: 'olga0', mail: 'olga@example.test' };
-const net = vi.hoisted(() => ({ ask: async (_what: string, _about: object): Promise<unknown> => ({}), asked: [] as string[] }));
+const stan: Who = { uid: 'stan0', mail: 'stan@example.test' };
+const net = vi.hoisted(() => ({ ask: async (_what: string, _about: object, _as?: string): Promise<unknown> => ({}), asked: [] as string[] }));
 vi.mock('../src/online/client.ts', () => ({
   Refused: class extends Error { constructor(message: string, readonly status: number) { super(message); } }, DENIED: 'private', holdLine: () => () => {},
-  ask: (what: string, about: object = {}) => { net.asked.push(what); return net.ask(what, about); }, read: async () => null, write: async () => {}, client: async () => ({}), person: async () => ({}),
+  ask: (what: string, about: object = {}, { as }: { as?: string } = {}) => { net.asked.push(what); return net.ask(what, about, as); }, read: async () => null, write: async () => {}, client: async () => ({}), person: async () => ({}),
 }));
 for (const name of ['FIREBASE_API_KEY', 'FIREBASE_AUTH_DOMAIN', 'FIREBASE_DATABASE_URL', 'FIREBASE_PROJECT_ID', 'DOORMAN_URL']) vi.stubEnv(`VITE_${name}`, 'http://only-a-test');
 const kept = new Map<string, string>();
@@ -55,9 +57,9 @@ beforeEach(async () => {
   s = studio();
   line = true;
   net.asked = [];
-  net.ask = async (what, about) => {
+  net.ask = async (what, about, as) => {
     if (!line) throw new TypeError('Failed to fetch');
-    const { status, body } = await s.ask(olga, { do: what, ...about });
+    const { status, body } = await s.ask(as === stan.uid ? stan : olga, { do: what, ...about });
     if (status !== 200) throw new Refused(body.error, status);
     return body;
   };
@@ -188,5 +190,85 @@ describe('own sounds online', () => {
     await syncMine();
     expect(useSync.getState()).toMatchObject({ failed: [], problem: '', online: { sounds: 1 } });
     expect((await there()).sounds).toMatchObject([{ name: 'B', ready: true }]);
+  });
+
+  it('those of one account are never sent under another one in the same browser', async () => {
+    await s.net('http://database.test/.json', { method: 'PATCH', headers: { authorization: 'Bearer owner' }, body: JSON.stringify({ 'passes/stan@example,test': { at: 1 } }) });
+    const [sent, fetched] = [own('Sent'), own('Fetched')];
+    await add(sent, fetched);
+    setOn(true);
+    await syncMine();
+    // One of them came down from another device instead.
+    await db.deleteSound(fetched.id);
+    await readMine();
+    await syncMine();
+    await useMine.getState().sounds.find((x) => x.name === 'Fetched')!.file();
+    expect((await db.sounds()).map((x) => x.account)).toEqual(['olga0', 'olga0']);
+
+    useOnline.setState({ me: me('stan0') });
+    await add(own('Nobody\'s'));
+    setOn(true);
+    await syncMine();
+    const his = async () => (await s.ask(stan, { do: 'own' })).body.sounds.map((x: MySound) => x.name);
+    expect([await his(), names()]).toEqual([['Nobody\'s'], ['Fetched', 'Nobody\'s', 'Sent']]);
+    // Deleted by him it goes from this browser only.
+    await deleteSound(sent.id);
+    await syncMine();
+    expect([names(), useToasts.getState().toasts.at(-1)!.text]).toEqual([['Fetched', 'Nobody\'s'], '“Sent” deleted. Songs that use it keep it.']);
+    expect((await there()).sounds.map((x) => x.name).sort()).toEqual(['Fetched', 'Sent']);
+  });
+
+  it('a change made while they are compared is neither deleted nor written over', async () => {
+    const [a, b] = [own('A'), own('B')];
+    await add(a, b);
+    setOn(true);
+    await syncMine();
+    await s.ask(olga, { do: 'ownEnd', id: a.id, changedAt: Date.now() });
+    await elsewhere(b, 'B from there');
+    const { sounds } = db;
+    // Right after the comparison has read what is here.
+    vi.spyOn(db, 'sounds').mockImplementationOnce(async () => {
+      const here = await sounds.call(db);
+      for (const x of here) await db.saveSound({ ...x, name: `${x.name} from here`, changedAt: Date.now() + 5 });
+      return here;
+    });
+    await new Promise((done) => { setTimeout(done, 10); });
+    await syncMine();
+    expect((await db.sounds()).map((x) => x.name).sort()).toEqual(['A from here', 'B from here']);
+    expect((await there()).sounds.map((x) => x.name).sort()).toEqual(['A from here', 'B from here']);
+  });
+
+  it('signing out ends what is on its way up or down, between two parts too', async () => {
+    s = studio({ part: 4 });
+    const rain = own('Rain');
+    await add(rain);
+    const { net: go } = s;
+    let parts = 0;
+    let leave = true;
+    const counting = (async (...a: Parameters<typeof go>) => {
+      const got = await go(...a);
+      if (new URL(String(a[0])).pathname.startsWith('/sounds/')) { parts++; if (leave) useOnline.setState({ me: null }); }
+      return got;
+    }) as typeof go;
+    // The bucket is reached through this by the browser only; the doorman has its own way.
+    s = { ...s, net: counting };
+    setOn(true);
+    await syncMine();
+    expect([parts, net.asked.filter((x) => x === 'reserve').length, net.asked.includes('finish')]).toEqual([1, 1, false]);
+
+    leave = false;
+    useOnline.setState({ me: me('olga0') });
+    await syncMine();
+    expect((await there()).sounds).toMatchObject([{ ready: true }]);
+    await db.deleteSound(rain.id);
+    await readMine();
+    await syncMine();
+    const [sound] = useMine.getState().sounds;
+    [parts, leave] = [0, true];
+    await expect(sound!.file()).rejects.toThrow('Cancelled');
+    expect([parts, await db.sounds()]).toEqual([1, []]);
+    // It would have been whole.
+    leave = false;
+    expect((await download({ as: 'olga0' }, rain.id)).size).toBe(rain.file.size);
   });
 });

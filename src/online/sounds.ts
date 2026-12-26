@@ -54,9 +54,10 @@ const put = (link: string, piece: Blob, progress: (done: number) => void, signal
   request.send(piece);
 });
 
-/** Where a sound belongs online: in a song or, with null, among my own ones. */
-type Place = string | null;
-const placed = (song: Place, asset: string) => (song === null ? { mine: true, asset } : { song, asset });
+/** Where a sound belongs online: in a song or among someone's own ones, and then only while that person is signed in. */
+type Place = string | { as: string | null };
+const placed = (place: Place, asset: string) => (typeof place === 'string' ? { song: place, asset } : { mine: true, asset });
+const asked = (place: Place, signal?: AbortSignal) => ({ ...(typeof place === 'string' ? {} : place), signal });
 
 interface Reserved { ready: boolean; left: number; from: number; size: number; link: string }
 /** Call it again with the same file to go on where it stopped. The doorman says which part is next and gives a link for just that. */
@@ -65,29 +66,32 @@ export async function upload(song: Place, asset: string, file: Blob, progress?: 
   const about = { ...placed(song, asset), bytes: data.size, sha: await fingerprint(data), type: file.type, packed: data !== file };
   for (;;) {
     signal?.throwIfAborted();
-    const { ready, left, from, size, link } = await ask<Reserved>('reserve', about);
+    const { ready, left, from, size, link } = await ask<Reserved>('reserve', about, asked(song, signal));
+    signal?.throwIfAborted();
     if (ready) return;
     // Without a type of its own, so that nothing is sent that the link doesn't know of.
     if (left) await put(link, data.slice(from, from + size, ''), (done) => progress?.(from + Math.min(done, size), data.size, from), signal);
     if (left <= 1) break;
   }
   signal?.throwIfAborted();
-  await ask('finish', placed(song, asset));
+  await ask('finish', placed(song, asset), asked(song, signal));
 }
 
-export const download = async (song: Place, asset: string, progress?: Progress): Promise<Blob> => fetchParts(await ask<Links>('link', placed(song, asset)), progress);
+export const download = async (song: Place, asset: string, progress?: Progress, signal?: AbortSignal): Promise<Blob> => fetchParts(await ask<Links>('link', placed(song, asset), asked(song, signal)), progress, signal);
 export interface Links { bytes: number; type: string; packed: boolean; sha: string; links: string[] }
-export async function fetchParts({ bytes, type, packed, sha, links }: Links, progress?: Progress): Promise<Blob> {
+export async function fetchParts({ bytes, type, packed, sha, links }: Links, progress?: Progress, signal?: AbortSignal): Promise<Blob> {
   const parts: Blob[] = [];
   let done = 0;
   for (const link of links) {
-    const got = await fetch(link);
+    signal?.throwIfAborted();
+    const got = await fetch(link, { signal });
     if (!got.ok) throw new Error('The sound did not download completely.');
     const part = await got.blob();
     parts.push(part);
     done += part.size;
     progress?.(done, bytes, done);
   }
+  signal?.throwIfAborted();
   const data = new Blob(parts, { type });
   if (data.size !== bytes || await fingerprint(data) !== sha) throw new Error('The sound did not download completely.');
   return packed ? unpack(data, type) : data;
