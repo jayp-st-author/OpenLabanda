@@ -3,6 +3,7 @@
 .dock-roll-scroll { position: absolute; inset: 0; overflow: auto; }
 .dock-roll-canvas { position: sticky; left: 0; top: 0; display: block; touch-action: none; }
 .dock-roll-canvas:focus-visible { outline-offset: -2px; }
+.dock-roll-hint { position: absolute; display: grid; place-items: center; margin: 0; color: var(--dim); pointer-events: none; }
 
 .dock-slots { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; white-space: nowrap; }
 .dock-slot { flex: none; display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }

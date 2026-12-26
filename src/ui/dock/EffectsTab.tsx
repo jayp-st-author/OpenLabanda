@@ -133,7 +133,7 @@ export function EffectsTab({ track, bus }: { track: Track; bus?: boolean }) {
         />
       </div>
       <div ref={box} className="dock-chain" style={{ '--rows': rows } as CSSProperties}>
-        {none && <p className="dock-pad dim">No effects on {track.name} yet. Add one, or start from a preset.</p>}
+        {none && <p className="dock-pad dim">{bus && 'A bus is for an effect that several tracks share. Turn up its knob on each track you want in it. '}No effects on {track.name} yet. Add one, or start from a preset.</p>}
         {track.effects.map((e, i) => (
           <div key={e.id} className={`dock-chain-item${drop === i ? ' drop' : ''}${drop === track.effects.length && i === drop - 1 ? ' drop-after' : ''}`}>
             <EffectCard track={track} bus={bus} effect={e} index={i} onGrab={grab(e.id, i)} />

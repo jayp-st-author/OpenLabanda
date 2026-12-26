@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { instrumentById } from '../src/instruments/registry.ts';
 import { ours, packs, singles } from '../src/sounds/catalogue.ts';
 import { keyInSong, loopNotes, recordingShift, rangeOf, recordingClip, shiftOf, singleNote, speedFor } from '../src/sounds/fit.ts';
-import { ANY, search } from '../src/sounds/search.ts';
+import { ANY, closest, search } from '../src/sounds/search.ts';
 import { readScore, strayNotes } from '../src/sounds/score.ts';
 import type { Loop, Recording } from '../src/sounds/types.ts';
 import { KEYS } from '../src/ui/music.ts';
@@ -118,6 +118,22 @@ describe('finding', () => {
     expect(names({ words: 'SLEEPY melody' }).map((s) => s.name)).toEqual(['Five notes and a wait']);
     expect(names({ words: 'cowbell' }).length).toBeGreaterThan(1);
     expect(names({ words: 'xyzzy' })).toEqual([]);
+  });
+  test('ordinary words find what the sounds call otherwise, after those that have the word itself', () => {
+    const inLoops = (words: string) => search(loops, { ...ANY, words });
+    for (const words of ['808', 'bass line']) expect(new Set(inLoops(words).map((s) => s.kind)), words).toContain('Bass');
+    for (const words of ['sad', 'happy', 'rap beat', 'chords pad']) expect(inLoops(words).length, words).toBeGreaterThan(0);
+    expect(inLoops('happy').some((s) => s.moods.includes('Dark'))).toBe(false);
+    expect(inLoops('trap').slice(0, 8).every((s) => s.genres.includes('Trap'))).toBe(true);
+    expect(inLoops('trap').length).toBeGreaterThan(8);
+  });
+  test('when nothing fits all words, the closest are those that fit most of them', () => {
+    const near = (words: string) => closest(ours, { ...ANY, words });
+    expect(names({ words: 'sleepy melody xyzzy' })).toEqual([]);
+    expect(near('sleepy melody xyzzy').map((s) => s.name)).toEqual(['Five notes and a wait']);
+    expect(names({ words: 'sad piano' })).toEqual([]);
+    expect(near('sad piano').length).toBeGreaterThan(0);
+    expect([near('vocals'), near('constructor')]).toEqual([[], []]);
   });
   test('filters work together', () => {
     const bass = names({ kind: 'Bass', genre: 'House' });

@@ -1,4 +1,5 @@
 /** Signing in and what follows from it: a name, invitations, and the lists in the Library. */
+import type { ReactNode } from 'react';
 import { ready, signOut, watchPerson } from '../../online/auth.ts';
 import { bands } from '../../online/bands.ts';
 import { config, onlineAvailable } from '../../online/config.ts';
@@ -14,7 +15,7 @@ import { setMe, useOnline } from './state.ts';
 
 /** Filled in by the dialogs, which this file would otherwise have to import. */
 export const screens = {
-  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {}, band: (_id: string): void => {}, listen: (_id: string): void => {}, account: (): void => {},
+  signIn: (_about: string, _instead?: ReactNode): void => {}, notInvited: (): void => {}, name: (): void => {}, band: (_id: string): void => {}, listen: (_id: string): void => {}, account: (): void => {},
 };
 
 const INVITE = 'openlab:invite';
@@ -24,12 +25,12 @@ let after: (() => void) | null = null;
 /** Signing in was cancelled, so what was to follow is off too. */
 export const forget = (): void => { after = null; localStorage.removeItem(INVITE); };
 
-/** Do something that needs an account. Without one, signing in comes first and then this goes on. */
-export function withAccount(about: string, then: () => void): void {
+/** Do something that needs an account. Without one, signing in comes first and then this goes on. `instead` is said there about a way without. */
+export function withAccount(about: string, then: () => void, instead?: ReactNode): void {
   const { me } = useOnline.getState();
   if (me?.name && me.invited) { then(); return; }
   after = then;
-  if (!me) screens.signIn(about); else if (!me.invited) screens.notInvited(); else screens.name();
+  if (!me) screens.signIn(about, instead); else if (!me.invited) screens.notInvited(); else screens.name();
 }
 
 /** Ask again who I am, after signing in. With `name`, that is what others see from now on. */

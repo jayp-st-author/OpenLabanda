@@ -17,10 +17,16 @@ const project = () => useStudio.getState().project;
 export const freshClip = (id: Id): MidiRegion | undefined => (
   project().tracks.flatMap((t) => t.regions).find((r): r is MidiRegion => r.id === id && r.type === 'midi')
 );
-/** The chosen notes that are still in the clip. */
+/** The chosen notes: all of them, or none when some are no longer in the clip. */
 export const chosenIn = (clip: MidiRegion): Set<Note> => {
   const { chosen } = useRoll.getState();
-  return new Set(clip.notes.filter((n) => chosen.has(n)));
+  const same = clip.notes.filter((n) => chosen.has(n));
+  if (same.length === chosen.size) return new Set(same);
+  // Undo and redo bring back other objects for the same notes.
+  const place = (n: Note) => `${n.pitch} ${n.start}`;
+  const places = new Set([...chosen].map(place));
+  const there = clip.notes.filter((n) => places.has(place(n)));
+  return new Set(there.length === chosen.size ? there : []);
 };
 export const choose = (notes: Iterable<Note>): void => useRoll.setState({ chosen: new Set(notes) });
 

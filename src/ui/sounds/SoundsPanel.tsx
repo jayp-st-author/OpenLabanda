@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '../../model/store.ts';
 import { genres, instrumentName, ours, packs, singles } from '../../sounds/catalogue.ts';
 import { spliceAvailable, useSplice as useAccount } from '../../splice/account.ts';
-import { ANY, type Filter, filtersOn, search, TEMPO } from '../../sounds/search.ts';
+import { ANY, closest, type Filter, filtersOn, search, TEMPO } from '../../sounds/search.ts';
 import { hasPitch, isBare } from '../../sounds/fit.ts';
 import { type Kind, KINDS, type Sound } from '../../sounds/types.ts';
 import { Button, Fader, IconButton, NumberField, openMenu, Select, Switch } from '../controls.tsx';
@@ -99,9 +99,15 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
     Beats: [], Packs: everything, Loops: loops, 'Single sounds': singles, Favourites: known(favourites),
     Collections: known([...new Set(collections.flatMap((c) => c.sounds))]), 'Your sounds': mine, Splice: splicePack ? inFolder.filter((s) => s.pack === splicePack) : inFolder, 'Recently used': known(recent),
   }[view];
-  const found = useMemo(() => search(from, filter), [view, inside, filter, everything, favourites, collections, recent]);
+  const { found, near } = useMemo(() => {
+    const all = search(from, filter);
+    return all.length ? { found: all, near: false } : { found: closest(from, filter), near: true };
+  }, [view, inside, filter, everything, favourites, collections, recent]);
   const change = (to: Partial<Filter>) => setFilter((f) => ({ ...f, ...to }));
   const go = (to: View, into: string | null = null) => { setView(to); setInside(into); };
+  const count = near && found.length ? 'Nothing fits all words. These come closest.' : `${plural(found.length, 'sound')} found`;
+  const nothing = on ? 'Nothing fits. Clear the filters, or add sounds of your own under Your sounds.'
+    : `There is no sound for “${filter.words.trim()}” here. You can add sounds of your own under Your sounds.`;
   const shelves = !looking && !pack && !collection && (view === 'Packs' || view === 'Collections');
 
   return (
@@ -173,9 +179,9 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
           </div>
         )}
         {inBeats && <BeatsTab />}
-        {view === 'Splice' && <Splice online={online} show={setOnline} found={found} looking={looking} inside={splicePack} open={(name) => go('Splice', name)} />}
-        {looking && !inBeats && view !== 'Splice' && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
-        {inBeats || view === 'Splice' ? null : !shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? 'Nothing fits. Try fewer words or clear the filters.' : EMPTY[view]} /> : view === 'Packs' ? (
+        {view === 'Splice' && <Splice online={online} show={setOnline} found={found} count={count} looking={looking} inside={splicePack} open={(name) => go('Splice', name)} />}
+        {looking && !inBeats && view !== 'Splice' && <p className="sounds-count dim" role="status">{count}</p>}
+        {inBeats || view === 'Splice' ? null : !shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? nothing : EMPTY[view]} /> : view === 'Packs' ? (
           <ul className="sounds-shelf">
             {packs.map((p) => (
               <li key={p.id}><button type="button" onClick={() => go('Packs', p.id)}><b>{p.name}</b><small>{[p.genre, `${p.bpm} bpm`, ...(p.key ? [keyName(p.key)] : [])].join(', ')}</small></button></li>

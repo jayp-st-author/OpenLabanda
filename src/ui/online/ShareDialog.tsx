@@ -7,17 +7,22 @@ import { useStudio } from '../../model/store.ts';
 import { song } from '../actions.ts';
 import { Button, Dialog, IconButton, Progress, Select } from '../controls.tsx';
 import { askSure, closeDialog, showDialog } from '../dialogs/ask.tsx';
+import { ExportDialog } from '../dialogs/ExportDialog.tsx';
 import { formatSize, plural } from '../format.ts';
 import { toast, toastError } from '../toast.ts';
 import { Face, Failed, useJob } from './bits.tsx';
 import { ACCESS, InvitePeople } from './Invite.tsx';
 import { endSharing, putOnline, sizeOf, tryAgain } from './room.ts';
-import { refreshLists, refreshQuietly, withAccount } from './session.ts';
+import { forget, refreshLists, refreshQuietly, withAccount } from './session.ts';
 import { colorsOf, type Room, stuckText, useOnline } from './state.ts';
 
 const ROLE = { owner: 'Owner', editor: 'Can edit', listener: 'Can listen' };
 
-export const openShare = (): void => withAccount('Sign in to put this song online and work on it with others.', () => showDialog(<ShareDialog />));
+const openExport = () => { forget(); showDialog(<ExportDialog />); };
+export const openShare = (): void => withAccount(
+  'Sign in to put this song online and work on it with others.', () => showDialog(<ShareDialog />),
+  <p className="online-links in-text">Only want to send it to someone? <button type="button" onClick={openExport}>Export</button> makes an MP3, without an account.</p>,
+);
 
 export function ShareDialog() {
   const room = useOnline((s) => s.room);

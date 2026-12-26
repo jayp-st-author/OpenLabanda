@@ -139,6 +139,10 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - With the grid on Fit to zoom, sounds, loops and files you drop on the timeline begin on a beat. A grid you chose yourself stays as it is.
 - When you pull a clip with notes or a beat longer and the new part is empty, a message offers to repeat what was there. The corner that repeats a clip says so.
 - The first ready-made beat in a new song brings its tempo along: choose Hip-hop at 92 BPM and the song plays at 92. In a song with other clips, or with a tempo you chose, the tempo stays.
+- The search in Sounds knows ordinary words such as 808, sad, happy, rap and beat. When nothing fits all words, it shows what comes closest, and when there is nothing at all, it says so.
+- An empty piano roll says how to add a note.
+- The empty effects page of a bus says what a bus is for.
+- Share, without an account, also says that Export makes an MP3 you can send.
 
 ### Fixed
 
@@ -271,3 +275,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Turn into notes finds the drum hit at the very start of a sound.
 - After you delete a track, the one below it is chosen, or the one above if it was the last.
 - On phones, the kinds of sounds in the Sounds panel are at least 44 pixels high, and the handle for a clip's fade-out no longer lies over the zoom buttons.
+- A dialog that closes gives the keyboard back to where it was, so Tab goes on from there.
+- Escape switches the letter keys off again, and with Shift a letter is its shortcut and not a note. The first K of a visit says how to stop.
+- After undo and redo in the piano roll, either all the notes you had chosen stay chosen or none, so the next change doesn't hit only some of them.
+- The arrow keys move between the choices in Export.
+- The menu key and Shift+F10 on the timeline also work with no clip chosen: they open the menu of the chosen track at the playhead, where Add clip makes an empty one.

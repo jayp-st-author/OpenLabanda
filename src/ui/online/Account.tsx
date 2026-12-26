@@ -19,7 +19,7 @@ const openBands = () => { import('./Bands.tsx').then((x) => showDialog(<x.BandsD
 const openAccount = () => { import('./YourAccount.tsx').then((x) => showDialog(<x.AccountDialog />)).catch(toastError); };
 const openProfile = () => { import('./Profile.tsx').then((x) => showDialog(<x.ProfileDialog />)).catch(toastError); };
 Object.assign(screens, {
-  signIn: (about) => showDialog(<SignInDialog about={about} />),
+  signIn: (about, instead) => showDialog(<SignInDialog about={about} instead={instead} />),
   notInvited: () => (useOnline.getState().me?.leaving ? openAccount() : showDialog(<NotInvitedDialog />)),
   account: openAccount,
   name: () => showDialog(<NameDialog first />),

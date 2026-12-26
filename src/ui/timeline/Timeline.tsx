@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { MouseEvent, PointerEvent, ReactNode } from 'react';
 import type { Id, Project, Region } from '../../model/types.ts';
+import { regionEnd } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { createClip, selectedRegions, song } from '../actions.ts';
 import { IconButton, type MenuItem, openMenu } from '../controls.tsx';
@@ -339,12 +340,21 @@ export function Timeline({ children }: { children?: ReactNode }) {
         ref={scroller} className="tl-scroll" tabIndex={0} role="group"
         aria-label="Timeline. Left and Right move the playhead. Alt with Left and Right chooses a clip, Alt and Shift with Left and Right moves it."
         onContextMenu={(e) => {
-          // The menu key: the pointer isn't over any clip, so it is about the chosen one.
+          // The menu key: the pointer isn't over any clip, so it is about the chosen one, or the chosen track at the playhead.
           if (e.target !== e.currentTarget) return;
           e.preventDefault();
-          const [region] = selectedRegions();
           const b = e.currentTarget.getBoundingClientRect();
-          if (region) openMenu({ x: b.left + 40, y: b.top + 40 }, clipMenu(region, transport.position()), region.name);
+          const at = { x: b.left + 40, y: b.top + 40 }, time = transport.position();
+          const { selection, selectRegions } = useStudio.getState();
+          const row = rows.find((r): r is TrackRow => r.type === 'track' && r.track.id === selection.trackId) ?? null;
+          let [region] = selectedRegions();
+          if (!region && row) {
+            // Not an empty spot: as with the right button, the clip there is chosen.
+            region = row.track.regions.find((r) => time >= r.start && time < regionEnd(r));
+            if (region) selectRegions([region.id], row.track.id);
+          }
+          if (region) openMenu(at, clipMenu(region, time), region.name);
+          else openMenu(at, emptyMenu(row, time), 'Timeline');
         }}
         onScroll={(e) => {
           const { scrollLeft: scrollX, scrollTop: scrollY } = e.currentTarget;

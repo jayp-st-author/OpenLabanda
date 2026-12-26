@@ -5,7 +5,7 @@
 import React from 'react';
 import type { ReactElement } from 'react';
 
-interface Hook { value?: unknown; deps?: readonly unknown[]; cleanup?: unknown; run?: () => unknown; get?: () => unknown }
+interface Hook { value?: unknown; deps?: readonly unknown[]; cleanup?: unknown; layout?: boolean; run?: () => unknown; get?: () => unknown }
 interface Fiber { type: unknown; key: unknown; props: Record<string, unknown>; hooks: Hook[]; kids: Fiber[]; parent: Fiber | null; el?: Stand; dirty?: boolean }
 type Any = Record<string, unknown>;
 
@@ -72,8 +72,8 @@ let ids = 0;
 function dispatcher(f: Fiber) {
   let i = 0;
   const hook = (make: () => Hook): Hook => { const at = i++; return f.hooks[at] ??= make(); };
-  const effect = (run: () => unknown, deps?: readonly unknown[]) => {
-    const h = hook(() => ({}));
+  const effect = (run: () => unknown, deps?: readonly unknown[], layout = false) => {
+    const h = hook(() => ({ layout }));
     if (same(h.deps, deps)) return;
     h.deps = deps;
     queue.push(() => { (h.cleanup as (() => void) | undefined)?.(); h.cleanup = run(); });
@@ -91,7 +91,7 @@ function dispatcher(f: Fiber) {
     return h.value;
   };
   return {
-    useState: state, useMemo: memo, useEffect: effect, useLayoutEffect: effect, useInsertionEffect: effect, useDebugValue() {},
+    useState: state, useMemo: memo, useEffect: effect, useLayoutEffect: (run: () => unknown, deps?: readonly unknown[]) => effect(run, deps, true), useInsertionEffect: effect, useDebugValue() {},
     useCallback: (fn: unknown, deps?: readonly unknown[]) => memo(() => fn, deps),
     useRef: (value: unknown) => hook(() => ({ value: { current: value } })).value,
     useId: () => hook(() => ({ value: `id${++ids}` })).value,
@@ -149,10 +149,15 @@ function render(old: Fiber | undefined, element: ReactElement, parent: Fiber | n
   f.kids = pairs.map(([match, child]) => render(match, child, f));
   return f;
 }
+/** As in React, layout effects are cleaned up while the elements are still on the page, and the others after that. */
 function remove(f: Fiber): void {
-  f.kids.forEach(remove);
-  for (const h of f.hooks) (h.cleanup as (() => void) | undefined)?.();
-  if (f.el && focused.el === f.el) focused.el = null;
+  cleanUp(f, true);
+  for (const { el } of hosts(f)) { el!.isConnected = false; if (focused.el === el) focused.el = null; }
+  cleanUp(f, false);
+}
+function cleanUp(f: Fiber, layout: boolean): void {
+  for (const kid of f.kids) cleanUp(kid, layout);
+  for (const h of f.hooks) if (!!h.layout === layout) (h.cleanup as (() => void) | undefined)?.();
 }
 
 function update(): void { for (const r of [...roots]) r.update(); }

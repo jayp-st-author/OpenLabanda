@@ -67,9 +67,12 @@ export function deleteSelection(): void {
   if (ids.size) edit(clips(ids.size, 'Delete'), (p) => removeRegions(p, ids));
 }
 
-export function clearSelection(): void {
-  if (usePoints.getState().chosen) { choosePoints(null); return; }
-  if (selectedIds().size) studio().selectRegions([]);
+/** Returns whether anything was chosen. */
+export function clearSelection(): boolean {
+  if (usePoints.getState().chosen) { choosePoints(null); return true; }
+  if (!selectedIds().size) return false;
+  studio().selectRegions([]);
+  return true;
 }
 
 let clipboard: Clipboard = { items: [] };
