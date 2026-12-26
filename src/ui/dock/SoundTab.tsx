@@ -37,7 +37,7 @@ function InstrumentPanel({ track }: { track: Track }) {
     edit('Change instrument', (p) => editTrack(p, id, (t) => {
       const { pads, ...old } = t.instrument ?? { id: '', params: {} };
       let name = t.name;
-      // shortcut: names matching these patterns look automatic, track name origin if they need to be distinguished.
+      // ponytail: names matching these patterns look automatic, track name origin if they need to be distinguished.
       if (!t.instrument?.importedName && (namedFor(name, t.kind === 'drums' ? 'Drums' : 'Instrument') || namedFor(name, instrumentOf(t).name))) {
         const taken = new Set(p.tracks.filter((other) => other.id !== id).map((other) => other.name));
         name = next.name;
