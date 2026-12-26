@@ -17,7 +17,7 @@ import { toContent } from './noteEdits.ts';
 import { noteName } from './music.ts';
 import { PatternList } from './PatternList.tsx';
 import {
-  type StepGrid as Grid, SLOT_NAMES, type StepKind, clearRow, clipFromPattern, fillRow, freeBar, inGrid, patternKey, patternLength, patternNotes,
+  type StepGrid as Grid, SLOT_NAMES, type StepKind, clearRow, clipFromPattern, fillRow, freeBar, inGrid, keepSlot, patternKey, patternLength, patternNotes,
   patternSlots, readRow, readSwing, rebase, roomFor, setPatternLength, setStep, setSwing, snapToSteps, stepCount, stepGrid, stepOf, stepStart,
 } from './patterns.ts';
 import { Choice, type PadInfo, Pop, edit, endGesture, flash, holdNote, padsOf, useFrame, usePlayedNotes } from './shared.tsx';
@@ -97,7 +97,8 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
     const ids = mergeKey && group.current?.key === mergeKey ? group.current.ids
       : new Set(now.filter((r) => r.id === clip.id || (linked && r.type === 'midi' && patternKey(r) === key)).map((r) => r.id));
     group.current = mergeKey ? { key: mergeKey, ids } : null;
-    return mapRegions(p, ids, (r) => (r.type === 'midi' ? run(rebase(r)) : r));
+    const changed = keepSlot(now, ids, (r) => run(rebase(r)));
+    return mapRegions(p, ids, (r) => (r.type === 'midi' ? changed(r) : r));
   }, mergeKey);
   /** Change the notes; each clip counts them from its own start. */
   const changeNotes = (label: string, run: (g: Grid, notes: Note[]) => Note[], mergeKey?: string, g = grid) => (
@@ -246,8 +247,8 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   };
   const clearPattern = () => change('Clear pattern', (r) => ({ ...r, notes: [] }));
 
-  const place = (notes: readonly Note[], long: number, name: string, label: string, start = transport.position()) => {
-    const made = clipFromPattern(notes, long, freeBar(track.regions, start, long, bar), name);
+  const place = (notes: readonly Note[], long: number, name: string, label: string, slot?: string) => {
+    const made = clipFromPattern(notes, long, freeBar(track.regions, transport.position(), long, bar), name, slot);
     edit(label, (p) => addRegion(p, track.id, made));
     useStudio.getState().selectRegions([made.id], track.id);
   };
@@ -365,7 +366,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
                 type="button" aria-pressed={now} title={s ? `Pattern ${name}, ${plural(s.clips.length, 'clip')}` : `Start pattern ${name}`}
                 aria-label={s ? `Pattern ${name}, ${plural(s.clips.length, 'clip')}` : `Start pattern ${name}`}
                 onClick={() => {
-                  if (!s) { place([], bar, `Pattern ${name}`, 'New pattern'); return; }
+                  if (!s) { place([], bar, `Pattern ${name}`, 'New pattern', name); return; }
                   useStudio.getState().selectRegions([s.clips[0]!.id], track.id);
                   if (live) launch(s.clips[0]!.id);
                 }}
@@ -375,7 +376,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
               {s && (
                 <button
                   type="button" aria-label={`Place pattern ${name} in the song`} title="Place in the song, in the next free bar from the playhead"
-                  onClick={() => place(patternNotes(s.clips[0]!), patternLength(s.clips[0]!), s.clips[0]!.name, 'Place pattern')}
+                  onClick={() => place(patternNotes(s.clips[0]!), patternLength(s.clips[0]!), s.clips[0]!.name, 'Place pattern', s.clips[0]!.slot)}
                 >+</button>
               )}
             </span>

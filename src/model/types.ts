@@ -355,6 +355,8 @@ export interface MidiRegion extends RegionBase {
   type: 'midi';
   /** Sorted by `start`. */
   notes: Note[];
+  /** The drum machine's slot, A to H, that its pattern stays in. */
+  slot?: string;
 }
 
 export interface Note {

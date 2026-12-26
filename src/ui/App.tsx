@@ -12,7 +12,7 @@ import { DropPreview, dropPlace, filesOver, preview } from './DropPreview.tsx';
 import { openAddress, watchAddress } from './home/address.ts';
 import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
-import { type DropPlace, droppedFiles, receiveSong, takeFiles } from './files.ts';
+import { canOpen, type DropPlace, droppedFiles, receiveSong, takeFiles } from './files.ts';
 import { LIBRARY_READY, receiveSongs } from './library.tsx';
 import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
@@ -58,7 +58,7 @@ const takeDrop = (data: DataTransfer, place?: DropPlace): void => {
   droppedFiles(data, true).then((files) => {
     if (at() !== was) throw new Error('Another song was opened while the folder was being read, so nothing was added. Drop it again where you want it.');
     // The file is the new track, so the question which one it should be is answered.
-    if (files.length && document.querySelector('dialog .new-track')) closeDialog();
+    if (files.some(canOpen) && document.querySelector('dialog .new-track')) closeDialog();
     openFiles(files, place);
   }).catch(toastError);
 };

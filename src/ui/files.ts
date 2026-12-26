@@ -69,6 +69,7 @@ export function trackForFile(p: Project, index: number, sound: boolean, place?: 
 }
 
 const isUsable = (f: File): boolean => SOUND.test(f.name) || MIDI.test(f.name) || /^(audio|video)\//.test(f.type);
+export const canOpen = (f: File): boolean => isUsable(f) || /\.(olab|zip)$/i.test(f.name);
 
 const OPENS = /\.(olab|zip|midi?)$/i;
 /** More tracks than this from one folder is somebody's whole collection, not a song. */

@@ -158,12 +158,9 @@ export function patternNotes(r: MidiRegion): Note[] {
   return r.notes.filter((n) => n.start >= r.offset - 1e-6 && n.start < end).map((n) => ({ ...n, start: Math.max(0, n.start - r.offset) }));
 }
 
-/** The slot a clip was started in, which its name says. */
-const letterOf = (r: MidiRegion): string => /^Pattern ([A-H])$/.exec(r.name)?.[1] ?? '';
-
 /** Two clips with the same key play the same pattern. One pasted into another slot stays apart, so it can be varied. */
 export const patternKey = (r: MidiRegion): string => JSON.stringify([
-  letterOf(r),
+  r.slot ?? '',
   Math.round(patternLength(r) * 1000),
   patternNotes(r).map((n) => [Math.round(n.start * 1000), n.pitch, Math.round(n.duration * 1000), Math.round(n.velocity * 100)]),
 ]);
@@ -183,7 +180,10 @@ export function patternSlots(regions: readonly Region[]): Slot[] {
   }
   const all = [...slots.values()];
   const free = new Set<string>(SLOT_NAMES);
-  for (const s of all) if (free.delete(letterOf(s.clips[0]!))) s.name = letterOf(s.clips[0]!);
+  for (const s of all) {
+    const { slot = '' } = s.clips[0]!;
+    if (free.delete(slot)) s.name = slot;
+  }
   let more = SLOT_NAMES.length;
   for (const s of all) {
     if (s.name) continue;
@@ -204,9 +204,19 @@ export function freeBar(regions: readonly Region[], from: number, length: number
   }
 }
 
+/** Changed clips stay in the slot they were in. When others with the same pattern stay as they were, the slot is theirs. */
+export function keepSlot(regions: readonly Region[], ids: ReadonlySet<string>, run: (r: MidiRegion) => MidiRegion): (r: MidiRegion) => MidiRegion {
+  const own = patternSlots(regions).find((s) => s.clips.some((c) => ids.has(c.id)));
+  const whole = own?.clips.every((c) => ids.has(c.id));
+  return (r) => {
+    const { slot: _, ...rest } = run(r);
+    return whole ? { ...rest, slot: own!.name } : rest;
+  };
+}
+
 /** A new clip playing one round of the pattern. */
-export const clipFromPattern = (notes: readonly Note[], length: number, start: number, name: string): MidiRegion => (
-  newMidiRegion(start, length, notes.map((n) => ({ ...n })), name)
+export const clipFromPattern = (notes: readonly Note[], length: number, start: number, name: string, slot?: string): MidiRegion => (
+  { ...newMidiRegion(start, length, notes.map((n) => ({ ...n })), name), ...(slot && { slot }) }
 );
 
 /** How long a pattern of this length can be in a clip: whole bars, and not into the next clip. */

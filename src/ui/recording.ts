@@ -105,7 +105,8 @@ async function start(): Promise<void> {
   leaving.finish();
 
   const from = transport.position();
-  const ahead = () => (session.began ? session.began - player.heard : Infinity);
+  // Without a count-in nobody warms up; a note then only came before the sound was ready.
+  const ahead = () => (!session.count ? 0 : session.began ? session.began - player.heard : Infinity);
   const parts = tracks.map((track): Part => (
     { track, source: track.kind === 'audio' ? sourceOf(track.id) : null, notes: new NoteTaker(ahead), levels: [], copy: null }
   ));

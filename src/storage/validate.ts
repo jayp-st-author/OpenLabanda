@@ -54,7 +54,7 @@ const pitchEdits: Check = (v, path) => {
 };
 const audioRegion = object({ ...regionBase, pitchEdits: optional(pitchEdits), stretch: optional(object({ start: num, offset: num, loopLength: min(0), into: min(0) })), assetId: str, playbackRate: positive, pitchShift: between(-120, 120), preservePitch: bool, inTempo: optional(bool), reversed: bool });
 const notes = list(object({ start: num, duration: min(0), pitch: num, velocity: between(0, 1) }));
-const midiRegion = object({ ...regionBase, notes });
+const midiRegion = object({ ...regionBase, notes, slot: optional(str) });
 const region: Check = (v, path) => {
   const type = isObject(v) ? v.type : undefined;
   if (type === 'audio') audioRegion(v, path);

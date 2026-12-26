@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { Note } from '../src/model/types.ts';
 import { loopTo, newMidiRegion } from '../src/model/ops.ts';
 import {
-  clearRow, clipFromPattern, fillRow, freeBar, patternNotes, patternSlots, readRow, readSwing, rebase, setPatternLength, setStep,
+  clearRow, clipFromPattern, fillRow, freeBar, keepSlot, patternNotes, patternSlots, readRow, readSwing, rebase, setPatternLength, setStep,
   setSwing, snapToSteps, stepAt, stepCount, stepGrid, stepStart,
 } from '../src/ui/dock/patterns.ts';
 import { evenSlices, findHits } from '../src/ui/dock/sound.ts';
@@ -79,10 +79,22 @@ describe('patterns as clips', () => {
   });
 
   test('a pattern pasted into another slot stays there, wherever it is heard', () => {
-    const named = (start: number, name: string, notes?: ReturnType<typeof hit>[]) => ({ ...beat(start, notes), name });
-    const slots = patternSlots([beat(4), named(0, 'Pattern B'), named(2, 'Pattern D', []), named(6, 'Pattern E', []), beat(8), beat(10, [hit(1)])]);
+    const inSlot = (start: number, slot: string, notes?: ReturnType<typeof hit>[]) => ({ ...beat(start, notes), slot });
+    const slots = patternSlots([beat(4), inSlot(0, 'B'), inSlot(2, 'D', []), inSlot(6, 'E', []), beat(8), beat(10, [hit(1)])]);
     expect(slots.map((s) => s.name + s.clips.length).sort()).toEqual(['A2', 'B1', 'C1', 'D1', 'E1']);
     expect(patternSlots(Array.from({ length: 10 }, (_, i) => beat(i * 2, [hit(i / 10)]))).map((s) => s.name).join('')).toBe('ABCDEFGH910');
+  });
+
+  test('changing a pattern keeps its slot, and its clips can have any name', () => {
+    const [verse, chorus, again] = [{ ...beat(0), name: 'Verse' }, { ...beat(2, [hit(1)]), name: 'Chorus' }, { ...beat(4, [hit(1)]), name: 'Last' }];
+    const all = [verse, chorus, again];
+    const paste = (ids: string[]) => {
+      const run = keepSlot(all, new Set(ids), (r) => ({ ...r, notes: verse.notes }));
+      return patternSlots(all.map((r) => (ids.includes(r.id) ? run(r) : r))).map((s) => s.name + s.clips.map((c) => c.name)).sort();
+    };
+    expect(paste([chorus.id, again.id])).toEqual(['AVerse', 'BChorus,Last']);
+    // The other clip of the slot isn't linked and stays as it was, so this one leaves it.
+    expect(paste([again.id])).toEqual(['AVerse,Last', 'BChorus']);
   });
 
   test('where the content starts does not change the pattern', () => {
