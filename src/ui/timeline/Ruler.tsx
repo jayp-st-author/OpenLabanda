@@ -59,14 +59,15 @@ export function paintRuler(ctx: CanvasRenderingContext2D, width: number, p: Proj
   ctx.fillRect(0, HEIGHT - 1, width, 1);
 }
 
-const measure = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+let measure: CanvasRenderingContext2D | null = null;
 function markerAt(x: number, y: number): Marker | undefined {
-  if (y < 25 || !measure) return undefined;
-  measure.font = `500 11px ${FONT}`;
+  if (y < 25 || !song().markers.length) return undefined;
+  const ctx = measure ??= document.createElement('canvas').getContext('2d')!;
+  ctx.font = `500 11px ${FONT}`;
   const { pps, scrollX } = useView.getState();
   return song().markers.findLast((m) => {
     const left = m.time * pps - scrollX;
-    return x >= left - 2 && x <= left + measure.measureText(m.name).width + 12;
+    return x >= left - 2 && x <= left + ctx.measureText(m.name).width + 12;
   });
 }
 
