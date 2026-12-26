@@ -59,7 +59,7 @@ This always works, also when signing in has cut the two tabs apart.
 
 1. Open your Library on BandLab and click the button there, or paste the file. The window lists your songs, the last changed first, with the date and the people on each. Other people's songs that you may not edit are left out.
 2. Untick what you don't want, or choose **Mine** or **Collaborations**. Only the kind you chose comes over.
-3. Choose the button that brings the songs over. OpenLabanda.Studio opens in a new tab. The window first looks up the newest version of every song you chose, then the songs come over one after the other. Many songs take hours. Keep both tabs open.
+3. Choose the button that brings the songs over. OpenLabanda.Studio opens in a new tab. The songs come over one after the other, new ones first. The window looks up the newest version of each just before its turn, and skips those that are complete in OpenLabanda.Studio and haven't changed since. Many songs take hours. Keep both tabs open.
 
 First every song comes over, then BandLab's WAV of every track. **Stop** keeps what is there, and the next time goes on from there. If the window doesn't know whose songs to list, open your Library, reload the page and press the button again.
 
@@ -70,7 +70,7 @@ With one song, **Cancel** stops at once and saves nothing. If single files fail,
 ## What it accesses
 
 - **It reads** the project's data, its clips, its finished mix and BandLab's WAV download of each track. BandLab prepares those WAV files on request, as it does when you use its download menu. It asks for the finished mix as WAV too, and takes BandLab's compressed file if that is refused.
-- **From your Library** it also reads the list of your songs as soon as the window opens there, and one more answer for each song that comes over. The song's picture, its date and the names of the people on it come along. To know whose list to ask for, it looks for your user id in the addresses that BandLab's page has already asked for.
+- **From your Library** it also reads the list of your songs as soon as the window opens there, and one more answer for each song that is new, has changed or isn't complete in OpenLabanda.Studio. The song's picture, its date and the names of the people on it come along. To know whose list to ask for, it looks for your user id in the addresses that BandLab's page has already asked for.
 - **It changes nothing** in your project or account.
 - **It sends the song** only to OpenLabanda.Studio's tab, inside your browser, or to a file on your disk. It is not uploaded.
 - **Your sign-in:** BandLab only answers requests that look like the page's own. The exporter copies four headers from one of those: your sign-in, the language, and the name and version of BandLab's app. It keeps them in memory while its window is open, and sends them only to BandLab's API. They are never saved, shown, or passed on with the song. It doesn't read cookies and never asks for a password.

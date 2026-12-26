@@ -17,6 +17,8 @@ const MIX_LIMIT = 120_000; // ms to wait for the lossless mix, which BandLab may
 const TAB_LIMIT = 120_000; // ms OpenLabanda.Studio's tab may take to answer
 const SIGN_IN_LIMIT = 20_000; // ms BandLab's page may take to make a call
 const PAUSE = 60_000; // ms to wait when BandLab says "too many requests" without saying how long
+const PAGE = 100; // songs to ask for at a time in the list of a library
+const SMALL_PAGE = 30; // what BandLab's own page asks for, in case it refuses more
 const LONGEST_PAUSE = 300_000; // ms; when BandLab asks for more, the export stops
 const WAITS = [5, 10, 20, 40, 60, 120]; // seconds between tries while there is no connection, for a whole library
 const TAKEN = 'Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.';
@@ -237,8 +239,11 @@ function knock(win, address, isQuiet = false) {
  *   end: (manifest: any, isStopped?: boolean) => unknown,
  * }} Sink `isStopped` when BandLab wanted no more requests before everything was asked for
  *
- * Many songs over one line. `library` answers with what is already there, `song` is the sink of one of them.
+ * Many songs over one line. `known` goes before anything is looked up: it answers with BandLab's ids of the songs that are there,
+ * each with its version if that is complete and still the newest, or with null from an older studio, which wants all songs in
+ * one `library`. That answers with what is already there, `song` is the sink of one of them.
  * @typedef {{
+ *   known: (songs: Song[], auto?: boolean) => Promise<{ songs: Record<string, string | null>, free: number | null } | null>,
  *   library: (songs: { id?: string, revisionId: string, title: string }[], auto?: boolean) => Promise<{ songs: Record<string, { files: string[], done: 'no' | 'project' | 'all' | 'deleted' }>, free: number | null }>,
  *   song: (revisionId: string, part: Part) => Sink,
  *   finish: (stopped: string | null, failed: Failed[]) => void,
@@ -246,7 +251,7 @@ function knock(win, address, isQuiet = false) {
  *
  * A song of a library. BandLab's list doesn't say its newest version, `revisionId`; `exportLibrary` looks that up when
  * it is missing, and notes it here with what BandLab says `about` the song.
- * @typedef {{ id?: string, revisionId?: string, title: string, about?: any }} Song
+ * @typedef {{ id?: string, revisionId?: string, title: string, modifiedOn?: string, about?: any }} Song
  * @typedef {'project' | 'renders'} Part
  * @typedef {{ revisionId: string, title: string, reason: string }} Failed with the song's `id` when its newest version isn't known
  */
@@ -279,6 +284,8 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
   const { signal } = stop;
   let ready = false;
   let begun = false;
+  /** Whether the studio takes a list of songs that aren't looked up yet. An older one doesn't say. */
+  let takesList = false;
   /** @type {{ what: string, since: number, resolve: (v?: any) => void, reject: (e: any) => void } | null} */
   let waiting = null;
   const post = (/** @type {any} */ message) => tab.postMessage({ openlab: 1, ...message }, origin);
@@ -297,7 +304,7 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
     if (signal.aborted) return data.type === 'ready' ? post({ type: 'cancel' }) : undefined;
     if (data.type === 'cancel') fail('The import was stopped in OpenLabanda.Studio.');
     else if (data.type === 'got') answered(`file ${data.path}`);
-    else if (data.type === 'have') answered('have', data);
+    else if (data.type === 'have' || data.type === 'known') answered(data.type, data);
     else if (data.type === 'saved') answered(`saved ${data.revisionId}`);
     else if (data.type === 'busy' && waiting) waiting.since = now();
     else if (data.type === 'taken') fail(TAKEN);
@@ -309,6 +316,7 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
       if (data.again) post({ type: 'busy' });
       if (begun) return fail('OpenLabanda.Studio\'s tab was reloaded before the song was complete.');
       ready = true;
+      takesList = data.list === true;
       answered('ready');
     }
   };
@@ -355,6 +363,13 @@ function tabSink(win, tab, address, stop, closed = new AbortController().signal,
     end({ problems, files }) {
       post({ type: 'end', problems, files });
       close();
+    },
+    async known(songs, auto) {
+      if (!ready) await wait('ready');
+      // Not begun yet: an older studio goes on asking while the songs are looked up.
+      if (!takesList || !songs.every((s) => s.id)) return null;
+      begun = true;
+      return ask('known', { type: 'list', auto, songs: songs.map(({ id, title, modifiedOn = '' }) => ({ id, title, modifiedOn })) });
     },
     async library(songs, auto) {
       await start();
@@ -531,8 +546,10 @@ function requester({
 async function* listSongs({ userId, base = API, ...net }) {
   const request = requester(net);
   const seen = new Set();
+  let limit = PAGE;
   for (let after = ''; ;) {
-    const { ok, status, data } = await request(`${base}/users/${encodeURIComponent(userId)}/songs?${after ? `after=${encodeURIComponent(after)}&` : ''}limit=30`, { api: true, steady: true });
+    const { ok, status, data } = await request(`${base}/users/${encodeURIComponent(userId)}/songs?${after ? `after=${encodeURIComponent(after)}&` : ''}limit=${limit}`, { api: true, steady: true });
+    if (status >= 400 && status < 500 && limit > SMALL_PAGE) { limit = SMALL_PAGE; continue; }
     if (!ok) throw new Error(`${reason(status)[0].toUpperCase()}${reason(status).slice(1)}. Try again later.`);
     if (!Array.isArray(data?.data)) throw new Error('BandLab\'s answer could not be read. Try again later.');
     yield list(data.data).filter((s) => isId(s.id) && (s.canEdit !== false || s.isCollaborator === true || s.author?.id === userId)).map((s) => ({
@@ -547,7 +564,22 @@ async function* listSongs({ userId, base = API, ...net }) {
 }
 
 /**
- * Asks for the newest version of every song that lacks it. Ends in an error when BandLab wants no more requests, or after
+ * Asks for the newest version of a song, and notes it there.
+ * @param {ReturnType<typeof requester>} request @param {Song} song @param {string} [base]
+ */
+async function findNewest(request, song, base = API) {
+  const { ok, status, data } = await request(`${base}/songs/${encodeURIComponent(song.id ?? '')}`, { api: true, steady: true });
+  if (!ok) {
+    throw new Error(status === 403 || status === 404 ? 'BandLab didn\'t find this song, or your account can\'t open it.'
+      : `The song could not be looked up: ${reason(status)}. Try again later.`);
+  }
+  if (!isId(data?.revision?.id)) throw new Error('BandLab doesn\'t say which version of this song is the newest.');
+  song.revisionId = data.revision.id;
+  song.about = data;
+}
+
+/**
+ * For an older studio: asks for the newest version of every song that lacks it. Ends in an error when BandLab wants no more requests, or after
  * three songs in a row that can't be read.
  * @param {Song[]} songs @param {Net & { base?: string, onProgress: (p: { fraction: number, song: string, text: string }) => void }} options
  * @returns {Promise<Map<Song, string>>} the songs that could not be looked up, and why
@@ -565,14 +597,7 @@ async function lookUp(songs, { base = API, onProgress, ...net }) {
     at++;
     say('');
     try {
-      const { ok, status, data } = await request(`${base}/songs/${encodeURIComponent(song.id ?? '')}`, { api: true, steady: true });
-      if (!ok) {
-        throw new Error(status === 403 || status === 404 ? 'BandLab didn\'t find this song, or your account can\'t open it.'
-          : `The song could not be looked up: ${reason(status)}. Try again later.`);
-      }
-      if (!isId(data?.revision?.id)) throw new Error('BandLab doesn\'t say which version of this song is the newest.');
-      song.revisionId = data.revision.id;
-      song.about = data;
+      await findNewest(request, song, base);
       wasRefused = false;
       inARow = [];
     } catch (error) {
@@ -804,15 +829,17 @@ async function exportSong({
  * Reads many projects, one after the other, in two rounds: first what makes each of them a song, then
  * BandLab's WAV of every track. A song that can't be read is noted and left out. The queue ends early when
  * BandLab wants it to, without a connection, or after three such songs in a row, and `stopped` says why.
- * Before that it looks up the newest version of the songs that lack it. `getHeaders` also gets the song's revision id, once
+ * In the first round it looks up the newest version of a song just before its turn, those that aren't there yet first, and not at
+ * all when the studio has it as it is now. An older studio needs all of them looked up before the first. `getHeaders` also gets the song's revision id, once
  * there is one.
  *
  * @param {Omit<Parameters<typeof exportSong>[0], 'revisionId' | 'sink' | 'onProgress' | 'parts' | 'have' | 'song' | 'getHeaders'> & {
  *   getHeaders: (signal: AbortSignal, again: boolean, revisionId?: string) => Promise<Record<string, string>>,
  *   songs: Song[], sink: LibrarySink, auto?: boolean,
- *   onHave?: (have: Awaited<ReturnType<LibrarySink['library']>>) => void,
+ *   onHave?: (have: Awaited<ReturnType<LibrarySink['library']>> & { need?: number }) => void,
  *   onProgress?: (p: { fraction: number, song: string, text: string }) => void,
- * }} options `onHave` hears what is there already. `auto` is true when nobody chose the songs, so that deleted ones stay away, and
+ * }} options `onHave` hears what is there already, the first time with how many songs `need` room at most, as far as
+ * that is known. `auto` is true when nobody chose the songs, so that deleted ones stay away, and
  * false when somebody did who could see which were deleted.
  * @returns {Promise<{ came: number, stopped: string | null, failed: Failed[] }>} `came` counts the songs
  * that are there now, `failed` says what is missing of which
@@ -821,31 +848,79 @@ async function exportLibrary({
   songs, sink, signal = new AbortController().signal, onHave = () => {}, onProgress = () => {}, getHeaders, pace = libraryPace(), auto = undefined, ...options
 }) {
   const clock = awake(options.now);
-  const lost = await lookUp(songs, { ...options, signal, clock, pace, getHeaders, onProgress });
-  // One without a version goes by its own id, so that both tabs can say what is wrong with it.
-  const named = songs.map((song) => ({ ...song, revisionId: song.revisionId ?? song.id ?? '', reason: lost.get(song) }));
-  const there = await sink.library(named, auto);
-  onHave(there);
-  const queue = named.filter((song) => there.songs[song.revisionId]?.done !== 'deleted').map((song) => {
-    const { files, done } = there.songs[song.revisionId] ?? { files: [], done: 'no' };
-    return { ...song, done, have: new Map(files.map((path) => [path.replace(/\.\w+$/, ''), path])), isLost: !!song.reason };
-  });
-  const here = new Set(queue.filter((s) => s.done !== 'no'));
+  const known = await sink.known(songs, auto);
+  /** Without `done` the studio hasn't said yet what it has of the song. */
+  let queue = songs.map((song) => ({
+    song, done: /** @type {'no' | 'project' | 'all' | 'deleted' | undefined} */ (undefined), have: /** @type {Map<string, string>} */ (new Map()), isLost: false,
+  }));
+  const here = new Set();
   /** @type {Failed[]} */
-  const failed = named.flatMap(({ revisionId, title, reason }) => (reason ? [{ revisionId, title, reason }] : []));
+  const failed = [];
+  // One without a version goes by its own id, so that both tabs can say what is wrong with it.
+  const idOf = (/** @type {Song} */ song) => song.revisionId ?? song.id ?? '';
+  const ask = async (/** @type {typeof queue} */ items) => {
+    const there = await sink.library(items.map(({ song }) => ({ ...song, revisionId: idOf(song) })), auto);
+    for (const item of items) {
+      const { files, done } = there.songs[idOf(item.song)] ?? { files: [], done: 'no' };
+      item.done = done;
+      item.have = new Map(files.map((path) => [path.replace(/\.\w+$/, ''), path]));
+      if (done === 'project' || done === 'all') here.add(item); else here.delete(item);
+    }
+    return there;
+  };
+  if (known) {
+    const isThere = (/** @type {typeof queue[0]} */ { song }) => song.id !== undefined && Object.hasOwn(known.songs, song.id);
+    const fresh = queue.filter((item) => !isThere(item));
+    const others = queue.filter(isThere);
+    queue = [...fresh, ...others];
+    for (const item of others) {
+      here.add(item);
+      const revisionId = known.songs[item.song.id ?? ''];
+      if (revisionId) { item.song.revisionId = revisionId; item.done = 'all'; }
+    }
+    onHave({ songs: Object.fromEntries(others.filter((i) => i.done).map((i) => [idOf(i.song), { files: [], done: 'all' }])), free: known.free, need: fresh.length });
+  } else {
+    const lost = await lookUp(songs, { ...options, signal, clock, pace, getHeaders, onProgress });
+    const there = await ask(queue);
+    onHave({ ...there, need: queue.filter((i) => i.done !== 'all' && i.done !== 'deleted').length });
+    for (const item of queue) {
+      const why = lost.get(item.song);
+      if (why) { item.isLost = true; failed.push({ revisionId: idOf(item.song), title: item.song.title, reason: why }); }
+    }
+  }
+  /** Where it is while a song is looked up. */
+  let looking = { fraction: 0, song: '' };
+  const request = requester({ ...options, signal, clock, pace, getHeaders, say: (text) => onProgress({ ...looking, text }) });
   /** @type {string | null} */
   let stopped = null;
   /** What was said when the last song was refused. @type {string | null} */
   let refused = null;
   let lostInARow = 0;
   for (const [round, part] of /** @type {Part[]} */ (['project', 'renders']).entries()) {
-    for (const [n, song] of queue.entries()) {
+    queue = queue.filter((item) => item.done !== 'deleted');
+    for (const [n, item] of queue.entries()) {
       if (stopped) break;
-      if (song.isLost || song.done === 'all' || song.done === part) continue;
-      const { revisionId, title, have, about } = song;
+      if (item.isLost || item.done === 'all' || item.done === part) continue;
+      const { song } = item;
+      const { title } = song;
       try {
+        if (!item.done) {
+          if (!song.revisionId) {
+            looking = { fraction: n / (2 * queue.length), song: `Looking up ${n + 1} of ${queue.length}` };
+            onProgress({ ...looking, text: '' });
+            await findNewest(request, song, options.base);
+          }
+          onHave(await ask([item]));
+          if (/** @type {string} */ (item.done) !== 'no') {
+            // Nothing more to ask for in this round, and BandLab did answer.
+            refused = null;
+            lostInARow = 0;
+            continue;
+          }
+        }
+        const revisionId = idOf(song);
         const result = await exportSong({
-          ...options, signal, clock, revisionId, song: about, parts: part, have, pace, sink: sink.song(revisionId, part),
+          ...options, signal, clock, revisionId, song: song.about, parts: part, have: item.have, pace, sink: sink.song(revisionId, part),
           getHeaders: (s, again) => getHeaders(s, again, revisionId),
           onProgress: ({ done, total, text }) => onProgress({
             fraction: (round * queue.length + n + done / total) / (2 * queue.length), song: `Song ${n + 1} of ${queue.length}: ${title}`, text,
@@ -853,7 +928,7 @@ async function exportLibrary({
         });
         if (result.stopped) throw result.stopped;
         refused = null;
-        here.add(song);
+        here.add(item);
         if (result.problems.length) failed.push({ revisionId, title, reason: result.problems.join(' ') });
         lostInARow = result.isStuck ? lostInARow + 1 : 0;
       } catch (error) {
@@ -863,8 +938,10 @@ async function exportLibrary({
         const wasRefused = refused;
         refused = error instanceof Refused ? message : null;
         if (error instanceof Stopped && (wasRefused || !refused)) { stopped = message; break; }
-        song.isLost = true;
-        failed.push({ revisionId, title, reason: message });
+        item.isLost = true;
+        failed.push({ revisionId: idOf(song), title, reason: message });
+        // It couldn't be looked up, and the studio still waits to hear of it.
+        if (!item.done) onHave(await ask([item]));
         lostInARow++;
       }
       if (lostInARow === 3) stopped = 'Three songs in a row could not be read, so the others were not asked for. Try again later, or untick those three to go on with the others.';
@@ -1307,7 +1384,7 @@ function showPanel(win, settings, asked) {
     const dim = [Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { dateStyle: 'medium' }), others.length ? `with ${others.join(', ')}` : '', isDeleted ? '(deleted in OpenLabanda.Studio)' : ''].filter(Boolean).join(' ');
     if (dim) name.append(el('small', { className: 'short', textContent: dim }));
     const row = el('li', {}, el('label', {}, box, name, note), why);
-    rows.set(id, { song: { id, title }, isMine, isShared: others.length > 0, box, row, note, why });
+    rows.set(id, { song: { id, title, modifiedOn }, isMine, isShared: others.length > 0, box, row, note, why });
     list.append(row);
   }
 
@@ -1418,13 +1495,13 @@ function showPanel(win, settings, asked) {
       const { came, stopped, failed } = await exportLibrary({
         songs, signal, every: timers.every, pace, sink, auto: asked ? everything : undefined,
         getHeaders: headersFor(timers.every, clock),
-        onHave: ({ songs: there, free }) => {
+        onHave: ({ songs: there, free, need: missing }) => {
           hasAnswered = true;
           songs = songs.filter(({ revisionId }) => there[revisionId ?? '']?.done !== 'deleted');
           for (const { song, note } of rows.values()) if (there[song.revisionId ?? '']?.done === 'all') note.textContent = 'Already there';
           count();
-          const mb = songs.filter(({ revisionId }) => there[revisionId ?? '']?.done !== 'all').length * WHOLE;
-          if (free === null) return;
+          if (free === null || missing === undefined) return;
+          const mb = missing * WHOLE;
           room.textContent += ` This browser has ${inGB(free / 1e6)} free for songs.`;
           if (free / 1e6 < mb) room.textContent += ` That may be too little, because ${inGB(mb)} may be needed. What fits comes over.`;
         },

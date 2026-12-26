@@ -27,9 +27,9 @@ export interface Line {
 /**
  * The line to BandLab's tab, which opened this one or was opened by it. It answers only to that window, and only while it
  * shows BandLab. `hear` gets its messages and refuses one by returning false, which ends the transfer. Until
- * `begun`, the other side is told every second that this one is ready. `over` hears once what ended it.
+ * `begun`, the other side is told every second that this one is ready, along with what `can` says. `over` hears once what ended it.
  */
-export function connect(win: Window, hear: (data: Json) => boolean | void, begun: () => boolean, over: (end: End) => void, sender = win.opener as Window | null): Line | null {
+export function connect(win: Window, hear: (data: Json) => boolean | void, begun: () => boolean, over: (end: End) => void, sender = win.opener as Window | null, can: object = {}): Line | null {
   // A frame with BandLab's page could sit in anybody's site.
   if (!sender || sender.closed || sender.parent !== sender) { over('unreachable'); return null; }
   const post = (message: object) => sender.postMessage({ openlab: 1, ...message }, BANDLAB);
@@ -55,9 +55,9 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
     if (sender.closed) end('closed');
     else if (begun()) return;
     else if (Date.now() - since >= START_LIMIT) { post({ type: 'cancel' }); end('silent'); }
-    else post({ type: 'ready', again: true }); // it may not have been listening yet
+    else post({ type: 'ready', again: true, ...can }); // it may not have been listening yet
   }, 1000);
-  post({ type: 'ready' });
+  post({ type: 'ready', ...can });
   return { post, stop };
 }
 

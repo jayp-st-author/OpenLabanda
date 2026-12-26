@@ -4,6 +4,8 @@ import { useState } from 'react';
 import exporter from '../../exporter/openlabanda-exporter.js?raw';
 import { Button } from './controls.tsx';
 import { openBandlab } from './library.tsx';
+import { who } from './online/queue.ts';
+import { useOnline } from './online/state.ts';
 import { toast, toastError, useView } from './session.ts';
 
 const EXPORTER = 'https://github.com/jayp-st-author/OpenLabanda/tree/main/exporter#readme';
@@ -19,9 +21,13 @@ const setLink = (a: HTMLAnchorElement | null) => { if (a) a.href = ownLink(); };
 
 /** `quiet`: something else on the page is what most people press. */
 export function SendToOpenLabanda({ quiet = false }: { quiet?: boolean }) {
+  useOnline((s) => s.me);
   // Phones have no bookmarks bar to drag it to.
   return useView((v) => v.size) === 'phone' ? (
-    <p className="send">This way needs a computer. Bring your songs over there, choose Export project file in a song's menu, and open that file on this device.</p>
+    <p className="send">
+      {who() ? 'This way needs a computer. Bring your songs over there, signed in to the same account. They then show up here by themselves.'
+        : 'This way needs a computer. Bring your songs over there, choose Export project file in a song\'s menu, and open that file on this device.'}
+    </p>
   ) : <Bookmark quiet={quiet} />;
 }
 

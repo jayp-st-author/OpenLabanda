@@ -1,8 +1,9 @@
 /** What people see of their BandLab songs going online by themselves: the choice, and the line in the Library. */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { run } from '../actions.ts';
 import { Button, Switch } from '../controls.tsx';
 import { formatClock, formatSize, plural } from '../format.ts';
+import { useView } from '../session.ts';
 import { toast } from '../toast.ts';
 import { answerFree, choice, type Rest, stir, useQueue, who } from './queue.ts';
 import { useOnline } from './state.ts';
@@ -11,11 +12,13 @@ const PRIVATE = 'Only you can open them until you share one.';
 /** How long the line says what is about to happen before anything is sent, in ms. */
 const NOTICE = 20_000;
 
-/** For the dialog where the import starts. Nothing is sent while it is still open to choose. */
+/** For the dialog where the import starts, except on a phone, where none can: there only to turn it on again. Nothing is sent while it is still open to choose. */
 export function KeepBandlabOnline() {
   useOnline((s) => s.me);
   const { on } = useQueue((s) => s.choice);
-  const may = !!who();
+  const [wasOff] = useState(!on);
+  const isPhone = useView((v) => v.size) === 'phone';
+  const may = !!who() && (!isPhone || wasOff);
   // Only once it was really there to be seen. Taking part in it by leaving it as it is counts as well.
   useEffect(() => (may ? () => choice({ told: true }) : undefined), [may]);
   if (!may) return null;

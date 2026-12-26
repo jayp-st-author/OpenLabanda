@@ -5,13 +5,16 @@
  * At most one file is in memory at a time while they come, and one song's files while it is made.
  */
 import type { Id } from '../model/types.ts';
-import { isFull, type Original, type ProjectDb } from '../storage/db.ts';
+import { bandlabSong, isFull, type Original, type ProjectDb } from '../storage/db.ts';
 import { importBandlab } from './bandlab/import.ts';
 import { finishImport } from './finish.ts';
 import { BANDLAB, connect, type End, filePath, isObject, type Json, type Line, ownCopy } from './receive.ts';
 import type { ImportDeps } from './types.ts';
 
 export interface LibrarySong {
+  /** BandLab's for the song in all its versions, if the exporter told. */
+  id?: string;
+  /** Until the newest version is known: the one that is here, or else the song's `id`. */
   revisionId: string;
   title: string;
   state: 'waiting' | 'coming' | 'ready' | 'failed';
@@ -25,8 +28,10 @@ export interface LibraryState {
   at: number;
   /** Of everything, 0..1. */
   fraction: number;
-  /** How many of them were here before. */
+  /** How many of them were here before. Not certain while `looking`. */
   here: number;
+  /** How many of all songs BandLab's tab has looked at. Null when it is through, or doesn't say. */
+  looking: { at: number; of: number } | null;
   /** Nothing more comes, but some songs are still being made. */
   isEnding: boolean;
 }
@@ -50,12 +55,16 @@ const TEXT: Record<End, string> = {
   closed: 'BandLab\'s tab was closed before everything was here.',
   silent: 'BandLab\'s tab didn\'t send anything. Press the bookmark there again.',
 };
+const HAD = 'You had this song before. That one stays as it is, and this one comes next to it.';
 const TAKEN = 'Your songs are already coming over in another tab. Go on there, or stop there first.';
 
 const isRevision = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{6,64}$/.test(v);
 /** An older exporter gives no `id`, which is BandLab's for the song in all its versions. */
 const isSong = (v: unknown): v is { id?: string; revisionId: string; title: string } => (
   isObject(v) && isRevision(v.revisionId) && typeof v.title === 'string' && (v.id === undefined || isRevision(v.id))
+);
+const isListedSong = (v: unknown): v is { id: string; title: string; modifiedOn: string } => (
+  isObject(v) && isRevision(v.id) && typeof v.title === 'string' && typeof v.modifiedOn === 'string'
 );
 /** An older exporter gives no `revisionId`. */
 const isFailed = (v: unknown): v is { revisionId?: string; title: string; reason: string } => (
@@ -146,7 +155,7 @@ function receive(
   win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal, sender: Window | null, quiet: () => Promise<void>,
 ): Promise<string | null> {
   return new Promise((resolve) => {
-    let state: LibraryState = { songs: [], at: -1, fraction: 0, here: 0, isEnding: false };
+    let state: LibraryState = { songs: [], at: -1, fraction: 0, here: 0, looking: null, isEnding: false };
     const change = (more: Partial<LibraryState>) => { state = { ...state, ...more }; tell(state); };
     const changeSongs = (f: (song: LibrarySong, i: number) => Partial<LibrarySong> | false) => change({ songs: state.songs.map((s, i) => ({ ...s, ...f(s, i) })) });
     const changeSong = (id: string, more: Partial<LibrarySong>) => changeSongs((s) => s.revisionId === id && more);
@@ -207,40 +216,106 @@ function receive(
     let isAuto = false;
     /** BandLab's id of each song, which its versions share. */
     let ids = new Map<string, string | undefined>();
+    /** By BandLab's id, when each song last changed there. Empty with an older exporter, which looks all of them up before it says anything. */
+    let dates = new Map<string, string>();
+    /** The songs of that list that BandLab's tab hasn't come back to yet. */
+    const unseen = new Set<string>();
+    /** The versions that were songs here before. */
+    const had = new Set<string>();
+    /** The versions of songs that came over by themselves. */
+    const alone = new Set<unknown>();
     /** Tells of a song whether somebody has deleted it here by now, in this version or another. */
     const deletedNow = async (): Promise<(revisionId: string) => boolean> => {
       const deleted = new Set(isAuto ? await db.deletedAtBandlab() : []);
       return (revisionId) => deleted.has(revisionId) || deleted.has(ids.get(revisionId) ?? '');
     };
 
-    async function answer(): Promise<void> {
+    /** Says what is here of these versions, and returns it. Deleted ones leave the list. */
+    async function tellHave(revisionIds: string[]): Promise<Original[]> {
       const isDeleted = await deletedNow();
-      const gone = state.songs.filter((s) => isDeleted(s.revisionId));
-      if (gone.length) change({ songs: state.songs.filter((s) => !gone.includes(s)) });
-      const chosen = new Set(state.songs.map((s) => s.revisionId));
+      const gone = new Set(revisionIds.filter(isDeleted));
+      if (gone.size) change({ songs: state.songs.filter((s) => !gone.has(s.revisionId)), at: -1 });
+      const chosen = new Set(revisionIds.filter((id) => !gone.has(id)));
       if (!isAuto) await db.wantAgain(chosen);
-      const originals = await db.originals();
+      const originals = (await db.originals()).filter((o) => chosen.has(o.revisionId));
       const free = await freeSpace(win);
       for (const o of originals) stored.set(o.revisionId, new Set(Object.keys(o.files)));
       line!.post({
         type: 'have', free: free && Math.max(0, free),
         songs: Object.fromEntries([
-          ...originals.filter((o) => chosen.has(o.revisionId)).map((o) => [o.revisionId, { files: Object.keys(o.files), done: o.done }]),
-          ...gone.map((s) => [s.revisionId, { files: [], done: 'deleted' }]),
+          ...originals.map((o) => [o.revisionId, { files: Object.keys(o.files), done: o.done }]),
+          ...[...gone].map((id) => [id, { files: [], done: 'deleted' }]),
         ]),
       });
-      const whole = new Set(originals.filter((o) => o.done === 'all').map((o) => o.revisionId));
-      todo = [...chosen].filter((id) => !whole.has(id));
+      return originals;
+    }
+
+    /** Once, when it is known which songs there are and what is here of them. */
+    async function begin(): Promise<void> {
       // A tab that closed at the wrong moment, or an error, may have left some that aren't made yet.
       const left = await db.unmade();
-      const made = new Set(originals.filter((o) => o.project).map((o) => o.revisionId));
-      const own = new Set(originals.map((o) => o.project));
-      const before = new Set<unknown>();
-      for (const { id } of await db.list()) if (!own.has(id)) before.add((await db.load(id)).origin?.revisionId);
-      change({ here: state.songs.filter((s) => made.has(s.revisionId)).length });
-      changeSongs((s) => before.has(s.revisionId) && { reason: 'You had this song before. That one stays as it is, and this one comes next to it.' });
-      changeSongs((s) => (made.has(s.revisionId) ? { state: 'ready' } : left.some((o) => o.revisionId === s.revisionId) && { state: 'coming' }));
+      const own = new Set((await db.originals()).map((o) => o.project));
+      for (const { id } of await db.list()) if (!own.has(id)) alone.add((await db.load(id)).origin?.revisionId);
+      change({ here: state.songs.filter((s) => had.has(s.revisionId)).length });
+      changeSongs((s) => alone.has(s.revisionId) && { reason: HAD });
+      changeSongs((s) => (had.has(s.revisionId) ? { state: 'ready' } : left.some((o) => o.revisionId === s.revisionId) && { state: 'coming' }));
       for (const o of left) void make(o.revisionId);
+    }
+
+    async function answer(): Promise<void> {
+      const originals = await tellHave(state.songs.map((s) => s.revisionId));
+      const whole = new Set(originals.filter((o) => o.done === 'all').map((o) => o.revisionId));
+      todo = state.songs.map((s) => s.revisionId).filter((id) => !whole.has(id));
+      for (const o of originals) if (o.project) had.add(o.revisionId);
+      await begin();
+    }
+
+    /** Says which songs are here, and which of those needn't be looked up, because they are complete and haven't changed since. */
+    async function compare(songs: { id: string; title: string }[]): Promise<void> {
+      // Like this, a deleted one is looked up, and then stays away or comes back.
+      const deleted = new Set(await db.deletedAtBandlab());
+      /** The last version that came of each. */
+      const last = new Map<string, Original>();
+      for (const o of await db.originals()) {
+        const id = bandlabSong(o);
+        if (id === undefined || !dates.has(id) || deleted.has(o.revisionId)) continue;
+        const other = last.get(id);
+        if (!other || other.received <= o.received) last.set(id, o);
+      }
+      const known = new Map<string, string | null>();
+      for (const [id, o] of last) {
+        const isSame = o.done === 'all' && !!o.modifiedOn && o.modifiedOn === dates.get(id);
+        if (isSame) ids.set(o.revisionId, id);
+        if (o.project) had.add(o.revisionId);
+        if (isSame || o.project) known.set(id, isSame ? o.revisionId : null);
+      }
+      for (const { id } of songs) if (!known.get(id)) unseen.add(id);
+      // As BandLab's tab goes through them: new ones first.
+      const listed = [...songs.filter((s) => !known.has(s.id)), ...songs.filter((s) => known.has(s.id))]
+        .map(({ id, title }): LibrarySong => ({ id, revisionId: last.get(id)?.revisionId ?? id, title, state: 'waiting', reason: '' }));
+      todo = listed.filter((s) => unseen.has(s.id!)).map((s) => s.revisionId);
+      change({ songs: listed, looking: unseen.size ? { at: songs.length - unseen.size, of: songs.length } : null });
+      const free = await freeSpace(win);
+      line!.post({ type: 'known', free: free && Math.max(0, free), songs: Object.fromEntries(known) });
+      await begin();
+    }
+
+    /** BandLab's tab has looked this one up. One that it couldn't goes by its `id`. */
+    async function look(id: string, revisionId: string): Promise<void> {
+      const before = state.songs.find((s) => s.id === id)!.revisionId;
+      if (before !== revisionId) {
+        changeSong(before, { revisionId, state: 'waiting', reason: alone.has(revisionId) ? HAD : '' });
+        todo = todo.map((t) => (t === before ? revisionId : t));
+      }
+      const [original] = await tellHave([revisionId]);
+      if (original?.project && before !== revisionId) { had.add(revisionId); changeSong(revisionId, { state: 'ready' }); }
+      const at = state.looking!.at + 1;
+      change({
+        here: state.songs.filter((s) => had.has(s.revisionId)).length, fraction: todo.indexOf(revisionId) / (2 * todo.length),
+        looking: at < state.looking!.of ? { ...state.looking!, at } : null,
+      });
+      const modifiedOn = dates.get(id);
+      if (original && original.modifiedOn !== modifiedOn) await db.changeOriginal(revisionId, (now) => now && { ...now, modifiedOn });
     }
 
     async function needRoom(bytes: number): Promise<void> {
@@ -272,7 +347,23 @@ function receive(
     };
 
     const hear = (data: Json): boolean => {
-      if (data.type === 'library') {
+      if (data.type === 'list') {
+        const { songs } = data;
+        if (isListed || !Array.isArray(songs) || !songs.length || !songs.every(isListedSong)) return false;
+        dates = new Map(songs.map((s) => [s.id, s.modifiedOn]));
+        if (dates.size < songs.length) return false;
+        isListed = true;
+        isAuto = data.auto === true;
+        next(() => compare(songs));
+      } else if (data.type === 'library' && dates.size) {
+        const { songs } = data;
+        if (!Array.isArray(songs) || !songs.every(isSong)) return false;
+        for (const { id, revisionId } of songs) {
+          if (!id || !unseen.delete(id) || ids.has(revisionId)) return false;
+          ids.set(revisionId, id);
+          next(() => look(id, revisionId));
+        }
+      } else if (data.type === 'library') {
         const { songs } = data;
         if (isListed || !Array.isArray(songs) || !songs.length || !songs.every(isSong)) return false;
         if (new Set(songs.map((s) => s.revisionId)).size < songs.length) return false;
@@ -300,6 +391,7 @@ function receive(
             const isDeleted = await deletedNow();
             await db.changeOriginal(revisionId, (now) => (now || isDeleted(revisionId) ? undefined : {
               revisionId, title, revision: new Blob([JSON.stringify(revision)]), manifest, files: {}, received: new Date().toISOString(), done: 'no', due: false, project: null, madeAt: null,
+              modifiedOn: dates.get(ids.get(revisionId) ?? ''),
             }));
           });
         }
@@ -331,7 +423,7 @@ function receive(
       }
       return true;
     };
-    line = connect(win, hear, () => isListed, (end) => over(TEXT[end]), sender);
+    line = connect(win, hear, () => isListed, (end) => over(TEXT[end]), sender, { list: true });
     signal.addEventListener('abort', () => {
       line?.post({ type: 'cancel' });
       over('');

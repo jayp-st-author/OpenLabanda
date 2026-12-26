@@ -308,7 +308,7 @@ function showPanel(win, settings, asked) {
     const dim = [Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { dateStyle: 'medium' }), others.length ? `with ${others.join(', ')}` : '', isDeleted ? '(deleted in OpenLabanda.Studio)' : ''].filter(Boolean).join(' ');
     if (dim) name.append(el('small', { className: 'short', textContent: dim }));
     const row = el('li', {}, el('label', {}, box, name, note), why);
-    rows.set(id, { song: { id, title }, isMine, isShared: others.length > 0, box, row, note, why });
+    rows.set(id, { song: { id, title, modifiedOn }, isMine, isShared: others.length > 0, box, row, note, why });
     list.append(row);
   }
 
@@ -419,13 +419,13 @@ function showPanel(win, settings, asked) {
       const { came, stopped, failed } = await exportLibrary({
         songs, signal, every: timers.every, pace, sink, auto: asked ? everything : undefined,
         getHeaders: headersFor(timers.every, clock),
-        onHave: ({ songs: there, free }) => {
+        onHave: ({ songs: there, free, need: missing }) => {
           hasAnswered = true;
           songs = songs.filter(({ revisionId }) => there[revisionId ?? '']?.done !== 'deleted');
           for (const { song, note } of rows.values()) if (there[song.revisionId ?? '']?.done === 'all') note.textContent = 'Already there';
           count();
-          const mb = songs.filter(({ revisionId }) => there[revisionId ?? '']?.done !== 'all').length * WHOLE;
-          if (free === null) return;
+          if (free === null || missing === undefined) return;
+          const mb = missing * WHOLE;
           room.textContent += ` This browser has ${inGB(free / 1e6)} free for songs.`;
           if (free / 1e6 < mb) room.textContent += ` That may be too little, because ${inGB(mb)} may be needed. What fits comes over.`;
         },

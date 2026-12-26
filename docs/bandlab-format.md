@@ -157,7 +157,7 @@ Relative to `https://www.bandlab.com/api/v1.3`. *Measured* unless noted.
 - `POST`, then `GET revisions/{id}/tracks/{track}/download-options/wav-44100-16bit`: starts a track download, then has `url` once it is ready, usually within seconds.
 - The same without `/tracks/{track}`: tried first for a lossless finished mix. BandLab refused it within about a second for the one project we tried (2026-12-24), so it may not exist. The exporter then takes `mixdown.file`.
 - `file` of a sample or of the mixdown: an M4A that needs no sign-in.
-- `GET users/{user}/songs?limit=30`, then `?after={cursor}&limit=30`: somebody's Library, the last changed first, as `{ data, paging: { cursors: { after, before }, itemsCount, limit } }`. Each song has `id`, `name`, `author`, `collaborators` (or null), `modifiedOn`, `picture: { url, isDefault }`, `canEdit`, `isCollaborator` and more, but no revision id. `itemsCount` is only the number on this page; BandLab gives no total. The last page has no `after` (seen 2026-12-25, page 5 of 5). For other people's songs that this person works on, `canEdit` is `false` and `isCollaborator` is `true`, while `canEdit` of their revision is `true` and BandLab's page has a Studio button.
+- `GET users/{user}/songs?limit=30`, then `?after={cursor}&limit=30`: somebody's Library, the last changed first, as `{ data, paging: { cursors: { after, before }, itemsCount, limit } }`. Each song has `id`, `name`, `author`, `collaborators` (or null), `modifiedOn`, `picture: { url, isDefault }`, `canEdit`, `isCollaborator` and more, but no revision id. `itemsCount` is only the number on this page; BandLab gives no total. The last page has no `after` (seen 2026-12-25, page 5 of 5). BandLab's own page asks for 30, but 100 come when 100 are asked for (seen 2026-12-26). The exporter does that, and goes back to 30 if a page is refused. For other people's songs that this person works on, `canEdit` is `false` and `isCollaborator` is `true`, while `canEdit` of their revision is `true` and BandLab's page has a Studio button.
 - `GET songs/{song}`: the same fields, and `revision.id`, the newest version.
 - `picture.url` takes a size after it, such as `/80x80`. The exporter asks for `/640x640`. *Assumed.* Whether the image servers let the page read it is unknown. If not, the song has no picture.
 
@@ -197,12 +197,15 @@ A `cancel` from the exporter can have a `why`: `left` when its page went elsewhe
 
 ### A whole library
 
-Without `go`, on BandLab's Library page, the exporter opens OpenLabanda.Studio at `#receive-library`, looks up the newest version of each chosen song, and sends many songs over the same line, in two rounds: first everything but the tracks' WAVs (`part: 'project'`), which is enough to make a song, then those (`part: 'renders'`). The sender is `exportLibrary`, the receiver `src/import/library.ts`. `ready`, `file`, `got` and `cancel` are as above, but a `got` means that the file is stored, and a `cancel` drops nothing.
+Without `go`, on BandLab's Library page, the exporter opens OpenLabanda.Studio at `#receive-library` and sends many songs over the same line, in two rounds: first everything but the tracks' WAVs (`part: 'project'`), which is enough to make a song, then those (`part: 'renders'`). In the first round it looks up the newest version of each song just before its turn, so the first one doesn't wait for the others. Songs that aren't in the studio yet go first. One that is complete there, and that BandLab's list gives the same `modifiedOn` as when it came, isn't looked up at all. The sender is `exportLibrary`, the receiver `src/import/library.ts`. `ready`, `file`, `got` and `cancel` are as above, but a `got` means that the file is stored, and a `cancel` drops nothing.
 
 | From | `type` | Also holds | |
 |---|---|---|---|
-| Exporter | `library` | `songs`, `auto` | Once, after `ready`. The chosen songs as `{ id, revisionId, title }`, where `id` is the song's in all its versions. `auto` is true when nobody chose them, false when somebody did after `go`, and absent otherwise. One whose newest version could not be looked up has its song id there, and comes back in `failed` |
-| OpenLabanda.Studio | `have` | `songs`, `free` | By revision id, `files` (whole paths) and `done`: `no`, `project`, `all` or, only if `auto` is true, `deleted`. None of these files is sent again, and nothing of a deleted song. `free` is the bytes songs may still take, or null when the browser doesn't say |
+| OpenLabanda.Studio | `ready` | `list` | As above. `list: true` says that it takes a `list` |
+| Exporter | `list` | `songs`, `auto` | Once, after such a `ready` and before anything is looked up. The chosen songs as `{ id, title, modifiedOn }`. `auto` as in `library` |
+| OpenLabanda.Studio | `known` | `songs`, `free` | The answer. By song id, the songs that are here: with the revision id if it needn't be looked up, otherwise null. `free` as in `have` |
+| Exporter | `library` | `songs`, `auto` | After a `list`, once for each song that is looked up, with only that one in it. Without a `list`, once after `ready` with all of them. The songs as `{ id, revisionId, title }`, where `id` is the song's in all its versions. `auto` is true when nobody chose them, false when somebody did after `go`, and absent otherwise. One whose newest version could not be looked up has its song id there, and comes back in `failed` |
+| OpenLabanda.Studio | `have` | `songs`, `free` | The answer to each `library`. By revision id, `files` (whole paths) and `done`: `no`, `project`, `all` or, only if `auto` is true, `deleted`. None of these files is sent again, and nothing of a deleted song. `free` is the bytes songs may still take, or null when the browser doesn't say |
 | Exporter | `begin` | `revisionId`, `part`, `manifest`, `revision`, `total` | A song that can't be read has none. If BandLab wants no more requests in the middle of a song, its `end` is left out, so it doesn't count as complete |
 | Exporter | `end` | `problems`, `files` | `files` also lists what was there before |
 | OpenLabanda.Studio | `saved` | `revisionId` | The next song begins only after this. It is held back while more than one song is waiting to be made |
@@ -210,6 +213,8 @@ Without `go`, on BandLab's Library page, the exporter opens OpenLabanda.Studio a
 | OpenLabanda.Studio | `full` | | There is too little room left. The exporter stops |
 | OpenLabanda.Studio | `taken` | | Instead of `ready`: another tab is already receiving a library. The exporter stops |
 | Exporter | `library-end` | `stopped`, `failed` | `stopped` is what ended it early, or null. `failed` lists `{ revisionId, title, reason }` for songs that couldn't be read or have parts missing. Without a `revisionId` the title counts |
+
+An older OpenLabanda.Studio doesn't say `list`. Then the exporter looks up all songs first and sends one `library`, as an older exporter always does. The studio keeps the `modifiedOn` of the list with each song's original (`modifiedOn`), and one that came before it did so is looked up once more.
 
 OpenLabanda.Studio leaves room for people's own work: 500 MB, or 5 % of what the browser allows if that is less. It stops the transfer before a round of a song that would usually take more than the rest (110 MB for the first, 140 MB for the second), and before any file that does.
 
