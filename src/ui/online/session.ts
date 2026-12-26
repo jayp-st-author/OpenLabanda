@@ -1,7 +1,7 @@
 /** Signing in and what follows from it: a name, invitations, and the lists in the Library. */
-import { signOut, watchPerson } from '../../online/auth.ts';
+import { ready, signOut, watchPerson } from '../../online/auth.ts';
 import { bands } from '../../online/bands.ts';
-import { onlineAvailable } from '../../online/config.ts';
+import { config, onlineAvailable } from '../../online/config.ts';
 import { accept, myInvites } from '../../online/invites.ts';
 import { deleteAccount, whoami } from '../../online/people.ts';
 import { songs } from '../../online/songs.ts';
@@ -115,22 +115,33 @@ function readAddress(): void {
   if (known) proceed(); else if (!useOnline.getState().me) screens.signIn('Sign in to open your invitation.');
 }
 
+/** Whether someone is signed in here, asked without the library: we remember them, and so does Firebase, under this name. */
+const remembered = (): boolean => !!useOnline.getState().me || !!localStorage.getItem(`firebase:authUser:${config.apiKey}:[DEFAULT]`);
+
+/** Loads the library, once. `pressed`: whoever is signed in from now on has just done that. */
+let start = (_pressed: boolean): void => {};
+/** For the window where someone signs in. Until then a stranger's browser has nothing to do with Google. */
+export function warmUp(): Promise<void> {
+  start(true);
+  return ready();
+}
+
 /** Does nothing where the online studio isn't set up. */
 export function watchOnline(): () => void {
   if (!onlineAvailable) return () => {};
   watchRoom();
-  /** Until the library has said for the first time who is signed in, nobody has pressed anything. */
-  let first = true;
-  readAddress();
   const off: (() => void)[] = [];
   let stopped = false;
   let tries: ReturnType<typeof setTimeout> | undefined;
+  let started = false;
+  /** When the page opens with someone signed in, the first answer isn't because of a press. */
+  let pressed = true;
   const watch = () => watchPerson((user) => {
-    const pressed = !first;
-    first = false;
+    const byPress = pressed;
+    pressed = true;
     // Calling the library from inside its own callback could lock it up.
     setTimeout(() => {
-      const attempt = () => changed(user?.uid ?? null, user?.email ?? '', pressed && !!user).catch((e) => {
+      const attempt = () => changed(user?.uid ?? null, user?.email ?? '', byPress && !!user).catch((e) => {
         // Offline: what was remembered from last time will do for now.
         console.debug('Online:', e);
         known = undefined;
@@ -143,13 +154,21 @@ export function watchOnline(): () => void {
     console.debug('Online:', e);
     if (!stopped) tries = setTimeout(watch, 10_000);
   });
-  // The library is big, so on an ordinary start the studio comes first.
-  if (useOnline.getState().me || localStorage.getItem(INVITE)) void watch();
-  else tries = setTimeout(watch, 1500);
+  start = (byPress) => {
+    if (started || stopped) return;
+    started = true;
+    pressed = byPress;
+    void watch();
+  };
+  if (remembered()) start(false);
+  readAddress();
+  // Signed in in another tab.
+  const onStorage = () => { if (remembered()) start(true); };
   const onFocus = () => { if (document.visibilityState === 'visible') refreshQuietly(); };
   window.addEventListener('hashchange', readAddress);
+  window.addEventListener('storage', onStorage);
   document.addEventListener('visibilitychange', onFocus);
-  off.push(() => window.removeEventListener('hashchange', readAddress), () => document.removeEventListener('visibilitychange', onFocus));
+  off.push(() => window.removeEventListener('hashchange', readAddress), () => window.removeEventListener('storage', onStorage), () => document.removeEventListener('visibilitychange', onFocus));
   return () => { stopped = true; clearTimeout(tries); for (const stop of off) stop(); };
 }
 

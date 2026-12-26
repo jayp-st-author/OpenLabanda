@@ -1,5 +1,5 @@
 /** Signing in, and what to do when that isn't enough yet. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { forgotPassword, google, register, signIn, verifyMail } from '../../online/auth.ts';
 import { config } from '../../online/config.ts';
@@ -7,7 +7,7 @@ import { Button, Dialog } from '../controls.tsx';
 import { closeDialog } from '../dialogs/ask.tsx';
 import { toast, toastError } from '../toast.ts';
 import { Failed, PrivacyLink, TermsLink, Text, useJob } from './bits.tsx';
-import { forget, leaveAccount, proceed, refreshMe, refreshQuietly } from './session.ts';
+import { forget, leaveAccount, proceed, refreshMe, refreshQuietly, warmUp } from './session.ts';
 import { useOnline } from './state.ts';
 
 type Way = 'password' | 'new' | 'forgot';
@@ -22,6 +22,9 @@ export function SignInDialog({ about = '' }: { about?: string }) {
   const [password, setPassword] = useState('');
   const [sent, setSent] = useState('');
   const { busy, error, setError, run } = useJob();
+  const [ready, setReady] = useState(false);
+  // Also when it failed: then the press tries again and says why. Not `disabled`, which would lose the focus.
+  useEffect(() => { warmUp().catch((e) => console.debug('Online:', e)).finally(() => setReady(true)); }, []);
   const go = (next: Way) => { setWay(next); setError(''); };
   const cancel = () => { forget(); closeDialog(); };
   const submit = (e: FormEvent) => {
@@ -55,7 +58,7 @@ export function SignInDialog({ about = '' }: { about?: string }) {
     <Dialog title={title} onClose={cancel}>
       <form className="form" onSubmit={submit}>
         <p>{about || 'With an account you can put songs online and work on them with others. Your songs here stay as they are.'}</p>
-        {config.google && way !== 'forgot' && <Button large disabled={busy} onClick={() => void run(async () => { await google(); closeDialog(); })}>Continue with Google</Button>}
+        {config.google && way !== 'forgot' && <Button large disabled={busy} aria-disabled={!ready} onClick={() => { if (ready) void run(async () => { await google(); closeDialog(); }); }}>Continue with Google</Button>}
         <Text label="Email" type="email" autoComplete="email" required value={email} onChange={setEmail} />
         {way !== 'forgot' && (
           <Text

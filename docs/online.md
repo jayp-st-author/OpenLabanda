@@ -201,6 +201,7 @@ The browser writes edits, messages, presence and versions straight into the data
 ## How it works
 
 - `src/share` merges edits and knows nothing about the server. `src/online` talks to the services. `src/ui/online` holds the screens and ties both to the open song (`room.ts`).
+- **Start.** The Firebase library is loaded, and Google contacted, only when this browser remembers a sign-in, or when the **Sign in** window opens: from a button, an invitation or a link to a published song. A song on this computer that is still online starts it too. The window loads it at once, because browsers only let **Continue with Google** open its own window right after the press. After signing out, the next visit starts nothing.
 - **Order.** Every edit gets the next number of its song. The rules only take `last + 1`, never change an old edit, and take each edit of a client once. When two people want the same number, the slower one is refused, sees why and takes the next.
 - Song content is stored as text. Whoever opens a song checks it, and each edit, before using it: an edit that would damage the song, change which song it is or keep the drawing busy forever is skipped whole.
 - A song has one id in the browser and another online. The browser remembers which belong together, the messages and unsent edits in the IndexedDB `openlab-online`, so a closed tab loses nothing. When the rules refuse an edit for good, the song as you had it is offered or kept as a copy.
