@@ -268,11 +268,11 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Work without internet | ✅ | After the first visit, with everything in the studio. Tests; checked by hand. |
 | Invite people by name, email or link | 🟡 | All three are switched on. Tested on emulators, and on December 26, 2026, tried by hand by email and by link, with two made-up people in two tabs, against a copy of the service on one computer; not tried yet between two real people. |
 | Work on a song at the same time | 🟡 | Switched on. Tested on emulators, and on December 26, 2026, tried by hand with two made-up people in two tabs, against a copy of the service on one computer; not tried yet between two real people. |
-| Share songs with a band | 🟡 | Songs, a chat and roles for a group, with a page in the Library. Switched on. Tested on emulators; not tried yet between two real people. |
+| Share songs with a band | 🟡 | Songs, a chat and roles for a group, with a page in the Library. Switched on. Tested on emulators, and on December 26, 2026, tried by hand with two made-up people in two tabs, against a copy of the service on one computer; not tried yet between two real people. |
 | Publish a song | 🟡 | A finished mix with a page of its own, for people with an account. Switched on. Tested on emulators, and on December 26, 2026, tried by hand with two made-up people in two tabs, against a copy of the service on one computer; not tried yet between two real people. |
 | Let others make their own copy of your song | 🟡 | You decide for each song you publish. Switched on. Tested on emulators, and on December 26, 2026, tried by hand with two made-up people in two tabs, against a copy of the service on one computer; not tried yet between two real people. |
 | Chat inside a song | 🟡 | Switched on. Tested on emulators, and on December 26, 2026, tried by hand with two made-up people in two tabs, against a copy of the service on one computer; not tried yet between two real people. |
-| Profiles | 🟡 | A name, a username, a picture, a text and your published songs. Switched on. Tested on emulators; not tried yet between two real people. |
+| Profiles | 🟡 | A name, a username, a picture, a text and your published songs. Switched on. Tested on emulators, and on December 26, 2026, tried by hand with two made-up people in two tabs, against a copy of the service on one computer; not tried yet between two real people. |
 
 ## Phones
 

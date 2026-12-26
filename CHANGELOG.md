@@ -149,7 +149,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 ### Fixed
 
 - After opening the link in the email, the studio could go on saying that it wasn't opened, for up to an hour, when the page was closed or the connection dropped at that moment.
-- The page of a published song stands in the middle again. Its picture and buttons had moved to the left.
+- The page of a published song stands in the middle again. Its picture and buttons had moved to the left. After looking at a profile from there it no longer opens again by itself.
 - In a shared song the name of whoever has a track selected no longer covers that track's pan knob, and a song you may only listen to says so at the top.
 - Opening a project file from somebody else never changes a sound that your own songs use.
 - When a part of the studio can't be loaded, the message says what to do about it.

@@ -43,7 +43,7 @@ export function ListenDialog({ id }: { id: string }) {
           <>
             <Picture src={it.picture} name={it.name} size={240} />
             <p>
-              By {it.by.handle ? <span className="online-links"><button type="button" onClick={() => showDialog(<ProfileDialog handle={it.by.handle!} />)}>{it.by.name}</button></span> : <b>{it.by.name}</b>}
+              By {it.by.handle ? <span className="online-links"><button type="button" onClick={() => { close(); showDialog(<ProfileDialog handle={it.by.handle!} />); }}>{it.by.name}</button></span> : <b>{it.by.name}</b>}
               {others.length > 0 && ` with ${others.join(', ')}`}
             </p>
             {url
