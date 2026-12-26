@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OpenLabanda.Studio exporter",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Brings your own BandLab projects to OpenLabanda.Studio. Not affiliated with BandLab.",
   "icons": { "128": "icon-128.png" },
   "permissions": ["activeTab", "scripting"],

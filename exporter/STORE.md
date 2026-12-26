@@ -1,6 +1,6 @@
 # Texts for the stores
 
-For the Chrome Web Store and Firefox Add-ons. `npm run exporter:zip` makes the file to upload, `exporter/dist/openlabanda-exporter-<version>.zip`. The stores change their forms, so read each question again before you answer it. Both also want screenshots, which are not made yet. Use made-up songs in them.
+For the Chrome Web Store and Firefox Add-ons. `npm run exporter:zip` makes the file to upload, `exporter/dist/openlabanda-exporter-<version>.zip`. The stores change their forms, so read each question again before you answer it. Both also want pictures: `exporter/pictures` has two of 1280 by 800, with made-up songs.
 
 ## Name
 
