@@ -1,3 +1,5 @@
+import { packSound, unpackSound } from '../engine/files.ts';
+import { isPacked } from '../engine/packed.ts';
 import { ask, read } from './client.ts';
 
 const LIMIT = 1_000_000_000;
@@ -15,15 +17,28 @@ export const sounds = async (song: string): Promise<OnlineSound[]> => (
   Object.entries(await read<Record<string, { bytes: number; ready: boolean }>>(`sounds/${song}`) ?? {}).map(([key, { bytes, ready }]) => ({ asset: key.replaceAll(',', '.'), bytes, ready }))
 );
 
-/** Preserve the original WAV header, sample representation and metadata byte for byte. */
-export async function pack(file: Blob): Promise<Blob> {
+/** How a file is packed: not at all, with gzip, or as FLAC in an envelope (see engine/packed.ts). */
+export type Packed = boolean | 'flac';
+
+/**
+ * Makes a WAV file smaller so that the very same bytes come out again. The same file always becomes the same bytes:
+ * going on with an upload and storing a sound only once both compare the fingerprint of the packed file. Whoever changes
+ * how it is packed makes uploads that are on their way start anew, and sounds that are there already take room twice.
+ */
+export async function pack(file: Blob): Promise<{ data: Blob; packed: Packed }> {
   if (file.size > LIMIT) throw new Error('This sound is too large for the online studio.');
-  if (!globalThis.CompressionStream || await file.slice(8, 12).text() !== 'WAVE') return file;
-  const packed = await new Response(file.stream().pipeThrough(new CompressionStream('gzip'))).blob();
-  return packed.size < file.size ? packed : file;
+  if (await file.slice(8, 12).text() !== 'WAVE') return { data: file, packed: false };
+  // It has been opened again and compared by then. Whatever goes wrong, gzip still works.
+  const flac = await packSound(file).catch((error: unknown) => { console.error(error); return null; });
+  if (flac && flac.size < file.size) return { data: flac, packed: 'flac' };
+  if (!globalThis.CompressionStream) return { data: file, packed: false };
+  const data = await new Response(file.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+  return data.size < file.size ? { data, packed: true } : { data: file, packed: false };
 }
 
 export async function unpack(file: Blob, type: string): Promise<Blob> {
+  // Asked of the file itself: a doorman from before there was FLAC says that such a file isn't packed.
+  if (await isPacked(file)) return (await unpackSound(file, LIMIT)).slice(0, undefined, type);
   const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
@@ -65,8 +80,8 @@ interface Reserved { ready: boolean; left: number; from: number; size: number; l
  * that. `queued`: nobody asked for it now, so it is refused when everybody together has sent enough today.
  */
 export async function upload(song: Place, asset: string, file: Blob, progress?: Progress, signal?: AbortSignal, queued = false): Promise<void> {
-  const data = await pack(file);
-  const about = { ...placed(song, asset), bytes: data.size, sha: await fingerprint(data), type: file.type, packed: data !== file };
+  const { data, packed } = await pack(file);
+  const about = { ...placed(song, asset), bytes: data.size, sha: await fingerprint(data), type: file.type, packed };
   for (;;) {
     signal?.throwIfAborted();
     const { ready, left, from, size, link } = await ask<Reserved>('reserve', queued ? { ...about, queued } : about, asked(song, signal));
@@ -81,7 +96,7 @@ export async function upload(song: Place, asset: string, file: Blob, progress?: 
 }
 
 export const download = async (song: Place, asset: string, progress?: Progress, signal?: AbortSignal): Promise<Blob> => fetchParts(await ask<Links>('link', placed(song, asset), asked(song, signal)), progress, signal);
-export interface Links { bytes: number; type: string; packed: boolean; sha: string; links: string[] }
+export interface Links { bytes: number; type: string; packed: Packed; sha: string; links: string[] }
 export async function fetchParts({ bytes, type, packed, sha, links }: Links, progress?: Progress, signal?: AbortSignal): Promise<Blob> {
   const parts: Blob[] = [];
   let done = 0;
@@ -97,5 +112,5 @@ export async function fetchParts({ bytes, type, packed, sha, links }: Links, pro
   signal?.throwIfAborted();
   const data = new Blob(parts, { type });
   if (data.size !== bytes || await fingerprint(data) !== sha) throw new Error('The sound did not download completely.');
-  return packed ? unpack(data, type) : data;
+  return packed || await isPacked(data) ? unpack(data, type) : data;
 }

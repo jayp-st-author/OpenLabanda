@@ -10,11 +10,13 @@ export function encodeWav(buffer: AudioBuffer, bits: WavBits, { dither = false }
   const size = buffer.length * frame;
   if (size + 44 > 0xffffffff) throw new Error('This is too long for one WAV file. Export a shorter range or use 16 bits.');
 
+  // Chunks take up an even number of bytes; the size of the sound itself doesn't count the one that fills it up.
+  const pad = size % 2;
   const float = bits === 32;
   const head = new DataView(new ArrayBuffer(float ? 58 : 44));
   const text = (at: number, s: string) => [...s].forEach((ch, i) => head.setUint8(at + i, ch.charCodeAt(0)));
   text(0, 'RIFF');
-  head.setUint32(4, head.byteLength - 8 + size, true);
+  head.setUint32(4, head.byteLength - 8 + size + pad, true);
   text(8, 'WAVEfmt ');
   head.setUint32(16, float ? 18 : 16, true);
   head.setUint16(20, float ? 3 : 1, true);
@@ -65,5 +67,6 @@ export function encodeWav(buffer: AudioBuffer, bits: WavBits, { dither = false }
       parts.push(new Blob([out]));
     }
   }
+  if (pad) parts.push(new Uint8Array(1));
   return new Blob(parts, { type: 'audio/wav' });
 }
