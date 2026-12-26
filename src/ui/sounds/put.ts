@@ -3,7 +3,7 @@ import type { Asset, Id, Project, Region, Track, TrackKind } from '../../model/t
 import { addRegion, barLength, editTrack, findTrack, newId, newMidiRegion, regionEnd, setTempo } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { defaultInstrumentParams, instrumentById } from '../../instruments/registry.ts';
-import { LOOP_VOLUME, loopLength, loopNotes, recordingClip, settingFor, singleNote, wholeBeats } from '../../sounds/fit.ts';
+import { keyBrought, LOOP_VOLUME, loopLength, loopNotes, recordingClip, settingFor, singleNote, wholeBeats } from '../../sounds/fit.ts';
 import type { Loop, Recording, Single, Sound } from '../../sounds/types.ts';
 import { createTrack, currentTrack, edit, inOneStep, song } from '../actions.ts';
 import { setSound } from '../dock/drumSounds.ts';
@@ -127,7 +127,7 @@ export interface Played { sound: Loop | Recording; clips: Region[]; file: Blob |
 /** Everything that was played together, each on a new track, as one step. The song gets the tempo and key it was played in, like from a first loop. `more` is what else each track gets. */
 export function addPlayed(all: readonly Played[], played: Pick<Project, 'bpm' | 'key'>, volume: number, more: () => Partial<Track>): void {
   const p = song(), label = 'Record the Looper';
-  const hasKey = all.some(({ sound }) => sound.type === 'loop' && sound.key);
+  const hasKey = all.some(({ sound }) => keyBrought(sound));
   const setting = { bpm: played.bpm, key: p.key ?? (hasKey ? played.key : null) };
   const playhead = transport.position() * p.bpm / setting.bpm;
   inOneStep(() => {

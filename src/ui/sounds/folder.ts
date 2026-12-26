@@ -108,7 +108,7 @@ async function itemFor(key: string, { path, get }: Found): Promise<Item> {
   const item: Item = {
     get, stamp: '', bpm,
     sound: {
-      type: 'audio', id: await idFor(key), name, pack: folders[0]!, kind, genres: [], moods: [], bpm, key: tone, follows, seconds: 0, ext: file.split('.').pop()!.toLowerCase(),
+      type: 'audio', id: await idFor(key), name, pack: folders[0]!, kind, genres: [], moods: [], bpm, key: tone, follows, given: true, seconds: 0, ext: file.split('.').pop()!.toLowerCase(),
       measure: async (glance = false) => { await lengthOf(item, glance); },
       async file() {
         const now = await lengthOf(item, false);

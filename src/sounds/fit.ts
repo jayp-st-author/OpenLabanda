@@ -19,9 +19,12 @@ const KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
  * first one with a key brings that too, unless the song has one or something with a pitch in it. Everything after that follows the song.
  */
 export function settingFor(sound: Sound, { bpm, key, tracks }: Project): Pick<Project, 'bpm' | 'key'> {
-  if (sound.type !== 'loop') return { bpm, key };
-  return { bpm: isBare(tracks) ? sound.bpm : bpm, key: key ?? (hasPitch(tracks) ? null : sound.key) };
+  if (!brings(sound)) return { bpm, key };
+  return { bpm: isBare(tracks) ? sound.bpm : bpm, key: key ?? (hasPitch(tracks) ? null : keyBrought(sound)) };
 }
+const brings = (sound: Sound): sound is (Loop | Recording) & { bpm: number } => sound.type === 'loop' || (sound.type === 'audio' && !!sound.given && !!sound.bpm);
+/** The key it gives a song that has none. */
+export const keyBrought = (sound: Loop | Recording): string | null => (brings(sound) && (sound.type === 'loop' || sound.follows) ? sound.key : null);
 const isUsed = (t: Track): boolean => t.regions.length > 0 || !!t.exact;
 export const isBare = (tracks: readonly Track[]): boolean => !tracks.some(isUsed);
 /** Whether anything but drums is in the song. */

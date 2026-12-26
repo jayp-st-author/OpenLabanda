@@ -216,6 +216,18 @@ The browser writes edits, messages, presence and versions straight into the data
 - **Which bucket belongs to which database.** With the wrong database, every sound would look like a leftover. So before the first song, while the bucket is empty and the database knows no files, the doorman makes up an id. It writes it into the database under `bucket`, and leaves an empty object `studio/<id>` in the bucket. It looks for leftovers only while both are there and equal. If not, Vercel's log says so, and all else goes on.
 - A link can't be made to work only once: Backblaze's [Put Object](https://www.backblaze.com/apidocs/s3-put-object) doesn't list `If-None-Match` among the headers it takes. That is why parts are small and the caps matter.
 
+## Splice
+
+People with a Splice account can search Splice in the Sounds panel and get sounds with their own credits. This needs no account at our online studio and no further setting: [`doorman/api/splice.ts`](../doorman/api/splice.ts) is deployed with the doorman at `/api/splice` and uses its `ALLOWED_ORIGINS`. The studio has to be at the top of its address, because Splice's sign-in comes back only to `/splice.html` there.
+
+- Splice's server answers no web page directly, so the function passes requests on: registering the studio, exchanging the sign-in for a token, the three free search tools, and getting one sound.
+- It stores nothing and logs nothing. The person's Splice token is only in their own browser, which sends it along with each request.
+- Only `get` can cost a credit. The studio sends it only after a press or a drop, and never again by itself after a failure that may have cost one.
+- Every address it asks is written in the function, except that of a sound, which Splice names. The page can't name one.
+
+To try it on this computer, run `node scripts/splice-local.mjs` (Node 22.18 or newer) and beside it the studio with `VITE_SPLICE_URL=http://localhost:8790 npm run dev`.
+Searching is free there too, but it is the real Splice: getting a new sound uses a real credit.
+
 ## Limits
 
 | What | At most |

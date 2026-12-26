@@ -30,7 +30,11 @@ function spotAt(e: globalThis.DragEvent, sound: Sound, placeOf: PlaceOf): { drop
   const at = e.target instanceof Element ? e.target : null;
   if (!at) return null;
   const slot = at.closest<HTMLElement>('[data-loop-pad]');
-  if (slot) return fitsPad(sound) ? { drop: async () => putOnPad(sound, Number(slot.dataset.loopPad)), light: slot } : null;
+  if (slot) return fitsPad(sound) ? { light: slot, drop: async () => {
+    // First, or a sound of Splice that somebody then doesn't want would leave a pad that never plays.
+    if (sound.type === 'audio') await sound.file();
+    putOnPad(sound, Number(slot.dataset.loopPad));
+  } } : null;
   if (sound.type !== 'loop') {
     const sampler = at.closest<HTMLElement>('.dock-sampler'), pad = sampler && at.closest<HTMLElement>('[data-pad]');
     if (pad) return { drop: () => soundToPad(sound, sampler.dataset.track!, Number(pad.dataset.pad)), light: pad };

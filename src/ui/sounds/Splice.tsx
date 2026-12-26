@@ -1,11 +1,13 @@
 /** The sounds somebody has from Splice, the sample library. */
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { Sound } from '../../sounds/types.ts';
+import { spliceAvailable } from '../../splice/account.ts';
 import { Button, IconButton, openMenu } from '../controls.tsx';
 import { plural } from '../format.ts';
 import { toast, toastError } from '../session.ts';
 import { canChoose, chooseFolder, connect, forget, look, lookSoon, useSplice } from './folder.ts';
 import { SoundList } from './SoundList.tsx';
+import SpliceSearch from './SpliceSearch.tsx';
 
 interface Props {
   /** What the search of the panel leaves, of all packs or of the open one. */
@@ -17,23 +19,17 @@ interface Props {
   open(pack: string | null): void;
 }
 
-/** With only one there is nothing to switch, and no buttons are shown. */
-const SECTIONS: readonly { name: string; Section(props: Props): ReactNode }[] = [
-  { name: 'On this computer', Section: Folder },
-  // SPLICE SEARCH GOES HERE: { name: 'All of Splice', Section: SpliceSearch } from SpliceSearch.tsx. Nothing else has to change.
-];
-
-export function Splice(props: Props) {
-  const [at, setAt] = useState(0);
-  const { Section } = SECTIONS[at]!;
+/** `online`: the search of Splice itself is shown, which has a search field of its own, and not the folder. */
+export function Splice({ online, show, ...props }: Props & { online: boolean; show(online: boolean): void }) {
   return (
     <>
-      {SECTIONS.length > 1 && (
+      {spliceAvailable && (
         <nav className="sounds-views" aria-label="Where to look for Splice sounds">
-          {SECTIONS.map(({ name }, i) => <button key={name} type="button" aria-current={i === at ? 'page' : undefined} onClick={() => setAt(i)}>{name}</button>)}
+          {[true, false].map((x) => <button key={String(x)} type="button" aria-current={x === online ? 'page' : undefined} onClick={() => show(x)}>{x ? 'All of Splice' : 'On this computer'}</button>)}
         </nav>
       )}
-      <Section {...props} />
+      {online ? <SpliceSearch /> : <Folder {...props} />}
+      <p className="sounds-count dim">OpenLabanda.Studio isn't a partner of Splice and earns nothing from it. This is only here for people who already use Splice.</p>
     </>
   );
 }

@@ -62,6 +62,6 @@ export function fromName(file: string, folders: readonly string[] = []): Named {
   const follows = kind !== 'Drums' && kind !== 'Percussion' && kind !== 'Effect';
   return {
     name: plain.replaceAll('_', ' ').trim() || file, bpm: tempo === undefined || isHit ? null : Number(parts[tempo]),
-    key: key && follows ? keyName(key) : null, kind: kind === 'Effect' || !kind ? null : kind, follows,
+    key: key && follows ? keyName(key).replace('♭', 'b') : null, kind: kind === 'Effect' || !kind ? null : kind, follows,
   };
 }

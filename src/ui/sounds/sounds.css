@@ -47,6 +47,10 @@
 /* As wide as the longest name, or the slider would change its length while it plays. */
 .sounds-beat-part { width: 52px; }
 
+.splice-find { padding: 0 8px 8px; }
+.splice-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 8px 8px; }
+.splice-sure { display: flex; align-items: center; gap: 8px; }
+
 .sounds footer { padding: 8px 16px; border-top: 1px solid var(--line); }
 .sounds footer > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding-top: 4px; }
 .sounds-form { display: flex; flex-direction: column; gap: 12px; }
@@ -57,5 +61,6 @@
   .sounds-list .ctl-icon { width: 44px; height: 44px; }
   .sounds-views button, .sounds-beats .ctl-button, .sounds-beat-time input { height: 44px; }
   .sounds-beats .ctl-icon { width: 44px; height: 44px; }
+  .splice-choices .ctl-select, .splice-sure { min-height: 44px; }
   .sounds-find .ctl-input, .sounds-find .ctl-button { height: 44px; }
 }

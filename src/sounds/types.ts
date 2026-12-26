@@ -49,6 +49,8 @@ export interface Recording extends Common {
   seconds: number;
   /** Goes into the song's key when its own is known. Off for drums, which have none. */
   follows: boolean;
+  /** Tempo and key came with it and weren't guessed, so in an empty song it sets them as a loop does. */
+  given?: true;
   /** File extension without the dot. */
   ext: string;
   file(): Promise<Blob>;

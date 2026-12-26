@@ -97,7 +97,7 @@ describe('what a name says', () => {
     ['XX_128_C_Section_B_Words.wav', 128, 'C', null, true],
     ['i_am_a_vocal_07_300.wav', null, null, null, true],
     ['XX_riser_120_Am.wav', 120, null, null, false],
-    ['XX_SynthPad_One-Shot_120_Bb.wav', null, 'B♭', 'Pad', true],
+    ['XX_SynthPad_One-Shot_120_Bb.wav', null, 'Bb', 'Pad', true],
   ])('%s', (file, bpm, key, kind, follows) => {
     expect(fromName(file)).toMatchObject({ bpm, key, kind, follows });
   });
@@ -196,6 +196,16 @@ describe('the folder', () => {
     expect([(tracks[0]!.regions[0] as AudioRegion).duration, assets[s.id]!.duration]).toEqual([2, 2]);
     expect(await s.file()).not.toBe(long);
     expect((await s.file()).size).toBe(long.size);
+  });
+  it('sets the tempo and key of an empty song, and follows every other one', async () => {
+    await choose(splice());
+    useStudio.getState().open({ ...newProject('Song'), bpm: 120, key: null });
+    await addSound(bass());
+    const now = () => useStudio.getState().project;
+    expect([now().bpm, now().key, (now().tracks[0]!.regions[0] as AudioRegion).playbackRate]).toEqual([100, 'F#m', 1]);
+    useStudio.getState().open({ ...now(), bpm: 110, key: 'Am' });
+    await addSound(bass());
+    expect([now().bpm, now().key]).toEqual([110, 'Am']);
   });
   it('comes back after a restart, at once or after a click', async () => {
     const dir = splice();

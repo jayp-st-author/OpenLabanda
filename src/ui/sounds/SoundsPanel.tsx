@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '../../model/store.ts';
 import { genres, instrumentName, ours, packs, singles } from '../../sounds/catalogue.ts';
+import { spliceAvailable, useSplice as useAccount } from '../../splice/account.ts';
 import { ANY, type Filter, filtersOn, search, TEMPO } from '../../sounds/search.ts';
 import { hasPitch, isBare } from '../../sounds/fit.ts';
 import { type Kind, KINDS, type Sound } from '../../sounds/types.ts';
@@ -72,7 +73,10 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   const [inside, setInside] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>(ANY);
   const [filtering, setFiltering] = useState(false);
-  const inBeats = view === 'Beats';
+  const [online, setOnline] = useState(() => spliceAvailable && useAccount.getState().signedIn);
+  const inBeats = view === 'Beats', inSearch = view === 'Splice' && online;
+  /** They bring their own controls, and what is heard there isn't fitted to the song. */
+  const apart = inBeats || inSearch;
   const box = useRef<HTMLElement>(null);
   const place = useRef(placeOf);
   place.current = placeOf;
@@ -118,14 +122,14 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
         <h2>Sounds</h2>
         <IconButton icon="close" label="Close sounds" shortcut="L" onClick={closeSounds} />
       </header>
-      {!inBeats && <div className="sounds-find">
+      {!apart && <div className="sounds-find">
         <input
           type="search" className="ctl-input" aria-label="Search sounds" placeholder="Search by name, genre, instrument or mood" value={filter.words}
           onChange={(e) => change({ words: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); } }}
         />
         <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>{on ? `Filters (${on})` : 'Filters'}</Button>
       </div>}
-      {filtering && !inBeats && (
+      {filtering && !apart && (
         <div className="sounds-filters" role="group" aria-label="Filters">
           <Select label="Kind" value={filter.kind} options={any('Any kind', KINDS)} onChange={(kind) => change({ kind: kind as Kind | '' })} />
           <Select label="Genre" value={filter.genre} options={any('Any genre', genres)} onChange={(genre) => change({ genre })} />
@@ -169,7 +173,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
           </div>
         )}
         {inBeats && <BeatsTab />}
-        {view === 'Splice' && <Splice found={found} looking={looking} inside={splicePack} open={(name) => go('Splice', name)} />}
+        {view === 'Splice' && <Splice online={online} show={setOnline} found={found} looking={looking} inside={splicePack} open={(name) => go('Splice', name)} />}
         {looking && !inBeats && view !== 'Splice' && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
         {inBeats || view === 'Splice' ? null : !shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? 'Nothing fits. Try fewer words or clear the filters.' : EMPTY[view]} /> : view === 'Packs' ? (
           <ul className="sounds-shelf">
@@ -186,8 +190,8 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
         ) : <p className="sounds-empty dim">Collections keep sounds together that you want to find again, such as all for one song.</p>}
       </div>
       <footer>
-        {!inBeats && meter !== '4/4' && <p>This song is in {meter}. The loops are in 4/4, so their bars don't line up with it.</p>}
-        {!inBeats && <p className="dim">{bare ? `The first loop you add sets the tempo${songKey ? '' : ' and key'} of this song.` : songKey ? `You hear them in ${keyName(songKey)} at ${Math.round(bpm)} bpm, like the song.` : `You hear them at ${Math.round(bpm)} bpm, like the song. ${pitched ? 'It has no key yet, so each keeps its own.' : 'The first loop with a key sets the key of this song.'}`}</p>}
+        {!apart && meter !== '4/4' && <p>This song is in {meter}. The loops are in 4/4, so their bars don't line up with it.</p>}
+        {!apart && <p className="dim">{bare ? `The first loop you add sets the tempo${songKey ? '' : ' and key'} of this song.` : songKey ? `You hear them in ${keyName(songKey)} at ${Math.round(bpm)} bpm, like the song.` : `You hear them at ${Math.round(bpm)} bpm, like the song. ${pitched ? 'It has no key yet, so each keeps its own.' : 'The first loop with a key sets the key of this song.'}`}</p>}
         <div>
           {!inBeats && <Switch label="Play while moving through the list" checked={listening} onChange={setListening} />}
           <Fader label="Volume of what you hear here" value={volume} min={0} max={1} defaultValue={0.8} format={formatPercent} onChange={setVolume} />
