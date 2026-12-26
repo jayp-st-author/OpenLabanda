@@ -97,19 +97,67 @@ export function inTuneTone() {
   };
 }
 
-/** A short soft tone straight to the speakers, never routed into the recording path. */
-function playInTuneTone(ctx: AudioContext): void {
-  const now = ctx.currentTime;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(880, now);
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(0.12, now + 0.015);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
-  osc.connect(gain).connect(ctx.destination);
-  osc.start(now);
-  osc.stop(now + 0.18);
+/** A soft tone, never routed into the recording path. With `toHz` it glides there. `wave` is a plain sine unless it is given. */
+export function playTone(to: AudioNode, { hz, toHz = hz, at, seconds, level, wave }: { hz: number; toHz?: number; at: number; seconds: number; level: number; wave?: PeriodicWave }): OscillatorNode {
+  const osc = to.context.createOscillator();
+  const gain = to.context.createGain();
+  if (wave) osc.setPeriodicWave(wave); else osc.type = 'sine';
+  osc.frequency.setValueAtTime(hz, at);
+  if (toHz !== hz) osc.frequency.exponentialRampToValueAtTime(toHz, at + seconds);
+  gain.gain.setValueAtTime(0.0001, at);
+  gain.gain.linearRampToValueAtTime(level, at + 0.015);
+  gain.gain.setValueAtTime(level, at + Math.max(0.015, seconds - 0.145));
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
+  osc.connect(gain).connect(to);
+  osc.start(at);
+  osc.stop(at + seconds + 0.02);
+  return osc;
+}
+
+/**
+ * Open the recording input unless it is open already, and hand out what it hears every so many milliseconds, until the
+ * returned function is called. That lets go of the microphone again, unless something else needs it.
+ */
+export function listenToInput({ every, hear, failed, ready }: {
+  every: number; hear(frame: Float32Array, context: AudioContext, now: number): void; failed(message: string): void; ready?(): void;
+}): () => void {
+  let closed = false;
+  let stop = () => {};
+  const opened = !recorder.isOpen;
+  holdMicrophone(true);
+  const listen = async () => {
+    if (opened) await openInput();
+    if (closed) return;
+    const source = recorder.input;
+    if (!source) throw new Error('The recording input is unavailable. Check the input and try again.');
+    const rate = source.context.sampleRate;
+    // Two periods of low B, with room for a flat string.
+    const fftSize = Math.min(32768, 2 ** Math.ceil(Math.log2(rate * 0.08)));
+    const analyser = new AnalyserNode(source.context, { fftSize });
+    source.connect(analyser);
+    const frame = new Float32Array(fftSize);
+    let next = 0;
+    const off = onFrame((now) => {
+      if (now < next) return;
+      next = now + every;
+      if (!recorder.isOpen) { off(); failed('The input was disconnected.'); return; }
+      analyser.getFloatTimeDomainData(frame);
+      hear(frame, source.context as AudioContext, now);
+    });
+    stop = () => {
+      off();
+      if (recorder.input === source) source.disconnect(analyser);
+    };
+    ready?.();
+  };
+  void listen().catch((e) => { if (!closed) failed(messageOf(e)); });
+  return () => {
+    if (closed) return;
+    closed = true;
+    stop();
+    if (opened && !recorder.recording) closeUnlessArmed();
+    holdMicrophone(false);
+  };
 }
 
 /** At ten readings per second, ignore brief gaps and require a second frame for a change of note. */
@@ -161,48 +209,21 @@ export function Tuner() {
   };
 
   useEffect(() => {
-    let closed = false;
-    let stop = () => {};
-    const opened = !recorder.isOpen;
-    holdMicrophone(true);
-    const listen = async () => {
-      if (opened) await openInput();
-      if (closed) return;
-      const source = recorder.input;
-      if (!source) throw new Error('The recording input is unavailable. Check the input and try again.');
-      const rate = source.context.sampleRate;
-      // Two periods of low B, with room for a flat string.
-      const fftSize = Math.min(32768, 2 ** Math.ceil(Math.log2(rate * 0.08)));
-      const analyser = new AnalyserNode(source.context, { fftSize });
-      source.connect(analyser);
-      const frame = new Float32Array(fftSize);
-      const read = tunerReading(rate, () => ({ mode: live.current.mode, locked: live.current.locked }));
-      const chime = inTuneTone();
-      let next = 0;
-      const off = onFrame((now) => {
-        if (now < next) return;
-        next = now + 100;
-        if (!recorder.isOpen) { setError('The input was disconnected.'); off(); return; }
+    let read: ReturnType<typeof tunerReading> | undefined;
+    const chime = inTuneTone();
+    return listenToInput({
+      every: 100,
+      failed: setError,
+      hear(frame, context, now) {
         if (chime.muted(now)) return;
-        analyser.getFloatTimeDomainData(frame);
+        read ??= tunerReading(context.sampleRate, () => ({ mode: live.current.mode, locked: live.current.locked }));
         const r = read(frame);
         setReading(r);
         if (chime.update(r, now, live.current.tone) && !recorder.recording) {
-          playInTuneTone(source.context as AudioContext);
+          playTone(context.destination, { hz: 880, at: context.currentTime, seconds: 0.16, level: 0.12 });
         }
-      });
-      stop = () => {
-        off();
-        if (recorder.input === source) source.disconnect(analyser);
-      };
-    };
-    void listen().catch((e) => { if (!closed) setError(messageOf(e)); });
-    return () => {
-      closed = true;
-      stop();
-      if (opened && !recorder.recording) closeUnlessArmed();
-      holdMicrophone(false);
-    };
+      },
+    });
   }, []);
 
   const mode = MODE_BY_ID.get(settings.mode) ?? TUNER_MODES[0]!;
