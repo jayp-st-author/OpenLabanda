@@ -151,10 +151,12 @@ export async function exportSong(project: Project, options: ExportOptions, signa
       onProgress(0);
     }
     await syncWhole();
-    if (kind === 'stems') return exportStems(project, audio, { bits, kbps, m4aKbps, format: trackFormat, trackIds, fader, signal, onProgress: tell(0, 1) });
+    // The song lets go of the sounds of clips that somebody deletes meanwhile.
+    const sounds = audio.hold();
+    if (kind === 'stems') return exportStems(project, sounds, { bits, kbps, m4aKbps, format: trackFormat, trackIds, fader, signal, onProgress: tell(0, 1) });
     const part = range === 'loop' ? { start: project.loop.start, end: project.loop.end, tail: 0 } : range === 'start' ? { start: 0, end: START, tail: 0 } : {};
     const share = kind === 'video' ? 0.3 : kind === 'mp3' || kind === 'm4a' ? 0.7 : 1;
-    const buffer = await renderProject(newest(), audio, { ...part, signal, onProgress: tell(0, share) });
+    const buffer = await renderProject(newest(), sounds, { ...part, signal, onProgress: tell(0, share) });
     if (signal.aborted) throw new Cancelled();
     return mixFile(buffer, { kind, bits, kbps, m4aKbps, normalise, look: { title: project.name, cover: project.cover, shape } }, signal, (f) => { if (!signal.aborted) onProgress(share + f * (1 - share)); });
   };

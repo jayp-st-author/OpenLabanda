@@ -93,7 +93,13 @@ test.each([[1, 'in a pause'], [3, 'in a pause'], [1, 'between two']])('after Can
   await expect(renderProject({ ...p, tracks: p.tracks.slice(0, 4) }, sounds, { groups, workers: false, signal: stop.signal, onProgress })).rejects.toThrow('Enough');
   expect(contexts).toHaveLength(groups);
   const where = () => contexts.map((c) => [c.state, c.currentTime]);
-  await expect.poll(() => contexts.every((c) => c.state === 'suspended')).toBe(true);
+  // One that was in a pause just then still goes on to the next.
+  const rests = async () => {
+    const was = where();
+    await new Promise((done) => { setTimeout(done, 300); });
+    return JSON.stringify(where()) === JSON.stringify(was) && contexts.every((c) => c.state === 'suspended');
+  };
+  await expect.poll(rests, { timeout: 20_000 }).toBe(true);
   const then = where();
   await new Promise((done) => { setTimeout(done, 1000); });
   expect(where()).toEqual(then);
