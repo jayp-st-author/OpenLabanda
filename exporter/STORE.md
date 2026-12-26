@@ -17,7 +17,7 @@ Move your own songs from BandLab to OpenLabanda.Studio, a free, open-source musi
 Choose "Bring my BandLab songs" in OpenLabanda.Studio. BandLab opens in a new tab, and your songs come over one after the other: tracks, clips, notes, effects, mixer settings and BandLab's own sound of every track. You can also click the extension's button on BandLab to bring one song, choose songs from your Library, or save a song as a file.
 
 - You need to be signed in to BandLab in the same browser. The extension never asks for your password.
-- Your songs go from one tab to the other, inside your browser. They are not uploaded.
+- Your songs go from one tab to the other, inside your browser. The extension uploads nothing. If you are signed in to OpenLabanda.Studio's online part, the studio itself also keeps them in your own online account. It tells you first, and you can turn that off.
 - It changes nothing in your BandLab account.
 - It works slowly, one request at a time. Many songs take hours. You can stop at any time and go on later.
 
@@ -41,12 +41,12 @@ It copies the user's own BandLab projects to OpenLabanda.Studio, or to a file, w
 
 ## Privacy
 
-**Does it collect or send user data to the developer or anybody else?** No. There is no server, no analytics and no advertising.
+**Does it collect or send user data to the developer or anybody else?** No. The extension has no server, no analytics and no advertising. What the website does with songs it has received is in its privacy policy: https://openlabanda.studio/privacy.html
 
 **What it handles, inside the browser only:**
 
 - *Sign-in:* it copies four headers from a request of BandLab's own page, the sign-in among them. They stay in memory while the exporter's window is open, go only to BandLab, and are never saved or passed on.
-- *Website content:* the user's songs, with their pictures, dates and the names of the people on them. They go to OpenLabanda.Studio's tab, which keeps them in this browser, or to a file the user saves.
+- *Website content:* the user's songs, with their pictures, dates and the names of the people on them. They go to OpenLabanda.Studio's tab, which keeps them in this browser, or to a file the user saves. For people signed in to its online part, the website also keeps these songs in their own online account, after saying so and with a way to turn it off.
 - *User id:* read from the page to ask BandLab for the right list. Not saved.
 
 Chrome's form lists kinds of data. If it asks what the extension handles, and not only what it sends away, tick **Authentication information** and **Website content**, with the explanation above.
