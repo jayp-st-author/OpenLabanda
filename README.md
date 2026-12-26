@@ -87,7 +87,7 @@ The goal is every feature of BandLab Studio, plus as many of the paid ones as ca
 - **Take it with you**: mixdown, stems, MIDI and complete project files
 - **Make it together**: accounts, shared songs, and presets and plugins from the community
 
-Working on a song together isn't switched on yet. The code runs on Firebase, Backblaze B2 and a small Vercel function: sharing, live changes, who is where, chat, listen-only guests and versions. It is tested against local emulators and starts with a small group of invited people once the accounts are set up. Everything else works without an account.
+Working on a song together is switched on for people who were invited. It runs on Firebase, Backblaze B2 and a small Vercel function: sharing, live changes, who is where, chat, listen-only guests and versions. It is tested against local emulators, and starts with a small group of invited people. Everything else works without an account.
 
 The [roadmap](ROADMAP.md) tracks all of it, feature by feature, and the [scope](docs/scope.md) says what we won't build.
 

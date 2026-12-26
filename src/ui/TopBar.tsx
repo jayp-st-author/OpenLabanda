@@ -81,6 +81,7 @@ function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuI
     ...(exporting ? [{ label: 'Export', icon: 'send' as const, run: openExport }] : []),
     { label: 'Export project file', icon: 'file', run: () => run(saveBundle()) },
     { label: 'Master files…', icon: 'effects', run: () => showDialog(<MasterFilesDialog />) },
+    { label: 'Practice', icon: 'metronome', run: () => run(import('./practice/PracticeDialog.tsx').then((p) => p.openPractice())) },
     { label: 'Voice training', icon: 'mic', run: () => run(import('./voice/VoiceDialog.tsx').then((v) => v.openVoice())) },
     { label: 'MIDI controls', icon: 'effects', ...(useMapping.getState().on && { checked: true }), run: toggleMapping },
     { label: 'Keyboard shortcuts', icon: 'keys', shortcut: showKeys('Ctrl+/'), run: () => showDialog(<ShortcutsDialog />) },

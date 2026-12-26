@@ -80,6 +80,10 @@ A change to the tuning, to the instrument or to an effect that changes the pitch
 
 After an import, the report opens once: how close the song is to BandLab's mixdown, in words first ("Matches BandLab's mix") with the numbers under it, then notes grouped by track. It stays available from the song menu, with a Copy button. It also lists the tracks by how far our own sound is from BandLab's, the worst first, while close ones share one line.
 
+## Practice
+
+A dialog, from the song menu and the bar at the bottom. It only reads the song, so closing it leaves nothing to put back. What is chosen while it plays takes over where the music is.
+
 ## Looper
 
 It takes the dock's place on a computer and fills the screen on a phone. Each pad shows its state with a word, an icon and its border; a bar shows how far into its round it is. While the song says another tempo than the one that plays, a line above the pads says so.

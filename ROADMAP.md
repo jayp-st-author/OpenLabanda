@@ -19,13 +19,13 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Arranging](#arranging) | 27 | 1 | 0 | 0 | 28 |
 | [Notes and drums](#notes-and-drums) | 24 | 0 | 0 | 3 | 27 |
 | [Instruments and sounds](#instruments-and-sounds) | 17 | 2 | 0 | 4 | 23 |
-| [Effects](#effects) | 36 | 3 | 2 | 1 | 42 |
+| [Effects](#effects) | 37 | 2 | 2 | 1 | 42 |
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 2 | 0 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
 | [Phones](#phones) | 3 | 2 | 1 | 0 | 6 |
 | [Later](#later) | 1 | 1 | 3 | 1 | 6 |
-| **All** | 150 | 21 | 9 | 9 | 189 |
+| **All** | 151 | 20 | 9 | 9 | 189 |
 
 ## Milestones
 
@@ -42,7 +42,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | The Library is the home page | December 25, 2026 | Opening the studio shows your own songs. |
 | Bringing BandLab songs over | By January 22, 2027 | The whole project with its tracks, notes, effects and mix. [What comes along](#bringing-your-songs-over) |
 | Making a full song | By January 22, 2027 | [Recording](#recording), [arranging](#arranging), [notes and drums](#notes-and-drums), [instruments](#instruments-and-sounds), [effects](#effects), [mixing](#mixing-and-mastering) and [exporting](#exporting) |
-| Working on songs together | By January 22, 2027 | [Sharing and working together](#sharing-and-working-together). Inviting, live changes and chat are built, but not switched on yet. |
+| Working on songs together | By January 22, 2027 | [Sharing and working together](#sharing-and-working-together). Switched on December 25, 2026, for people who were invited. Two real people still have to try it. |
 | On phones | By January 22, 2027 | Listening, recording and small edits. [What only phones need](#phones) |
 | Community presets and plugins | After that | Share your presets, and combine our effects into new ones. |
 | Everything else | After that | What is still open above, and the list for [later](#later). |
@@ -209,7 +209,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Wah, distortion, fuzz, phaser, flanger and tremolo | ✅ | Flanger, pedal mode on Auto Wah, plus distortion, fuzz, phaser and tremolo. Tests. |
 | Guitar and bass amps with speaker cabinets | ✅ | Eight guitar and bass amp characters in one effect with matched or chosen cabinets, plus standalone amp heads and cabinets. Tests. |
 | Presets for voice, guitar and bass | ✅ | 63 for voice, 25 for guitar and 15 for bass, in groups with a search. Tests. |
-| Save your own presets and share them | 🟡 | Saving works. You share them as a file, not with a link. |
+| Save your own presets and share them | ✅ | As a file or as a link. Whoever opens the link is asked whether to add the preset. Tests. |
 | Describe a sound and get a preset ◆ | ⬜ |  |
 | Improve your effects with AI ◆ | ⬜ |  |
 | 24 named vocal tuning effects ◆ | ✅ | 24 characters of our own, in four groups, and three ways of tuning. Tests. |
@@ -255,7 +255,7 @@ Most of our effects do the same job as BandLab's and have the same main controls
 
 ## Sharing and working together
 
-Working on songs together is written on Firebase, Backblaze B2 and a small Vercel function, and tested against local emulators. It isn't switched on in the public studio yet.
+Working on songs together is written on Firebase, Backblaze B2 and a small Vercel function, and tested against local emulators. It is switched on since December 25, 2026, for people who were invited.
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
@@ -263,15 +263,15 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Keep versions of a song and go back to them | ✅ | Tests; checked by hand. |
 | Saved by itself | ✅ | In your browser. Tests; checked by hand. |
 | Get a deleted song back for 30 days | ✅ | Tests; checked by hand. |
-| Lyrics and notes next to the song | ✅ | Others see them too once working together is switched on. Tests; checked by hand. |
+| Lyrics and notes next to the song | ✅ | Others in the song see them too. Tests; checked by hand. |
 | Work without internet | ✅ | After the first visit, with everything in the studio. Tests; checked by hand. |
-| Invite people by name, email or link | 🟡 | All three are built on Firebase and tested on emulators, not switched on in the public studio yet. |
-| Work on a song at the same time | 🟡 | Built on Firebase and tested on emulators, not switched on in the public studio yet. |
-| Share songs with a band | 🟡 | Songs, a chat and roles for a group, with a page in the Library. Built on Firebase and tested on emulators, not switched on yet. |
-| Publish a song | 🟡 | A finished mix with a page of its own, for people with an account. Built on Firebase and tested on emulators, not switched on yet. |
-| Let others make their own copy of your song | 🟡 | You decide for each song you publish. Built on Firebase and tested on emulators, not switched on yet. |
-| Chat inside a song | 🟡 | Built on Firebase and tested on emulators, not switched on in the public studio yet. |
-| Profiles | 🟡 | A name, a username, a picture, a text and your published songs. Built on Firebase and tested on emulators, not switched on yet. |
+| Invite people by name, email or link | 🟡 | All three are switched on. Tested on emulators; not tried yet between two real people. |
+| Work on a song at the same time | 🟡 | Switched on. Tested on emulators; not tried yet between two real people. |
+| Share songs with a band | 🟡 | Songs, a chat and roles for a group, with a page in the Library. Switched on. Tested on emulators; not tried yet between two real people. |
+| Publish a song | 🟡 | A finished mix with a page of its own, for people with an account. Switched on. Tested on emulators; not tried yet between two real people. |
+| Let others make their own copy of your song | 🟡 | You decide for each song you publish. Switched on. Tested on emulators; not tried yet between two real people. |
+| Chat inside a song | 🟡 | Switched on. Tested on emulators; not tried yet between two real people. |
+| Profiles | 🟡 | A name, a username, a picture, a text and your published songs. Switched on. Tested on emulators; not tried yet between two real people. |
 
 ## Phones
 
@@ -289,7 +289,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Community presets and plugins | ⬜ | Planned after January 22, 2027. |
-| A practice tool that slows a song down to a standstill | 🟡 | Clips play from a quarter of the speed to four times it, in any key. No standstill, and no screen for practising. |
+| A practice tool that slows a song down to a standstill | 🟡 | Practice plays up to a minute of the song round and round at 25 to 100 % of its speed, a little faster each time if you like, and without the track you play yourself. No standstill, and at 25 % long notes flutter. Tests; tried by hand in the browser, nobody has judged it by ear yet. |
 | Voice training: your range, warm-ups and breathing | ✅ | Finds your lowest and highest note, five warm-ups that stay inside them and show your voice beside the notes, and three breathing patterns. Tests; nobody has sung into it yet. |
 | Film yourself with your song | ⬜ |  |
 | Lyric videos | ⬜ |  |
