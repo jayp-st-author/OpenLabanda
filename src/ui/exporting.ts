@@ -17,7 +17,7 @@ import { encodeWav, type WavBits } from '../export/wav.ts';
 import { formatDb } from './format.ts';
 import { learnMatches, matchesMeasured, needsMatches } from './match-watch.ts';
 import { isLearning, restMeasured, withRest } from './rest-watch.ts';
-import { audio, db, syncPlayer } from './session.ts';
+import { audio, db, syncWhole } from './session.ts';
 
 export type Kind = 'wav' | 'mp3' | 'm4a' | 'video' | 'stems' | 'midi';
 export interface ExportOptions {
@@ -150,7 +150,7 @@ export async function exportSong(project: Project, options: ExportOptions, signa
       });
       onProgress(0);
     }
-    await syncPlayer();
+    await syncWhole();
     if (kind === 'stems') return exportStems(project, audio, { bits, kbps, m4aKbps, format: trackFormat, trackIds, fader, signal, onProgress: tell(0, 1) });
     const part = range === 'loop' ? { start: project.loop.start, end: project.loop.end, tail: 0 } : range === 'start' ? { start: 0, end: START, tail: 0 } : {};
     const share = kind === 'video' ? 0.3 : kind === 'mp3' || kind === 'm4a' ? 0.7 : 1;

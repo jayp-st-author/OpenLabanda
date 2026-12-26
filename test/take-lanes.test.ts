@@ -1,5 +1,5 @@
 /** Swiping over the takes that are unfolded under a track. */
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { closeAll, fire, settle, show } from './dock-kit.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { addRegion, addTrack, newAudioRegion, newProject, newTrack } from '../src/model/ops.ts';
@@ -8,7 +8,7 @@ import { useStudio } from '../src/model/store.ts';
 const { TakeHeads, TakeLanes } = await import('../src/ui/timeline/TakeLanes.tsx');
 const { useRows } = await import('../src/ui/timeline/Timeline.tsx');
 const { takeMenu } = await import('../src/ui/timeline/menus.ts');
-const { audio, instead, player, useView } = await import('../src/ui/session.ts');
+const { audio, instead, player, syncWhole, useView } = await import('../src/ui/session.ts');
 const { toggleTakes, useTakes } = await import('../src/ui/takes-view.ts');
 
 const REC = '00000000-0000-4000-8000-000000000001';
@@ -93,6 +93,20 @@ test('the buttons beside a take choose it, let it be heard alone, and delete it 
   expect(Object.keys(studio().project.assets).sort()).toEqual([ONE, TWO]);
   studio().open(newProject());
   expect(useTakes.getState()).toEqual({ open: {}, only: null });
+});
+
+test('a render gets every sound of the song, also while one take is heard alone', async () => {
+  lanes();
+  const heads = show(() => TakeHeads({ row: useRows().find((r) => r.type === 'track')! as never }), {});
+  fire(heads.get('Hear only take 1'), 'onClick');
+  // One that is stored is let go of when it isn't played.
+  const clip = audio.clip.bind(audio);
+  const [has, load] = [vi.spyOn(audio, 'clip').mockImplementation((id) => (id === TWO ? undefined : clip(id))), vi.spyOn(audio, 'load').mockResolvedValue({} as AudioBuffer)];
+  await syncWhole();
+  expect(load.mock.calls).toContainEqual([TWO]);
+  has.mockRestore();
+  load.mockRestore();
+  fire(heads.get('Hear only take 1'), 'onClick');
 });
 
 test.each([0, 1])('the take menu leaves moved notes behind; loop length %s', (loopLength) => {

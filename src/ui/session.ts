@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import type { Id, Project } from '../model/types.ts';
 import { useStudio } from '../model/store.ts';
-import { AudioStore } from '../engine/audio-store.ts';
+import { AudioStore, neededAssets } from '../engine/audio-store.ts';
 import { Player } from '../engine/player.ts';
 import { ProjectDb } from '../storage/db.ts';
 import { toast } from './toast.ts';
@@ -68,6 +68,12 @@ export async function syncPlayer(anew = false): Promise<void> {
   const project = anew ? { ...now } : now;
   await player.setProject(holds ? tracksOnly(project) : project);
   if (mine === request) useTransportState.setState({ loading: false });
+}
+/** For a render of the song: the player lets go of the sounds it doesn't play while something else is heard `instead`. */
+export async function syncWhole(): Promise<void> {
+  await syncPlayer();
+  // One that can't be read is named by the render.
+  for (const id of neededAssets(useStudio.getState().project)) if (!audio.clip(id)) await audio.load(id).catch(console.error);
 }
 player.onHeardMix = (heardMix) => useTransportState.setState({ heardMix });
 player.onError = (error) => { toast({ text: error.message, tone: 'error' }); };
