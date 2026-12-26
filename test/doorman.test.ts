@@ -507,26 +507,19 @@ describe('sounds', () => {
       expect((await s.day()).used).toBe(901);
     });
 
-    test('a sound that was given up before anything came gives its bytes back, one that did come doesn\'t', async () => {
+    test('what was reserved stays counted until the day ends, also when it was given up', async () => {
       const s = await noon();
       const { body: { song } } = await s.ask(olga, { do: 'create', title: 'Given up' });
       await reserve(s, olga, song, 'never', bytes(500), queued);
       const { body: { link } } = await reserve(s, olga, song, 'came', bytes(300, 2), queued);
       await put(s, link, bytes(300, 2));
       await s.ask(olga, { do: 'delete', song });
-      // Its links still work for a while, so until then it counts.
-      expect((await s.day()).used).toBe(800);
       s.clock.ahead = 80 * 60_000;
+      // This one tidies up behind it.
       await reserve(s, olga, s.song, 'x', bytes(1, 3));
-      expect((await s.day()).used).toBe(301);
-      // Yesterday's give nothing back to today.
-      const { body: { song: late } } = await s.ask(olga, { do: 'create', title: 'Late' });
-      await reserve(s, olga, late, 'never', bytes(500, 4), queued);
-      await s.ask(olga, { do: 'delete', song: late });
+      expect((await s.ask(stan, { do: 'room' })).body).toMatchObject({ used: 1, day: { used: 801 } });
       s.clock.ahead = 86_400_000;
-      await reserve(s, olga, s.song, 'y', bytes(600, 5), queued);
-      await reserve(s, olga, s.song, 'z', bytes(1, 6));
-      expect((await s.day()).used).toBe(601);
+      expect((await s.day()).used).toBe(0);
     });
 
     test('both limits can be set, and nonsense changes nothing', async () => {

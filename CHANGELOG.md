@@ -6,7 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
-- Songs you bring over from BandLab also go online into your own account by themselves, one after the other, and only you can open them until you share one. Everybody together sends at most 9 GB a day; what doesn't fit goes on the next day. They fill at most 80 % of the shared space, so there is room to share new songs. A song you bring over on two computers is there once, and copies you made stay on your computer. You can pause it or turn it off in the Library. For people who were invited.
+- Songs you bring over from BandLab also go online into your own account by themselves, one after the other, and only you can open them until you share one. These songs wait for the next day once everybody together has sent 9 GB; sharing a song yourself never waits. They fill at most 80 % of the shared space, so there is room to share new songs. A song you bring over on two computers is there once, and copies you made stay on your computer. You can pause it or turn it off in the Library. For songs that came over while you weren't signed in, it asks first. For people who were invited.
 - While you drag a file or a sound over the studio, the timeline shows which track it will land on, or that it gets a new one, and at which bar it will start.
 - Your own sounds can follow you to your other devices: turn on Keep my sounds online in Sounds, under Your sounds. Up to 500 MB a person. For people who were invited.
 - Practice, in the bottom bar and the song menu: play a part of the song slower (25 to 100 %) at the same pitch, round and round, a little faster each time if you like, and without the track you play yourself. Your song doesn't change.

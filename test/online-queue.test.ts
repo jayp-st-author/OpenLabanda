@@ -37,7 +37,7 @@ const { useStudio } = await import('../src/model/store.ts');
 const { useOnline } = await import('../src/ui/online/state.ts');
 const { keep, choose } = await import('../src/ui/online/keep.ts');
 const { endSharing, putOnline, watchRoom } = await import('../src/ui/online/room.ts');
-const { choice, pace, useQueue, watchQueue } = await import('../src/ui/online/queue.ts');
+const { choice, pace, stir: stirAgain, useQueue, watchQueue } = await import('../src/ui/online/queue.ts');
 const { KeepBandlabOnline, UploadLine } = await import('../src/ui/online/BandlabOnline.tsx');
 const { db } = await import('../src/ui/session.ts');
 const { closeSong, openSaved } = await import('../src/ui/song.ts');
@@ -94,6 +94,8 @@ async function fromBandlab(name: string, day = 1, sounds = [`${name} one`, `${na
   await db.saveMade(p, original);
   return p.id;
 }
+/** Who is signed in when songs come over. */
+const signIn = (who = olga) => useOnline.setState({ me: account(who), songs: [] });
 const start = (who = olga, told = true) => { if (told) choose(who.uid, { told: true }); useOnline.setState({ me: account(who), songs: [] }); off = watchQueue(); };
 /** Another computer with nothing on it, where nobody has signed in yet. */
 async function otherComputer(): Promise<void> {
@@ -104,11 +106,13 @@ async function otherComputer(): Promise<void> {
   for (const { id } of await db.list()) { await db.bin(id); await db.delete(id); }
   kept.clear();
   puts.length = 0;
+  signIn();
 }
 const done = () => expect.poll(() => [useQueue.getState().all > 0, useQueue.getState().waiting.size, useQueue.getState().sending], wait).toEqual([true, 0, null]);
 
 beforeEach(() => {
   begin();
+  signIn();
   line = true;
   onPut = async () => {};
   puts.length = 0;
@@ -167,7 +171,7 @@ it('when the day is full it waits for the next one and goes on by itself', async
   await fromBandlab('B', 1, ['B 45678901234567890']);
   start();
   await expect.poll(() => useQueue.getState().rest?.why, wait).toBe('day');
-  expect([names(olga), useQueue.getState().rest!.again]).toEqual([['A'], Date.UTC(2027, 0, 6)]);
+  expect([puts.map((x) => x[0]), useQueue.getState().rest!.again]).toEqual([['A'], Date.UTC(2027, 0, 6)]);
   const asked = vi.spyOn(net, 'ask');
   await idle();
   expect(asked).not.toHaveBeenCalled();
@@ -209,22 +213,143 @@ it('a song that is opened meanwhile is there once, with every sound sent for goo
   expect([puts.length, Object.keys(s.database.at('songs') as object).length, s.bucket.objects.size - 1]).toEqual([5, 1, 3]);
 });
 
-it('what is changed in a song that opened before it was known to be online isn\'t lost', async () => {
-  const id = await fromBandlab('Early');
+/** Holds the answer to `create` back until it is let go. */
+function holdCreate(): () => void {
   const real = net.ask;
   let go = () => {};
-  net.ask = async (what, about, as) => { if (what === 'create') await new Promise<void>((done_) => { go = done_; }); return real(what, about, as); };
+  const held = new Promise<void>((done_) => { go = done_; });
+  net.ask = async (what, about, as) => { const got = await real(what, about, as); if (what === 'create') await held; return got; };
+  return go;
+}
+const online = () => Object.keys(s.database.at('songs') as object ?? {});
+
+it('a song that is opened while it is put there comes down again, and goes up with what was changed once it is closed', async () => {
+  const id = await fromBandlab('Early');
+  const go = holdCreate();
   start();
-  await expect.poll(() => useQueue.getState().sending, wait).toBe(id);
-  await idle();
+  await expect.poll(online, wait).toHaveLength(1);
   await openSaved(id);
   expect(useOnline.getState().room).toBeNull();
   go();
-  await expect.poll(async () => (await keep.links()).length, wait).toBe(1);
+  await expect.poll(online, wait).toEqual([]);
+  expect([await keep.links(), puts]).toEqual([[], []]);
   useStudio.getState().edit('Edit', (p) => ({ ...p, notes: 'changed' }));
-  // Pressing Share now finds it there and doesn't put it up again.
-  await putOnline();
-  expect([useOnline.getState().room?.role, useStudio.getState().project.notes, Object.keys(s.database.at('songs') as object).length]).toEqual(['owner', 'changed', 1]);
+  await closeSong();
+  await done();
+  expect(online()).toHaveLength(1);
+  await openSaved(id);
+  expect([useOnline.getState().room?.role, useStudio.getState().project.notes]).toEqual(['owner', 'changed']);
+});
+
+it('the same when another tab has it open, or is just opening it', async () => {
+  for (const [name, mode] of [['openlab-song-', 'exclusive'], ['openlab-opening-', 'shared']] as const) {
+    const id = await fromBandlab(name);
+    const go = holdCreate();
+    if (name === 'openlab-song-') start(); else stirAgain();
+    await expect.poll(online, wait).toHaveLength(name === 'openlab-song-' ? 1 : 2);
+    let close = () => {};
+    const tab = navigator.locks.request(name + id, { mode }, () => new Promise<void>((done_) => { close = done_; }));
+    await expect.poll(async () => (await navigator.locks.query()).held!.some((l) => l.name === name + id), wait).toBe(true);
+    go();
+    await expect.poll(online, wait).toHaveLength(name === 'openlab-song-' ? 0 : 1);
+    expect((await keep.links()).some((l) => l.id === id)).toBe(false);
+    close();
+    await tab;
+    await done();
+    expect((await keep.links()).some((l) => l.id === id)).toBe(true);
+  }
+});
+
+it('turning it off while a song is put there or sent takes it down again, and complete ones stay', async () => {
+  await fromBandlab('Whole', 9);
+  await fromBandlab('Half', 1);
+  onPut = async (x) => { if (x.startsWith('Half')) await new Promise(() => {}); };
+  start();
+  await expect.poll(() => puts.length, wait).toBe(4);
+  choice({ on: false });
+  await expect.poll(() => names(olga), wait).toEqual(['Whole']);
+  expect((await keep.links()).map((l) => l.name)).toEqual(['Whole']);
+  const go = holdCreate();
+  choice({ on: true });
+  await expect.poll(() => names(olga), wait).toEqual(['Half', 'Whole']);
+  choice({ on: false });
+  go();
+  await expect.poll(() => names(olga), wait).toEqual(['Whole']);
+  // Without a connection it comes down later.
+  onPut = async (x) => { if (x === 'Half two') await new Promise(() => {}); };
+  choice({ on: true });
+  await expect.poll(() => puts.includes('Half two') && names(olga).length, wait).toBe(2);
+  line = false;
+  choice({ on: false });
+  await idle();
+  expect(names(olga)).toEqual(['Half', 'Whole']);
+  line = true;
+  stirAgain();
+  await expect.poll(() => names(olga), wait).toEqual(['Whole']);
+});
+
+it('deleting a song while it is put there or sent takes it down again', async () => {
+  const first = await fromBandlab('First', 9, ['First one', 'First two', 'First three']);
+  let go = () => {};
+  onPut = () => new Promise((done_) => { go = done_; });
+  start();
+  await expect.poll(() => puts.length, wait).toBe(2);
+  await db.bin(first);
+  onPut = async () => {};
+  stirAgain();
+  go();
+  await idle();
+  // The other sound still hangs. Without it nothing more is sent.
+  expect(puts).not.toContain('First three');
+  off();
+  off = watchQueue();
+  await expect.poll(online, wait).toEqual([]);
+  const second = await fromBandlab('Second');
+  const answer = holdCreate();
+  stirAgain();
+  await expect.poll(online, wait).toHaveLength(1);
+  await db.bin(second);
+  answer();
+  await expect.poll(online, wait).toEqual([]);
+  expect(await keep.links()).toEqual([]);
+});
+
+it('a sign-in that ran out isn\'t taken for a song that was taken offline', async () => {
+  await fromBandlab('Kept');
+  onPut = () => new Promise(() => {});
+  start();
+  await expect.poll(() => puts.length, wait).toBe(2);
+  off();
+  const real = net.read;
+  net.read = async () => { throw new Refused('expired', 401); };
+  off = watchQueue();
+  await expect.poll(() => useQueue.getState().rest?.why, wait).toBe('line');
+  expect((await keep.links()).map((l) => l.unsent)).toEqual([true]);
+  net.read = real;
+  onPut = async () => {};
+  await done();
+  expect(names(olga)).toEqual(['Kept']);
+});
+
+it('songs that came while nobody was signed in go up only after somebody says so', async () => {
+  useOnline.setState({ me: null });
+  await fromBandlab('Whose');
+  await fromBandlab('Theirs');
+  start();
+  await expect.poll(() => useQueue.getState().free.length, wait).toBe(2);
+  await idle();
+  expect([names(olga), useQueue.getState().all]).toEqual([[], 0]);
+  const s1 = show(UploadLine, { songs: null });
+  expect(s1.text()).toContain('Keep 2 songs from BandLab online too?');
+  fire(s1.get('Keep online'), 'onClick');
+  await done();
+  expect([names(olga), useQueue.getState().free]).toEqual([['Theirs', 'Whose'], []]);
+  // One that began to come over while Olga was here is hers, also when it is finished under somebody else.
+  await db.changeOriginal('Begun', () => ({ revisionId: 'Begun', title: 'Begun', revision: new Blob(['{}']), manifest: {}, files: {}, received: '', done: 'all', due: true, project: null, madeAt: null }));
+  useOnline.setState({ me: account(stan) });
+  const p: Project = { ...newProject('Begun'), origin: { app: 'bandlab', mixdownAssetId: null, importedAt: '2026-01-01T00:00:00Z', revisionId: 'Begun', people: [], notes: [] } };
+  await db.saveMade(p, (await db.original('Begun'))!);
+  expect((await db.list()).find((x) => x.id === p.id)!.whose).toBe(olga.uid);
 });
 
 it('one that fails doesn\'t stop the rest, and is tried again later', async () => {
@@ -364,7 +489,7 @@ it('fills only a part of the space, and says that sharing by hand still works', 
   await fromBandlab('B', 1, ['B'.repeat(20)]);
   start();
   await expect.poll(() => useQueue.getState().rest?.why, wait).toBe('full');
-  expect(names(olga)).toEqual(['A']);
+  expect(puts.map((x) => x[0])).toEqual(['A']);
   expect(show(UploadLine, { songs: null }).text()).toContain('Sharing one by hand still works. 1 song waits until there is room, and stays in this browser.');
 });
 
@@ -377,7 +502,9 @@ it('stops when the shared space is full, and asks for room only rarely', async (
   start();
   await expect.poll(() => useQueue.getState().rest?.why, wait).toBe('full');
   await idle();
-  expect([asked, names(olga)]).toEqual([['room'], []]);
+  // Two sounds at a time, and the first refusal may come before the second has asked.
+  expect(asked.slice(0, 3)).toEqual(['room', 'create', 'reserve']);
+  expect(asked.length).toBeLessThan(5);
   expect(useQueue.getState().rest!.until - Date.now()).toBeGreaterThan(50 * 60_000);
   expect(show(UploadLine, { songs: null }).text()).toContain('The shared space is full. 1 song waits until there is room');
 });

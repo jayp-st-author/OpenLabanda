@@ -1,9 +1,10 @@
 /** What people see of their BandLab songs going online by themselves: the choice, and the line in the Library. */
 import { useEffect, useRef } from 'react';
+import { run } from '../actions.ts';
 import { Button, Switch } from '../controls.tsx';
 import { formatClock, formatSize, plural } from '../format.ts';
 import { toast } from '../toast.ts';
-import { choice, type Rest, stir, useQueue, who } from './queue.ts';
+import { answerFree, choice, type Rest, stir, useQueue, who } from './queue.ts';
 import { useOnline } from './state.ts';
 
 const PRIVATE = 'Only you can open them until you share one.';
@@ -38,7 +39,7 @@ function restText(rest: Rest, left: number): string {
 /** In the Library. `songs` is new after every look at them. */
 export function UploadLine({ songs }: { songs: unknown }) {
   useOnline((s) => s.me);
-  const { choice: { on, told, paused }, all, waiting, failed, rest } = useQueue();
+  const { choice: { on, told, paused }, all, waiting, free, failed, rest } = useQueue();
   useEffect(stir, [songs]);
   const left = waiting.size;
   const shown = !!who() && on && left > 0;
@@ -55,23 +56,31 @@ export function UploadLine({ songs }: { songs: unknown }) {
     document.addEventListener('visibilitychange', look);
     return () => { clearTimeout(timer.current); document.removeEventListener('visibilitychange', look); };
   }, [isNew]);
-  if (!shown) return null;
-  if (isNew) {
-    return (
-      <p className="notice library-line" role="status">
-        Your songs from BandLab go online into your account too, so that you have them on your other devices. {PRIVATE}{' '}
-        <Button onClick={() => choice({ told: true, paused: true })}>Not now</Button>
-      </p>
-    );
-  }
-  const off = () => { choice({ on: false }); toast({ text: 'Songs that are online already stay there. You can turn this on again where you bring songs over from BandLab.' }); };
+  const off = () => { choice({ on: false }); toast({ text: 'Songs that are online already stay there, and one that is only halfway there comes down again. You can turn this on again where you bring songs over from BandLab.' }); };
   return (
-    <p className="notice library-line">
-      {paused ? `${plural(left, 'song')} from BandLab ${left === 1 ? 'isn\'t' : 'aren\'t'} online yet.` : `Putting your BandLab songs online: ${all - left} of ${all}.`}
-      {!paused && rest && ` ${restText(rest, left)}`}
-      {!paused && !rest && failed > 0 && ` ${plural(failed, 'song')} didn't get through and ${failed === 1 ? 'is' : 'are'} tried again later.`}
-      {' '}<Button onClick={() => choice({ paused: !paused })}>{paused ? 'Go on' : 'Pause'}</Button>{' '}
-      <Button onClick={off}>Turn off</Button>
-    </p>
+    <>
+      {isNew && (
+        <p className="notice library-line" role="status">
+          Your songs from BandLab go online into your account too, so that you have them on your other devices. {PRIVATE}{' '}
+          <Button onClick={() => choice({ told: true, paused: true })}>Not now</Button>
+        </p>
+      )}
+      {shown && !isNew && (
+        <p className="notice library-line">
+          {paused ? `${plural(left, 'song')} from BandLab ${left === 1 ? 'isn\'t' : 'aren\'t'} online yet.` : `Putting your BandLab songs online: ${all - left} of ${all}.`}
+          {!paused && rest && ` ${restText(rest, left)}`}
+          {!paused && !rest && failed > 0 && ` ${plural(failed, 'song')} didn't get through and ${failed === 1 ? 'is' : 'are'} tried again later.`}
+          {' '}<Button onClick={() => choice({ paused: !paused })}>{paused ? 'Go on' : 'Pause'}</Button>{' '}
+          <Button onClick={off}>Turn off</Button>
+        </p>
+      )}
+      {!!who() && on && free.length > 0 && (
+        <p className="notice library-line">
+          Keep {plural(free.length, 'song')} from BandLab online too? {PRIVATE}{' '}
+          <Button onClick={() => run(answerFree(true))}>Keep online</Button>{' '}
+          <Button onClick={() => run(answerFree(false))}>Only here</Button>
+        </p>
+      )}
+    </>
   );
 }

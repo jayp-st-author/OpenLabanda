@@ -40,10 +40,10 @@ interface Stored { key: string; by: string; bytes: number; sha: string; type: st
 /**
  * How full the bucket is. `used` counts what is settled. A file is in `open` as long as a link to send it may still work,
  * and until its objects are deleted when nobody wants it any more. It counts all that time, with every version that was
- * seen of it. `done`: it has arrived. `day`: the bytes that everybody together asked room for on that day (UTC). `on`: the
- * day a file was counted for, which gets the bytes back if nothing of the file ever comes.
+ * seen of it. `done`: it has arrived. `day`: the bytes that everybody together asked room for on that day (UTC), also for
+ * files that never came.
  */
-interface Store { used?: number; day?: { on: string; bytes: number }; open?: Record<string, { bytes: number; until: number; on?: string; done?: boolean; gone?: boolean }> }
+interface Store { used?: number; day?: { on: string; bytes: number }; open?: Record<string, { bytes: number; until: number; done?: boolean; gone?: boolean }> }
 interface Person { id: string; mail: string; key: string; verified: boolean; pass: boolean; admin: boolean; name: string | null; handle?: string }
 interface Account { project_id: string; client_email: string; private_key: string }
 interface World { fetch: typeof fetch; now(): number; /** Bytes in one part of a file. */ part: number; /** Bytes in the whole bucket. */ total: number; /** Bytes that may be reserved in a day before queued ones wait. */ day: number; /** Bytes of one person's own sounds. */ own: number }
@@ -416,16 +416,16 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     return list.slice(i);
   }
   const sizeIn = (list: Version[]) => list.reduce((sum, v) => sum + v.bytes, 0);
-  /** Deletes what is stored of a file, except for `keep`, and looks again. `left` 0: nothing is. Otherwise the bytes that still are, at least 1. `found`: there was something. */
-  async function clear(file: string, keep: string[]): Promise<{ left: number; found: boolean }> {
+  /** Deletes what is stored of a file, except for `keep`, and looks again. `left` 0: nothing is. Otherwise the bytes that still are, at least 1. */
+  async function clear(file: string, keep: string[]): Promise<number> {
     let left: Version[] = [];
     for (let round = 0; round < 2; round++) {
       const list = (await versionsOf(file)).filter((v) => !keep.includes(v.id));
-      if (!list.length) return { left: 0, found: round > 0 };
+      if (!list.length) return 0;
       left = await deleteVersions(list);
       if (left.length) break;
     }
-    return { left: Math.max(1, sizeIn(left)), found: true };
+    return Math.max(1, sizeIn(left));
   }
 
   const partsOf = (bytes: number) => Math.ceil(bytes / PART_SIZE);
@@ -457,9 +457,9 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       if (!mine) return;
     }
     // Whoever used a link again after the file was whole left versions that nobody gets to hear but that take room.
-    const { left, found } = await clear(file, good ? it.versions! : []);
+    const left = await clear(file, good ? it.versions! : []);
     if (left) {
-      await change<Store>('store', (s) => (s?.open?.[file] ? { ...s, open: { ...s.open, [file]: { ...s.open[file], bytes: (good ? it.bytes : 0) + left, on: undefined } } } : undefined));
+      await change<Store>('store', (s) => (s?.open?.[file] ? { ...s, open: { ...s.open, [file]: { ...s.open[file], bytes: (good ? it.bytes : 0) + left } } } : undefined));
       return;
     }
     if (!good && it) {
@@ -470,10 +470,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const open = s?.open?.[file];
       // Nobody wants it any more since a moment ago, so it goes the next time.
       if (!open || (good && open.gone)) return undefined;
-      const { day } = s!;
-      // Nothing of it ever came, so the day it was counted for has that much more.
-      const back = !good && !found && day && open.on === day.on ? { day: { ...day, bytes: Math.max(0, day.bytes - open.bytes) } } : {};
-      return { ...s, ...back, used: (s!.used ?? 0) + (good ? it.bytes : 0), open: without(s!.open, file) };
+      return { ...s, used: (s!.used ?? 0) + (good ? it.bytes : 0), open: without(s!.open, file) };
     });
   }
   /** Uploads that broke off stay for a day, so that they can go on, unless room is `needed`. */
@@ -542,7 +539,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       if (full || (queued && taken(s) + bytes > QUEUE_ROOM)) return undefined;
       const day = dayOf(s);
       if (queued && day.bytes + bytes > DAY_ROOM) throw new Refusal(429, `Everybody together sends at most ${inGb(DAY_ROOM)} a day by themselves. This goes on tomorrow.`, { again: nextDay(day.on) });
-      return { ...s, day: { ...day, bytes: day.bytes + bytes }, open: { ...s?.open, [file]: { bytes, until: now() + LINK, on: day.on } } };
+      return { ...s, day: { ...day, bytes: day.bytes + bytes }, open: { ...s?.open, [file]: { bytes, until: now() + LINK } } };
     });
     if (await add()) return;
     // Room is needed now, so this is the time to find some.

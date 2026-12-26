@@ -65,7 +65,8 @@ export async function read<T>(path: string, query: Record<string, string> = {}, 
   url.pathname = `/${path}.json`;
   for (const [k, v] of Object.entries({ ...query, auth: await (await person()).getIdToken(renew) })) url.searchParams.set(k, v);
   const got = await fetch(url);
-  if (got.status === 401 || got.status === 403) throw new Refused(DENIED, 403);
+  // It says 401 for both: what the rules don't allow, and a sign-in that ran out.
+  if (got.status === 403 || (got.status === 401 && (await got.json().catch(() => null) as { error?: string } | null)?.error === 'Permission denied')) throw new Refused(DENIED, 403);
   if (!got.ok) throw new Refused('The online studio doesn\'t answer. Try again in a moment.', got.status);
   return got.json() as Promise<T | null>;
 }

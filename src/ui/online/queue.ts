@@ -1,19 +1,21 @@
 /**
  * Songs from BandLab go online into the person's own account by themselves, one after the other. What waits is looked up
  * each time and never written down: every song from BandLab in this browser that isn't online, or not all of it, except copies. Only one
- * tab sends. A song that somebody opens is left to the open song (`room.ts`), which goes on where this stopped.
+ * tab sends. A song that somebody opens is left to the open song (`room.ts`), which goes on where this stopped. One that is
+ * only halfway there comes down again when it is deleted here or this is turned off.
  */
 import { create } from 'zustand';
 import type { Id } from '../../model/types.ts';
 import { client, holdLine, Refused } from '../../online/client.ts';
 import { onlineAvailable } from '../../online/config.ts';
+import { deleteSong } from '../../online/songs.ts';
 import { room, sounds, upload } from '../../online/sounds.ts';
-import { openAnywhere } from '../../storage/db.ts';
+import { openAnywhere, whileClosed } from '../../storage/db.ts';
 import { usedAssets } from '../../storage/validate.ts';
 import { db } from '../session.ts';
 import { useApp } from '../song.ts';
 import { messageOf } from '../toast.ts';
-import { type Choice, choiceOf, choose, claim, isChoice, keep, type Link } from './keep.ts';
+import { type Choice, choiceOf, choose, isChoice, keep, type Link } from './keep.ts';
 import { begin, localSound, sendingLock, soundsOf } from './room.ts';
 import { type Me, useOnline } from './state.ts';
 
@@ -27,12 +29,14 @@ interface Queue {
   /** Songs from BandLab that are this person's, and those that aren't all online. */
   all: number;
   waiting: ReadonlySet<Id>;
+  /** Songs from BandLab that came while nobody was signed in. They go up only when somebody says that they are theirs. */
+  free: readonly Id[];
   sending: Id | null;
   /** How many didn't get through and are tried again later. */
   failed: number;
   rest: Rest | null;
 }
-const nothing = { all: 0, waiting: new Set<Id>(), sending: null, failed: 0, rest: null };
+const nothing = { all: 0, waiting: new Set<Id>(), free: [], sending: null, failed: 0, rest: null };
 export const useQueue = create<Queue>(() => ({ choice: choiceOf(useOnline.getState().me?.id), ...nothing }));
 
 const HOUR = 3_600_000;
@@ -60,11 +64,11 @@ async function look(): Promise<Waiting[]> {
   const linked = new Map(links.map((l) => [l.id, l]));
   // Copies that somebody made stay here. One that was put online by hand is still sent to its end.
   const bandlab = songs.filter((s) => s.about?.isImport && (!s.copy || linked.has(s.id)));
-  const whose = claim(bandlab.filter((s) => !linked.has(s.id)).map((s) => s.id), me.id);
-  const mine = bandlab.filter(({ id }) => { const l = linked.get(id); return l ? l.person === me.id && l.role === 'owner' : whose[id] === me.id; });
+  const mine = bandlab.filter(({ id, whose }) => { const l = linked.get(id); return l ? l.person === me.id && l.role === 'owner' : whose === me.id; });
+  const free = bandlab.filter(({ id, whose }) => whose === undefined && !linked.has(id)).map((s) => s.id);
   const waiting = mine.map(({ id, about, savedAt }): Waiting => ({ id, link: linked.get(id), coming: coming.has(id), at: about?.cameAt ?? savedAt }))
     .filter((w) => !w.link || w.link.unsent).sort((a, b) => Number(!!b.link) - Number(!!a.link) || b.at - a.at);
-  useQueue.setState({ all: mine.length, waiting: new Set(waiting.map((w) => w.id)) });
+  useQueue.setState({ all: mine.length, waiting: new Set(waiting.map((w) => w.id)), free });
   return waiting;
 }
 
@@ -92,8 +96,24 @@ const inAnHour = (why: Rest['why'], text?: string): Pause => new Pause({ why, te
 /** Looked at every hour, because no clock is certain, and somebody may give room back. */
 const tomorrow = (again: number, total: number): Pause => new Pause({ why: 'day', again, total, until: Date.now() + Math.min(Math.max(again - Date.now(), pace.wait), HOUR) });
 
-/** How much was stored when there was no room. Before some of that has gone, asking for room again is useless, and costs the doorman a long look. */
-let fullAt = Infinity;
+/** Asked anew each time: another tab may have turned it off or deleted the song a moment ago. */
+const wanted = async (id: Id, me: Me): Promise<boolean> => who()?.id === me.id && choiceOf(me.id).on && (await db.list()).some((p) => p.id === id);
+
+/** What went online only halfway comes down again when the switch is off or the song was deleted. One that somebody opened since is theirs to end. */
+async function tidy(me: Me, signal: AbortSignal): Promise<void> {
+  for (const { id, song, person, queued, unsent } of await keep.links()) {
+    if (signal.aborted) return;
+    if (person !== me.id || !queued || !unsent || await wanted(id, me)) continue;
+    try {
+      await whileClosed(id, async () => {
+        // Whoever opens it waits for this, so not for long.
+        await deleteSong(song, me.id, AbortSignal.timeout(15_000)).catch((e: unknown) => { if (!(e instanceof Refused && e.status === 403)) throw e; });
+        await keep.remove(id);
+      });
+      useOnline.setState((s) => ({ songs: s.songs && s.songs.filter((x) => x.id !== song) }));
+    } catch (e) { quietly(e); }
+  }
+}
 
 async function send({ id, link }: Waiting, me: Me, signal: AbortSignal): Promise<void> {
   const project = await db.load(id);
@@ -112,19 +132,9 @@ async function send({ id, link }: Waiting, me: Me, signal: AbortSignal): Promise
     const file = await localSound(asset);
     if (file) left.push({ asset, file }); else if (used.has(asset)) throw new Error('One of its sounds is missing here.');
   }
-  const size = left.reduce((sum, x) => sum + x.file.size, 0);
-  const full = (stored: number, total: number): Pause => inAnHour('full', stored + size <= total ? SHARE : undefined);
-  let limit = 0;
-  if (left.length || !link) {
-    const { used: stored, total, queued = total, day } = await room();
-    // An older doorman doesn't know the limit, so nothing goes to it.
-    if (!day) throw inAnHour('line');
-    limit = day.total;
-    if (stored >= fullAt || (!link && stored + size > queued)) throw full(stored, total);
-    fullAt = Infinity;
-    // Packed they are smaller, so the doorman has the last word. A song that is more than half a day's worth begins when half is left.
-    if (!link && day.used + Math.min(size, day.total / 2) > day.total) throw tomorrow(day.again, day.total);
-  }
+  const { day } = await room();
+  // An older doorman doesn't know the limits, so nothing goes to it.
+  if (!day) throw inAnHour('line');
   signal.throwIfAborted();
   const at = link ?? await putThere(project, me);
   // Put online by hand in this very moment, or it was there from another computer, which sends the sounds.
@@ -132,30 +142,30 @@ async function send({ id, link }: Waiting, me: Me, signal: AbortSignal): Promise
 
   const own = new AbortController();
   const both = AbortSignal.any([signal, own.signal]);
+  const goOn = async () => {
+    both.throwIfAborted();
+    if (!await wanted(id, me)) throw new DOMException('The song isn\'t wanted online any more.', 'AbortError');
+  };
   const work = async () => {
     // Opened since it was chosen.
     if ((await openAnywhere()).has(id)) throw new DOMException('The song was opened.', 'AbortError');
-    const one = async () => { 
-      for (let x = left.shift(); x && !both.aborted; x = left.shift()) {
-        if (!(await db.list()).some((p) => p.id === id)) throw new Error('The song was deleted.');
+    const one = async () => {
+      for (let x = left.shift(); x; x = left.shift()) {
+        await goOn();
         await upload(at.song, x.asset, x.file, undefined, both, true);
       }
     };
     // Two at a time: each may need a packed copy of the file in memory.
     await Promise.all([one(), one()]);
-    both.throwIfAborted();
+    await goOn();
   };
   try {
     // Opening the song takes this lock away, and that ends the wait here.
     await navigator.locks.request(sendingLock(at.song), () => { const job = work(); job.catch(() => {}); return job; });
   } catch (e) {
     own.abort(e);
-    if (e instanceof Refused && e.status === 429 && e.again) throw tomorrow(e.again, limit);
-    if (e instanceof Refused && e.status === 507) {
-      const now = await room().catch(() => null);
-      fullAt = now?.used ?? Infinity;
-      throw now ? full(now.used, now.total) : inAnHour('full');
-    }
+    if (e instanceof Refused && e.status === 429 && e.again) throw tomorrow(e.again, day.total);
+    if (e instanceof Refused && e.status === 507) throw inAnHour('full', /by themselves/.test(e.message) ? SHARE : undefined);
     throw e;
   }
   await keep.sent(id);
@@ -172,7 +182,7 @@ async function putThere(project: Parameters<typeof begin>[0], me: Me): Promise<L
     return link;
   } catch (e) {
     // As many songs as one may have, or not invited any more. It would be the same for the next one.
-    throw e instanceof Refused && e.status < 500 ? inAnHour('full', e.message) : e;
+    throw e instanceof Refused && e.status < 500 && e.status !== 401 ? inAnHour('full', e.message) : e;
   } finally { free(); }
 }
 
@@ -183,6 +193,7 @@ let rests = 0;
 async function round(me: Me, signal: AbortSignal): Promise<Waiting[]> {
   for (;;) {
     stirred = false;
+    await tidy(me, signal);
     const waiting = await look();
     const open = await openAnywhere();
     const next = waiting.find((w) => !w.coming && !open.has(w.id) && (tried.get(w.id)?.next ?? 0) <= Date.now());
@@ -200,7 +211,7 @@ async function round(me: Me, signal: AbortSignal): Promise<Waiting[]> {
       const times = opened ? 0 : (tried.get(next.id)?.times ?? 0) + 1;
       tried.set(next.id, { times, next: Date.now() + Math.min(pace.wait * 4 ** Math.max(0, times - 1), HOUR) });
       // Its turn comes later either way, so one that never gets through can't hold up the others.
-      if (!opened && (e instanceof TypeError || /failed to fetch/i.test(messageOf(e)) || ++misses >= 3)) {
+      if (!opened && (e instanceof TypeError || (e instanceof Refused && e.status === 401) || /failed to fetch/i.test(messageOf(e)) || ++misses >= 3)) {
         misses = 0;
         tell({ rest: { why: 'line', until: Date.now() + Math.min(pace.wait * 2 ** rests++, HOUR) } });
         return waiting;
@@ -211,11 +222,13 @@ async function round(me: Me, signal: AbortSignal): Promise<Waiting[]> {
   }
 }
 
-async function run(me: Me, signal: AbortSignal): Promise<void> {
+/** Without `sends` it only takes down what isn't wanted any more. */
+async function run(me: Me, sends: boolean, signal: AbortSignal): Promise<void> {
   tell({ sending: null });
   while (!signal.aborted) {
     if ((useQueue.getState().rest?.until ?? 0) <= Date.now() && useQueue.getState().rest) tell({ rest: null });
-    const waiting = useQueue.getState().rest ? [] : await round(me, signal).catch((e: unknown) => { quietly(e); return []; });
+    stirred = false;
+    const waiting = await (sends && !useQueue.getState().rest ? round(me, signal) : tidy(me, signal).then(() => [])).catch((e: unknown): Waiting[] => { quietly(e); return []; });
     const { rest } = useQueue.getState();
     const until = rest?.until ?? Math.min(Date.now() + pace.idle, ...waiting.flatMap((w) => tried.get(w.id)?.next ?? []));
     // What is stirred up while it rests only changes what is shown.
@@ -246,7 +259,8 @@ function restart(): void {
   const { me } = useOnline.getState();
   const choice = choiceOf(me?.id);
   useQueue.setState({ choice });
-  const to = watching && who() && choice.on && choice.told && !choice.paused ? me!.id : '';
+  const sends = choice.on && choice.told && !choice.paused;
+  const to = watching && who() ? `${me!.id} ${sends}` : '';
   if (to === going) return;
   going = to;
   over.abort(new Error('Cancelled.'));
@@ -254,10 +268,9 @@ function restart(): void {
   const { signal } = over;
   tried.clear();
   misses = rests = 0;
-  fullAt = Infinity;
   useQueue.setState({ sending: null, failed: 0, rest: null });
   // Browsers without locks can't tell whether another tab is at it or a song is open, so there nothing goes by itself.
-  if (to) navigator.locks?.request('openlab-bandlab-online', { signal }, () => run(me!, signal)).catch((e: unknown) => { if (!signal.aborted) quietly(e); });
+  if (to) navigator.locks?.request('openlab-bandlab-online', { signal }, () => run(me!, sends, signal)).catch((e: unknown) => { if (!signal.aborted) quietly(e); });
 }
 
 export function choice(change: Partial<Omit<Choice, 'making'>>): void {
@@ -266,6 +279,14 @@ export function choice(change: Partial<Omit<Choice, 'making'>>): void {
   choose(me.id, change);
   restart();
   stir();
+}
+
+/** The answer to whether the songs that nobody was signed in for go online too. */
+export async function answerFree(yes: boolean): Promise<void> {
+  const me = who();
+  if (!me) return;
+  await db.belong([...useQueue.getState().free], yes ? me.id : '', true);
+  choice(yes ? { told: true, paused: false } : {});
 }
 
 export function watchQueue(): () => void {

@@ -69,7 +69,10 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   const bands = useOnline((s) => s.bands.length > 0);
   const space = useSpace(songs);
   const signedIn = onlineAvailable && !!me;
-  const keepsOnline = useQueue((s) => s.choice.on) && !!who();
+  const invited = !!who();
+  const goesOnline = useQueue((s) => s.choice.on) && invited;
+  // Also when it was turned off since.
+  const wentOnline = useQueue((s) => s.all > s.waiting.size) && invited;
   const view = signedIn || !ONLINE_PLACES.some((p) => p.view === chosen) ? chosen : 'all';
   const asked = useBand((s) => s.id);
   const band = signedIn ? asked : null;
@@ -124,7 +127,9 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           </nav>
           <p className="dim">
             {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
-            Songs stay in this browser, on this {phone ? 'device' : 'computer'}. {!onlineAvailable ? 'Nothing is uploaded.' : keepsOnline ? 'Only what you share goes online, and your songs from BandLab, which only you can open until you share one.' : 'Only what you share goes online.'}
+            {goesOnline || wentOnline
+              ? `Songs are kept in this browser, on this ${phone ? 'device' : 'computer'}. What you share is online too, and so are ${goesOnline ? 'your songs from BandLab, one after the other' : 'songs from BandLab that went online before'}. Only you can open those until you share one.`
+              : `Songs stay in this browser, on this ${phone ? 'device' : 'computer'}. ${onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'}`}
           </p>
         </div>
         <main className="home-main">

@@ -37,6 +37,8 @@ export async function refreshMe(id: string, email: string, name?: string): Promi
   setMe({ id, email, ...await whoami(name) });
 }
 
+/** When that was last done, in ms. */
+let refreshed = 0;
 export async function refreshLists(): Promise<void> {
   const { me } = useOnline.getState();
   if (!me) return;
@@ -44,7 +46,8 @@ export async function refreshLists(): Promise<void> {
     if (me.invited) useOnline.setState({ songs: [], invites: await myInvites() });
     return;
   }
-  const [mine, invites, groups] = await Promise.all([songs(), myInvites(), bands()]);
+  const [mine, invites, groups] = await Promise.all([songs(useOnline.getState().songs ?? []), myInvites(), bands()]);
+  refreshed = Date.now();
   useOnline.setState({ songs: mine, invites, bands: groups });
 }
 export const refreshQuietly = (): void => { refreshLists().catch((e) => console.debug('Online:', e)); };
@@ -136,7 +139,8 @@ export function watchOnline(): () => void {
   // The library is big, so on an ordinary start the studio comes first.
   if (useOnline.getState().me || localStorage.getItem(INVITE)) void watch();
   else tries = setTimeout(watch, 1500);
-  const onFocus = () => { if (document.visibilityState === 'visible') refreshQuietly(); };
+  // With 500 songs that is a thousand small reads.
+  const onFocus = () => { if (document.visibilityState === 'visible' && Math.abs(Date.now() - refreshed) > 60_000) refreshQuietly(); };
   window.addEventListener('hashchange', readAddress);
   document.addEventListener('visibilitychange', onFocus);
   off.push(() => window.removeEventListener('hashchange', readAddress), () => document.removeEventListener('visibilitychange', onFocus));

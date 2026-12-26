@@ -34,6 +34,7 @@ const { Home } = await import('../src/ui/home/Home.tsx');
 const { transport, useView } = await import('../src/ui/session.ts');
 const { outlines } = await import('../src/ui/online/Others.tsx');
 const { keep } = await import('../src/ui/online/keep.ts');
+const { useQueue } = await import('../src/ui/online/queue.ts');
 
 const ANNA = { id: 'a0', name: 'Anna Ray' };
 const BEN = { id: 'b0', name: 'Ben Oh' };
@@ -67,6 +68,36 @@ it('another account ends what goes on for the one before at once, also while nob
   tell({ uid: 'b0', email: 'ben@example.test' });
   await vi.waitFor(() => expect(useOnline.getState().me).toBeNull());
   off();
+});
+
+it('coming back to the tab looks at the online songs at most once a minute', async () => {
+  const { refreshLists, watchOnline } = await import('../src/ui/online/session.ts');
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const realPage = globalThis.document;
+  vi.stubGlobal('document', page);
+  vi.useFakeTimers({ toFake: ['Date'], now: at });
+  const off = watchOnline();
+  await refreshLists();
+  const looks = () => answers.asked.filter(([what]) => what === 'waiting').length;
+  const before = looks();
+  const back = async () => { page.dispatchEvent(new Event('visibilitychange')); await settle(); return looks() - before; };
+  expect(await back()).toBe(0);
+  vi.setSystemTime(at + 61_000);
+  expect(await back()).toBe(1);
+  off();
+  vi.stubGlobal('document', realPage);
+});
+
+it('the Library doesn\'t say that songs stay here while those from BandLab go online, or have gone', () => {
+  const s = show(Home, { openFiles() {} });
+  expect(s.text()).toContain('What you share is online too, and so are your songs from BandLab');
+  useQueue.setState({ choice: { on: false, told: true, paused: false }, all: 3, waiting: new Set(['x']) });
+  refresh();
+  expect(s.text()).toContain('so are songs from BandLab that went online before');
+  useQueue.setState({ all: 1 });
+  refresh();
+  expect(s.text()).toContain('Only what you share goes online.');
+  useQueue.setState({ choice: { on: true, told: false, paused: false }, all: 0, waiting: new Set() });
 });
 
 it('signs in, and says in plain words why it didn\'t work', async () => {

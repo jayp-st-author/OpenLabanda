@@ -6,13 +6,12 @@ import { closeDialog, showDialog } from '../dialogs/ask.tsx';
 import { db, toast, toastError } from '../session.ts';
 import { openSaved } from '../song.ts';
 import { unsavedSounds } from '../sounds.ts';
-import { stayOffline } from './keep.ts';
 import { refused } from './room.ts';
 
 async function keepCopy(mine: Project): Promise<Project> {
   const copy = { ...mine, id: crypto.randomUUID(), name: `${mine.name} (my version)` };
   await db.save(copy, unsavedSounds());
-  stayOffline(copy.id);
+  await db.belong([copy.id], '');
   return copy;
 }
 const open = (copy: Project) => { closeDialog(); openSaved(copy.id).catch(toastError); };
