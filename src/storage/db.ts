@@ -147,6 +147,16 @@ const ABOUT: StoreName[] = ['info', 'projects'];
 const ADDED: StoreName[][] = [['info', 'projects', 'assets'], TAKES, KITS, ['originals'], SOUNDS];
 const DAY = 86_400_000;
 
+/** BandLab's ids of songs deleted for good, and of their versions, so that a library that comes over again leaves them out. */
+const DELETED = 'openlab:deleted';
+function deletedIds(): string[] {
+  try { return JSON.parse(globalThis.localStorage?.getItem(DELETED) ?? '[]') as string[]; } catch { return []; }
+}
+function rememberDeleted(ids: Iterable<string>): void {
+  // Without room for it nothing is lost but this.
+  try { globalThis.localStorage?.setItem(DELETED, JSON.stringify([...new Set(ids)])); } catch (e) { console.warn(e); }
+}
+
 const newId = (): Id => crypto.randomUUID();
 const result = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
   r.onsuccess = () => resolve(r.result);
@@ -187,6 +197,12 @@ const madeInto = (take: Id, assets: Id[]): boolean => (
   // Its own takes begin with its id; one recorded over an earlier recording has it at the end.
   assets.some((id) => id === take || id.startsWith(`take-${take}-`) || (id.startsWith('take-') && id.endsWith(`-${take}`)))
 );
+
+/** BandLab's ids of an original: its version, and its song if the exporter said which that is. */
+const bandlabIds = ({ revisionId, manifest }: Original): string[] => {
+  const id = (manifest.song as { id?: unknown } | undefined)?.id;
+  return typeof id === 'string' ? [revisionId, id] : [revisionId];
+};
 
 const gone = () => new Error('This project is no longer stored in this browser.');
 
@@ -437,6 +453,7 @@ export class ProjectDb {
     const ids = await this.transact('readwrite', async (s) => {
       const all = await this.infos(s);
       const songs = new Set(all.filter((i) => i.of === null && which(i)).map((i) => i.id));
+      if (songs.size) rememberDeleted([...deletedIds(), ...await this.idsOf(s, songs)]);
       for (const i of all) {
         if (!songs.has(i.of ?? i.id)) continue;
         s('info').delete(i.id);
@@ -449,6 +466,37 @@ export class ProjectDb {
     });
     if (ids.size) await this.dropTakes((_, take) => ids.has(take.projectId));
     return ids;
+  }
+
+  /** BandLab's ids of these songs. */
+  private async idsOf(s: Stores, songs: ReadonlySet<Id>): Promise<string[]> {
+    const originals = await result(s('originals').getAll()) as Original[];
+    const theirs = originals.filter((o) => o.project && songs.has(o.project));
+    // One that came by itself has no original. A copy of one that has is not that song.
+    const alone = await Promise.all([...songs].map((id) => result(s('projects').get(id)))) as (Project | undefined)[];
+    const all = new Set(originals.map((o) => o.revisionId));
+    return [...theirs.flatMap(bandlabIds), ...alone.flatMap((p) => (p?.origin?.revisionId && !all.has(p.origin.revisionId) ? [p.origin.revisionId] : []))];
+  }
+
+  /** BandLab's ids of songs, and of versions of songs, that somebody deleted here, for good or not. */
+  async deletedAtBandlab(): Promise<string[]> {
+    return this.transact('readonly', async (s) => {
+      const bin = new Set((await this.infos(s)).filter((i) => i.deletedAt).map((i) => i.id));
+      const ids = new Set([...deletedIds(), ...await this.idsOf(s, bin)]);
+      // Another version of the song may still be here, and then its next one is welcome.
+      for (const o of await result(s('originals').getAll()) as Original[]) if (o.project && !bin.has(o.project)) for (const id of bandlabIds(o)) ids.delete(id);
+      return [...ids];
+    });
+  }
+
+  /** Somebody asked for songs with these ids of BandLab's, deleted or not. With `unbin`, those under "Deleted songs" come back. */
+  async wantAgain(ids: string[], unbin: boolean): Promise<void> {
+    const wanted = new Set(ids);
+    const left = deletedIds();
+    if (left.some((id) => wanted.has(id))) rememberDeleted(left.filter((id) => !wanted.has(id)));
+    if (!unbin) return;
+    const bin = new Set((await this.transact('readonly', (s) => this.infos(s))).filter((i) => i.deletedAt).map((i) => i.id));
+    for (const o of await this.originals()) if (o.project && bin.has(o.project) && wanted.has(o.revisionId)) await this.unbin(o.project);
   }
 
   /** Keep the project as it was last saved, to come back to. */

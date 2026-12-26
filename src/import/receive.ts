@@ -13,8 +13,11 @@ export const filePath = /^(?:(?:samples|renders)\/[\w-]+|mixdown|cover)\.[a-z0-9
 export type Json = Record<string, unknown>;
 export const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** What ended a transfer: there is no other tab, it stopped, it sent nonsense, it is gone, or it never began. */
-export type End = 'unreachable' | 'cancelled' | 'odd' | 'closed' | 'silent';
+/**
+ * What ended a transfer: there is no other tab, it stopped, it sent nonsense, it is gone, or it never began. BandLab's tab
+ * may also have gone to another page, or somebody is choosing songs there. Then more can follow.
+ */
+export type End = 'unreachable' | 'cancelled' | 'odd' | 'closed' | 'silent' | 'left' | 'choosing';
 export interface Line {
   post(message: object): void;
   /** Hear no more. */
@@ -22,12 +25,11 @@ export interface Line {
 }
 
 /**
- * The line to BandLab's tab. It answers only to the window that opened this one, and only while that window
+ * The line to BandLab's tab, which opened this one or was opened by it. It answers only to that window, and only while it
  * shows BandLab. `hear` gets its messages and refuses one by returning false, which ends the transfer. Until
  * `begun`, the other side is told every second that this one is ready. `over` hears once what ended it.
  */
-export function connect(win: Window, hear: (data: Json) => boolean | void, begun: () => boolean, over: (end: End) => void): Line | null {
-  const sender = win.opener as Window | null;
+export function connect(win: Window, hear: (data: Json) => boolean | void, begun: () => boolean, over: (end: End) => void, sender = win.opener as Window | null): Line | null {
   if (!sender || sender.closed) { over('unreachable'); return null; }
   const post = (message: object) => sender.postMessage({ openlab: 1, ...message }, BANDLAB);
   let since = Date.now();
@@ -41,7 +43,7 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
   const onMessage = (event: MessageEvent<unknown>) => {
     const { data } = event;
     if (event.source !== sender || event.origin !== BANDLAB || !isObject(data) || data.openlab !== 1) return;
-    if (data.type === 'cancel') end('cancelled');
+    if (data.type === 'cancel') end(data.why === 'left' || data.why === 'choosing' ? data.why : 'cancelled');
     // It is still looking up which songs to send.
     else if (data.type === 'busy') since = Date.now();
     else if (hear(data) === false) { post({ type: 'cancel' }); end('odd'); }
@@ -58,12 +60,41 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
   return { post, stop };
 }
 
+/**
+ * Waits for the exporter in `tab`, which this page opened, and tells it to go on. Nobody else gets an answer. `deleted`
+ * gives the ids of songs that shouldn't come. False when the tab is gone or `signal` ended it.
+ */
+export function awaitHello(win: Window, tab: Window, deleted: () => Promise<string[]>, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      win.clearInterval(watch);
+      win.removeEventListener('message', onMessage);
+      signal.removeEventListener('abort', give);
+    };
+    const give = () => { stop(); resolve(false); };
+    const onMessage = ({ source, origin, data }: MessageEvent<unknown>) => {
+      if (source !== tab || origin !== BANDLAB || !isObject(data) || data.openlab !== 1 || data.type !== 'hello') return;
+      stop();
+      deleted().then((ids) => {
+        if (signal.aborted) { resolve(false); return; }
+        tab.postMessage({ openlab: 1, type: 'go', deleted: ids }, BANDLAB);
+        resolve(true);
+      }).catch(reject);
+    };
+    win.addEventListener('message', onMessage);
+    signal.addEventListener('abort', give);
+    const watch = win.setInterval(() => { if (tab.closed) give(); }, 1000);
+    if (signal.aborted) give();
+  });
+}
+
 /** A copy of our own: the other tab may close, or need the memory, once we say we have it. */
 export const ownCopy = async (blob: Blob): Promise<Blob> => new Blob([await blob.arrayBuffer()], { type: blob.type });
 
+const CANCELLED = 'The export was cancelled in BandLab\'s tab.';
 const TEXT: Record<End, string> = {
   unreachable: 'BandLab\'s tab can\'t be reached. Start the exporter there again, or let it save a file and open that here.',
-  cancelled: 'The export was cancelled in BandLab\'s tab.',
+  cancelled: CANCELLED, left: CANCELLED, choosing: CANCELLED,
   odd: 'BandLab\'s tab sent something OpenLabanda.Studio doesn\'t understand. Get the newest exporter and reload this page, then try again.',
   closed: 'BandLab\'s tab was closed before the song was complete. Open the project there and start the exporter again.',
   silent: 'BandLab\'s tab didn\'t send the song. Go back to it and start the export again, or save the song as a file there and open that here.',

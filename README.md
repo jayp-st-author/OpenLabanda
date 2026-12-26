@@ -65,7 +65,7 @@ flowchart LR
   M <-->|compared after every import| F
 ```
 
-The [exporter](exporter/README.md) works inside your own signed-in browser. OpenLabanda.Studio never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
+Choose **Bring my BandLab songs** in the Library and press the bookmark in BandLab's tab. All your songs then come over by themselves while you go on working. The [exporter](exporter/README.md) behind it works inside your own signed-in browser. OpenLabanda.Studio never asks for your BandLab password and never receives it, and your music goes from one tab to the other without being uploaded anywhere. BandLab's terms restrict automated tools, so read [what it does](exporter/README.md) and decide for yourself. Without it you can import the stems, MIDI and mixdown you download with BandLab's own buttons.
 
 ## Recording and editing
 

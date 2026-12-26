@@ -3,8 +3,8 @@
  *
  *   npx vite --config test/try-library.config.ts
  *
- * Then open http://localhost:5312. That page stands in for bandlab.com. The studio is at http://localhost:5311, so they
- * are two sites, as in real life. Only this studio takes the page for BandLab; a build
+ * Then open the studio at http://localhost:5311 and choose "Bring my BandLab songs". The page it opens, http://localhost:5312,
+ * stands in for bandlab.com, so they are two sites, as in real life. Opened by itself it shows the way without the studio. Only this studio takes the page for BandLab; a build
  * knows nothing of it.
  */
 import { createServer } from 'node:http';
@@ -61,7 +61,7 @@ const pretend: Plugin = {
     const site = createServer((req, res) => {
       const { pathname: path, searchParams } = new URL(req.url!, BANDLAB);
       if (path === '/') { res.writeHead(302, { Location: '/library' }); res.end(); return; }
-      if (path === '/library') { res.setHeader('Content-Type', 'text/html'); res.end(page); return; }
+      if (path.startsWith('/library')) { res.setHeader('Content-Type', 'text/html'); res.end(page); return; }
       if (/\/songs(\/|$)/.test(path)) {
         count = Number(searchParams.get('count')) || count;
         res.writeHead(200, { 'Content-Type': 'application/json' });

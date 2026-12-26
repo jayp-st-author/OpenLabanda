@@ -96,7 +96,7 @@ describe('a song sent from BandLab\'s tab', () => {
 it('has room for a whole library', () => {
   expect(LIBRARY_READY).toBe(true);
   const dialog = renderToString(createElement(ui.bring.BandlabDialog));
-  expect(dialog).toContain('open a song in the studio to bring just that one, or open your Library to choose from all your songs');
+  expect(dialog).toContain('All your songs then come into this tab by themselves');
 });
 
 describe('the "Send to OpenLabanda.Studio" bookmark', () => {

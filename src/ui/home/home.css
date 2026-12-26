@@ -18,7 +18,7 @@
 .home-count { margin-left: auto; font-weight: 400; }
 .home-side p { padding: 0 12px; }
 
-.home-main { display: flex; flex-direction: column; gap: 16px; font-size: 14px; }
+.home-main { display: flex; flex-direction: column; gap: 16px; font-size: 14px; outline: none; }
 .home-tools { display: flex; align-items: center; gap: 8px; min-height: 36px; margin-bottom: 12px; }
 .home-tools h2 { flex: 1; }
 .home-tools-gap { flex: 1; }

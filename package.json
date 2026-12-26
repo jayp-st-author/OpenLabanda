@@ -18,7 +18,8 @@
     "preview": "vite preview",
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "test:online": "node test/online/run.mjs"
+    "test:online": "node test/online/run.mjs",
+    "exporter:zip": "node exporter/zip.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jost": "^5.3.1",

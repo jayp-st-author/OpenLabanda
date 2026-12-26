@@ -27,10 +27,14 @@ interface App {
   busy: { text: string; fraction: number; cancel?(): void } | null;
   /** Shown in the Library until a song opens: why the one on its way isn't here. */
   notice: string;
-  /** Many songs are coming from BandLab, or just have. It takes the whole screen until it is closed. */
+  /** Many songs are coming from BandLab, or just have. The Library shows it until it is closed. */
   library: (LibraryState & { isOver: boolean; stop(): void }) | null;
+  /** The studio opened BandLab's tab and waits for the bookmark there, for songs to be chosen, or in vain because it can't reach that tab. */
+  asking: 'bookmark' | 'choosing' | 'lost' | null;
 }
-export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], save: 'saved', savedAt: null, busy: null, notice: '', library: null }));
+export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], save: 'saved', savedAt: null, busy: null, notice: '', library: null, asking: null }));
+/** Whether songs are coming over right now. */
+export const isBringing = (): boolean => { const { library } = useApp.getState(); return !!library && !library.isOver; };
 
 /** Filled in by src/ui/online. A song that is also online has its newest state there, with edits that weren't sent yet. */
 export const sharing = {
@@ -126,7 +130,7 @@ export function watchLeaving(): () => void {
   const onLeave = (e: BeforeUnloadEvent) => {
     leaving.finish();
     const unsaved = useStudio.getState().dirty || saving || isRecording();
-    if (useApp.getState().screen !== 'studio' || !unsaved) return;
+    if (!isBringing() && (useApp.getState().screen !== 'studio' || !unsaved)) return;
     void saveNow();
     e.preventDefault();
   };

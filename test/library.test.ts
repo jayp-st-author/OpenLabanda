@@ -8,6 +8,7 @@ import { finishImport } from '../src/import/finish.ts';
 import { type LibraryState, makeSong, receiveLibrary } from '../src/import/library.ts';
 import { matchImported } from '../src/instruments/registry.ts';
 import type { Project } from '../src/model/types.ts';
+import { awaitHello } from '../src/import/receive.ts';
 import { ProjectDb } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { madeUpAnswer } from './fixtures/made-up-bandlab.ts';
@@ -67,7 +68,7 @@ beforeEach(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 /** Both tabs at work. */
-function transfer(site: ReturnType<typeof bandlab>, { songs = SONGS, db = newTab(), estimate = undefined as StorageEstimate | undefined } = {}) {
+function transfer(site: ReturnType<typeof bandlab>, { songs = SONGS, db = newTab(), estimate = undefined as StorageEstimate | undefined, auto = undefined as boolean | undefined } = {}) {
   const t = twoTabs();
   const job = new AbortController();
   const stop = new AbortController();
@@ -77,7 +78,7 @@ function transfer(site: ReturnType<typeof bandlab>, { songs = SONGS, db = newTab
   const sink = tabSink(t.bandlab.self, t.openlabHandle, `${OPENLAB}/studio/`, job, undefined, () => 0);
   if (estimate) Object.assign(t.openlab.self, { navigator: { storage: { estimate: async () => estimate } } });
   const received = receiveLibrary(t.openlab.self as unknown as Window, db, deps, (s) => states.push(s), stop.signal);
-  const sent = exportLibrary({ songs, sink, signal: job.signal, onHave: (h) => have.push(h), onProgress: (p) => steps.push(p), ...site.settings });
+  const sent = exportLibrary({ songs, sink, auto, signal: job.signal, onHave: (h) => have.push(h), onProgress: (p) => steps.push(p), ...site.settings });
   sent.catch(() => {});
   return {
     t, job, stop, states, have, steps, received, sent, last: () => states.at(-1)!,
@@ -774,4 +775,62 @@ test('the export of a single song makes the calls it always made', async () => {
     `2400 POST ${at}/tracks/vox/${option}`, `5400 GET ${at}/tracks/vox/${option}`, `8400 GET ${at}/tracks/vox/${option}`, '8400 GET /made-up-1/vox-render.wav',
     `9600 POST ${at}/tracks/keys/${option}`, `12600 GET ${at}/tracks/keys/${option}`, `15600 GET ${at}/tracks/keys/${option}`, '15600 GET /made-up-1/keys-render.wav',
   ]);
+});
+
+test('only BandLab in the very tab that the studio opened gets an answer', async () => {
+  const t = twoTabs();
+  const stop = new AbortController();
+  const answer = awaitHello(t.openlab.self as unknown as Window, t.bandlabHandle as Window, async () => ['a'], stop.signal);
+  const hello = { openlab: 1, type: 'hello' };
+  t.openlab.hear({}, BANDLAB, hello);
+  t.openlab.hear(t.bandlabHandle, 'https://evil.test', hello);
+  t.openlab.hear(t.bandlabHandle, 'https://bandlab.com', hello);
+  t.openlab.hear(t.bandlabHandle, BANDLAB, { type: 'hello' });
+  await new Promise((r) => setTimeout(r, 5));
+  expect(t.log).toEqual([]);
+  t.openlab.hear(t.bandlabHandle, BANDLAB, hello);
+  expect(await answer).toBe(true);
+  expect(t.log).toEqual([{ to: BANDLAB, data: { openlab: 1, type: 'go', deleted: ['a'] } }]);
+  expect(t.openlab.isQuiet()).toBe(true);
+  const gone = awaitHello(t.openlab.self as unknown as Window, t.bandlabHandle as Window, async () => [], stop.signal);
+  t.bandlab.self.closed = true;
+  t.openlab.tick();
+  expect(await gone).toBe(false);
+});
+
+test('deleted songs stay away by themselves, in the bin or gone for good, until somebody chooses them', async () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+  const db = newTab();
+  await transfer(bandlab(), { db }).received;
+  const [one, two] = (await db.originals()).map((o) => o.project!);
+  await db.bin(one!);
+  await db.bin(two!);
+  await db.delete(two!);
+  expect((await db.deletedAtBandlab()).sort()).toEqual(['made-up-1', 'made-up-2']);
+  const site = bandlab();
+  const run = transfer(site, { db: newTab(), auto: true });
+  expect([await run.sent, await run.received]).toEqual([{ came: 1, stopped: null, failed: [] }, null]);
+  expect([site.calls.length, run.last().songs.map((s) => s.revisionId), run.last().here]).toEqual([0, ['made-up-3'], 1]);
+  expect((await db.list()).map((s) => s.name)).toEqual(['Tune 3']);
+
+  const chosen = transfer(site, { db, auto: false });
+  await chosen.sent;
+  expect(await chosen.received).toBeNull();
+  await expectAll(db);
+  expect(await db.deletedAtBandlab()).toEqual([]);
+});
+
+test('a song whose older version was deleted is still welcome in its next one', async () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+  const db = newTab();
+  await transfer(bandlab(), { db }).received;
+  for (const id of ['made-up-1', 'made-up-2']) await db.changeOriginal(id, (now) => ({ ...now!, manifest: { ...now!.manifest, song: { id: 'song-made-up' } } }));
+  const [old, next] = (await db.originals()).map((o) => o.project!);
+  await db.bin(old!);
+  await db.delete(old!);
+  expect(await db.deletedAtBandlab()).toEqual(['made-up-1']);
+  await db.bin(next!);
+  expect((await db.deletedAtBandlab()).sort()).toEqual(['made-up-1', 'made-up-2', 'song-made-up']);
 });

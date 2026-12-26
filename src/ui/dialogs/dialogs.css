@@ -15,10 +15,11 @@
 .choices button[aria-checked='true'] { background: var(--text); color: var(--ink); }
 .choices button:focus-visible { outline-offset: -3px; }
 
-.ways { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 20px; }
+.ways { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 8px; }
 .way { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .way h3 { font-size: 16px; }
-.way-best { grid-column: 1 / -1; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.ways-more { margin-top: 16px; border-top: 1px solid var(--line); }
+.ways-more summary { min-height: 44px; padding: 12px 0; color: var(--dim); cursor: pointer; }
 .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 104px; margin-top: auto; padding: 12px; border: 1px dashed #6b6057; border-radius: 4px; }
 .drop.over { border: 2px solid var(--lamp); padding: 11px; }
 .way p.dim { font-size: 13px; }
