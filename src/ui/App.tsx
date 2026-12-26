@@ -2,14 +2,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { song } from './actions.ts';
-import { snap } from '../model/ops.ts';
 import { Button, Dialog, MenuHost, OnTop, Progress, topDialog } from './controls.tsx';
 import { DialogHost, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.tsx';
 import { BottomBar, DockFrame } from './DockFrame.tsx';
 import { DropHint } from './DropHint.tsx';
+import { DropPreview, dropPlace, filesOver, preview } from './DropPreview.tsx';
 import { openAddress, watchAddress } from './home/address.ts';
 import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
@@ -24,12 +23,11 @@ import { NotesPanel } from './NotesPanel.tsx';
 import { ChatPanel } from './online/Chat.tsx';
 import { Others } from './online/Others.tsx';
 import { watchOnline } from './online/session.ts';
-import { gridSeconds, onFrame, toastError, useView } from './session.ts';
+import { onFrame, toastError, useView } from './session.ts';
 import { handleKey, openers, saveKey } from './shortcuts.ts';
 import { beginning, useApp, watchLeaving } from './song.ts';
 import { useSounds } from './sounds/state.ts';
-import { Timeline, viewRows } from './timeline/Timeline.tsx';
-import { rowAt } from './timeline/layout.ts';
+import { Timeline } from './timeline/Timeline.tsx';
 import { dismissToast, messageOf, type ShownToast, useToasts } from './toast.ts';
 import { nameVersion, TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
 import { AutoMixRow } from './automix/AutoMix.tsx';
@@ -50,17 +48,6 @@ const LooperPanel = lazy(() => import('./looper/LooperPanel.tsx'));
 const SoundsPanel = lazy(() => import('./sounds/SoundsPanel.tsx'));
 
 const openFiles = (files: File[], place?: DropPlace): void => void takeFiles(files, askStems, openReport, place);
-
-/** Where on the timeline a drop landed, or nothing when it was elsewhere. */
-function dropPlace(e: { target: EventTarget | null; clientX: number; clientY: number }): DropPlace | undefined {
-  const el = (e.target as Element).closest('.tl-scroll');
-  if (!el) return undefined;
-  const box = el.getBoundingClientRect();
-  const v = useView.getState();
-  const p = song();
-  const row = rowAt(viewRows(p, v), e.clientY - box.top + v.scrollY);
-  return { time: Math.max(0, snap((e.clientX - box.left + v.scrollX) / v.pps, gridSeconds(p))), trackId: row?.type === 'track' ? row.track.id : null };
-}
 
 /** Pressing a button with the mouse leaves the keyboard with the studio, so Space still plays. */
 function keepFocus(e: MouseEvent): void {
@@ -113,9 +100,9 @@ export function App() {
   return (
     <div
       className="app"
-      onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); setDragging(!receiving); } }}
-      onDragLeave={(e) => { if (!e.relatedTarget) setDragging(false); }}
-      onDrop={(e) => { setDragging(false); if (e.defaultPrevented || !hasFiles(e)) return; e.preventDefault(); if (!receiving) openFiles([...e.dataTransfer.files], dropPlace(e)); }}
+      onDragOver={(e) => { if (hasFiles(e)) { setDragging(!receiving && filesOver(e, screen === 'studio')); e.preventDefault(); } }}
+      onDragLeave={(e) => { if (!e.relatedTarget) { setDragging(false); preview(null); } }}
+      onDrop={(e) => { setDragging(false); preview(null); if (e.defaultPrevented || !hasFiles(e)) return; e.preventDefault(); if (!receiving) openFiles([...e.dataTransfer.files], dropPlace(e)); }}
     >
       {ready && !receiving && (screen === 'start' ? <Home openFiles={openFiles} /> : (
         <div className="studio">
@@ -135,6 +122,7 @@ export function App() {
           {sounds && <Suspense fallback={null}><SoundsPanel placeOf={dropPlace} /></Suspense>}
           {mapping && <Suspense fallback={null}><MidiMapping /></Suspense>}
           {phone ? <TransportBar /> : <BottomBar />}
+          <DropPreview />
         </div>
       ))}
       {dragging && <div className="app-drop">Drop to open</div>}

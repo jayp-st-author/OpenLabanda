@@ -12,7 +12,7 @@ import { formatPercent, formatSize, plural } from '../format.ts';
 import { openPack } from '../looper/play.ts';
 import { SideEdge } from '../NotesPanel.tsx';
 import { db, toast, toastError, useView } from '../session.ts';
-import { type Ghost, type PlaceOf, watchDrops } from './drag.ts';
+import { type PlaceOf, watchDrops } from './drag.ts';
 import { stopListening } from './listen.ts';
 import { addFiles, chooseSounds, readMine, useMine } from './mine.ts';
 import { MyOnline } from './MyOnline.tsx';
@@ -72,7 +72,6 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   const [inside, setInside] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>(ANY);
   const [filtering, setFiltering] = useState(false);
-  const [ghost, setGhost] = useState<Ghost | null>(null);
   const inBeats = view === 'Beats';
   const box = useRef<HTMLElement>(null);
   const place = useRef(placeOf);
@@ -82,7 +81,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   useEffect(() => { box.current?.focus(); return stopListening; }, []);
   useEffect(() => { readMine().catch(toastError); return db.watch(() => { readMine().catch(toastError); }); }, []);
   useEffect(() => { if (splice) start().catch(toastError); }, [splice]);
-  useEffect(() => watchDrops((e) => place.current(e), setGhost), []);
+  useEffect(() => watchDrops((e) => place.current(e)), []);
 
   const everything = useMemo(() => [...mine, ...inFolder, ...ours], [mine, inFolder]);
   const byId = useMemo(() => new Map(everything.map((s) => [s.id, s])), [everything]);
@@ -194,7 +193,6 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
           <Fader label="Volume of what you hear here" value={volume} min={0} max={1} defaultValue={0.8} format={formatPercent} onChange={setVolume} />
         </div>
       </footer>
-      {ghost && <div className="sounds-ghost" style={ghost} />}
     </aside>
   );
 }

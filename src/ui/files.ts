@@ -50,6 +50,12 @@ export function chooseFiles(accept = ACCEPT, multiple = true, folder = false): P
 }
 
 export interface DropPlace { time: number; trackId: Id | null }
+export const startOf = (place?: DropPlace): number => place?.time ?? transport.position();
+/** The first file goes on the track it is dropped on, if it is a sound and that is an audio track. Nothing means a new track. */
+export function trackForFile(p: Project, index: number, sound: boolean, place?: DropPlace): Track | undefined {
+  const track = index === 0 && sound && place?.trackId ? findTrack(p, place.trackId) : undefined;
+  return track?.kind === 'audio' ? track : undefined;
+}
 
 /** Take in whatever was chosen or dropped. `askStems` handles files that need a tempo first. */
 export async function takeFiles(files: File[], askStems: (files: File[]) => void, showReport: () => void, place?: DropPlace): Promise<void> {
@@ -128,7 +134,7 @@ export async function receiveSong(showReport: () => void, win: Window = window):
 
 /** Add sounds and notes to the open song: one track each, except that a sound dropped on an audio track goes there. */
 async function addFiles(files: File[], place?: DropPlace): Promise<void> {
-  const at = place?.time ?? transport.position();
+  const at = startOf(place);
   const made: { track: Track; asset?: Asset }[] = [];
   let tempo: Pick<Project, 'bpm' | 'timeSignature'> | null = null;
   const failed: string[] = [];
@@ -168,11 +174,9 @@ async function addFiles(files: File[], place?: DropPlace): Promise<void> {
       const assets = Object.fromEntries(made.flatMap((m) => (m.asset ? [[m.asset.id, m.asset]] : [])));
       let next: Project = tempo ? { ...setTempo(p, tempo.bpm), timeSignature: tempo.timeSignature } : p;
       next = { ...next, assets: { ...p.assets, ...assets } };
-      const target = place?.trackId ? findTrack(next, place.trackId) : undefined;
       for (const [i, m] of made.entries()) {
-        if (i === 0 && m.asset && target?.kind === 'audio') {
-          next = editTrack(next, target.id, (t) => ({ ...t, regions: [...t.regions, ...m.track.regions] }));
-        } else next = addTrack(next, m.track);
+        const target = trackForFile(next, i, !!m.asset, place);
+        next = target ? editTrack(next, target.id, (t) => ({ ...t, regions: [...t.regions, ...m.track.regions] })) : addTrack(next, m.track);
       }
       return next;
     });

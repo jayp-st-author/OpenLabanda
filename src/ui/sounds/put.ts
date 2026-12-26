@@ -1,5 +1,5 @@
 /** Putting a sound into the song: on the timeline, on a pad of the sampler, or in place of a drum. Each is one undo step. */
-import type { Asset, Id, Project, Region, Track } from '../../model/types.ts';
+import type { Asset, Id, Project, Region, Track, TrackKind } from '../../model/types.ts';
 import { addRegion, barLength, editTrack, findTrack, newId, newMidiRegion, regionEnd, setTempo } from '../../model/ops.ts';
 import { useStudio } from '../../model/store.ts';
 import { defaultInstrumentParams, instrumentById } from '../../instruments/registry.ts';
@@ -63,11 +63,12 @@ const withAsset = (p: Project, asset: Asset | null): Project => (asset ? { ...p,
 const inSetting = (p: Project, { bpm, key }: Pick<Project, 'bpm' | 'key'>): Project => (
   p.bpm === bpm && p.key === key ? p : { ...setTempo(p, bpm, useView.getState().stretchWithTempo), key }
 );
+const kindFor = (sound: Sound): TrackKind => (sound.type === 'audio' ? 'audio' : instrumentById(sound.on)!.pads ? 'drums' : 'instrument');
 /** A new track that plays clips of one sound. */
 function trackFor(sound: Sound, regions: Region[], label: string, made: Partial<Track> = {}): Id {
   const def = sound.type === 'audio' ? null : instrumentById(sound.on)!;
   const instrument = def && { id: def.id, params: defaultInstrumentParams(def) };
-  return createTrack(!def ? 'audio' : def.pads ? 'drums' : 'instrument', def?.name ?? sound.name, { regions, instrument, ...made }, label);
+  return createTrack(kindFor(sound), def?.name ?? sound.name, { regions, instrument, ...made }, label);
 }
 
 const plays = (t: Track, sound: Sound): boolean => (sound.type === 'audio' ? t.kind === 'audio' : t.kind !== 'audio' && instrumentOf(t).id === sound.on);
@@ -79,6 +80,13 @@ const isTaken = (t: Track): boolean => {
   return (recording && useInput.getState().armed.includes(t.id)) || (!!padTake && t.instrument?.id === 'sampler');
 };
 const hasRoom = (t: Track, clip: Region): boolean => !t.regions.some((r) => r.start < regionEnd(clip) - 1e-6 && regionEnd(r) > clip.start + 1e-6);
+/** The track a sound goes on: the one it is dropped on, or else the chosen one, if it fits there. Nothing means a new track. */
+export function trackForSound(p: Project, sound: Sound, clip: Region, place?: DropPlace): Track | undefined {
+  const track = place ? findTrack(p, place.trackId ?? '') : currentTrack();
+  if (!track) return undefined;
+  const fits = (plays(track, sound) && (place || hasRoom(track, clip))) || (track.kind === kindFor(sound) && isEmpty(track) && !isTaken(track));
+  return fits ? track : undefined;
+}
 
 /** Where it was dropped, or in the bar of the playhead, on the chosen track if it fits there. Returns the clip, or null when another song is open by then. */
 export async function addSound(sound: Sound, place?: DropPlace): Promise<Region | null> {
@@ -95,11 +103,10 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region 
   const tuned = (x: Project): Project => inSetting(x, { bpm, key });
   const clip = clipFrom(sound, at * k, { ...p, bpm, key });
   const def = sound.type === 'audio' ? null : instrumentById(sound.on)!;
-  const kind = !def ? 'audio' : def.pads ? 'drums' : 'instrument';
   const instrument = def && { id: def.id, params: defaultInstrumentParams(def) };
-  const track = place ? findTrack(p, place.trackId ?? '') : currentTrack();
+  const track = trackForSound(p, sound, clip, place);
   let to: Id;
-  if (track && ((plays(track, sound) && (place || hasRoom(track, clip))) || (track.kind === kind && isEmpty(track) && !isTaken(track)))) {
+  if (track) {
     to = track.id;
     edit(label, (x) => addRegion(plays(track, sound) ? withAsset(tuned(x), asset) : editTrack(tuned(x), to, (t) => ({ ...t, instrument })), to, clip));
   } else {
