@@ -80,6 +80,22 @@ describe('a message', () => {
   });
 });
 
+it('a message that comes while its dialog closes does not stop the studio', async () => {
+  // As browsers do it.
+  const shown = vi.spyOn(Stand.prototype, 'showPopover').mockImplementation(function (this: Stand) {
+    if (!this.isConnected) throw new Error('Invalid on disconnected popover elements.');
+  });
+  const list = show(Toasts, {}).all('[popover]')[0]!;
+  say({ text: 'One' });
+  await settle();
+  expect(shown).toHaveBeenCalledTimes(1);
+  list.isConnected = false;
+  say({ text: 'Two' });
+  await settle();
+  expect(shown).toHaveBeenCalledTimes(1);
+  shown.mockRestore();
+});
+
 it('the progress window covers an open dialog, and messages stay above both', () => {
   const page = show(Screen, {});
   open('Report');

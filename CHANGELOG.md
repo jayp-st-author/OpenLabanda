@@ -120,6 +120,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- The studio no longer stops when a message appears in the moment a dialog closes, for example after Add preset. Your song was safe, but you had to reload.
+- On a very busy computer, a recording no longer loses its last few thousandths of a second.
 - A change you make in the moment before another song opens is saved too.
 - The arrow keys move a slider you have chosen, not the playhead.
 - AutoMix no longer takes a voice for drums when the track's name doesn't say what it is. In real songs that happened to 71 of 138 recordings of voices, now to none, and 10 of 11 drum recordings are recognised, which was 1.

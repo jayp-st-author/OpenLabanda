@@ -285,8 +285,11 @@ export class Recorder {
       const { latency } = this;
       this.ended = { blocks: recorded, latency };
       const until = ctx.currentTime + latency + TAIL;
-      // A few tries, because the two clocks differ a little and that of the context may have stopped.
-      for (let i = 0; i < 4 && ctx.currentTime < until; i++) await new Promise((r) => setTimeout(r, Math.ceil((until - ctx.currentTime) * 1000)));
+      // A busy computer's sound clock falls behind the other one. Once it stands still, nothing more will come.
+      for (let was = -1; ctx.currentTime < until && ctx.currentTime > was;) {
+        was = ctx.currentTime;
+        await new Promise((r) => setTimeout(r, Math.max(50, Math.ceil((until - was) * 1000))));
+      }
       await new Promise<void>((resolve) => {
         capture.port.onmessage = ({ data }) => { if (data === 'done') resolve(); else this.receive(data); };
         capture.port.postMessage('stop');

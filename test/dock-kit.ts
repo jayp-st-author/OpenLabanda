@@ -15,6 +15,7 @@ export const focused = { el: null as Stand | null };
 /** An element with sizes that never change. */
 export class Stand extends EventTarget {
   nodeType = 1;
+  isConnected = true;
   style: Any = {};
   dataset: Record<string, string> = {};
   classList = { add() {}, remove() {}, toggle() {}, contains: () => false };

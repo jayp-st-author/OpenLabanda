@@ -87,7 +87,8 @@ export function MenuHost() {
   }, [menu]);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !menu) return;
+    // In a dialog that has just closed there is no place for it. OnTop draws it anew outside.
+    if (!el?.isConnected || !menu) return;
     el.showPopover();
     el.style.left = `${between(menu.x, el.offsetWidth, innerWidth)}px`;
     el.style.top = `${between(menu.y, el.offsetHeight, innerHeight)}px`;

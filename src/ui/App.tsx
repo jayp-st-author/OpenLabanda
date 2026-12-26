@@ -235,6 +235,8 @@ function ToastList({ toasts }: { toasts: ShownToast[] }) {
   const ref = useRef<HTMLDivElement>(null);
   // Shown anew for each message, which puts it above a panel that opened in between.
   useEffect(() => {
+    // Inside a dialog that closes along with the message: OnTop draws it anew in a moment, somewhere that is still there.
+    if (!ref.current!.isConnected) return;
     ref.current!.hidePopover();
     if (toasts.length) ref.current!.showPopover();
   }, [toasts]);
