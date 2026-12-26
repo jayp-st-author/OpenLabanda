@@ -862,6 +862,9 @@ test('reads the list of a library to its end, slowly, one page at a time', async
   const strict = await mock((c, n) => (c.path.includes('limit=100') ? { status: 400 } : songsOf([{ name: 'One' }])(c, n)));
   expect((await listed(strict)).flat().map((x) => x.title)).toEqual(['One']);
   expect(strict.calls.map((c) => [c.path.split('?')[1], c.at])).toEqual([['limit=100', 0], ['limit=30', 1200]]);
+  // Also from a later page on.
+  const later = await mock((c, n) => (/after=.*limit=100/.test(c.path) ? { status: 400 } : songsOf(Array.from({ length: 45 }, (_, i) => ({ name: `Tune ${i}` })))(c, n)));
+  expect((await listed(later)).flat()).toHaveLength(45);
   // Exactly one page, and nothing says that there is no other.
   const full = Array.from({ length: 30 }, (_, i) => ({ id: `song-${idOf(i)}`, name: 'x' }));
   const even = await mock((c) => ({ json: { data: c.path.includes('after') ? [] : full, paging: { cursors: { after: 'next' }, limit: 30 } } }));

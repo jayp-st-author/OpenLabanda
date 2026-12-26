@@ -571,6 +571,10 @@ it('on a phone it says that songs come by themselves to whoever is signed in, an
     expect(box.text()).toBe('');
     box.close();
     expect(useQueue.getState().choice.told, 'nobody saw it').toBe(false);
+    choice({ on: false });
+    const again = show(KeepBandlabOnline, {});
+    expect(again.text(), 'to turn it on again').toContain('Keep my BandLab songs online too');
+    again.close();
   } finally { useView.setState({ size: 'wide' }); }
 });
 

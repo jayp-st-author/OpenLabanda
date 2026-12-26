@@ -549,7 +549,7 @@ async function* listSongs({ userId, base = API, ...net }) {
   let limit = PAGE;
   for (let after = ''; ;) {
     const { ok, status, data } = await request(`${base}/users/${encodeURIComponent(userId)}/songs?${after ? `after=${encodeURIComponent(after)}&` : ''}limit=${limit}`, { api: true, steady: true });
-    if (status >= 400 && status < 500 && !after && limit > SMALL_PAGE) { limit = SMALL_PAGE; continue; }
+    if (status >= 400 && status < 500 && limit > SMALL_PAGE) { limit = SMALL_PAGE; continue; }
     if (!ok) throw new Error(`${reason(status)[0].toUpperCase()}${reason(status).slice(1)}. Try again later.`);
     if (!Array.isArray(data?.data)) throw new Error('BandLab\'s answer could not be read. Try again later.');
     yield list(data.data).filter((s) => isId(s.id) && (s.canEdit !== false || s.isCollaborator === true || s.author?.id === userId)).map((s) => ({
