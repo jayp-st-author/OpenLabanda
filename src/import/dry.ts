@@ -18,8 +18,8 @@ export const withoutOff = (t: Track): Track => (
 
 /** Most frames in a part, about six seconds. */
 const PART = 1 << 18;
-/** Bytes a worker is given at once: 96 MB for eight of them, 48 for the four of a phone, which closes pages that take too much. */
-const GIVEN = 12 * 2 ** 20;
+/** Bytes of sound a worker is given at once: 128 MB for eight of them, 48 for the four of a phone, which closes pages that take too much. */
+const given = () => (navigator.maxTouchPoints > 0 ? 12 : 16) * 2 ** 20;
 
 /**
  * `length` frames from the start of the song. Tracks that are nothing but recorded sound, which is what most imported songs
@@ -40,8 +40,12 @@ export async function dryMix(
   // Never plays; it is here for what it knows about the tracks.
   const graph = await createGraph(new OfflineAudioContext(2, 128, sampleRate), { ...project, exactMix: null }, audio, { deps, includeMaster: false, render: true });
   try {
-    // Every track goes along as a copy, at most stereo samples of four bytes, so many tracks go in shorter parts.
-    const size = Math.min(PART, Math.max(1, Math.floor(GIVEN / (heard.length * 8 * 128))) * 128);
+    // Every track goes along as a copy, so many tracks go in shorter parts. Stereo frames take 4 bytes as whole numbers, else 8.
+    const bytes = heard.reduce((sum, t) => {
+      const clip = isWhole(t) ? audio.clip?.(t.exact!.assetId) : undefined;
+      return sum + (clip?.values && clip.sampleRate === sampleRate ? 4 : 8);
+    }, 0);
+    const size = Math.min(PART, Math.max(1, Math.floor(given() / (bytes * 128))) * 128);
     const parts = Math.ceil(length / size);
     const sounds = await add(parts, (part) => {
       const [from, to] = [part * size, Math.min(length, (part + 1) * size)];

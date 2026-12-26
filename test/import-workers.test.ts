@@ -68,7 +68,7 @@ test('recorded tracks added up in parts are the render, sample for sample', asyn
   expect(a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i]!)), 0)).toBeLessThan(1e-6);
 }, 60_000);
 
-test('many tracks go to the workers in shorter parts, so the copies stay under 96 MB', async () => {
+test('many tracks go to the workers in shorter parts, so the copies stay under a limit', async () => {
   let [held, most] = [0, 0];
   class Counted extends NodeWorker {
     private readonly given: number[] = [];
@@ -89,13 +89,18 @@ test('many tracks go to the workers in shorter parts, so the copies stay under 9
   await store.loadProject(project);
   const good = await renderProject(project, store, { includeMaster: false, start: 0, end: SECONDS, tail: 0 });
   useWorkers(Counted);
-  vi.stubGlobal('navigator', { hardwareConcurrency: 16, maxTouchPoints: 0 });
-  const mine = await withSums(SR, ({ add }) => dryMix(project, store, { length: SECONDS * SR, sampleRate: SR, add }));
-  expect(started).toHaveLength(8);
-  expect(held).toBe(0);
-  expect(most).toBeGreaterThan(0);
-  expect(most).toBeLessThanOrEqual(96 * 2 ** 20);
-  for (const c of [0, 1]) expect(Buffer.from(mine.getChannelData(c).buffer).equals(Buffer.from(good.getChannelData(c).buffer))).toBe(true);
+  for (const [maxTouchPoints, workers, limit] of [[0, 8, 128], [5, 4, 48]] as const) {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 16, maxTouchPoints });
+    most = 0;
+    const mine = await withSums(SR, ({ add }) => dryMix(project, store, { length: SECONDS * SR, sampleRate: SR, add }));
+    expect(started).toHaveLength(workers);
+    expect(held).toBe(0);
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThanOrEqual(limit * 2 ** 20);
+    for (const c of [0, 1]) expect(Buffer.from(mine.getChannelData(c).buffer).equals(Buffer.from(good.getChannelData(c).buffer))).toBe(true);
+    endResting();
+    started.length = 0;
+  }
 }, 60_000);
 
 test('resting workers that nobody takes still go', async () => {
