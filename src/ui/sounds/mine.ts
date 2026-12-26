@@ -1,6 +1,7 @@
-/** The user's own audio files for all songs, kept in this browser. */
+/** The user's own audio files for all songs, kept in this browser and, if they want that, online for their other devices (sync.ts). */
 import { create } from 'zustand';
 import { findKey, findTempo, soundsLikeDrums } from '../../analysis/index.ts';
+import { type AboutSound, endMine, keepMine, type SoundOnline } from '../../online/mine.ts';
 import type { MySound } from '../../storage/db.ts';
 import type { Recording } from '../../sounds/types.ts';
 import { chooseFiles } from '../files.ts';
@@ -8,16 +9,28 @@ import { plural } from '../format.ts';
 import { audio, db, toast, toastError } from '../session.ts';
 import { openSound } from '../sounds.ts';
 import { inBackground } from '../toast.ts';
+import { fetchMine, forgetGone, isOn, later, noteGone, syncMine } from './sync.ts';
 
-export const useMine = create<{ stored: MySound[]; sounds: Recording[] }>(() => ({ stored: [], sounds: [] }));
+/** `there`: only online so far. */
+// ponytail: `there` is known only once "Your sounds" was opened, so until then a favourite from another device is missing. Remember the list if that bothers somebody.
+export const useMine = create<{ stored: MySound[]; there: SoundOnline[]; sounds: Recording[] }>(() => ({ stored: [], there: [], sounds: [] }));
 
-const asSound = ({ id, name, tags, bpm, key, follows = true, duration, ext, file }: MySound): Recording => (
-  { type: 'audio', id, name, pack: 'Your sounds', kind: null, genres: [], moods: tags, bpm, key, follows, seconds: duration, ext, file: async () => file }
+const asSound = ({ id, name, tags, bpm, key, follows = true, duration, ext }: AboutSound, pack: string, file: () => Promise<Blob>): Recording => (
+  { type: 'audio', id, name, pack, kind: null, genres: [], moods: tags, bpm, key, follows, seconds: duration, ext, file }
 );
+function show(stored: MySound[], others: SoundOnline[]): void {
+  const there = others.filter((s) => !stored.some((x) => x.id === s.id));
+  const sounds = [
+    ...stored.map((s) => [s.addedAt, asSound(s, 'Your sounds', async () => s.file)] as const),
+    ...there.map((s) => [s.addedAt, asSound(s, 'Your sounds, not on this device yet', () => fetchMine(s.id, s.name))] as const),
+  ].sort(([a], [b]) => b - a).map(([, s]) => s);
+  useMine.setState({ stored, there, sounds });
+}
 export async function readMine(): Promise<void> {
   const stored = await db.sounds();
-  useMine.setState({ stored, sounds: stored.map(asSound) });
+  show(stored, useMine.getState().there);
 }
+export const showThere = (there: SoundOnline[]): void => show(useMine.getState().stored, there);
 
 /** Shorter ones are single hits: any tempo found in them would be made up, and a stretched hit sounds worse. */
 const HAS_TEMPO = 1.5;
@@ -54,21 +67,48 @@ export async function addFiles(files: File[]): Promise<number> {
       } catch (e) { signal.throwIfAborted(); toastError(e); } finally { audio.tidy(); }
     }
   }).finally(readMine);
+  void syncMine();
   if (added) toast({ text: `${plural(added, 'sound')} added for all your songs. Tempo and key are guessed; you can change them.` });
   return added;
 }
 export const chooseSounds = async (): Promise<number> => addFiles(await chooseFiles('audio/*'));
 
 export async function changeSound(id: string, to: Partial<Pick<MySound, 'name' | 'tags' | 'bpm' | 'key' | 'follows'>>): Promise<void> {
-  const old = useMine.getState().stored.find((s) => s.id === id);
-  if (!old) return;
-  await db.saveSound({ ...old, ...to });
-  await readMine();
+  const { stored, there } = useMine.getState();
+  const old = stored.find((s) => s.id === id);
+  if (old) {
+    await db.saveSound({ ...old, ...to, changedAt: later(old) });
+    await readMine();
+    void syncMine();
+    return;
+  }
+  const other = there.find((s) => s.id === id);
+  if (!other) return;
+  const { kept, changedAt } = await keepMine({ ...other, ...to, changedAt: later(other) });
+  if (kept) showThere(useMine.getState().there.map((s) => (s.id === id ? { ...s, ...to, changedAt } : s)));
+  else void syncMine();
 }
 export async function deleteSound(id: string): Promise<void> {
   const old = useMine.getState().stored.find((s) => s.id === id);
   if (!old) return;
-  await db.deleteSound(id);
+  const at = later(old);
+  // First, so that it isn't taken for a new one from another device.
+  noteGone(id, at);
+  try { await db.deleteSound(id); } catch (e) { forgetGone(id); throw e; }
   await readMine();
-  toast({ text: `“${old.name}” deleted. Songs that use it keep it.`, actions: [{ label: 'Undo', run: () => { db.saveSound(old).then(readMine).catch(toastError); } }] });
+  void syncMine();
+  const back = async () => {
+    forgetGone(id);
+    await db.saveSound({ ...old, changedAt: Math.max(Date.now(), at + 1) });
+    await readMine();
+    void syncMine();
+  };
+  toast({ text: `“${old.name}” deleted${isOn() ? ', on your other devices too' : ''}. Songs that use it keep it.`, actions: [{ label: 'Undo', run: () => { back().catch(toastError); } }] });
+}
+/** One that isn't on this device. There is no way back. */
+export async function deleteThere(id: string): Promise<void> {
+  const old = useMine.getState().there.find((s) => s.id === id);
+  if (!old) return;
+  await endMine(id, later(old));
+  await syncMine();
 }

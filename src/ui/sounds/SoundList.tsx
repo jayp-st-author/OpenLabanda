@@ -5,7 +5,7 @@ import { instrumentName } from '../../sounds/catalogue.ts';
 import type { Sound } from '../../sounds/types.ts';
 import { song } from '../actions.ts';
 import { IconButton, type MenuItem, openMenu } from '../controls.tsx';
-import { askText, showDialog } from '../dialogs/ask.tsx';
+import { askSure, askText, showDialog } from '../dialogs/ask.tsx';
 import { keyName } from '../dock/music.ts';
 import { formatTime, plural } from '../format.ts';
 import { Icon } from '../icons.tsx';
@@ -14,7 +14,7 @@ import { toast, toastError, useView } from '../session.ts';
 import { barLength } from '../../model/ops.ts';
 import { startDrag } from './drag.ts';
 import { listen, listenOrStop, useListening } from './listen.ts';
-import { deleteSound, useMine } from './mine.ts';
+import { deleteSound, deleteThere, useMine } from './mine.ts';
 import { MySoundDialog } from './MySoundDialog.tsx';
 import { addSound } from './put.ts';
 import { addCollection, toggleFavourite, toggleInCollection, useSounds } from './state.ts';
@@ -36,7 +36,15 @@ const newCollection = (sound: Sound) => askText({ title: 'New collection', label
 
 function menuOf(sound: Sound): MenuItem[] {
   const { collections } = useSounds.getState();
-  const mine = useMine.getState().stored.find((m) => m.id === sound.id);
+  const { stored, there } = useMine.getState();
+  const mine = [...stored, ...there].find((m) => m.id === sound.id);
+  const remove = () => {
+    if (stored.some((m) => m.id === sound.id)) { deleteSound(sound.id).catch(toastError); return; }
+    askSure({
+      title: `Delete “${sound.name}”`, text: 'This sound is only on your other devices and online. It is deleted there too, and that can\'t be undone from here. Songs that use it keep it.', action: 'Delete',
+      done: () => { deleteThere(sound.id).catch(toastError); },
+    });
+  };
   return [
     { label: 'Add at the playhead', icon: 'plus', run: () => { add(sound).catch(toastError); } },
     ...(fitsPad(sound) ? [{ label: 'Add to the Looper', icon: 'loop' as const, run: () => addToLooper(sound) }] : []),
@@ -44,7 +52,7 @@ function menuOf(sound: Sound): MenuItem[] {
     ...collections.map((c) => ({ label: c.name, checked: c.sounds.includes(sound.id), run: () => toggleInCollection(c.id, sound.id) })),
     { label: 'New collection', run: () => newCollection(sound) },
     ...(mine ? ['line' as const, { label: 'Name, tempo and key', icon: 'pencil' as const, run: () => showDialog(<MySoundDialog sound={mine} />) },
-      { label: 'Delete', icon: 'trash' as const, run: () => { deleteSound(mine.id).catch(toastError); } }] : []),
+      { label: 'Delete', icon: 'trash' as const, run: remove }] : []),
   ];
 }
 

@@ -13,7 +13,7 @@
 .sounds-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px; }
 .sounds-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 8px 8px; }
 .sounds-head h3 { flex: 1; font-size: 16px; }
-.sounds-head p { flex-basis: 100%; }
+.sounds-head p, .sounds-head .ctl-progress, .sounds-problem { flex-basis: 100%; }
 .sounds-count, .sounds-empty { padding: 4px 8px 8px; }
 
 .sounds-list [role='row'] { display: flex; align-items: center; min-height: 44px; border-radius: 4px; cursor: grab; content-visibility: auto; contain-intrinsic-height: 44px; }

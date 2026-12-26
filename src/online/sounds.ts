@@ -54,11 +54,15 @@ const put = (link: string, piece: Blob, progress: (done: number) => void, signal
   request.send(piece);
 });
 
+/** Where a sound belongs online: in a song or, with null, among my own ones. */
+type Place = string | null;
+const placed = (song: Place, asset: string) => (song === null ? { mine: true, asset } : { song, asset });
+
 interface Reserved { ready: boolean; left: number; from: number; size: number; link: string }
 /** Call it again with the same file to go on where it stopped. The doorman says which part is next and gives a link for just that. */
-export async function upload(song: string, asset: string, file: Blob, progress?: Progress, signal?: AbortSignal): Promise<void> {
+export async function upload(song: Place, asset: string, file: Blob, progress?: Progress, signal?: AbortSignal): Promise<void> {
   const data = await pack(file);
-  const about = { song, asset, bytes: data.size, sha: await fingerprint(data), type: file.type, packed: data !== file };
+  const about = { ...placed(song, asset), bytes: data.size, sha: await fingerprint(data), type: file.type, packed: data !== file };
   for (;;) {
     signal?.throwIfAborted();
     const { ready, left, from, size, link } = await ask<Reserved>('reserve', about);
@@ -68,10 +72,10 @@ export async function upload(song: string, asset: string, file: Blob, progress?:
     if (left <= 1) break;
   }
   signal?.throwIfAborted();
-  await ask('finish', { song, asset });
+  await ask('finish', placed(song, asset));
 }
 
-export const download = async (song: string, asset: string, progress?: Progress): Promise<Blob> => fetchParts(await ask<Links>('link', { song, asset }), progress);
+export const download = async (song: Place, asset: string, progress?: Progress): Promise<Blob> => fetchParts(await ask<Links>('link', placed(song, asset)), progress);
 export interface Links { bytes: number; type: string; packed: boolean; sha: string; links: string[] }
 export async function fetchParts({ bytes, type, packed, sha, links }: Links, progress?: Progress): Promise<Blob> {
   const parts: Blob[] = [];

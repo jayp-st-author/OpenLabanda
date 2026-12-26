@@ -102,6 +102,7 @@ const load = async () => ({
   session: await import('../src/ui/online/session.ts'), room: await import('../src/ui/online/room.ts'), online: await import('../src/ui/online/state.ts'),
   keep: await import('../src/ui/online/keep.ts'), song: await import('../src/ui/song.ts'), studio: await import('../src/ui/session.ts'),
   store: await import('../src/model/store.ts'), sounds: await import('../src/ui/sounds.ts'), toast: await import('../src/ui/toast.ts'),
+  mine: await import('../src/ui/sounds/mine.ts'), sync: await import('../src/ui/sounds/sync.ts'),
 });
 type App = Awaited<ReturnType<typeof load>>;
 

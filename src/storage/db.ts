@@ -114,6 +114,8 @@ export interface MySound {
   ext: string;
   /** Milliseconds since 1970. */
   addedAt: number;
+  /** When something of the above was changed last. Absent: not since it was added. */
+  changedAt?: number;
   file: Blob;
 }
 

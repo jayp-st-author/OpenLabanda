@@ -655,3 +655,31 @@ test('a published mix can be heard by who has an account here, and a copy outliv
   expect(await b.run((x) => x.songs.songs())).toMatchObject([{ id: copy, role: 'owner', from: { name: 'Out now', by: 'Anna' } }]);
   await expect(a.run((x) => x.songs.openSong(copy))).rejects.toThrow('This song is private.');
 }, 90_000);
+
+test('own sounds follow a person to another computer, and nobody else gets them', async () => {
+  const id = crypto.randomUUID(), file = noise(1);
+  const list = (t: Tab) => t.run((x) => x.mine.useMine.getState().sounds.map((s) => [s.name, s.pack]));
+  await b.run(async (x) => {
+    await x.studio.db.saveSound({ id, name: 'Rain', tags: ['roof'], bpm: 90, key: 'Am', duration: 1, ext: 'wav', addedAt: Date.now(), file });
+    await x.mine.readMine();
+    x.sync.setOn(true);
+    await x.sync.syncMine();
+  });
+  expect(b.run((x) => x.sync.useSync.getState())).toMatchObject({ problem: '', failed: [], online: { sounds: 1 } });
+  await a.run(async (x) => { x.sync.setOn(true); await x.sync.syncMine(); });
+  expect(list(a)).toEqual([]);
+
+  const other = await at(new Computer(studio));
+  await other.run((x) => x.auth.signIn(ben.email, ben.password));
+  await expect.poll(() => me(other)?.name, wait).toBe('Ben');
+  await other.run(async (x) => { x.sync.setOn(true); await x.sync.syncMine(); });
+  expect(list(other)).toEqual([['Rain', 'Your sounds, not on this device yet']]);
+  const got = await other.run((x) => x.mine.useMine.getState().sounds[0]!.file());
+  expect((await bytes(got)).equals(await bytes(file))).toBe(true);
+  await other.run(async (x) => { await x.mine.changeSound(id, { name: 'Tin roof' }); await x.sync.syncMine(); });
+  await b.run((x) => x.sync.syncMine());
+  expect(list(b)).toEqual([['Tin roof', 'Your sounds']]);
+  await b.run(async (x) => { await x.mine.deleteSound(id); await x.sync.syncMine(); });
+  await other.run((x) => x.sync.syncMine());
+  expect([list(other), await other.run((x) => x.studio.db.sounds())]).toEqual([[], []]);
+}, 60_000);
