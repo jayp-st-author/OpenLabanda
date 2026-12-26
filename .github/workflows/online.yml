@@ -3,16 +3,16 @@ on:
   schedule:
     - cron: '17 15 * * 1,4'
   workflow_dispatch:
-permissions: {}
+permissions: { contents: read }
 jobs:
   health:
-    # The address of the doorman, see docs/online.md. Without it there is no online studio to check.
-    if: vars.DOORMAN_URL != ''
     runs-on: ubuntu-latest
     steps:
-      - name: Check that the doorman answers and has all its settings
-        env:
-          URL: ${{ vars.DOORMAN_URL }}
+      - uses: actions/checkout@v5
+      - name: Check that the doorman answers and has all its settings, and that the database has the current rules
         run: |
-          [[ "$URL" =~ ^https://[a-zA-Z0-9./-]+$ ]] || exit 1
-          curl --fail --silent --show-error --max-time 20 "$URL" | tee /dev/stderr | grep -qF '"missing":[]'
+          # The address the app itself uses, see docs/online.md. Without it there is no online studio to check.
+          url=$(sed -n 's/^VITE_DOORMAN_URL=//p' .env.production | tr -d '\r"')
+          [ -n "$url" ] || exit 0
+          [[ "$url" =~ ^https://[a-zA-Z0-9./-]+$ ]] || exit 1
+          curl --fail --silent --show-error --max-time 20 "$url" | tee /dev/stderr | grep -qF '"missing":[],"rules":"current"'

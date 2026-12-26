@@ -47,9 +47,14 @@ export async function refreshLists(): Promise<void> {
     if (me.invited) useOnline.setState({ songs: [], invites: await myInvites() });
     return;
   }
-  const [mine, invites, groups] = await Promise.all([songs(useOnline.getState().songs ?? []), myInvites(), bands()]);
+  // One that fails must not take the others along: without its invitations, the list of songs is still right.
+  const parts = await Promise.allSettled([
+    songs(useOnline.getState().songs ?? []).then((mine) => ({ songs: mine })), myInvites().then((invites) => ({ invites })), bands().then((groups) => ({ bands: groups })),
+  ]);
   refreshed = Date.now();
-  useOnline.setState({ songs: mine, invites, bands: groups });
+  useOnline.setState(Object.assign({}, ...parts.map((p) => (p.status === 'fulfilled' ? p.value : {}))));
+  const failed = parts.find((p) => p.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 export const refreshQuietly = (): void => { refreshLists().catch((e) => console.debug('Online:', e)); };
 

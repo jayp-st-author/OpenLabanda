@@ -148,6 +148,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Your online songs are listed even when your invitations can't be read at that moment.
 - Notes you play to warm up during the count-in no longer land at the start of the recording. A note you hold into the first bar, or strike a moment early, stays.
 - A drum pattern you paste into another slot stays there, so you can vary it without changing the first. Clips keep their slot whatever you call them.
 - Showing only the scale's rows, or only rows with notes, keeps your notes in view.

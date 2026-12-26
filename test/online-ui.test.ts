@@ -70,6 +70,16 @@ it('another account ends what goes on for the one before at once, also while nob
   off();
 });
 
+it('the online songs are listed even when the invitations can\'t be read', async () => {
+  const { refreshLists } = await import('../src/ui/online/session.ts');
+  const { songs, bands, invites } = useOnline.getState();
+  answers.of = { waiting: new Error('No') };
+  useOnline.setState({ songs: null });
+  await expect(refreshLists()).rejects.toThrow('No');
+  expect(useOnline.getState()).toMatchObject({ songs: [], bands: [], invites });
+  useOnline.setState({ songs, bands });
+});
+
 it('coming back to the tab looks at the online songs at most once a minute', async () => {
   const { refreshLists, watchOnline } = await import('../src/ui/online/session.ts');
   const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
