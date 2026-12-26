@@ -58,6 +58,8 @@ const LATE = 60 * MINUTE;
 const TOTAL = 9.5;
 /** In GB, unless DAY_GB says otherwise: songs that go online by themselves share this much a day, over everybody. */
 const DAILY = 9;
+/** How much of the whole they may fill. The rest is for sharing by hand, or one person's old library would take the room from everybody. */
+const SHARE = 0.8;
 /** Small, because that is what each use of a link can add. */
 const PART = 16_000_000;
 /** What one request does at most to clear up: so many versions looked at, so many deleted, and for so long. */
@@ -531,10 +533,13 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     const open = s?.open?.[file];
     return open && (open.bytes !== bytes || done) ? { ...s, open: { ...s!.open, [file]: { ...open, bytes, ...(done ? { done } : {}) } } } : undefined;
   });
-  /** `queued`: it goes online by itself, so it waits for tomorrow when everybody together has sent enough today. */
+  const QUEUE_ROOM = Math.floor(ROOM * SHARE);
+  /** `queued`: it goes online by itself, so it gets only a part of the room, and waits for tomorrow when everybody together has sent enough today. */
   async function hold(file: string, bytes: number, mine: boolean, queued: boolean): Promise<void> {
+    let full = false;
     const add = () => change<Store>('store', (s) => {
-      if (taken(s) + bytes > ROOM) return undefined;
+      full = taken(s) + bytes > ROOM;
+      if (full || (queued && taken(s) + bytes > QUEUE_ROOM)) return undefined;
       const day = dayOf(s);
       if (queued && day.bytes + bytes > DAY_ROOM) throw new Refusal(429, `Everybody together sends at most ${inGb(DAY_ROOM)} a day by themselves. This goes on tomorrow.`, { again: nextDay(day.on) });
       return { ...s, day: { ...day, bytes: day.bytes + bytes }, open: { ...s?.open, [file]: { bytes, until: now() + LINK, on: day.on } } };
@@ -542,8 +547,11 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     if (await add()) return;
     // Room is needed now, so this is the time to find some.
     await recount();
-    await sweep(200, true);
-    if (!await add()) throw new Refusal(507, mine ? `The shared space is full (${inGb(ROOM)}). Your sounds stay on this device, but new ones can't reach your other devices until there is room again.` : `The shared space is full (${inGb(ROOM)}). The song goes on working on this computer, but its new sounds can't reach the others until an old song is taken offline.`);
+    // What broke off less than a day ago may still go on, and only makes way for whoever shares by hand.
+    await sweep(200, !queued);
+    if (await add()) return;
+    if (!full) throw new Refusal(507, `Songs that go online by themselves may fill ${inGb(QUEUE_ROOM)} of the shared space, and that is full. Yours stay on this computer, and sharing one by hand still works.`);
+    throw new Refusal(507, mine ? `The shared space is full (${inGb(ROOM)}). Your sounds stay on this device, but new ones can't reach your other devices until there is room again.` : `The shared space is full (${inGb(ROOM)}). The song goes on working on this computer, but its new sounds can't reach the others until an old song is taken offline.`);
   }
   /** So that the file stays as long as this song, or published song, does. False when it is on its way out. `coming`: also one that isn't all there. */
   const holds = (file: string, song: string, coming = false) => change<Stored>(`files/${file}`, (x) => (x && (x.ready || coming) && !x.gone ? { ...x, in: { ...x.in, [song]: true } } : undefined));
@@ -682,7 +690,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
   }
   const filesOf = (it: Published | null | undefined): string[] => (it ? [...new Set([it.file, ...Object.values(it.sounds ?? {}).map((x) => x.file)])] : []);
   /** Who worked on an imported song there, and what its import had to say, is nobody else's business. The app expects the other two. */
-  const unsigned = <T extends { origin?: object }>(p: T): T => (p.origin ? { ...p, origin: { ...p.origin, people: undefined, revisionId: '', notes: [] } } : p);
+  const unsigned = <T extends { origin?: object }>(p: T): T => (p.origin ? { ...p, origin: { ...p.origin, people: undefined, revisionId: '', song: undefined, notes: [] } } : p);
   /**
    * The song as it is saved now, with only what it plays: others get neither old takes nor their names. An imported one
    * also keeps `untouched`, the song as it came, because its sound is measured from that. The app says so before.
@@ -756,10 +764,10 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       needsPass(me);
       const s = await read<Store>('store');
       const { on, bytes } = dayOf(s);
-      return { used: taken(s), total: ROOM, day: { used: bytes, total: DAY_ROOM, again: nextDay(on) } };
+      return { used: taken(s), total: ROOM, queued: QUEUE_ROOM, day: { used: bytes, total: DAY_ROOM, again: nextDay(on) } };
     },
 
-    /** With `key`, asking again with the same one gives the same song, for when the answer got lost. */
+    /** With `key`, asking again with the same one gives the same song, for when the answer got lost or another device was first. `since`: when it was made then. */
     async create(me, ask) {
       needsPass(me);
       const name = needsName(me);
@@ -769,18 +777,29 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         // Made from who asks too, so that nobody can choose an id that is someone else's.
         const h = hash(`${me.id} ${text(ask.key, UUID, 'song')}`);
         song = [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)].join('-');
-        const there = await read<Song>(`songs/${song}`);
-        if (there?.gone) throw PRIVATE();
-        if (there) return { song };
       }
+      const about = { title: words(ask.title, 256) || 'Untitled song', owner: me.id, by: name };
+      const rest = { [`members/${song}/${me.id}`]: { role: 'owner', name }, [`edits/${song}`]: { last: 0, at: NOW } };
+      /** It is there already. Without its owner in it, whoever made it was cut off right after that. */
+      const known = async (there: Song) => {
+        if (there.gone) throw new Refusal(503, 'This song is just being taken offline. Try again in a moment.');
+        if (!await read(`members/${song}/${me.id}`)) await write(rest);
+        return { song, since: there.created };
+      };
+      const old = ask.key === undefined ? null : await read<Song>(`songs/${song}`);
+      if (old) return known(old);
       await placeFor(me, song);
       try {
-        await write({
-          [`songs/${song}`]: { title: words(ask.title, 256) || 'Untitled song', owner: me.id, by: name, created: NOW },
-          [`members/${song}/${me.id}`]: { role: 'owner', name }, [`edits/${song}`]: { last: 0, at: NOW },
-        });
+        if (ask.key === undefined) await write({ [`songs/${song}`]: { ...about, created: NOW }, ...rest });
+        else {
+          // Two devices can ask in the same moment, and only one of them may fill it.
+          const first: { there?: Song } = {};
+          const made = await change<Song>(`songs/${song}`, (s) => { first.there = s ?? undefined; return s ? undefined : { ...about, created: now() }; });
+          if (!made) return await known(first.there!);
+          await write(rest);
+        }
       } catch (e) {
-        await write({ [`mine/${me.id}/${song}`]: null });
+        if (!await read(`songs/${song}`)) await write({ [`mine/${me.id}/${song}`]: null });
         throw e;
       }
       return { song };

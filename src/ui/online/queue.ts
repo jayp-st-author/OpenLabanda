@@ -1,6 +1,6 @@
 /**
  * Songs from BandLab go online into the person's own account by themselves, one after the other. What waits is looked up
- * each time and never written down: every song from BandLab in this browser that isn't online, or not all of it. Only one
+ * each time and never written down: every song from BandLab in this browser that isn't online, or not all of it, except copies. Only one
  * tab sends. A song that somebody opens is left to the open song (`room.ts`), which goes on where this stopped.
  */
 import { create } from 'zustand';
@@ -58,7 +58,8 @@ async function look(): Promise<Waiting[]> {
   const unfinished = JSON.parse(localStorage.getItem('openlab:library') ?? '[]') as string[];
   const coming = new Set(originals.filter((o) => o.due || (o.done !== 'all' && unfinished.includes(o.revisionId))).map((o) => o.project));
   const linked = new Map(links.map((l) => [l.id, l]));
-  const bandlab = songs.filter((s) => s.about?.isImport);
+  // Copies that somebody made stay here. One that was put online by hand is still sent to its end.
+  const bandlab = songs.filter((s) => s.about?.isImport && (!s.copy || linked.has(s.id)));
   const whose = claim(bandlab.filter((s) => !linked.has(s.id)).map((s) => s.id), me.id);
   const mine = bandlab.filter(({ id }) => { const l = linked.get(id); return l ? l.person === me.id && l.role === 'owner' : whose[id] === me.id; });
   const waiting = mine.map(({ id, about, savedAt }): Waiting => ({ id, link: linked.get(id), coming: coming.has(id), at: about?.cameAt ?? savedAt }))
@@ -85,6 +86,8 @@ export function stir(): void {
 class Pause extends Error {
   constructor(readonly rest: Rest) { super(rest.text ?? rest.why); }
 }
+/** They may fill only a part of the space, and the rest is for sharing by hand. */
+const SHARE = 'Songs that go online by themselves have filled their part of the shared space. Sharing one by hand still works.';
 const inAnHour = (why: Rest['why'], text?: string): Pause => new Pause({ why, text, until: Date.now() + HOUR });
 /** Looked at every hour, because no clock is certain, and somebody may give room back. */
 const tomorrow = (again: number, total: number): Pause => new Pause({ why: 'day', again, total, until: Date.now() + Math.min(Math.max(again - Date.now(), pace.wait), HOUR) });
@@ -109,29 +112,35 @@ async function send({ id, link }: Waiting, me: Me, signal: AbortSignal): Promise
     const file = await localSound(asset);
     if (file) left.push({ asset, file }); else if (used.has(asset)) throw new Error('One of its sounds is missing here.');
   }
+  const size = left.reduce((sum, x) => sum + x.file.size, 0);
+  const full = (stored: number, total: number): Pause => inAnHour('full', stored + size <= total ? SHARE : undefined);
   let limit = 0;
   if (left.length || !link) {
-    const { used: stored, total, day } = await room();
+    const { used: stored, total, queued = total, day } = await room();
     // An older doorman doesn't know the limit, so nothing goes to it.
     if (!day) throw inAnHour('line');
     limit = day.total;
-    const size = left.reduce((sum, x) => sum + x.file.size, 0);
-    if (stored >= fullAt || (!link && stored + size > total)) throw inAnHour('full');
+    if (stored >= fullAt || (!link && stored + size > queued)) throw full(stored, total);
     fullAt = Infinity;
     // Packed they are smaller, so the doorman has the last word. A song that is more than half a day's worth begins when half is left.
     if (!link && day.used + Math.min(size, day.total / 2) > day.total) throw tomorrow(day.again, day.total);
   }
   signal.throwIfAborted();
   const at = link ?? await putThere(project, me);
-  // Put online by hand in this very moment.
-  if (!at) return;
+  // Put online by hand in this very moment, or it was there from another computer, which sends the sounds.
+  if (!at?.unsent) return;
 
   const own = new AbortController();
   const both = AbortSignal.any([signal, own.signal]);
   const work = async () => {
     // Opened since it was chosen.
     if ((await openAnywhere()).has(id)) throw new DOMException('The song was opened.', 'AbortError');
-    const one = async () => { for (let x = left.shift(); x && !both.aborted; x = left.shift()) await upload(at.song, x.asset, x.file, undefined, both, true); };
+    const one = async () => { 
+      for (let x = left.shift(); x && !both.aborted; x = left.shift()) {
+        if (!(await db.list()).some((p) => p.id === id)) throw new Error('The song was deleted.');
+        await upload(at.song, x.asset, x.file, undefined, both, true);
+      }
+    };
     // Two at a time: each may need a packed copy of the file in memory.
     await Promise.all([one(), one()]);
     both.throwIfAborted();
@@ -143,8 +152,9 @@ async function send({ id, link }: Waiting, me: Me, signal: AbortSignal): Promise
     own.abort(e);
     if (e instanceof Refused && e.status === 429 && e.again) throw tomorrow(e.again, limit);
     if (e instanceof Refused && e.status === 507) {
-      fullAt = await room().then((r) => r.used, () => Infinity);
-      throw inAnHour('full');
+      const now = await room().catch(() => null);
+      fullAt = now?.used ?? Infinity;
+      throw now ? full(now.used, now.total) : inAnHour('full');
     }
     throw e;
   }
@@ -152,24 +162,17 @@ async function send({ id, link }: Waiting, me: Me, signal: AbortSignal): Promise
 }
 
 async function putThere(project: Parameters<typeof begin>[0], me: Me): Promise<Link | null> {
-  const { making } = choiceOf(me.id);
-  // The answer may have got lost, or this tab closed before it came. With the same key there is still only one.
-  const key = making?.id === project.id ? making.key : crypto.randomUUID();
-  choose(me.id, { making: { id: project.id, key } });
   // Or the line to the database would stay open for as long as the studio does.
   const free = holdLine(await client());
   try {
-    const link = await begin(project, me, crypto.randomUUID(), key);
-    if (link) useOnline.setState((s) => (s.me?.id === me.id ? { songs: s.songs && [{ id: link.song, name: link.name, owner: me.name!, role: 'owner', at: Date.now() }, ...s.songs] } : s));
-    choose(me.id, { making: undefined });
+    const link = (await begin(project, me, crypto.randomUUID(), false))?.link;
+    if (!link) return null;
+    // One that was there may be on the list already. The list is new either way, so that the Library finds the two are one.
+    useOnline.setState((s) => (s.me?.id === me.id ? { songs: s.songs && [...(s.songs.some((x) => x.id === link.song) ? [] : [{ id: link.song, name: link.name, owner: me.name!, role: 'owner' as const, at: Date.now() }]), ...s.songs] } : s));
     return link;
   } catch (e) {
-    if (e instanceof Refused && e.status < 500) {
-      choose(me.id, { making: undefined });
-      // As many songs as one may have, or not invited any more. It would be the same for the next one.
-      throw inAnHour('full', e.message);
-    }
-    throw e;
+    // As many songs as one may have, or not invited any more. It would be the same for the next one.
+    throw e instanceof Refused && e.status < 500 ? inAnHour('full', e.message) : e;
   } finally { free(); }
 }
 

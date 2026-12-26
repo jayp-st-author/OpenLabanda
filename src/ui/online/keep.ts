@@ -94,8 +94,8 @@ export const keep = {
 // --- Songs from BandLab that go online by themselves -------------------------------------------
 
 const BANDLAB = 'openlab:bandlab-online';
-/** What somebody chose in this browser. `told`: they know of it, and nothing is sent before. `making`: with which key a song was last asked for, until the answer is known. */
-export interface Choice { on: boolean; told: boolean; paused: boolean; making?: { id: Id; key: string } }
+/** What somebody chose in this browser. `told`: they know of it, and nothing is sent before. `making`: the song from BandLab that was last asked for, whose answer may have got lost. */
+export interface Choice { on: boolean; told: boolean; paused: boolean; making?: Id }
 /** `songs`: whose each is, so that it never goes up under another account. Empty: it was taken offline, or is somebody else's, and stays here. */
 interface Bandlab { people: Record<string, Partial<Choice>>; songs: Record<Id, string> }
 const bandlab = (): Bandlab => {

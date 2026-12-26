@@ -4,8 +4,8 @@ const LIMIT = 1_000_000_000;
 /** `there`: how much of it had already arrived for good. */
 export type Progress = (done: number, total: number, there: number) => void;
 
-/** In bytes, of everybody together. `day`: what was sent today, and when the next day begins. An older doorman doesn't say. */
-export const room = () => ask<{ used: number; total: number; day?: { used: number; total: number; again: number } }>('room');
+/** In bytes, of everybody together. `queued`: how much of `total` songs that go online by themselves may fill. `day`: what was sent today, and when the next day begins. An older doorman doesn't say. */
+export const room = () => ask<{ used: number; total: number; queued?: number; day?: { used: number; total: number; again: number } }>('room');
 /** The owner's app asks after saving a state without this sound. The doorman checks every version first. */
 export const dropSound = (song: string, asset: string) => ask<{ dropped: boolean }>('drop', { song, asset });
 /** `ready`: all of it is there. */

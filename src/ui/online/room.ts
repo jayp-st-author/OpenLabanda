@@ -1,20 +1,23 @@
 /** The open song while it is also online: edits, sounds, messages and people going to and fro. */
-import { newId } from '../../model/ops.ts';
+import { hashed, songHash } from '../../import/bandlab/song.ts';
+import { isAsImported, newId } from '../../model/ops.ts';
 import type { Id, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { type Message, post } from '../../online/chat.ts';
+import { Refused } from '../../online/client.ts';
 import { goLive, type Live, MESSAGES } from '../../online/live.ts';
 import { deleteSong, dropOldVersions, newSong, openSong, removeMember, type Role, saveVersion, type SongPerson, songs, version } from '../../online/songs.ts';
 import { download, dropSound, type OnlineSound, sounds, upload } from '../../online/sounds.ts';
 import { diff } from '../../share/changes.ts';
 import type { Kept } from '../../share/session.ts';
+import { openAnywhere, type Original } from '../../storage/db.ts';
 import { usedAssets } from '../../storage/validate.ts';
 import { edit, song } from '../actions.ts';
 import { db, syncPlayer, toast, transport, useTransportState } from '../session.ts';
 import { openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
 import { keepFile, unsavedSounds } from '../sounds.ts';
 import { messageOf, toastError } from '../toast.ts';
-import { keep, type Link, type Outgoing, stayOffline } from './keep.ts';
+import { choiceOf, choose, keep, type Link, type Outgoing, stayOffline } from './keep.ts';
 import { colorsOf, type Me, setRoom, type Stuck, stuckText, useOnline } from './state.ts';
 
 /** This tab's own place for unsent edits. While it is held, no other tab goes on with what is in it. */
@@ -525,16 +528,64 @@ export async function sizeOf(project: Project): Promise<number> {
   return files.reduce((sum, f) => sum + (f?.size ?? 0), 0);
 }
 
+/** Which song of BandLab's it is, the same on every computer. Songs from before the import kept that have it in their original. */
+async function bandlabSong({ id, origin }: Project, original?: Original): Promise<string | undefined> {
+  if (!origin) return undefined;
+  return origin.song ?? (original && await songHash(JSON.parse(await original.revision.text()))) ?? hashed(origin.revisionId || id);
+}
+/** Whether nothing would be lost if what is online took the place of this one: nobody changed it here, and it isn't a newer one from BandLab. */
+async function canGo(project: Project, there: Project, original?: Original): Promise<boolean> {
+  if (Date.parse(project.origin?.modifiedAt ?? '') > Date.parse(there.origin?.modifiedAt ?? '')) return false;
+  return isAsImported(project) || (!!original && await db.standing(original) === 'free');
+}
+
 /**
  * Puts a song online without its sounds and remembers that here, under `slot`. One at a time, so that a song that goes up
- * by itself and by hand at once isn't there twice. Null: it already is.
+ * by itself and by hand at once isn't there twice. A song from BandLab that is online from another computer isn't put there
+ * again: this one becomes that one, or stays a song of its own when it was changed here. `there`: it was online before.
+ * Null: nothing was done, because it already belongs to one online or stays here.
  */
-export function begin(project: Project, me: Pick<Me, 'id'>, slot: string, key?: string): Promise<Link | null> {
-  const once = async (): Promise<Link | null> => {
-    if ((await keep.links()).some((l) => l.id === project.id) && (await keep.slots(project.id)).length) return null;
-    const link: Link = { id: project.id, song: await newSong(project, me.id, key), person: me.id, name: project.name, role: 'owner', messages: [], seen: 0, unsent: true, unopened: true };
-    await keep.put(link, slot, fresh(project, 0));
-    return link;
+export function begin(project: Project, me: Pick<Me, 'id'>, slot: string, byHand: boolean): Promise<{ link: Link; there: boolean } | null> {
+  const { id } = project;
+  const put = async (song: string, more: Partial<Link>, state: Kept, there: boolean) => {
+    const link: Link = { id, song, person: me.id, name: project.name, role: 'owner', messages: [], seen: 0, ...more };
+    await keep.put(link, slot, state);
+    return { link, there };
+  };
+  const mine = { unsent: true, unopened: true };
+  const once = async () => {
+    if ((await keep.links()).some((l) => l.id === id) && (await keep.slots(id)).length) return null;
+    const [list, originals] = await Promise.all([db.list(), db.originals()]);
+    const here = list.find((p) => p.id === id);
+    if (!here && !byHand) throw new Error('The song was deleted.');
+    const original = originals.find((o) => o.project === id);
+    // Those from before copies were marked are known by the original that belongs to another song.
+    const copy = here?.copy || (!original && !!project.origin && originals.some((o) => o.revisionId === project.origin!.revisionId && list.some((p) => p.id === o.project)));
+    if (copy && !byHand) { stayOffline(id); return null; }
+    const key = copy ? undefined : await bandlabSong(project, original);
+    const begun = choiceOf(me.id).making === id;
+    if (key) choose(me.id, { making: id });
+    const asNew = async () => put((await newSong(project, me.id)).song, mine, fresh(project, 0), false);
+    let made: Awaited<ReturnType<typeof newSong>>;
+    try { made = await newSong(project, me.id, key, begun); } catch (e) {
+      // It is still being taken offline.
+      if (key && byHand && e instanceof Refused && e.status === 503) return asNew();
+      throw e;
+    }
+    if (!made.there) return put(made.song, mine, fresh(project, 0), false);
+
+    const at = await openSong(made.song);
+    // Put there from here, but the answer got lost. What was changed since then becomes edits.
+    if (at.number === 0 && at.project.id === id) return put(made.song, mine, fresh(at.project, 0), true);
+    // Looked at only now, because all of this took a while.
+    if (!byHand && (await openAnywhere()).has(id)) throw new DOMException('The song was opened.', 'AbortError');
+    const taken = (await keep.links()).some((l) => l.song === made.song && l.id !== id);
+    if (!taken && await canGo(song().id === id ? song() : await db.load(id), at.project, original)) {
+      return put(made.song, { name: at.project.name }, fresh({ ...at.project, id }, at.number), true);
+    }
+    if (byHand) return asNew();
+    stayOffline(id);
+    return null;
   };
   return navigator.locks ? navigator.locks.request(`openlab-online-beginning ${project.id}`, once) : once();
 }
@@ -548,15 +599,15 @@ export async function putOnline(): Promise<void> {
     if (!await localSound(id)) throw new Error(`The sound "${project.assets[id]?.name ?? id}" is missing, so others couldn't hear the song. Add the file again or remove its clips.`);
   }
   const place = await ownPlace();
-  const link = await begin(project, me, place.slot).catch((e: unknown) => { place.free(); throw e; });
+  const made = await begin(project, me, place.slot, true).catch((e: unknown) => { place.free(); throw e; });
   // Another song may have been opened meanwhile; this one is on the list online then.
-  if (!link || song().id !== project.id) {
+  if (!made || made.there || song().id !== project.id) {
     place.free();
-    // It went online by itself just before.
-    if (!link && song().id === project.id) await openSaved(project.id);
+    // It went online by itself just before, or from another computer.
+    if ((!made || made.there) && song().id === project.id) await openSaved(project.id);
     return;
   }
-  enter({ ...link, unopened: undefined }, fresh(project, 0, song()), place);
+  enter({ ...made.link, unopened: undefined }, fresh(project, 0, song()), place);
   setRoom({ starting: true });
 }
 

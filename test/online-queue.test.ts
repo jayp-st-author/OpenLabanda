@@ -83,18 +83,28 @@ function begin(options?: Parameters<typeof studio>[0]): void {
 const names = (who: Who) => Object.keys(s.database.at(`mine/${who.uid}`) as object ?? {}).map((id) => (s.database.at(`songs/${id}`) as { title: string }).title).sort();
 const wait = { timeout: 10_000, interval: 10 };
 const idle = () => new Promise((done) => { setTimeout(done, 250); });
-/** `day`: the later, the earlier its turn comes. */
-async function fromBandlab(name: string, day = 1, sounds = [`${name} one`, `${name} two`]): Promise<string> {
-  let p: Project = { ...addTrack(newProject(name), newTrack('audio', 'Voice')), origin: { app: 'bandlab', mixdownAssetId: null, importedAt: '2026-01-01T00:00:00Z', modifiedAt: `2026-01-${String(day).padStart(2, '0')}T00:00:00Z`, revisionId: name, people: [], notes: [] } };
+/** `day`: the later, the earlier its turn comes. `version`: BandLab's id of this version of the song. */
+async function fromBandlab(name: string, day = 1, sounds = [`${name} one`, `${name} two`], version = name): Promise<string> {
+  let p: Project = { ...addTrack(newProject(name), newTrack('audio', 'Voice')), origin: { app: 'bandlab', mixdownAssetId: null, importedAt: '2026-01-01T00:00:00Z', modifiedAt: `2026-01-${String(day).padStart(2, '0')}T00:00:00Z`, revisionId: version, people: [], notes: [] } };
   const files = new Map(sounds.map((text) => [text.replaceAll(' ', '-'), new Blob([text], { type: 'audio/mpeg' })]));
   for (const id of files.keys()) p = addRegion({ ...p, assets: { ...p.assets, [id]: { id, name: id, kind: 'audio', ext: 'mp3', duration: 1 } } }, p.tracks[0]!.id, newAudioRegion(id, 0, 1, id));
   // As the import does it.
-  const original = { revisionId: name, title: name, revision: new Blob(['{}']), manifest: {}, files: {}, received: '', done: 'all' as const, due: true, project: null, madeAt: null };
-  for (const [id, blob] of files) await db.changeOriginal(name, () => original, { id, blob });
+  const original = { revisionId: version, title: name, revision: new Blob([JSON.stringify({ id: version, song: { id: `bandlab id of ${name}` } })]), manifest: {}, files: {}, received: '', done: 'all' as const, due: true, project: null, madeAt: null };
+  for (const [id, blob] of files) await db.changeOriginal(version, () => original, { id, blob });
   await db.saveMade(p, original);
   return p.id;
 }
 const start = (who = olga, told = true) => { if (told) choose(who.uid, { told: true }); useOnline.setState({ me: account(who), songs: [] }); off = watchQueue(); };
+/** Another computer with nothing on it, where nobody has signed in yet. */
+async function otherComputer(): Promise<void> {
+  await closeSong();
+  useOnline.setState({ me: null, songs: null });
+  off();
+  for (const l of await keep.links()) await keep.remove(l.id);
+  for (const { id } of await db.list()) { await db.bin(id); await db.delete(id); }
+  kept.clear();
+  puts.length = 0;
+}
 const done = () => expect.poll(() => [useQueue.getState().all > 0, useQueue.getState().waiting.size, useQueue.getState().sending], wait).toEqual([true, 0, null]);
 
 beforeEach(() => {
@@ -281,6 +291,81 @@ it('signing out stops it, and the next account doesn\'t get the songs of the fir
   await expect.poll(() => names(olga), wait).toEqual(['One', 'Two']);
   await done();
   expect(names(stan)).toEqual(['His']);
+});
+
+it('the same library on a second computer becomes the songs that are online, and nothing is sent again', async () => {
+  await fromBandlab('Both');
+  start();
+  await done();
+  const [song] = Object.keys(s.database.at('mine/olga0') as object);
+  await otherComputer();
+  const id = await fromBandlab('Both');
+  start();
+  await done();
+  expect([names(olga), puts, useOnline.getState().songs!.length]).toEqual([['Both'], [], 1]);
+  expect((await keep.links()).map((l) => [l.id, l.song, !!l.unsent])).toEqual([[id, song, false]]);
+  expect(JSON.stringify(s.database.root)).not.toContain('bandlab id of');
+  await openSaved(id);
+  expect([useOnline.getState().room?.song, useStudio.getState().project.id]).toEqual([song, id]);
+  // The tracks are those of the song online, or edits from here would find nothing there.
+  const [key] = Object.keys(s.database.at(`saves/${song}/songs`) as object);
+  const online = JSON.parse(s.database.at(`saves/${song}/songs/${key}`) as string) as Project;
+  expect(useStudio.getState().project.tracks.map((t) => t.id)).toEqual(online.tracks.map((t) => t.id));
+});
+
+it('one that was changed on the second computer, or is newer there, stays a song of its own and isn\'t sent', async () => {
+  await fromBandlab('Changed', 1);
+  await fromBandlab('Newer', 2);
+  await fromBandlab('Older', 3);
+  start();
+  await done();
+  await otherComputer();
+  const changed = await fromBandlab('Changed', 1);
+  await db.save({ ...await db.load(changed), notes: 'mine' });
+  await fromBandlab('Newer', 9, undefined, 'Newer-2');
+  const older = await fromBandlab('Older', 1, undefined, 'Older-0');
+  start();
+  await done();
+  await idle();
+  expect([names(olga), puts, (await keep.links()).map((l) => l.id)]).toEqual([['Changed', 'Newer', 'Older'], [], [older]]);
+  expect((await db.load(changed)).notes).toBe('mine');
+  // Whoever shares it by hand still can, and gets a second one.
+  await openSaved(changed);
+  await putOnline();
+  expect([useStudio.getState().project.notes, names(olga)]).toEqual(['mine', ['Changed', 'Changed', 'Newer', 'Older']]);
+});
+
+it('one that was shared by hand first isn\'t put there again from the second computer, by itself or by hand', async () => {
+  await openSaved(await fromBandlab('Hand'));
+  useOnline.setState({ me: account(olga), songs: [] });
+  await putOnline();
+  expect(names(olga)).toEqual(['Hand']);
+  await otherComputer();
+  await fromBandlab('Hand');
+  start();
+  await done();
+  expect([names(olga), puts]).toEqual([['Hand'], []]);
+});
+
+it('copies that somebody made and deleted songs stay here', async () => {
+  const id = await fromBandlab('First', 1);
+  await db.duplicate(id);
+  await db.save({ ...await db.load((await db.list()).find((x) => x.copy)!.id), notes: 'more' });
+  await db.bin(await fromBandlab('Binned', 5));
+  start();
+  await done();
+  await idle();
+  expect([names(olga), useQueue.getState().all]).toEqual([['First'], 1]);
+});
+
+it('fills only a part of the space, and says that sharing by hand still works', async () => {
+  begin({ total: 100 });
+  await fromBandlab('A', 9, ['A'.repeat(70)]);
+  await fromBandlab('B', 1, ['B'.repeat(20)]);
+  start();
+  await expect.poll(() => useQueue.getState().rest?.why, wait).toBe('full');
+  expect(names(olga)).toEqual(['A']);
+  expect(show(UploadLine, { songs: null }).text()).toContain('Sharing one by hand still works. 1 song waits until there is room, and stays in this browser.');
 });
 
 it('stops when the shared space is full, and asks for room only rarely', async () => {

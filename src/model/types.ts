@@ -96,6 +96,8 @@ export interface RestTrack {
 export interface Origin {
   app: 'bandlab';
   revisionId: string;
+  /** The song there, the same for every version of it, as `songHash` makes it. Absent in songs from before that was kept. */
+  song?: string;
   importedAt: string;
   /** The other app's own finished mix, for comparison. */
   mixdownAssetId: Id | null;

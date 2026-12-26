@@ -528,13 +528,41 @@ describe('sounds', () => {
     const { ask, database } = await people();
     const make = { do: 'create', title: 'Once', key: randomUUID() };
     const [{ body: { song } }, again] = [await ask(olga, make), await ask(olga, make)];
-    expect(again.body).toEqual({ song });
+    expect(again.body).toEqual({ song, since: database.at(`songs/${song}/created`) });
     const { body: { song: theirs } } = await ask(stan, make);
     expect(theirs).not.toBe(song);
     expect(database.at(`songs/${song}/owner`)).toBe('olga0');
     for (const key of ['x', '', 7, null, `${song}/x`]) expect((await ask(olga, { ...make, key })).status).toBe(400);
     await ask(olga, { do: 'delete', song });
     expect((await ask(olga, make)).body).toEqual({ song });
+  });
+
+  test('two devices that ask with the same key in one moment: one made it, and one that was cut off is put right', async () => {
+    const { ask, database } = await people();
+    const make = { do: 'create', title: 'Once', key: randomUUID() };
+    const got = await Promise.all(Array.from({ length: 4 }, () => ask(olga, make)));
+    expect(new Set(got.map((x) => x.body.song)).size).toBe(1);
+    expect(got.filter((x) => x.body.since === undefined)).toHaveLength(1);
+    const { song } = got[0]!.body;
+    delete (database.root.members as Record<string, unknown>)[song];
+    expect((await ask(olga, make)).body.since).toBeGreaterThan(0);
+    expect(database.at(`members/${song}`)).toEqual({ olga0: { role: 'owner', name: 'Olga' } });
+    (database.root.songs as Record<string, Record<string, unknown>>)[song]!.gone = true;
+    expect((await ask(olga, make)).status).toBe(503);
+  });
+
+  test('songs in the queue fill at most 80 % of the space, and sharing by hand gets the rest', async () => {
+    const s = await people({ total: 1000 });
+    const queued = { queued: true };
+    expect((await s.ask(stan, { do: 'room' })).body).toMatchObject({ total: 1000, queued: 800 });
+    // Several at once can't pass it either.
+    const got = await Promise.all(Array.from({ length: 5 }, (_, i) => reserve(s, i % 2 ? olga : ed, s.song, `a${i}`, bytes(400, i + 1), queued)));
+    expect(got.map((x) => x.status).sort()).toEqual([200, 200, 507, 507, 507]);
+    const no = await reserve(s, ed, s.song, 'b', bytes(1), queued);
+    expect([no.status, no.body.error]).toEqual([507, expect.stringContaining('sharing one by hand still works')]);
+    expect((await reserve(s, ed, s.song, 'c', bytes(200))).status).toBe(200);
+    // Now it really is full, and nothing else is said.
+    expect((await reserve(s, ed, s.song, 'd', bytes(1), queued)).body.error).toContain('The shared space is full');
   });
 
   test('many at once are all counted', async () => {
@@ -1264,7 +1292,7 @@ describe('copies', () => {
     const { ask, publish, database, save } = s;
     const voice = newTrack('audio', 'Voice');
     const plain = addRegion(addTrack({ ...newProject('Ours'), assets: { 'voice.1': { id: 'voice.1', name: 'Voice', kind: 'audio', ext: 'wav' } } }, voice), voice.id, newAudioRegion('voice.1', 0, 1, 'Voice'));
-    const p = { ...plain, origin: { app: 'bandlab' as const, revisionId: 'secret-revision', importedAt: '2026-01-01', mixdownAssetId: null, notes: [{ level: 'info' as const, trackId: null, text: 'Secret note' }], people: ['Secret Person'] } };
+    const p = { ...plain, origin: { app: 'bandlab' as const, revisionId: 'secret-revision', song: 'secret-song', importedAt: '2026-01-01', mixdownAssetId: null, notes: [{ level: 'info' as const, trackId: null, text: 'Secret note' }], people: ['Secret Person'] } };
     await save({ ...p, exactMix: { assetId: 'voice.1', delay: 0, signature: '', masterVolume: 1, untouched: p } });
     const { body: { id } } = await publish({ copy: true });
     expect(JSON.stringify(database.at('masters'))).not.toMatch(/secret/i);

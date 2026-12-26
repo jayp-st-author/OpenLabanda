@@ -44,15 +44,26 @@ export const removeMember = (song: string, who: string) => ask<{ links?: number 
 export const deleteSong = (song: string) => ask('delete', { song });
 export const setTitle = (song: string, title: string) => ask('title', { song, title });
 
-/** Puts a song online without its sounds. Send those with `upload`. `as`: only while that person is signed in. The same `key` never makes a second one. */
-export async function newSong(doc: Project, as?: string, key?: string): Promise<string> {
+/** In ms. Whoever put a song online without what is in it won't come back to it after this long. */
+const LEFT = 3_600_000;
+/**
+ * Puts a song online without its sounds. Send those with `upload`. `as`: only while that person is signed in. The same
+ * `key` never makes a second one: `there` says that it was online before, and nothing in it is changed. `begun`: this
+ * browser asked for it earlier and may not have heard the answer.
+ */
+export async function newSong(doc: Project, as?: string, key?: string, begun = false): Promise<{ song: string; there: boolean }> {
   const project = checkShared(doc);
-  const { song } = await ask<{ song: string }>('create', { title: project.name, ...(key && { key }) }, { as });
+  const { song, since } = await ask<{ song: string; since?: number }>('create', { title: project.name, ...(key && { key }) }, { as });
+  if (since !== undefined) {
+    if (await read(`saves/${song}/base/key`)) return { song, there: true };
+    // ponytail: two that find the same one left behind in the same second would both fill it. The doorman would have to say who may.
+    if (!begun && since > Date.now() - LEFT) throw new Error('This song is just going online from another device. Try again later.');
+  }
   try { await saveVersion(song, { project, number: 0 }); } catch (e) {
     await deleteSong(song).catch(() => {});
     throw e;
   }
-  return song;
+  return { song, there: false };
 }
 
 // --- Versions --------------------------------------------------------------------------------

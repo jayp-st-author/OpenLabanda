@@ -23,6 +23,8 @@ export interface ProjectInfo {
   /** When it first was in this browser. Like `about`, songs from before the Library had them get theirs from `fillAbout`. */
   createdAt?: number;
   about?: SongAbout;
+  /** Somebody made it with Duplicate. */
+  copy?: true;
 }
 
 export interface VersionInfo extends ProjectInfo {
@@ -263,7 +265,7 @@ export class ProjectDb {
   /** Projects, the last saved first. */
   async list(): Promise<ProjectInfo[]> {
     const all = await this.transact('readonly', (s) => this.infos(s));
-    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt, createdAt, about }) => ({ id, name, savedAt, createdAt, about }));
+    return all.filter((i) => i.of === null && !i.deletedAt).sort((a, b) => b.savedAt - a.savedAt).map(({ id, name, savedAt, createdAt, about, copy }) => ({ id, name, savedAt, createdAt, about, ...(copy && { copy }) }));
   }
 
   /** Deleted songs that can still come back, the last deleted first, and the bytes of audio only they use. */
@@ -325,7 +327,7 @@ export class ProjectDb {
     if (of === null) {
       const old = await result(s('info').get(id)) as Info | undefined;
       // Of a song from before that was noted, when it was saved last is the oldest that is known here.
-      Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project, asCame) } satisfies Partial<Info>);
+      Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project, asCame), ...(old?.copy && { copy: true }) } satisfies Partial<Info>);
     }
     s('info').put(info, id);
     s('projects').put(project, id);
@@ -383,6 +385,7 @@ export class ProjectDb {
       if (!project) throw gone();
       const copy = { ...project, id: newId(), name: name ?? `${project.name} copy` };
       await this.write(s, copy, null, '');
+      s('info').put({ ...await result(s('info').get(copy.id)) as Info, copy: true }, copy.id);
       return copy;
     });
   }

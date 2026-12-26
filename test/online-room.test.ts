@@ -10,7 +10,7 @@ const server = vi.hoisted(() => ({
   files: [] as OnlineSound[], songs: 0, lines: [] as { onLine(up: boolean): void }[], posted: [] as string[],
   upload: async (_asset: string): Promise<void> => {}, post: async (_text: string): Promise<void> => {},
 }));
-vi.mock('../src/online/songs.ts', async (real) => ({ ...await real<object>(), newSong: async () => `song ${++server.songs}` }));
+vi.mock('../src/online/songs.ts', async (real) => ({ ...await real<object>(), newSong: async () => ({ song: `song ${++server.songs}`, there: false }) }));
 vi.mock('../src/online/chat.ts', async (real) => ({ ...await real<object>(), post: async (song: string, _me: unknown, text: string) => { server.posted.push(`${song}: ${text}`); await server.post(text); } }));
 vi.mock('../src/online/sounds.ts', () => ({ sounds: async () => server.files, upload: async (_song: string, asset: string) => server.upload(asset), download: async () => new Blob(['sound']), room: vi.fn() }));
 vi.mock('../src/online/live.ts', () => ({
