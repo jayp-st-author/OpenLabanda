@@ -20,7 +20,7 @@ import { closeSounds, useSounds } from './state.ts';
 export const useBeat = create<{ id: string | null; playing: boolean }>(() => ({ id: null, playing: false }));
 
 /** A second player beside the song's, so a beat plays at once, can be moved in, and never touches the open song. */
-const own = new Player(new AudioStore(async () => undefined), { context: player.ctx });
+const own = new Player(new AudioStore(async () => undefined), { context: player.ctx, safe: player.safe });
 let shown: Project | null = null;
 let request = 0;
 own.onEnded = () => { own.seek(0); useBeat.setState({ playing: false }); };

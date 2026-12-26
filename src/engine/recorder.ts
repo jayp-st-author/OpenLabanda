@@ -117,6 +117,11 @@ export class Recorder {
   onLost: (() => void) | null = null;
 
   private readonly ctx: AudioContext;
+  /**
+   * Seconds that the context works out at once, when that is a lot. What comes in waits until so much is there, and no
+   * browser counts that: `outputLatency` is only the way out, and the input's `latency` ends before it.
+   */
+  private readonly buffer: number;
   private stream: MediaStream | null = null;
   private source: AudioNode | null = null;
   private capture: AudioWorkletNode | null = null;
@@ -134,8 +139,9 @@ export class Recorder {
   private request = 0;
 
   /** Use the player's context, so recordings and playback share a clock. */
-  constructor(ctx: AudioContext) {
+  constructor(ctx: AudioContext, buffer = 0) {
     this.ctx = ctx;
+    this.buffer = buffer;
   }
 
   /** Inputs to choose from. Browsers only tell their names once the microphone has been allowed. */
@@ -247,7 +253,7 @@ export class Recorder {
   /** Seconds from the mixer to the ears, and from the input back to here, as far as the equipment says. */
   get reported(): number {
     const settings = this.stream?.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined;
-    return (this.ctx.outputLatency || this.ctx.baseLatency || 0) + (settings?.latency ?? 0);
+    return (this.ctx.outputLatency || this.ctx.baseLatency || 0) + (settings?.latency ?? 0) + this.buffer;
   }
   /** The same with the correction, which is how much earlier recordings are moved. */
   get latency(): number { return Math.max(0, this.reported + this.calibration); }
@@ -285,10 +291,10 @@ export class Recorder {
       const { latency } = this;
       this.ended = { blocks: recorded, latency };
       const until = ctx.currentTime + latency + TAIL;
-      // A busy computer's sound clock falls behind the other one. Once it stands still, nothing more will come.
+      // A busy computer's sound clock falls behind the other one. Once it stands still for longer than one buffer, nothing more will come.
       for (let was = -1; ctx.currentTime < until && ctx.currentTime > was;) {
         was = ctx.currentTime;
-        await new Promise((r) => setTimeout(r, Math.max(50, Math.ceil((until - was) * 1000))));
+        await new Promise((r) => setTimeout(r, Math.max(50, this.buffer * 1500, Math.ceil((until - was) * 1000))));
       }
       await new Promise<void>((resolve) => {
         capture.port.onmessage = ({ data }) => { if (data === 'done') resolve(); else this.receive(data); };

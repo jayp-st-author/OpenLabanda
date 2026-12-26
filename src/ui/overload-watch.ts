@@ -5,7 +5,8 @@ import { isOn } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import type { Id, Project, Track } from '../model/types.ts';
 import { canFreeze, freezeTrack } from './freeze.ts';
-import { player, toast, toastError, useTransportState } from './session.ts';
+import { switchSafeSound } from './safe-sound.ts';
+import { player, toast, toastError, useTransportState, wantsSafeSound } from './session.ts';
 import { useWork } from './toast.ts';
 
 /** Milliseconds of playing before it counts, because getting everything ready takes its own time. */
@@ -74,7 +75,10 @@ export function watchOverload(): () => void {
     const track = adviceOnly || player.heardMix ? null : costliest(project);
     hide = toast({
       text: track ? TEXT : `${TEXT} Turn some effects off, or close other programs.`,
-      actions: track ? [{ label: `Freeze “${track.name}”`, run: () => { freezeTrack(track.id).catch(toastError); } }] : [],
+      actions: [
+        ...(track ? [{ label: `Freeze “${track.name}”`, run: () => { freezeTrack(track.id).catch(toastError); } }] : []),
+        ...(wantsSafeSound() ? [] : [{ label: 'Turn on safe sound', run: () => { switchSafeSound(true).catch(toastError); } }]),
+      ],
       closed: () => closed.set(project.id, (closed.get(project.id) ?? 0) + 1),
     });
   }

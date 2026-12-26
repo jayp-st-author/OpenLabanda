@@ -23,9 +23,9 @@ What we want to build, and what we don't, is in [docs/scope.md](docs/scope.md). 
 | [Mixing and mastering](#mixing-and-mastering) | 10 | 1 | 3 | 0 | 14 |
 | [Exporting](#exporting) | 5 | 2 | 0 | 0 | 7 |
 | [Sharing and working together](#sharing-and-working-together) | 6 | 7 | 0 | 0 | 13 |
-| [Phones](#phones) | 3 | 2 | 1 | 0 | 6 |
+| [Phones](#phones) | 3 | 3 | 0 | 0 | 6 |
 | [Later](#later) | 1 | 1 | 2 | 2 | 6 |
-| **All** | 153 | 19 | 6 | 12 | 190 |
+| **All** | 153 | 20 | 5 | 12 | 190 |
 
 ## Milestones
 
@@ -283,7 +283,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Automation on a phone | ✅ | Arm a track while playing, or tap the line to add points, drag to move and tap a point to see its value or delete it. Tests. |
 | Looper | ✅ | On computers and phones. 16 pads: the 8 loops of a pack and 8 of your own. They start and stop on the bar, and what you play goes into the song as clips. Tests; tried by hand in the browser, nobody has judged it by ear yet. |
 | Performance effects for the looper: filter and gate pads, stutter, tape stop | ✅ | Two fields and three buttons over the pads, for mouse, finger and keyboard, with Hold. What you record gets them as effects with automation, except the tape stop. Tests; looked at in a browser. |
-| A safe sound mode for Android phones with trouble | ⬜ |  |
+| A safe sound mode for Android phones with trouble | 🟡 | Safe sound in the song menu gives the device more time, on phones and computers. Nobody has tried it on a real phone yet. Tests. |
 
 ## Later
 

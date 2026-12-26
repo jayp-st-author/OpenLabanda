@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Safe sound, in the song menu: gives your phone or computer more time to work out the sound, so playback has fewer gaps and crackles. Playing live answers later. It is kept for this device only.
 - When a song needs more than your computer can do at once and playback has gaps, a message says so and offers to freeze the track that costs the most.
 - Delete your account, in the account menu under Your account. Everything of yours that is online goes, and the songs in your browser stay.
 - Report a published song that shouldn't be there, on its page.

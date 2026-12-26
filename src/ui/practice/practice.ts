@@ -24,7 +24,7 @@ export const STEP = 0.05;
 /** Shorter ones would come round before the next is ready. */
 const SHORTEST = 0.25;
 /** Seconds between asking for a sound and hearing it. */
-const LEAD = 0.05;
+const LEAD = 0.05 + player.buffer;
 /** Milliseconds a slider has to rest before its value is worked out. */
 const REST = 150;
 
@@ -218,7 +218,7 @@ function placeAt({ rounds, stretch }: Chain, time: number): number {
 /** What is heard right now, in seconds of the song. */
 export const practicePosition = (): number => {
   const { stretch } = usePractice.getState();
-  return chain ? Math.max(chain.stretch.start, placeAt(chain, player.ctx.currentTime - player.outputLatency)) : stretch.start;
+  return chain ? Math.max(chain.stretch.start, placeAt(chain, player.heard)) : stretch.start;
 };
 
 function failed(e: unknown): void {

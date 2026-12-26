@@ -3,7 +3,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { Track } from '../src/model/types.ts';
 import { studio, ui } from './ui-kit.ts';
 
-const { freezeTrack } = vi.hoisted(() => ({ freezeTrack: vi.fn(async (_id: string) => {}) }));
+const { freezeTrack, switchSafeSound } = vi.hoisted(() => ({ freezeTrack: vi.fn(async (_id: string) => {}), switchSafeSound: vi.fn(async (_on: boolean) => {}) }));
+vi.mock('../src/ui/safe-sound.ts', () => ({ switchSafeSound }));
 vi.mock('../src/ui/freeze.ts', async (load) => ({ ...await load<typeof import('../src/ui/freeze.ts')>(), freezeTrack }));
 
 let watch: typeof import('../src/ui/overload-watch.ts');
@@ -23,6 +24,7 @@ beforeAll(async () => {
 const state = () => ui.session.useTransportState;
 const toasts = () => ui.toast.useToasts.getState().toasts;
 const pass = (seconds: number) => { for (let i = 0; i < seconds * 10; i++) { ctx.heard += 0.1 * speed; vi.advanceTimersByTime(100); } };
+const labels = (t: ReturnType<typeof toasts>[number]) => t.actions!.map((a) => a.label);
 const close = () => { const t = toasts()[0]!; ui.toast.dismissToast(t.id); t.closed!(); };
 const change = (name: string, by: Partial<Track>) => studio().edit('Test', (p) => ({ ...p, tracks: p.tracks.map((t) => (t.name === name ? { ...t, ...by } : t)) }));
 const effect = (type: string, bypass = false) => ({ id: type, type, bypass, params: {} });
@@ -44,9 +46,19 @@ describe('playback that falls behind', () => {
   it('is said once, with the track to freeze', () => {
     speed = 0.9;
     pass(30);
-    expect(toasts().map((t) => [t.text, t.actions!.map((a) => a.label)])).toEqual([['This song needs more than this computer can do at once, so playback has gaps.', ['Freeze “Vocals”']]]);
+    expect(toasts().map((t) => [t.text, t.actions!.map((a) => a.label)])).toEqual([['This song needs more than this computer can do at once, so playback has gaps.', ['Freeze “Vocals”', 'Turn on safe sound']]]);
     toasts()[0]!.actions![0]!.run();
     expect(freezeTrack).toHaveBeenCalledWith(studio().project.tracks.find((t) => t.name === 'Vocals')!.id);
+  });
+  it('offers safe sound, and is as before once that is on', () => {
+    speed = 0.9;
+    pass(15);
+    toasts()[0]!.actions![1]!.run();
+    expect(switchSafeSound).toHaveBeenCalledWith(true);
+    ui.session.chooseSafeSound(true);
+    pass(75);
+    expect(labels(toasts()[0]!)).toEqual(['Freeze “Vocals”']);
+    ui.session.chooseSafeSound(false);
   });
   it('comes again after a minute, but not after it was closed twice in this song', () => {
     speed = 0.9;
@@ -65,7 +77,7 @@ describe('playback that falls behind', () => {
     pass(1);
     speed = 0.9;
     pass(15);
-    expect(toasts().map((t) => [t.text.endsWith('Turn some effects off, or close other programs.'), t.actions])).toEqual([[true, []]]);
+    expect(toasts().map((t) => [t.text.endsWith('Turn some effects off, or close other programs.'), labels(t)])).toEqual([[true, ['Turn on safe sound']]]);
   });
   it('is only said after a recording, without anything that changes the song', () => {
     state().setState({ recording: true });
@@ -75,7 +87,7 @@ describe('playback that falls behind', () => {
     state().setState({ recording: false, finishing: true, playing: false });
     expect(toasts()).toEqual([]);
     state().setState({ finishing: false });
-    expect(toasts().map((t) => t.actions)).toEqual([[]]);
+    expect(toasts().map(labels)).toEqual([['Turn on safe sound']]);
   });
   it('takes its button away when a recording begins', () => {
     speed = 0.9;

@@ -32,7 +32,8 @@ import { openNewTrack } from './NewTrack.tsx';
 import { AccountButton, ChatButton, Faces, hiddenItems, ShareButton, useLine } from './online/Account.tsx';
 import { beatsLeft, toggleRecording } from './recording.ts';
 import { isLearning, useRestFailed, useRestProgress } from './rest-watch.ts';
-import { db, onFrame, player, transport, useTransportState, useView } from './session.ts';
+import { db, onFrame, player, transport, useTransportState, useView, wantsSafeSound } from './session.ts';
+import { switchSafeSound } from './safe-sound.ts';
 import { playOrStop, toStart } from './shortcuts.ts';
 import { closeSong, duplicateSong, keepVersion, newSong, openSaved, saveBundle, saveNow, useApp } from './song.ts';
 import { toggleSounds } from './sounds/state.ts';
@@ -84,6 +85,10 @@ function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuI
     { label: 'Practice', icon: 'metronome', run: () => run(import('./practice/PracticeDialog.tsx').then((p) => p.openPractice())) },
     { label: 'Voice training', icon: 'mic', run: () => run(import('./voice/VoiceDialog.tsx').then((v) => v.openVoice())) },
     { label: 'MIDI controls', icon: 'effects', ...(useMapping.getState().on && { checked: true }), run: toggleMapping },
+    {
+      label: 'Safe sound', icon: 'speaker', about: 'Fewer gaps and crackles, but playing live answers later', ...(wantsSafeSound() && { checked: true }),
+      run: () => run(switchSafeSound(!wantsSafeSound())),
+    },
     { label: 'Keyboard shortcuts', icon: 'keys', shortcut: showKeys('Ctrl+/'), run: () => showDialog(<ShortcutsDialog />) },
     'line',
     ...hiddenItems(),

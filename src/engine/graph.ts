@@ -58,6 +58,8 @@ export const realDeps: GraphDeps = { buildChain, createAutoPitch, instrumentById
 
 export interface GraphOptions {
   deps?: GraphDeps;
+  /** See `Player.buffer`. */
+  buffer?: number;
   /** Build only these tracks. */
   onlyTracks?: Id[];
   /** Apply mastering and the master volume; on unless set to false. */
@@ -594,7 +596,7 @@ class Strip {
     const freed = (key: string) => free(key) && !!lanePoints(old, key);
 
     if (free(lane.volume) && (next.volume !== old.volume || freed(lane.volume))) glide(this.fader.gain, next.volume, now);
-    if (lanePoints(next, lane.pan)) this.movePan(old.pan, now + LEAD);
+    if (lanePoints(next, lane.pan)) this.movePan(old.pan, now + this.graph.lead);
     else if (next.pan !== old.pan || freed(lane.pan)) this.setPan(next.pan, now);
     if (next.sends !== old.sends || next.automation !== old.automation) {
       this.setSends();
@@ -611,7 +613,7 @@ class Strip {
         // others go on until the new ones begin, or a lane would stand still while a knob is turned.
         const gone = next.effects.some((e) => Object.keys(e.params).some((key) => freed(lane.effect(e.id, key))));
         if (gone) for (const { chain } of this.chains) chain.cancel?.(now);
-        else this.cancel(now + LEAD);
+        else this.cancel(now + this.graph.lead);
       }
       if (next.fxMix !== old.fxMix) if (free(lane.fxMix)) this.mixing?.setMix(next.fxMix);
       for (const e of next.effects) {
@@ -704,6 +706,8 @@ const silence = (channels: number, frames: number) => Array.from({ length: chann
 export class Graph {
   readonly ctx: BaseAudioContext;
   readonly deps: GraphDeps;
+  /** Seconds ahead at which a change begins, so that the context hasn't passed it by the time all of it is planned. */
+  readonly lead: number;
   readonly options: GraphOptions;
   readonly audio: AudioSource;
   readonly dry: GainNode;
@@ -766,6 +770,7 @@ export class Graph {
     this.audio = audio;
     this.options = options;
     this.deps = options.deps ?? realDeps;
+    this.lead = LEAD + (options.buffer ?? 0);
     this.dry = new GainNode(ctx);
     this.sum = new GainNode(ctx);
     this.live = new GainNode(ctx);
@@ -843,7 +848,7 @@ export class Graph {
   private joinRest(): void {
     const { rest, ctx } = this;
     const key = rest ? `${rest.rest.assetId} ${this.restWait}` : '';
-    if (key !== this.restKey) for (const run of this.runs) run.restartRest(ctx.currentTime + LEAD);
+    if (key !== this.restKey) for (const run of this.runs) run.restartRest(ctx.currentTime + this.lead);
     this.restKey = key;
     this.keepRest();
     if (rest) void this.listen();
@@ -932,7 +937,7 @@ export class Graph {
     this.playable = this.options.render && !usableMix(this.project) ? null : finishedMix(this.project, this.audio, this.options);
     const { playable } = this;
     const key = playable ? `${playable.mix.assetId} ${playable.mix.delay} ${this.latency}` : '';
-    if (key !== this.playableKey) for (const run of this.runs) run.restartMix(now + LEAD);
+    if (key !== this.playableKey) for (const run of this.runs) run.restartMix(now + this.lead);
     this.playableKey = key;
     this.fits = !!playable && !!usableMix(this.project);
     const heard = !this.tracksFirst && this.fits && playable;
@@ -1122,8 +1127,8 @@ export class Graph {
     // Sound reaches the buses at another time when the tracks' latency changes.
     const unsynced = trackLatency === this.trackLatency ? newBuses : this.buses.values();
     for (const bus of unsynced) {
-      bus.chain?.cancel?.(now + LEAD);
-      for (const run of this.runs) run.syncBus(bus, now + LEAD);
+      bus.chain?.cancel?.(now + this.lead);
+      for (const run of this.runs) run.syncBus(bus, now + this.lead);
     }
     this.refresh(restart, relane);
     if (rebuilt) for (const tap of this.spectra) tap.attach(this.effectOutput(tap.ownerId, tap.effectId));
@@ -1138,7 +1143,7 @@ export class Graph {
 
   /** Reschedule what tracks play from here on. */
   private refresh(restart: ReadonlySet<Id>, relane: ReadonlySet<Id> = new Set()): void {
-    const at = this.ctx.currentTime + LEAD;
+    const at = this.ctx.currentTime + this.lead;
     for (const id of restart) {
       this.starved.delete(id);
       this.strips.get(id)?.instrument?.stopAll();

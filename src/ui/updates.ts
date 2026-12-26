@@ -8,7 +8,7 @@ import { useWork } from './toast.ts';
 const HOUR = 3_600_000;
 
 /** Whether something is being worked on that a reload would stop. */
-const isWorking = (): boolean => {
+export const isWorking = (): boolean => {
   const { busy, asking } = useApp.getState();
   return !!busy || isBringing() || (!!asking && asking !== 'lost') || useWork.getState().running > 0;
 };

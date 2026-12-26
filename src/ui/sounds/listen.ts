@@ -18,7 +18,7 @@ export const useListening = create<{ id: string | null }>(() => ({ id: null }));
 /** Notes are handed over this far ahead, which bridges the pauses a page in the background gets. */
 const AHEAD = 1.2;
 const TICK_MS = 250;
-const LEAD = 0.05;
+const LEAD = 0.05 + player.buffer;
 /** Seconds the last notes ring on. */
 const RING = 2.5;
 // ponytail: of a long recording only the beginning is heard. Stretch it piece by piece should somebody miss the rest.

@@ -9,9 +9,10 @@ import { run, song } from '../actions.ts';
 import { Button, Dialog, type MenuItem, Meter, NumberField, openMenu, Select, Switch } from '../controls.tsx';
 import { Choice } from '../dock/shared.tsx';
 import {
-  armedTracks, correctionOf, inputLevel, inputOf, lookAt, monitorDelay, type Monitoring, monitoringOf, recorder, setInput, setMonitoring, setTrackInput,
+  armedTracks, correctionKey, correctionOf, inputLevel, inputOf, lookAt, monitorDelay, type Monitoring, monitoringOf, needsTest, recorder, setInput, setMonitoring, setTrackInput,
   type TrackInput, useInput,
 } from '../inputs.ts';
+import { player } from '../session.ts';
 import { messageOf } from '../toast.ts';
 import { holdMicrophone } from '../wake.ts';
 import { closeDialog, showDialog } from './ask.tsx';
@@ -103,6 +104,7 @@ export function HearYourself({ trackId }: { trackId: string }) {
         <p className="hear-late" role="status">
           That is late enough to put you off.{slow.length > 0 && ' Turn that effect off while you record, or choose Direct.'}
           {equipment > LATE / 2 && ' Wired headphones and an audio interface help. Bluetooth makes it much later.'}
+          {player.safe && ' Safe sound makes it later too.'}
         </p>
       )}
       {monitoring === 'effects' && <p className="dim">The effects are only heard. The recording stays without them, so you can change them later.</p>}
@@ -169,7 +171,7 @@ export function InputDialog({ trackId }: { trackId: string }) {
   const all = useInput();
   const input = inputOf(trackId, all);
   const { devices, error, check } = useInputs(trackId, true);
-  const correct = (value: number) => check(setInput({ calibration: { ...all.calibration, [input.deviceId]: value / 1000 } }));
+  const correct = (value: number) => check(setInput({ calibration: { ...all.calibration, [correctionKey(input.deviceId)]: value / 1000 } }));
   return (
     <Dialog title={`Input of ${findTrack(song(), trackId)?.name ?? 'the track'}`} onClose={closeDialog}>
       <div className="form">
@@ -178,6 +180,7 @@ export function InputDialog({ trackId }: { trackId: string }) {
         <p className="dim">{all.several ? 'Arming a track leaves the others armed.' : 'Arming a track lets go of the others, unless you hold Ctrl or Cmd, or hold your finger on the button.'}</p>
         <NumberField label="Timing correction" value={correctionOf(input.deviceId, all) * 1000} min={-200} max={750} digits={0} unit="ms" onChange={correct} />
         <p className="dim">Recordings are lined up by the delay your equipment reports. If they still land late, raise this; if early, lower it. Or let the test find it.</p>
+        {needsTest(input.deviceId, all) && <p>The delay hasn't been tested since safe sound was switched, so recordings may land early or late. Let the test check it.</p>}
         <LatencyTest key={`${input.deviceId} ${key(input.channels)}`} trackId={trackId} />
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>
