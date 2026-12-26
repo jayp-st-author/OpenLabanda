@@ -7,6 +7,8 @@ import { create } from 'zustand';
 import { onlineAvailable } from '../../online/config.ts';
 import type { Id } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
+import { offerPresetLink } from '../dock/PresetLinkDialog.tsx';
+import { PRESET_HASH } from '../dock/presetLink.ts';
 import { db, toast, toastError } from '../session.ts';
 import { closeSong, KEEP_DAYS, openSaved, useApp } from '../song.ts';
 
@@ -32,8 +34,18 @@ function askedFor(): Id | null {
   try { return id ? decodeURIComponent(id) : null; } catch { return id!; }
 }
 
-/** An invitation or a published song. */
+/** An invitation, a published song or a preset. */
 const isForeign = (): boolean => !!location.hash && !askedFor() && !askedBand();
+
+function takePresetAddress(): Promise<void> | undefined {
+  const hash = location.hash;
+  if (!hash.startsWith(PRESET_HASH)) return;
+  const id = openSong();
+  const band = useBand.getState().id;
+  // Restore the address of the screen underneath, without following it or adding a history entry.
+  history.replaceState(history.state, '', library() + (id ? addressOf(id) : band ? `#band/${band}` : ''));
+  return offerPresetLink(hash, location.origin + location.pathname);
+}
 
 /** The person went somewhere in the browser's history, and the studio is following. */
 let following = false;
@@ -100,14 +112,18 @@ export function watchAddress(): () => void {
     wake();
     tell();
   });
-  const onMove = () => { if (leaving) landed(); else void follow(); };
+  const onPreset = () => { void takePresetAddress(); };
+  const onMove = () => { if (takePresetAddress()) return; if (leaving) landed(); else void follow(); };
   window.addEventListener('popstate', onMove);
-  return () => { off(); window.removeEventListener('popstate', onMove); };
+  window.addEventListener('hashchange', onPreset);
+  return () => { off(); window.removeEventListener('popstate', onMove); window.removeEventListener('hashchange', onPreset); };
 }
 
 /** For the start of the studio: the Library, or the song or band the address asks for. */
 export async function openAddress(): Promise<void> {
+  const preset = takePresetAddress();
   await db.expireDeleted(KEEP_DAYS * 86_400_000).catch(console.error);
+  if (preset) return preset;
   const [id, band] = [askedFor(), askedBand()];
   if (!id && !band) return;
   if (!isAbove()) {
