@@ -214,9 +214,9 @@ it('offers to bring BandLab songs under one name: in the list, in the Import men
   const dialog = show(DialogHost, {});
   const start = show(Home, { openFiles: () => {} });
   const called = (s: typeof start) => s.all('button').filter((b) => b.words === BRING);
-  const inList = (s: typeof start) => s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words).slice(-2);
+  const inList = (s: typeof start) => s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words).slice(-3);
   await expect.poll(async () => { await later(); return called(start).length; }).toBe(2);
-  expect(inList(start)).toEqual(['Deleted songs', BRING]);
+  expect(inList(start)).toEqual(['Deleted songs', BRING, 'Voice training']);
   const all = start.all('button');
   expect(all.indexOf(start.get('New song')) - all.indexOf(called(start)[1]!)).toBe(1);
   for (const button of called(start)) {
@@ -229,7 +229,7 @@ it('offers to bring BandLab songs under one name: in the list, in the Import men
   start.close();
   const next = show(Home, { openFiles: () => {} });
   await expect.poll(async () => { await later(); return next.text(); }).toContain('One');
-  expect([called(next).length, inList(next)]).toEqual([1, ['Deleted songs', BRING]]);
+  expect([called(next).length, inList(next)]).toEqual([1, ['Deleted songs', BRING, 'Voice training']]);
   const items = (next.get('Import').fiber.parent!.props.items as () => { label: string }[])();
   expect(items.map((i) => i.label)).toEqual([BRING, 'Open a file', 'Master finished files']);
 });

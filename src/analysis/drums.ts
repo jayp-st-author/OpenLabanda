@@ -312,7 +312,8 @@ export function soundsLikeDrums(channels: Float32Array[], rate: number): boolean
   highs.forEach((high, s) => {
     const rise = Float64Array.from(high, (_, b) => (b < 3 ? 0 : dB((high[b]! + (high[b + 1] ?? 0)) / 2 + floor) - dB((high[b - 3]! + high[b - 2]!) / 2 + floor)));
     let hit = -99;
-    for (let b = 10; b < 110; b++) {
+    // From a little earlier than the stretch: the hit it was chosen for often lies just before it.
+    for (let b = 6; b < 110; b++) {
       if (rise[b]! >= 8 && rise.subarray(b - 6, b).every((r) => r < rise[b]!) && rise.subarray(b + 1, b + 7).every((r) => r <= rise[b]!)) {
         hit = b;
         const from = stretches[s]! * tenth + (b - 10) * block;
