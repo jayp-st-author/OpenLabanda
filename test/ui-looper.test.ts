@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { attribute, closeAll, fire, focused, press, refresh, settle, show } from './dock-kit.ts';
 import { FakeDb, openFake } from './fake-db.ts';
 import { prepareWorklets } from '../src/engine/worklet.ts';
+import { LooperEffects } from '../src/engine/looper-effects.ts';
 import { regionNotes } from '../src/engine/regions.ts';
 import { encodeWav } from '../src/export/wav.ts';
 import { instruments } from '../src/instruments/registry.ts';
@@ -106,7 +107,7 @@ beforeEach(() => {
   }
   studio().open(begun());
   play.choosePack(pack.id);
-  setLooper({ startOn: 'bar', alone: true, volume: 1 });
+  setLooper({ startOn: 'bar', alone: true, volume: 1, effects: null });
   useToasts.setState({ toasts: [] });
 });
 afterEach(() => {
@@ -525,6 +526,215 @@ describe('the panel', () => {
     go(2);
     refresh();
     expect([p.find('Record') !== undefined, song().tracks.length]).toEqual([true, 2]);
+  });
+  it('has effects that are played with the keys, and says their values', async () => {
+    const p = panel(), filter = p.get('Filter'), says = (name: string) => attribute(p.get(name), 'aria-valuetext');
+    await push(DRUMS);
+    expect([attribute(filter, 'role'), says('Filter'), says('Gate')]).toEqual(['slider', 'Off', 'Off']);
+    filter.focus();
+    expect(press(filter, 'ArrowLeft')).toEqual({ prevented: true, stopped: true });
+    press(filter, 'ArrowLeft');
+    expect(says('Filter')).toMatch(/^Low-pass \d+ Hz, resonance 20 %$/);
+    press(filter, 'ArrowUp');
+    expect(says('Filter')).toContain('resonance 30 %');
+    press(filter, 'Escape');
+    expect([says('Filter'), play.useHeld.getState().filter]).toEqual(['Off', null]);
+    // Nothing to let go of: the key is for others.
+    expect(press(filter, 'Escape').prevented).toBe(false);
+    press(p.get('Gate'), 'ArrowRight');
+    expect(says('Gate')).toBe('1/8 triplet, depth 100 %');
+    // The keys of the pads work there too.
+    press(p.get('Gate'), '4', { code: 'Digit4' });
+    await settle();
+    expect(state(BASS)).not.toBe('silent');
+    p.close();
+    expect(play.useHeld.getState()).toEqual({ filter: null, gate: null, stutter: null, tape: false });
+  });
+  it('lets go of a field with the finger or the focus, unless Hold is on', () => {
+    const p = panel(), filter = p.get('Filter'), at = () => play.useHeld.getState().filter;
+    const finger = { pointerId: 7, clientX: 60, clientY: 100 };
+    fire(filter, 'onPointerDown', finger);
+    expect(at()).toEqual({ x: 0.1, y: 0.5 });
+    fire(filter, 'onPointerMove', { ...finger, pointerId: 8, clientX: 600 });
+    expect(at()!.x).toBe(0.1);
+    fire(filter, 'onPointerUp', finger);
+    expect(at()).toBeNull();
+    filter.focus();
+    press(filter, 'ArrowRight');
+    filter.blur();
+    expect(at()).toBeNull();
+    fire(p.get('Hold Filter'), 'onClick');
+    fire(filter, 'onPointerDown', finger);
+    fire(filter, 'onPointerUp', finger);
+    expect([at()?.x, attribute(p.get('Hold Filter'), 'aria-pressed'), attribute(p.get('Hold Gate'), 'aria-pressed')]).toEqual([0.1, true, false]);
+    fire(p.get('Hold Filter'), 'onClick');
+    expect(at()).toBeNull();
+  });
+  it('folds the effects away, lets go of them then, and remembers it', () => {
+    const p = panel(), open = () => attribute(p.get('Effects'), 'aria-expanded');
+    expect([open(), p.find('Filter') !== undefined]).toEqual([true, true]);
+    fire(p.get('Hold Filter'), 'onClick');
+    press(p.get('Filter'), 'ArrowLeft');
+    expect(play.useHeld.getState().filter).not.toBeNull();
+    fire(p.get('Effects'), 'onClick');
+    expect([open(), p.find('Filter'), play.useHeld.getState().filter]).toEqual([false, undefined, null]);
+    expect(JSON.parse(localStorage.getItem('openlab:looper')!).effects).toBe(false);
+    p.close();
+    // Not chosen yet: folded on a phone.
+    setLooper({ effects: null });
+    useView.setState({ size: 'phone' });
+    const small = panel();
+    expect(attribute(small.get('Effects'), 'aria-expanded')).toBe(false);
+    fire(small.get('Effects'), 'onClick');
+    expect(small.find('Filter')).toBeDefined();
+  });
+  it('stutters and stops the tape while a key or finger is down', async () => {
+    const p = panel(), held = play.useHeld.getState;
+    await push(DRUMS);
+    const stutter = p.get('Stutter'), tape = p.get('Tape stop');
+    stutter.focus();
+    expect(press(stutter, ' ')).toEqual({ prevented: true, stopped: true });
+    expect([held().stutter, attribute(stutter, 'aria-pressed')]).toEqual(['eighthNote', true]);
+    press(stutter, ' ', { repeat: true });
+    fire(stutter, 'onKeyUp', { key: ' ', type: 'keyup' });
+    expect(held().stutter).toBeNull();
+    fire(p.get('Stutter in 1/16 instead of 1/8'), 'onClick');
+    fire(stutter, 'onPointerDown');
+    expect(held().stutter).toBe('sixteenthNote');
+    fire(stutter, 'onPointerUp');
+    expect(held().stutter).toBeNull();
+    press(tape, 'Enter');
+    expect(held().tape).toBe(true);
+    tape.focus();
+    tape.blur();
+    expect(held().tape).toBe(false);
+    // Those who can only click.
+    fire(tape, 'onClick', { detail: 0 });
+    expect(held().tape).toBe(true);
+    fire(tape, 'onClick', { detail: 0 });
+    expect(held().tape).toBe(false);
+  });
+  it('records the effects with the loops, at the beat they were played, and says what it leaves out', async () => {
+    vi.mocked(transport.position).mockReturnValue(5);
+    const p = panel();
+    expect(p.text()).not.toContain('Not recorded');
+    recordOrStop();
+    refresh();
+    expect(p.text()).toContain('Not recorded');
+    const zero = soon();
+    await push(DRUMS);
+    await push(BASS);
+    go(1);
+    const from = t - zero + 6;
+    play.hold({ gate: { x: 0.3, y: 1 } });
+    go(1);
+    play.hold({ gate: null, tape: true });
+    go(0.5);
+    recordOrStop();
+    go(3);
+    const [, ...made] = song().tracks;
+    expect(made).toHaveLength(2);
+    expect(studio().past).toHaveLength(1);
+    for (const track of made) {
+      expect(track.effects.map((e) => [e.type, e.params.period])).toEqual([['chopper', 'eighthNote']]);
+      const points = track.automation[`fx:${track.effects[0]!.id}:depth`]!;
+      expect(points.map((x) => x.value)).toEqual([0, 1, 1, 0]);
+      expect(points[0]!.time).toBeCloseTo(from);
+      expect(points[3]!.time).toBeCloseTo(from + 1);
+    }
+  });
+  it('leaves out a stutter that was held before the recording began, says so, and records the next one', async () => {
+    const p = panel(), count = () => p.text().split('Not recorded').length - 1;
+    await push(DRUMS);
+    go(0.5);
+    play.hold({ stutter: 'eighthNote' });
+    recordOrStop();
+    refresh();
+    // The tape stop always says it.
+    expect(count()).toBe(2);
+    go(3);
+    refresh();
+    expect(count()).toBe(2);
+    play.hold({ stutter: null });
+    refresh();
+    expect(count()).toBe(1);
+    go(1);
+    play.hold({ stutter: 'eighthNote' });
+    refresh();
+    expect(count()).toBe(1);
+    go(0.5);
+    play.hold({ stutter: null });
+    recordOrStop();
+    go(3);
+    const track = song().tracks[1]!, mute = track.effects.find((e) => e.type === 'gain')!;
+    const points = track.automation[`fx:${mute.id}:gain`]!;
+    expect(points.map((x) => x.value)).toEqual([0, -60, -60, 0]);
+    expect(points[2]!.time - points[0]!.time).toBeCloseTo(0.5);
+  });
+  it('letting go of a stutter also silences the one in the tempo from before', async () => {
+    const quiet = vi.spyOn(LooperEffects.prototype, 'end'), at = () => quiet.mock.calls.filter(([when]) => when <= t);
+    await push(DRUMS);
+    go(0.5);
+    play.hold({ stutter: 'eighthNote' });
+    tune(100);
+    go(0.5);
+    expect(at()).toHaveLength(0);
+    play.hold({ stutter: null });
+    expect(at()).toHaveLength(1);
+    expect((quiet.mock.contexts.at(-1) as InstanceType<typeof LooperEffects>).bpm).toBe(120);
+  });
+  it('Stop all and closing let go of everything, Hold included, and at rest no effect runs', async () => {
+    const gone = vi.spyOn(LooperEffects.prototype, 'dispose');
+    const p = panel(), pressed = () => attribute(p.get('Hold Gate'), 'aria-pressed');
+    const latch = () => { fire(p.get('Hold Gate'), 'onClick'); press(p.get('Gate'), 'ArrowRight'); play.hold({ tape: true }); };
+    for (const end of [stopAll, () => play.leave()]) {
+      gone.mockClear();
+      await push(DRUMS);
+      go(0.5);
+      latch();
+      expect(pressed()).toBe(true);
+      end();
+      refresh();
+      expect([pressed(), play.useHeld.getState()]).toEqual([false, { filter: null, gate: null, stutter: null, tape: false }]);
+      go(8);
+      expect([gone.mock.calls.length, vi.getTimerCount()]).toEqual([1, 0]);
+    }
+    // Let go of only after the last sound.
+    gone.mockClear();
+    await push(DRUMS);
+    latch();
+    await push(DRUMS);
+    go(8);
+    expect(gone).not.toHaveBeenCalled();
+    fire(p.get('Hold Gate'), 'onClick');
+    play.hold({ tape: false });
+    go(1);
+    expect([gone.mock.calls.length, vi.getTimerCount()]).toEqual([1, 0]);
+  });
+  it('Escape anywhere lets go of everything, and a finger that is still down doesn\'t bring it back', () => {
+    const p = panel(), filter = p.get('Filter'), held = play.useHeld.getState;
+    fire(p.get('Hold Gate'), 'onClick');
+    press(p.get('Gate'), 'ArrowRight');
+    fire(filter, 'onPointerDown', { pointerId: 7, clientX: 60 });
+    play.hold({ stutter: 'eighthNote' });
+    p.get('Stop all').focus();
+    expect(press(p.get('Stop all'), 'Escape')).toEqual({ prevented: true, stopped: true });
+    expect(held()).toEqual({ filter: null, gate: null, stutter: null, tape: false });
+    expect(attribute(p.get('Hold Gate'), 'aria-pressed')).toBe(false);
+    fire(filter, 'onPointerMove', { pointerId: 7, clientX: 90 });
+    expect(held().filter).toBeNull();
+    // With nothing held it is for others.
+    expect(press(p.get('Stop all'), 'Escape').prevented).toBe(false);
+  });
+  it('when the window loses the focus, only what Hold keeps stays', () => {
+    const p = panel(), held = play.useHeld.getState;
+    fire(p.get('Hold Gate'), 'onClick');
+    press(p.get('Gate'), 'ArrowRight');
+    fire(p.get('Filter'), 'onPointerDown', { pointerId: 7, clientX: 60 });
+    play.hold({ stutter: 'eighthNote', tape: true });
+    window.dispatchEvent(new Event('blur'));
+    expect(held()).toMatchObject({ filter: null, stutter: null, tape: false });
+    expect(held().gate).not.toBeNull();
   });
   it('says which tempo it plays while the song says another', async () => {
     studio().open(bare());

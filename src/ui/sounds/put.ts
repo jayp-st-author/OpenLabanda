@@ -117,8 +117,8 @@ export async function addSound(sound: Sound, place?: DropPlace): Promise<Region 
 
 /** A loop that was played, the clips it made, and its file if it is a recording. */
 export interface Played { sound: Loop | Recording; clips: Region[]; file: Blob | null }
-/** Everything that was played together, each on a new track, as one step. The song gets the tempo and key it was played in, like from a first loop. */
-export function addPlayed(all: readonly Played[], played: Pick<Project, 'bpm' | 'key'>, volume: number): void {
+/** Everything that was played together, each on a new track, as one step. The song gets the tempo and key it was played in, like from a first loop. `more` is what else each track gets. */
+export function addPlayed(all: readonly Played[], played: Pick<Project, 'bpm' | 'key'>, volume: number, more: () => Partial<Track>): void {
   const p = song(), label = 'Record the Looper';
   const hasKey = all.some(({ sound }) => sound.type === 'loop' && sound.key);
   const setting = { bpm: played.bpm, key: p.key ?? (hasKey ? played.key : null) };
@@ -130,7 +130,7 @@ export function addPlayed(all: readonly Played[], played: Pick<Project, 'bpm' | 
         if (file && !song().assets[sound.id]) keepFile(sound.id, file);
         edit(label, (x) => withAsset(x, assetFor(sound)));
       }
-      trackFor(sound, clips, label, { volume: volumeOf(sound) * volume });
+      trackFor(sound, clips, label, { volume: volumeOf(sound) * volume, ...more() });
       usedSound(sound.id);
     }
   });

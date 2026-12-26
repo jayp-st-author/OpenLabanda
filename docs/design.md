@@ -84,6 +84,8 @@ After an import, the report opens once: how close the song is to BandLab's mixdo
 
 It takes the dock's place on a computer and fills the screen on a phone. Each pad shows its state with a word, an icon and its border; a bar shows how far into its round it is. While the song says another tempo than the one that plays, a line above the pads says so.
 
+Above the pads are the effects for playing live: two fields to touch, Filter and Gate, and two buttons to hold, Stutter and Tape stop. They work on all loops together and only while they are held; Hold keeps a field on. Lavender shows what is held, and the value stands above the field in one line, shorter where the panel is narrow; there the buttons go under the fields. The Effects button in the top row folds them away, which also lets go of what is held. They begin folded on a phone, and the choice is remembered. What is recorded gets the filter, the gate and the stutter as effects with automation. The tape stop is only heard live, and says "Not recorded" meanwhile; so does a stutter that was held already when the recording began, until it is pressed again. Escape, Stop all and closing the Looper let go of everything, Hold included.
+
 ## Voice training
 
 One dialog, from the Library and from the song menu, with three tabs: Your range, Warm-ups and Breathing. The microphone is on only between Start and Stop, and goes off when a tab is left. The range is named by the voices it is "closest to", never judged. In Warm-ups the bars are the notes to sing and the lavender line is the voice. With reduced motion, Breathing counts instead of moving a circle.

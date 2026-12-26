@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import {
   changedFrom, type Clock, contextOf, heardBetween, intoRound, jump, lineAfter, moved, type PadState, press, type StartOn, stateOf, stopFrom, type Stretch, timeOf,
 } from '../../engine/looper.ts';
+import { type Change, earlyStutterEnds, effectsPlayed, type Held, LooperEffects, NOTHING } from '../../engine/looper-effects.ts';
 import { inWords } from '../../engine/memory.ts';
 import { prepareWorklets } from '../../engine/worklet.ts';
 import { barLength, beatLength } from '../../model/ops.ts';
@@ -41,9 +42,11 @@ interface State {
   recording: RecordState;
   /** The tempo that is played, while the song says another one. */
   bpm: number | null;
+  /** The stutter that is held doesn't get into the recording. */
+  stutterLeftOut: boolean;
 }
 const padsOf = (packId: string): Pad[] => packs.find((p) => p.id === packId)!.sounds.slice(0, HALF).map((sound) => ({ id: `pack ${sound.id}`, sound: sound as Loop }));
-const atFirst = (): State => ({ packId: packs[0]!.id, pads: [...padsOf(packs[0]!.id), ...Array<null>(HALF).fill(null)], states: {}, recording: 'off', bpm: null });
+const atFirst = (): State => ({ packId: packs[0]!.id, pads: [...padsOf(packs[0]!.id), ...Array<null>(HALF).fill(null)], states: {}, recording: 'off', bpm: null, stutterLeftOut: false });
 export const usePads = create<State>(atFirst);
 
 /** What played before ends as if its pad had been pressed. */
@@ -92,20 +95,33 @@ function hear(next: typeof heard): void {
 }
 const voices = new Map<string, Voice>();
 /** Voices that only ring out, and until which context time. */
-let ringing: { voice: Voice; until: number }[] = [];
+let ringing: { voice: Pick<Voice, 'dispose'>; until: number }[] = [];
 /** Pads whose sound is still being made ready, the first one pressed first. */
 const pending = new Map<string, symbol>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
 let out: GainNode | null = null;
 const level = (): number => useLooper.getState().volume * song().masterVolume;
+let effects: LooperEffects | null = null;
+function letRing(old: LooperEffects, seconds: number): void {
+  old.end(now() + seconds - 0.1);
+  ringing.push({ voice: old, until: now() + seconds });
+}
 /** Its own way to the speakers, so that nothing of it gets into the song or an export. */
-function output(): GainNode {
+function output(): AudioNode {
   if (!out) {
     out = new GainNode(player.ctx, { gain: level() });
     out.connect(player.ctx.destination);
   }
-  return out;
+  if (effects?.bpm !== heard.bpm) {
+    // What still rings goes through the old ones.
+    if (effects) letRing(effects, RING);
+    effects = new LooperEffects(player.ctx, heard.bpm, useHeld.getState());
+    effects.output.connect(out);
+    if (clock) effects.sync(clock.at, clock.time);
+    if (useHeld.getState().tape) effects.stop(now(), bar() / 2);
+  }
+  return effects.input;
 }
 const turn = (): void => { out?.gain.setTargetAtTime(level(), player.ctx.currentTime, 0.01); };
 useLooper.subscribe((s, old) => { if (s.volume !== old.volume) turn(); });
@@ -124,6 +140,7 @@ function startClock(): void {
   const { sampleRate } = player.ctx;
   const at = Math.ceil((now() + LEAD) * sampleRate) / sampleRate;
   clock = { at, time: follows() ? player.timeAt(at) : barOfPlayhead() };
+  effects?.sync(clock.at, clock.time);
   for (const v of voices.values()) v.done = -Infinity;
   timer ??= setInterval(tick, TICK_MS);
 }
@@ -141,7 +158,8 @@ function follow(): void {
   stretches = moved(stretches, by);
   for (const v of voices.values()) v.done += by;
   clock = { at, time };
-  if (waits) rec = { from: line('bar'), to: Infinity, shift: 0 };
+  effects?.sync(at, time);
+  if (waits) { rec = { from: line('bar'), to: Infinity, shift: 0 }; changes = [heldBefore()]; }
   if (fits) return;
   const soon = now() + LEAD;
   for (const v of voices.values()) { v.cut(soon); v.done = timeOf(clock, soon); }
@@ -157,6 +175,7 @@ function retune(): void {
   clock = { at, time: timeOf(clock, at) * k };
   stretches = moved(stretches, 0, k);
   if (rec) rec = { from: rec.from === null ? null : rec.from * k, to: rec.to * k, shift: rec.shift * k };
+  changes = changes.map((c) => ({ ...c, time: c.time * k }));
   for (const [id, was] of [...voices]) {
     was.cut(at);
     retire(id);
@@ -238,6 +257,12 @@ function rest(): void {
   for (const id of [...voices.keys()]) if (!pending.has(id) && !stretches.some((s) => s.pad === id && s.to > t)) retire(id);
   ringing = ringing.filter(({ voice: v, until }) => { if (until > now()) return true; v.dispose(); return false; });
   if (clock || voices.size || ringing.length) return;
+  if (effects && useHeld.getState() === NOTHING) {
+    // Even silent they would go on using the processor. What was let go of just now still fades.
+    letRing(effects, 0.2);
+    effects = null;
+    return;
+  }
   clearInterval(timer);
   timer = undefined;
 }
@@ -248,8 +273,9 @@ function show(): void {
   const states = Object.fromEntries(ids.map((id) => [id, pending.has(id) ? 'waiting' : stateOf(stretches, id, t)]));
   const recording: RecordState = !rec ? 'off' : rec.from === null ? 'first pad' : t < rec.from ? 'waiting' : rec.to < Infinity ? 'stopping' : 'recording';
   const bpm = clock && heard.bpm !== song().bpm ? heard.bpm : null;
+  const stutterLeftOut = !!rec && !!useHeld.getState().stutter && earlyStutterEnds(changes, rec.from ?? Infinity) === Infinity;
   const old = usePads.getState();
-  if (recording !== old.recording || bpm !== old.bpm || ids.length !== Object.keys(old.states).length || ids.some((id) => states[id] !== old.states[id])) usePads.setState({ states, recording, bpm });
+  if (recording !== old.recording || bpm !== old.bpm || stutterLeftOut !== old.stutterLeftOut || ids.length !== Object.keys(old.states).length || ids.some((id) => states[id] !== old.states[id])) usePads.setState({ states, recording, bpm, stutterLeftOut });
 }
 
 /** 0 to 1: how far into its round a pad is. Null when it doesn't sound. Cheap enough for every frame. */
@@ -327,9 +353,40 @@ async function getReady({ id, sound }: Pad): Promise<boolean> {
 }
 
 export function stopAll(): void {
+  letGo();
   pending.clear();
   if (clock) plan(stopFrom(stretches, line()));
   else { rest(); show(); }
+}
+
+// --- Effects --------------------------------------------------------------------------------
+
+export const useHeld = create<Held>(() => NOTHING);
+/** Hold an effect, move it, or let go of it. */
+export function hold(change: Partial<Held>): void {
+  const was = useHeld.getState(), next = { ...was, ...change }, at = now();
+  const held = next.filter || next.gate || next.stutter || next.tape ? next : NOTHING;
+  // As it is, not a copy: `NOTHING` itself says that nothing is held.
+  useHeld.setState(held, true);
+  effects?.change(held, at);
+  if (held.tape && !was.tape) effects?.stop(at, bar() / 2);
+  if (!held.tape && was.tape) effects?.start(clock ? contextOf(clock, line('beat')) : at);
+  // After a new tempo the one from before is still going round.
+  if (!held.stutter && was.stutter) for (const { voice: v } of ringing) if (v instanceof LooperEffects) v.end(at);
+  if (rec) { note(held); show(); }
+  if (effects && held === NOTHING) timer ??= setInterval(tick, TICK_MS);
+}
+/** Which fields stay as they are without a hand on them. */
+export const useLocks = create(() => ({ filter: false, gate: false }));
+/** Let go of everything, Hold included. */
+export function letGo(): void {
+  useLocks.setState({ filter: false, gate: false });
+  hold(NOTHING);
+}
+/** Let go of what only a hand holds. */
+export function handsOff(): void {
+  const { filter, gate } = useLocks.getState();
+  hold({ stutter: null, tape: false, ...(!filter && { filter: null }), ...(!gate && { gate: null }) });
 }
 
 // --- Recording ------------------------------------------------------------------------------
@@ -338,6 +395,17 @@ export function stopAll(): void {
 let rec: { from: number | null; to: number; shift: number } | null = null;
 /** What the clips are made of, also after its pad holds something else. */
 const recorded = new Map<string, Pick<Voice, 'sound' | 'round' | 'file'>>();
+/** What was held from when on, in looper time. */
+let changes: Change[] = [];
+const heldBefore = (): Change => ({ time: -Infinity, held: useHeld.getState() });
+/** Automation moves a hundred times a second, and a hand on a pad doesn't need even that. */
+const FINE = 0.02;
+function note(held: Held): void {
+  if (!clock) { changes = [heldBefore()]; return; }
+  const time = timeOf(clock, now()), last = changes.at(-1);
+  const goesOn = last && time - last.time < FINE && !last.held.filter === !held.filter && !last.held.gate === !held.gate && last.held.stutter === held.stutter;
+  if (goesOn) last.held = held; else changes.push({ time, held });
+}
 function keepRound(id: string): void {
   const v = voices.get(id);
   if (v) recorded.set(id, { sound: v.sound, round: v.round, file: v.file });
@@ -361,6 +429,7 @@ export function recordOrStop(): void {
   }
   rec = { from: clock && line('bar'), to: Infinity, shift: 0 };
   if (rec.from !== null && !follows()) rec.shift = barOfPlayhead() - rec.from;
+  changes = [heldBefore()];
   recorded.clear();
   for (const id of voices.keys()) keepRound(id);
   restLoop(true);
@@ -384,7 +453,7 @@ function drop(): void {
 
 /** Put what was played up to `to` into the song. */
 function finish(to: number): void {
-  const { from, shift } = rec!, all = stretches, made = new Map(recorded);
+  const { from, shift } = rec!, all = stretches, made = new Map(recorded), held = changes;
   const until = Math.min(to, rec!.to);
   drop();
   if (from === null || until <= from) return;
@@ -393,7 +462,7 @@ function finish(to: number): void {
   addPlayed([...made].flatMap(([id, { round, ...of }]): Played[] => {
     const clips = parts.filter((p) => p.pad === id).flatMap((p) => roundsOf(round, { ...p, start: p.start + shift }));
     return clips.length ? [{ ...of, clips }] : [];
-  }), heard, useLooper.getState().volume);
+  }), heard, useLooper.getState().volume, () => effectsPlayed(held, from, until, shift));
   toast({ text: 'What you played is in the song. Undo takes all of it back.' });
 }
 
@@ -407,8 +476,9 @@ function silence(): void {
   clock = null;
   stretches = [];
   pending.clear();
-  const old = out, all = [...voices.values(), ...ringing.map((r) => r.voice)];
-  out = null;
+  const old = out, all = [...voices.values(), ...ringing.map((r) => r.voice), ...(effects ? [effects] : [])];
+  out = effects = null;
+  letGo();
   voices.clear();
   ringing = [];
   old?.gain.setTargetAtTime(0, now(), 0.01);
