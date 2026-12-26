@@ -16,7 +16,7 @@ import { edit, song } from '../actions.ts';
 import { db, syncPlayer, toast, transport, useTransportState } from '../session.ts';
 import { keepSong, onlyHere, openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
 import { keepFile, unsavedSounds } from '../sounds.ts';
-import { messageOf, toastError } from '../toast.ts';
+import { during, messageOf, toastError } from '../toast.ts';
 import { choiceOf, choose, keep, type Link, type Outgoing } from './keep.ts';
 import { colorsOf, type Me, setRoom, type Stuck, stuckText, useOnline } from './state.ts';
 
@@ -227,7 +227,12 @@ function leaveRoom(): void {
 async function unlink(): Promise<void> {
   const id = now?.link.id;
   leaveRoom();
-  if (id) { await db.belong([id], ''); await keep.remove(id); await onlyHere(); }
+  if (!id) return;
+  // Begun right now, so that no other tab's work is saved over in between.
+  const alone = onlyHere();
+  await db.belong([id], '');
+  await keep.remove(id);
+  await alone;
 }
 
 // --- Keeping what isn't sent -----------------------------------------------------------------
@@ -597,7 +602,9 @@ export function begin(project: Project, me: Pick<Me, 'id'>, slot: string, byHand
   return navigator.locks ? navigator.locks.request(`openlab-online-beginning ${project.id}`, once) : once();
 }
 
-export async function putOnline(): Promise<void> {
+/** Until it is decided, no other tab gets the song: it would go on with it as one that is only here. */
+export const putOnline = (): Promise<void> => during(goOnline);
+async function goOnline(): Promise<void> {
   const me = my();
   if (!me || now) return;
   await saveNow();
