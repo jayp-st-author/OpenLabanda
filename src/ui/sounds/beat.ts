@@ -11,7 +11,7 @@ import { edit, song } from '../actions.ts';
 import { isRecording, releaseInput, useInput } from '../inputs.ts';
 import { player, toast, transport, useTransportState, useView } from '../session.ts';
 import { openProject } from '../song.ts';
-import { stopListening } from './listen.ts';
+import { beatPreview, stopListening } from './listen.ts';
 import { closeSounds, useSounds } from './state.ts';
 
 // --- Hearing --------------------------------------------------------------------------------
@@ -66,15 +66,16 @@ export async function playBeat(beat: Beat): Promise<void> {
   }
 }
 // One thing at a time.
+beatPreview.pause = () => { if (useBeat.getState().playing) pause(); };
 useTransportState.subscribe((s) => { if (useBeat.getState().playing && (s.playing || s.recording || s.padTake)) pause(); });
 useStudio.subscribe((s, old) => { if (s.project.id !== old.project.id) stopBeat(); });
 
 // --- Using ----------------------------------------------------------------------------------
 
-/** Tracks of a name that is taken get a number, as everywhere. */
-function named(tracks: Track[], others: readonly Track[]): Track[] {
+/** Tracks and buses of a name that is taken get a number, as everywhere. */
+function named<T extends { name: string }>(made: readonly T[], others: readonly T[]): T[] {
   const taken = new Set(others.map((t) => t.name));
-  return tracks.map((t) => {
+  return made.map((t) => {
     let name = t.name;
     for (let n = 2; taken.has(name); n++) name = `${t.name} ${n}`;
     taken.add(name);
@@ -95,7 +96,7 @@ function done(text: string): void {
 }
 const RECORD = 'The track for your voice is chosen: press Record to begin.';
 
-/** Into a song without clips: its tempo, key, tracks and markers, and an empty track for the voice on top. */
+/** Into a song with nothing in it but empty tracks: its tempo, key, tracks and markers, and an empty track for the voice on top. */
 export function fillSong(beat: Beat): void {
   stopBeat();
   const made = beatSong(beat);
@@ -124,7 +125,7 @@ export function addBeat(beat: Beat): void {
   const made = beatSong(beat, { bpm: now.bpm, key: now.key, start: at * bar });
   const tracks = named(made.tracks, now.tracks);
   edit(`Add beat ${beat.name}`, (p) => ({
-    ...p, key: p.key ?? (hasPitch(p.tracks) ? null : made.key), tracks: [...p.tracks, ...tracks], buses: [...p.buses, ...made.buses], markers: [...p.markers, ...made.markers],
+    ...p, key: p.key ?? (hasPitch(p.tracks) ? null : made.key), tracks: [...p.tracks, ...tracks], buses: [...p.buses, ...named(made.buses, p.buses)], markers: [...p.markers, ...made.markers],
   }));
   useStudio.getState().selectTrack(tracks[0]!.id);
   done(`“${beat.name}” added at bar ${at + 1}.`);

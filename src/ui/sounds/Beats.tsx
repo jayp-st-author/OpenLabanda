@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useStudio } from '../../model/store.ts';
 import { type Beat, beats } from '../../sounds/beats.ts';
 import { isBare, keyInSong } from '../../sounds/fit.ts';
+import type { Project } from '../../model/types.ts';
 import { song } from '../actions.ts';
 import { Button, Dialog, IconButton } from '../controls.tsx';
 import { closeDialog, showDialog } from '../dialogs/ask.tsx';
@@ -13,9 +14,14 @@ import { addBeat, beatPosition, fillSong, mayUse, openBeat, playBeat, seekBeat, 
 
 const factsOf = (b: Beat): string => [b.genre, `${b.bpm} bpm`, keyName(b.key), formatTime(b.seconds, 0)].join(', ');
 
+/** Nothing in it that a beat would change or get mixed up with. Empty tracks don't count, but a recording without its clip does. */
+const isEmpty = (p: Project): boolean => (
+  isBare(p.tracks) && !p.notes.trim() && !p.markers.length && !p.buses.length && !p.mastering && !p.cover && !Object.keys(p.assets).length
+);
+
 function put(beat: Beat): void {
   if (!mayUse()) return;
-  if (isBare(song().tracks)) fillSong(beat); else showDialog(<UseBeat beat={beat} />);
+  if (isEmpty(song())) fillSong(beat); else showDialog(<UseBeat beat={beat} />);
 }
 
 function UseBeat({ beat }: { beat: Beat }) {
@@ -23,7 +29,7 @@ function UseBeat({ beat }: { beat: Beat }) {
   const meter = timeSignature.join('/');
   return (
     <Dialog title={`Use “${beat.name}”`} onClose={closeDialog}>
-      <p>There is something in this song already. Open the beat as a new song, or add its tracks to this one at the playhead.</p>
+      <p>There is something in this song already. Open the beat as a new song, or add its tracks to this one, from the start of the bar the playhead is in.</p>
       <p className="dim">
         Here it plays in {keyName(keyInSong(beat, key)!)} at {Math.round(bpm)} bpm{key ? ', like the song' : ''}.
         {meter !== '4/4' && ` This song is in ${meter} and the beat is in 4/4, so their bars don't line up.`}

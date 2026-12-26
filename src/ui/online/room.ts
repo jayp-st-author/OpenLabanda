@@ -213,11 +213,6 @@ function leaveRoom(): void {
   old?.place.free();
   useOnline.setState({ room: null, chat: false });
 }
-/** Another song comes, or none. What wasn't sent stays in the browser. */
-async function closing(): Promise<void> {
-  await flush();
-  leaveRoom();
-}
 /** From now on it is an ordinary song in this browser. */
 async function unlink(): Promise<void> {
   const id = now?.link.id;
@@ -611,7 +606,7 @@ export function watchRoom(): void {
   // The Library knows nothing of the shared song. The name in the storage can't tell, because it may simply be older.
   const rename = db.rename.bind(db);
   db.rename = async (id, name) => { await rename(id, name); await keep.rename(id, name); };
-  Object.assign(sharing, { load, opened, closing, keepVersion: (title: string) => keepVersion(title).catch(toastError), goBack: (p: Project) => { if (!now) return false; goBack(p); return true; } } satisfies typeof sharing);
+  Object.assign(sharing, { load, opened, flush, closing: leaveRoom, keepVersion: (title: string) => keepVersion(title).catch(toastError), goBack: (p: Project) => { if (!now) return false; goBack(p); return true; } } satisfies typeof sharing);
 }
 /** For the tests. */
 export const liveSong = () => now?.live;

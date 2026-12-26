@@ -40,7 +40,10 @@ function output(): GainNode {
 
 let stop: (() => void) | null = null;
 let request = 0;
+/** Filled in by the beats, which have a player of their own and are only fetched when their tab opens. */
+export const beatPreview = { pause(): void {} };
 export function stopListening(): void {
+  beatPreview.pause();
   request++;
   stop?.();
   stop = null;

@@ -27,7 +27,7 @@ const { lineText, stuckText, useOnline } = await import('../src/ui/online/state.
 const { putOnline, retry, say, tryAgain, watchRoom } = await import('../src/ui/online/room.ts');
 const { keepFile } = await import('../src/ui/sounds.ts');
 const { db } = await import('../src/ui/session.ts');
-const { sharing } = await import('../src/ui/song.ts');
+const { openProject, sharing, useApp } = await import('../src/ui/song.ts');
 watchRoom();
 
 const room = () => useOnline.getState().room!;
@@ -102,4 +102,23 @@ it('a message that hangs in one song doesn\'t hold back those of the next', asyn
   say('Third');
   await expect.poll(() => server.posted.at(-1)).toBe(`${two}: Third`);
   await expect.poll(() => room().outbox).toEqual([]);
+});
+
+it('saves what is changed while the unsent edits are being kept, before another song opens', async () => {
+  await online('Old');
+  const { id } = useStudio.getState().project;
+  useApp.setState({ screen: 'studio' });
+  edit((p) => ({ ...p, notes: 'early' }));
+  let saved = '';
+  vi.spyOn(db, 'save').mockImplementation(async (p) => {
+    if (p.id !== id) return [];
+    // Comes when the song is saved, and the room is still writing to this browser.
+    if (!saved) setTimeout(() => edit((now) => ({ ...now, notes: 'late' })));
+    saved = p.notes;
+    return [];
+  });
+  await openProject(newProject('New'));
+  expect([useStudio.getState().project.name, saved, useOnline.getState().room]).toEqual(['New', 'late', null]);
+  useApp.setState({ screen: 'start' });
+  vi.restoreAllMocks();
 });

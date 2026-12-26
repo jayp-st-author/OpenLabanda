@@ -36,11 +36,22 @@ const EMPTY: Record<View, string> = {
   'Recently used': 'Sounds you put into a song are here, the last one first.',
 };
 
-/** Fetched when their tab opens: nobody else needs the arrangements. Null until then. */
-function useBeatsTab(wanted: boolean): typeof import('./Beats.tsx') | null {
+/** Fetched when their tab opens: nobody else needs the arrangements. */
+function BeatsTab() {
   const [tab, setTab] = useState<typeof import('./Beats.tsx') | null>(null);
-  useEffect(() => { if (wanted) import('./Beats.tsx').then(setTab, toastError); }, [wanted]);
-  return tab;
+  const [problem, setProblem] = useState('');
+  const load = () => {
+    setProblem('');
+    import('./Beats.tsx').then(setTab, (e) => {
+      // The browser's own words are about modules and addresses.
+      console.error(e);
+      setProblem(navigator.onLine === false ? 'You are offline.' : 'They couldn\'t be fetched. If trying again doesn\'t help, reload the page.');
+    });
+  };
+  useEffect(load, []);
+  if (tab) return <tab.Beats />;
+  if (!problem) return <p className="sounds-empty dim" role="status">Getting the beats</p>;
+  return <div className="sounds-head" role="alert"><p>The beats can't be shown right now. {problem}</p><Button onClick={load}>Try again</Button></div>;
 }
 
 export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
@@ -58,7 +69,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
   const [filter, setFilter] = useState<Filter>(ANY);
   const [filtering, setFiltering] = useState(false);
   const [ghost, setGhost] = useState<Ghost | null>(null);
-  const inBeats = view === 'Beats', beats = useBeatsTab(inBeats);
+  const inBeats = view === 'Beats';
   const box = useRef<HTMLElement>(null);
   const place = useRef(placeOf);
   place.current = placeOf;
@@ -150,7 +161,7 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
             <Button icon="plus" onClick={() => askText({ title: 'New collection', label: 'Name', value: '', action: 'Create', done: (name) => go('Collections', addCollection(name)) })}>New collection</Button>
           </div>
         )}
-        {inBeats && (beats ? <beats.Beats /> : <p className="sounds-empty dim" role="status">Getting the beats</p>)}
+        {inBeats && <BeatsTab />}
         {looking && !inBeats && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
         {inBeats ? null : !shelves ? <SoundList key={`${view} ${inside}`} sounds={found} empty={looking ? 'Nothing fits. Try fewer words or clear the filters.' : EMPTY[view]} /> : view === 'Packs' ? (
           <ul className="sounds-shelf">
