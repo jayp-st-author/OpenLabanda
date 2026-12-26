@@ -13,6 +13,7 @@ import { isTyping } from '../keys.ts';
 import { startIfAllowed } from '../midi-input.ts';
 import { onFrame } from '../session.ts';
 import { showSounds } from '../sounds/state.ts';
+import { Effects } from './Effects.tsx';
 import { choosePack, emptyPad, HALF, hands, leave, type Pad, pressPad, progressOf, type RecordState, recordOrStop, stopAll, usePads } from './play.ts';
 import { closeLooper, setLooper, useLooper } from './state.ts';
 import './looper.css';
@@ -103,6 +104,7 @@ export default function LooperPanel() {
       </header>
       <p className="looper-says" role="status">{[RECORDING[recording], bpm && `Playing at ${bpm} bpm, like the first loop.`].filter(Boolean).join(' ')}</p>
       <div className="looper-body">
+        <Effects />
         <div className="looper-pads" role="group" aria-label="Loops of the pack">
           {pads.slice(0, HALF).map((pad, i) => pad && <LoopPad key={pad.id} pad={pad} index={i} back={back} />)}
         </div>

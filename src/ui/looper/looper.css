@@ -11,6 +11,24 @@ html:not([data-size='phone']) .studio > .looper { grid-row: 3; grid-column: 1; }
 .looper-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 12px 12px; }
 .looper-pads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
 
+.looper-effects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: 8px; margin-bottom: 8px; }
+.looper-touch { min-width: 0; }
+.looper-touch-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.looper-touch-top > span { flex: 1; min-width: 0; font-size: 12px; line-height: 1.25; }
+.looper-touch-top b { display: block; font-size: 13px; font-weight: 600; }
+.looper-field { position: relative; height: 88px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
+.looper-field.held { border-color: var(--lamp); }
+.looper-dot { position: absolute; width: 14px; height: 14px; margin: 0 0 -7px -7px; border: 2px solid var(--dim); border-radius: 50%; pointer-events: none; }
+.looper-field.held .looper-dot { background: var(--lamp); border-color: var(--lamp); }
+.looper-marks { position: absolute; inset: auto 0 2px; display: flex; color: var(--dim); font-size: 12px; text-align: center; pointer-events: none; }
+.looper-marks > span { flex: 1; min-width: 0; }
+.looper-hold { min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; font-weight: 500; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.looper-hold:hover { border-color: #5a5048; }
+.looper-hold[aria-pressed='true'] { border-color: var(--lamp); box-shadow: inset 0 -2px 0 var(--lamp); color: var(--lamp); }
+.looper-hold small { display: block; color: var(--dim); font-size: 12px; font-weight: 400; }
+.looper-holds { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-content: end; }
+.looper-holds > :last-child { grid-column: 1 / -1; }
+
 .looper-pad { position: relative; border-radius: 4px; }
 .looper-pad > button:first-child {
   position: relative; display: block; width: 100%; height: 68px; padding: 6px 10px 8px 13px; overflow: hidden;
@@ -49,6 +67,10 @@ html[data-size='phone'] {
   /* Half of its knob sticks out at the end: this puts the knob's edge in line with the pads. */
   .looper header .ctl-fader { max-width: none; margin-left: 0; margin-right: 14px; }
   .looper-pads { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .looper-effects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .looper-field { height: 112px; }
+  .looper-holds { grid-column: 1 / -1; grid-template-columns: 1fr auto 1fr; }
+  .looper-holds > :last-child { grid-column: auto; }
   .looper-pad > button:first-child { height: 76px; }
   .looper-pad .ctl-icon { right: 0; bottom: 4px; }
   .looper-pad[data-loop-pad] small { padding-right: 40px; }

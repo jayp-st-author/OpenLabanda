@@ -84,6 +84,8 @@ After an import, the report opens once: how close the song is to BandLab's mixdo
 
 It takes the dock's place on a computer and fills the screen on a phone. Each pad shows its state with a word, an icon and its border; a bar shows how far into its round it is. While the song says another tempo than the one that plays, a line above the pads says so.
 
+Above the pads are the effects for playing live: two fields to touch, Filter and Gate, and two buttons to hold, Stutter and Tape stop. They work on all loops together and only while they are held; Hold keeps a field on. Lavender shows what is held, and the value stands above the field in words. What is recorded gets the filter, the gate and the stutter as effects with automation. The tape stop is only heard live, and says "Not recorded" meanwhile.
+
 ## Library
 
 The home page, and where the logo leads from everywhere. At the left All songs, From BandLab, your bands (once working together is switched on) and Deleted songs; on phones these are a row above the list, without icons, and go on in a second line when there are many. Bring my BandLab songs is below them, and on phones at the top of From BandLab. Each song is one row: its picture, or its tracks drawn small when it has none, the name, and below it where it comes from, the people, the last change, length, tempo and key. A click opens it, the button on the picture plays it, and the three dots hold everything else. The song changed last comes first; one that came from BandLab keeps BandLab's date until you change it. No feed, no trends, nobody else's songs.

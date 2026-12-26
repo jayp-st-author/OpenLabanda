@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import {
   changedFrom, type Clock, contextOf, heardBetween, intoRound, jump, lineAfter, moved, type PadState, press, type StartOn, stateOf, stopFrom, type Stretch, timeOf,
 } from '../../engine/looper.ts';
+import { type Change, effectsPlayed, type Held, LooperEffects, NOTHING } from '../../engine/looper-effects.ts';
 import { inWords } from '../../engine/memory.ts';
 import { prepareWorklets } from '../../engine/worklet.ts';
 import { barLength, beatLength } from '../../model/ops.ts';
@@ -92,20 +93,29 @@ function hear(next: typeof heard): void {
 }
 const voices = new Map<string, Voice>();
 /** Voices that only ring out, and until which context time. */
-let ringing: { voice: Voice; until: number }[] = [];
+let ringing: { voice: Pick<Voice, 'dispose'>; until: number }[] = [];
 /** Pads whose sound is still being made ready, the first one pressed first. */
 const pending = new Map<string, symbol>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
 let out: GainNode | null = null;
 const level = (): number => useLooper.getState().volume * song().masterVolume;
+let effects: LooperEffects | null = null;
 /** Its own way to the speakers, so that nothing of it gets into the song or an export. */
-function output(): GainNode {
+function output(): AudioNode {
   if (!out) {
     out = new GainNode(player.ctx, { gain: level() });
     out.connect(player.ctx.destination);
   }
-  return out;
+  if (effects?.bpm !== heard.bpm) {
+    // What still rings goes through the old ones.
+    if (effects) ringing.push({ voice: effects, until: now() + RING });
+    effects = new LooperEffects(player.ctx, heard.bpm, useHeld.getState());
+    effects.output.connect(out);
+    if (clock) effects.sync(clock.at, clock.time);
+    if (useHeld.getState().tape) effects.stop(now(), bar() / 2);
+  }
+  return effects.input;
 }
 const turn = (): void => { out?.gain.setTargetAtTime(level(), player.ctx.currentTime, 0.01); };
 useLooper.subscribe((s, old) => { if (s.volume !== old.volume) turn(); });
@@ -124,6 +134,7 @@ function startClock(): void {
   const { sampleRate } = player.ctx;
   const at = Math.ceil((now() + LEAD) * sampleRate) / sampleRate;
   clock = { at, time: follows() ? player.timeAt(at) : barOfPlayhead() };
+  effects?.sync(clock.at, clock.time);
   for (const v of voices.values()) v.done = -Infinity;
   timer ??= setInterval(tick, TICK_MS);
 }
@@ -141,7 +152,8 @@ function follow(): void {
   stretches = moved(stretches, by);
   for (const v of voices.values()) v.done += by;
   clock = { at, time };
-  if (waits) rec = { from: line('bar'), to: Infinity, shift: 0 };
+  effects?.sync(at, time);
+  if (waits) { rec = { from: line('bar'), to: Infinity, shift: 0 }; changes = [heldBefore()]; }
   if (fits) return;
   const soon = now() + LEAD;
   for (const v of voices.values()) { v.cut(soon); v.done = timeOf(clock, soon); }
@@ -157,6 +169,7 @@ function retune(): void {
   clock = { at, time: timeOf(clock, at) * k };
   stretches = moved(stretches, 0, k);
   if (rec) rec = { from: rec.from === null ? null : rec.from * k, to: rec.to * k, shift: rec.shift * k };
+  changes = changes.map((c) => ({ ...c, time: c.time * k }));
   for (const [id, was] of [...voices]) {
     was.cut(at);
     retire(id);
@@ -332,12 +345,36 @@ export function stopAll(): void {
   else { rest(); show(); }
 }
 
+// --- Effects --------------------------------------------------------------------------------
+
+export const useHeld = create<Held>(() => NOTHING);
+/** Hold an effect, move it, or let go of it. */
+export function hold(change: Partial<Held>): void {
+  const was = useHeld.getState(), held = { ...was, ...change }, at = now();
+  useHeld.setState(held);
+  effects?.change(held, at);
+  if (held.tape && !was.tape) effects?.stop(at, bar() / 2);
+  if (!held.tape && was.tape) effects?.start(clock ? contextOf(clock, line('beat')) : at);
+  if (rec) note(held);
+}
+
 // --- Recording ------------------------------------------------------------------------------
 
 /** In looper time. `from` is null until the first pad. `shift` leads to where it goes in the song, when the song stood still and the looper had gone on. */
 let rec: { from: number | null; to: number; shift: number } | null = null;
 /** What the clips are made of, also after its pad holds something else. */
 const recorded = new Map<string, Pick<Voice, 'sound' | 'round' | 'file'>>();
+/** What was held from when on, in looper time. */
+let changes: Change[] = [];
+const heldBefore = (): Change => ({ time: -Infinity, held: useHeld.getState() });
+/** Automation moves a hundred times a second, and a hand on a pad doesn't need even that. */
+const FINE = 0.02;
+function note(held: Held): void {
+  if (!clock) { changes = [heldBefore()]; return; }
+  const time = timeOf(clock, now()), last = changes.at(-1);
+  const goesOn = last && time - last.time < FINE && !last.held.filter === !held.filter && !last.held.gate === !held.gate && last.held.stutter === held.stutter;
+  if (goesOn) last.held = held; else changes.push({ time, held });
+}
 function keepRound(id: string): void {
   const v = voices.get(id);
   if (v) recorded.set(id, { sound: v.sound, round: v.round, file: v.file });
@@ -361,6 +398,7 @@ export function recordOrStop(): void {
   }
   rec = { from: clock && line('bar'), to: Infinity, shift: 0 };
   if (rec.from !== null && !follows()) rec.shift = barOfPlayhead() - rec.from;
+  changes = [heldBefore()];
   recorded.clear();
   for (const id of voices.keys()) keepRound(id);
   restLoop(true);
@@ -384,7 +422,7 @@ function drop(): void {
 
 /** Put what was played up to `to` into the song. */
 function finish(to: number): void {
-  const { from, shift } = rec!, all = stretches, made = new Map(recorded);
+  const { from, shift } = rec!, all = stretches, made = new Map(recorded), held = changes;
   const until = Math.min(to, rec!.to);
   drop();
   if (from === null || until <= from) return;
@@ -393,7 +431,7 @@ function finish(to: number): void {
   addPlayed([...made].flatMap(([id, { round, ...of }]): Played[] => {
     const clips = parts.filter((p) => p.pad === id).flatMap((p) => roundsOf(round, { ...p, start: p.start + shift }));
     return clips.length ? [{ ...of, clips }] : [];
-  }), heard, useLooper.getState().volume);
+  }), heard, useLooper.getState().volume, () => effectsPlayed(held, from, until, shift));
   toast({ text: 'What you played is in the song. Undo takes all of it back.' });
 }
 
@@ -407,8 +445,9 @@ function silence(): void {
   clock = null;
   stretches = [];
   pending.clear();
-  const old = out, all = [...voices.values(), ...ringing.map((r) => r.voice)];
-  out = null;
+  const old = out, all = [...voices.values(), ...ringing.map((r) => r.voice), ...(effects ? [effects] : [])];
+  out = effects = null;
+  useHeld.setState(NOTHING);
   voices.clear();
   ringing = [];
   old?.gain.setTargetAtTime(0, now(), 0.01);
