@@ -148,7 +148,7 @@ export function PlaybackSwitch({ track }: { track: Track }) {
     <div className="head-switch" role="radiogroup" aria-label={`How ${track.name} plays`} onKeyDown={(e) => radioArrow(e, (i) => set(options[i]![0]))}>
       {options.map(([value, text, tip]) => (
         <Tooltip key={value} text={tip}>
-          <button type="button" role="radio" aria-checked={track.playback === value} tabIndex={track.playback === value ? 0 : -1} aria-describedby={`${id}${value}`} disabled={value === 'exact' && !fits} onClick={() => set(value)}>
+          <button type="button" role="radio" aria-checked={track.playback === value} tabIndex={track.playback === value || !fits ? 0 : -1} aria-describedby={`${id}${value}`} disabled={value === 'exact' && !fits} onClick={() => set(value)}>
             {value === 'exact' && <Icon name="lock" size={11} />}{text}
           </button>
         </Tooltip>

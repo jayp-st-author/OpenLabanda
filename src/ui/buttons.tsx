@@ -31,6 +31,7 @@ export function IconButton({ icon, label, shortcut, on, rec, small, className = 
   );
 }
 
+/** Arrow keys in a group of choices: the choice and the focus move together, past what can't be chosen. */
 export function radioArrow(e: KeyboardEvent, select: (index: number) => void): void {
   const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
   if (!by) return;
