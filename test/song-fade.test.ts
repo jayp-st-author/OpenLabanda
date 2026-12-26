@@ -33,7 +33,7 @@ describe('exports', () => {
     // No two seconds of silence for effects to ring out.
     expect(d.length).toBe(4 * SR);
     const clip = envelope({ start: 0, duration: 4, gain: 1, fadeIn: 0, fadeOut: 2 })!;
-    expect(error(d, (await render(plain)).map((v, i) => v * clip(i / SR)))).toBeLessThan(1e-6);
+    expect(error(d, (await render(plain)).subarray(0, d.length).map((v, i) => v * clip(i / SR)))).toBeLessThan(1e-6);
   });
 
   test('a song shorter than its fade fades over all of it', async () => {
