@@ -12,7 +12,9 @@ import { formatSize, plural } from '../format.ts';
 import { Icon, Mark } from '../icons.tsx';
 import { LIBRARY_READY, LibraryLine, LibraryStrip } from '../library.tsx';
 import { AccountButton } from '../online/Account.tsx';
+import { UploadLine } from '../online/BandlabOnline.tsx';
 import { Glyph, PrivacyLink, TermsLink } from '../online/bits.tsx';
+import { useQueue, who } from '../online/queue.ts';
 import { refreshQuietly } from '../online/session.ts';
 import { Invitations, useLinks } from '../online/Songs.tsx';
 import { useOnline } from '../online/state.ts';
@@ -71,6 +73,10 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   const bands = useOnline((s) => s.bands.length > 0);
   const space = useSpace(songs);
   const signedIn = onlineAvailable && !!me;
+  const invited = !!who();
+  const goesOnline = useQueue((s) => s.choice.on) && invited;
+  // Also when it was turned off since.
+  const wentOnline = useQueue((s) => s.all > s.waiting.size) && invited;
   const view = signedIn || !ONLINE_PLACES.some((p) => p.view === chosen) ? chosen : 'all';
   const asked = useBand((s) => s.id);
   const band = signedIn ? asked : null;
@@ -130,7 +136,9 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           </nav>
           <p className="dim">
             {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
-            Songs stay in this browser, on this {phone ? 'device' : 'computer'}. {onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'} <PrivacyLink />, <TermsLink />
+            {goesOnline || wentOnline
+              ? `Songs are kept in this browser, on this ${phone ? 'device' : 'computer'}. What you share is online too, and so are ${goesOnline ? 'your songs from BandLab, one after the other' : 'songs from BandLab that went online before'}. Only you can open those until you share one.`
+              : `Songs stay in this browser, on this ${phone ? 'device' : 'computer'}. ${onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'}`} <PrivacyLink />, <TermsLink />
           </p>
         </div>
         <main className="home-main" tabIndex={-1}>
@@ -138,6 +146,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           {problem && <div className="notice home-problem" role="alert"><p>Your songs can't be shown right now. {problem}</p><Button onClick={() => void refresh()}>Try again</Button></div>}
           <LibraryStrip showBookmark={openBandlabDialog} />
           {LIBRARY_READY && !arriving && <LibraryLine songs={songs} changed={refresh} />}
+          {signedIn && <UploadLine songs={songs} />}
           {signedIn && <Invitations />}
           {band ? (
             <section aria-label="Band">

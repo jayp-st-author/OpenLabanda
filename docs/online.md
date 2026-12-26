@@ -82,6 +82,13 @@ In the examples the studio is at `https://example.github.io/studio/`. Its *origi
 
    Bands, profiles, published songs, copies and own sounds need no further value here, and nothing more at Backblaze.
 
+   Two more are possible, and neither is secret. Both are in GB, with a point and not a comma, and at least `1`. Missing, or anything else, they are what the table says:
+
+   | Name | Value | Without it |
+   | --- | --- | --- |
+   | `STORE_GB` | How much all sounds of everybody together may take. Above 10 it only helps when you pay Backblaze for more and raise the storage cap from step 2.5 too. Stay about 5 % below that cap. Songs that go online by themselves fill at most 80 % of it | `9.5` |
+   | `DAY_GB` | How much may be sent in a day (UTC) before songs that go online by themselves wait for the next one | `9` |
+
 4. Press **Deploy**. When you change a value later, press **Redeploy** too, or nothing happens.
 5. Open the project's address with `/api` at the end, such as `https://example-doorman.vercel.app/api`. It should say `{"doorman":"here","missing":[]}`. Names in `missing` still need a value. This address is the *doorman address*.
 6. Now delete the key file from step 1.8 from your computer, also from the recycle bin. If it ever gets out, delete the key in the [Google Cloud console](https://console.cloud.google.com/iam-admin/serviceaccounts) and make a new one.
@@ -171,6 +178,11 @@ Everything is refused unless it is listed here. Everyone in the list has a verif
 - Anyone with a pass can report somebody else's published song on its page. Only the account in `OWNER_EMAIL` sees the reports, under **Your account**, and can open the song, take it down or dismiss them. Other admins can't, and no browser can read them from the database.
 - A dismissed report can't be sent again by the same person. Whoever published the song isn't told of a report, nor that it was taken down.
 
+**Songs from BandLab that go online by themselves**
+
+- They are private to whoever brought them over, exactly like a song put online by hand, until that person invites someone.
+- To know a song again on another computer, a hash of BandLab's id of the song is kept in it and goes online with it, never that id itself. The id of the version that came over is in the song as before. A copy of a published song has neither.
+
 **Own sounds**
 
 - What someone keeps online under **Your sounds** is only for them, on every device where they sign in. Nobody else can see that it is there: not the people in their songs, and not an admin in the studio. Whoever runs the studio can get at it in the Firebase console and at Backblaze.
@@ -207,7 +219,7 @@ The browser writes edits, messages, presence and versions straight into the data
 - A song has one id in the browser and another online. The browser remembers which belong together, the messages and unsent edits in the IndexedDB `openlab-online`, so a closed tab loses nothing. When the rules refuse an edit for good, the song as you had it is offered or kept as a copy.
 - New people start from the newest version that the **owner** saved, plus every edit after it. The owner's app saves one by itself every 200 edits and keeps the newest 20 of those. Editors can save named versions to go back to, which changes nothing about where others start.
 - The same song in two tabs counts as two people. Edits that never went out are taken over by one tab only.
-- **Sounds** never pass through the doorman, because Vercel takes only small requests. The app asks for room, the doorman checks the role and the space, and answers with a link that takes one file of exactly that size for ten minutes. WAVs are packed without loss. Files above 16 MB go in parts, and an upload that broke off goes on at the next part. Others hear of a sound when all of it is there.
+- **Sounds** never pass through the doorman, because Vercel takes only small requests. The app asks for room, the doorman checks the role and the space, and answers with a link that takes one file of exactly that size for ten minutes. WAVs are packed without loss: as FLAC (`src/engine/flac.ts`) in a small envelope (`src/engine/packed.ts`) that keeps everything else in the file, so the very same bytes come out again. Before one is sent, it is unpacked and compared with the original. WAVs that aren't whole numbers of 16 or 24 bits, or don't come back the same, are packed with gzip. The doorman keeps with each file how it is packed: `false`, `true` for gzip, or `'flac'`. Files that went up with gzip stay as they are. **When this changes, deploy the doorman before the app**, and people with an older version open have to reload the page to get sounds in the new kind. Files above 16 MB go in parts, and an upload that broke off goes on at the next part. Others hear of a sound when all of it is there.
 - **A sound that doesn't get through** is tried four times, with longer and longer waits, and then given up until someone presses **Try again** or opens the song anew. The studio names it from the first time on. A sound that the song plays but that nobody has online, or not all of it, is named too. The app looks once a minute whether it has come.
 - Whoever sends the same sound again, in another of the same owner's songs, takes no new room. Every computer keeps the sounds it has, and never gets one twice.
 - Deleting a song deletes its sounds, unless another song uses them. A file is deleted, and counts until then, only an hour after the last link to send it ran out: Backblaze looks at the time when an upload begins, so a slow one may arrive later than that.
@@ -219,6 +231,13 @@ The browser writes edits, messages, presence and versions straight into the data
 - **Several accounts in one browser** see the same list under **Your sounds**. Each stored sound remembers the account it came from or was first sent to, and never goes up under another one. Sounds that were never sent go to whoever turns the switch on first. Someone who deletes a sound of another account deletes it from this browser only.
 - **When several devices change the same own sound at once,** the doorman replaces or takes away only exactly what it saw before. Each time a sound is put online it keeps its file under a new name, so a deletion that is still tidying up can't take the file from a sound that came back meanwhile.
 - The app asks the doorman for this list and never reads it from the database, so own sounds needed no new rules. A file that a song and an own sound share is stored once, if the same person sent it and owns the song. It goes when neither needs it.
+- **Songs from BandLab** (`src/ui/online/queue.ts`) go online by themselves, one after the other, for whoever is signed in and invited. This is on until someone turns it off, for each account and each browser by itself. Nothing is sent before the Library has said so for 20 seconds, or the choice was there in the dialog where the import starts. What waits isn't written down anywhere: it is every song from BandLab in this browser that belongs to that account and isn't online, or not all of it. Songs that are still coming over wait, and one that was taken offline stays offline. Copies made with **Duplicate** and songs under **Deleted songs** stay here.
+- **One tab sends,** and it goes on after a reload, without a connection and in another tab when this one closes. Opening a song takes it away from the queue at once, and the open song sends the rest. A song is only tied to the one online while no tab has it open. If one opened it meanwhile, the song online is deleted again, and its turn comes when it is closed. As long as nobody has opened a song since it went online, what is in the browser counts, so a change made in between is an edit like any other. A song that fails is tried again later and holds up no other.
+- **Turning it off, or deleting a song,** takes a song that is only halfway online down again, without a connection as soon as there is one. Complete ones stay, and so does one that somebody has opened since. When there is no room or the day is full, the song whose turn it is may already be online without all of its sounds, and gets them later.
+- **The limit for a day** counts every sound that anyone asks room for, but only the queue waits for it. Sharing by hand always goes on. The doorman counts it in the same step as the room, under `store/day`, so that two at once can't pass it. What was asked for stays counted until midnight UTC, also when the sound was given up or never came. When the shared space is full, the queue looks again once an hour.
+- **Only 80 % of the space is for the queue** (`SHARE` in the doorman), so that one person's old library can't take the room that everybody needs to share new songs. What was shared by hand counts too. Beyond that a sound from the queue is refused like in a full space, while sharing by hand goes on up to `STORE_GB`.
+- **The same song on two computers** is online once for each person. The id online is made from the person and the hash of BandLab's song, so the second computer finds the song that is there. If its own copy is as it came over, it becomes that song and sends nothing. If it was changed there, or BandLab has a newer version in it, it stays a song of its own on that computer and isn't sent. Sharing it by hand puts it online as a second one. When the song is taken offline on one computer, another one that hadn't found it yet puts it online again.
+- **Several accounts in one browser:** a song from BandLab belongs to the account that is signed in when it begins to come over (`whose` in `src/storage/db.ts`), and never goes online by itself under another one. Songs that came while nobody was signed in, or before the studio kept that, never go up by themselves. The Library asks about them, and **Keep online** gives them to whoever is signed in then.
 - **Leftovers.** Backblaze keeps every version of a file. The doorman counts all versions it finds when a sound is finished, and clears away the extra ones, a few with each new sound that anyone sends. In the same way it looks through the bucket, page by page. There it deletes objects older than a day that no file in the database belongs to, and versions of finished sounds that are older than an hour and aren't the ones the database names.
 - **Which bucket belongs to which database.** With the wrong database, every sound would look like a leftover. So before the first song, while the bucket is empty and the database knows no files, the doorman makes up an id. It writes it into the database under `bucket`, and leaves an empty object `studio/<id>` in the bucket. It looks for leftovers only while both are there and equal. If not, Vercel's log says so, and all else goes on.
 - A link can't be made to work only once: Backblaze's [Put Object](https://www.backblaze.com/apidocs/s3-put-object) doesn't list `If-None-Match` among the headers it takes. That is why parts are small and the caps matter.
@@ -239,11 +258,13 @@ Searching is free there too, but it is the real Splice: getting a new sound uses
 
 | What | At most |
 | --- | --- |
-| Sounds of everybody together | 9.5 GB (9,500,000,000 bytes), so that leftovers fit below Backblaze's 10 GB. Then the app says so, and songs go on without sending new sounds |
+| Sounds of everybody together | 9.5 GB (9,500,000,000 bytes) unless `STORE_GB` says otherwise, so that leftovers fit below Backblaze's 10 GB. Then the app says so, and songs go on without sending new sounds |
+| Of that, for songs that go online by themselves | 80 %, which is 7.6 GB. The queue stops when everything stored together reaches it |
+| Sent in a day before the queue waits | 9 GB (9,000,000,000 bytes) of everybody together, unless `DAY_GB` says otherwise. The day begins at midnight UTC |
 | One sound | 1 GB |
 | Own sounds | 500 MB and 500 sounds a person (`OWN` and `OWN_SOUNDS` in the doorman). They count towards the 9.5 GB like every sound. A file that a song has too counts once there, but also towards the 500 MB. When 500 is reached, those whose file never came make room, a day after sending them was last begun |
 | Deleted own sounds that are remembered | The newest 500 a person. A device that wasn't used for longer than that sends an older one again |
-| Songs | 100 a person |
+| Songs | 500 a person |
 | Invitations without an answer | 50 a song or band |
 | Bands | 20 that one person owns, 30 people and 100 songs in each |
 | A published mix | 40 MB. It counts towards the 9.5 GB like every sound |

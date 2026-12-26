@@ -8,7 +8,7 @@ import { formatSize, plural } from './format.ts';
 import { useStudio } from '../model/store.ts';
 import { askSure } from './dialogs/ask.tsx';
 import { writeBundle } from '../storage/bundle.ts';
-import { songLock } from '../storage/db.ts';
+import { songLock, whileOpening } from '../storage/db.ts';
 import { isRecording, type LostRecording, lostRecordings, releaseInput } from './recording.ts';
 import { audio, db, leaving, player, syncPlayer, toast, toastError, transport, useView } from './session.ts';
 import { keepFile, soundFile, soundsSaved, unsavedSounds } from './sounds.ts';
@@ -255,17 +255,19 @@ export async function newSong(): Promise<void> {
   beginning.ask();
 }
 export async function openSaved(id: Id): Promise<void> {
-  // Before reading it, or the import could replace it in between, and the older one would be saved over that.
-  const lock = [held, coming].find((l) => l?.id === id) ?? (coming = hold(id));
-  try {
-    await lock?.ready;
-    await openProject(await sharing.load(id) ?? await db.load(id), undefined, undefined, lock);
-  } catch (e) {
-    if (lock !== held) void lock?.release();
-    throw e;
-  } finally {
-    if (coming === lock) coming = null;
-  }
+  await whileOpening(id, async () => {
+    // Before reading it, or the import could replace it in between, and the older one would be saved over that.
+    const lock = [held, coming].find((l) => l?.id === id) ?? (coming = hold(id));
+    try {
+      await lock?.ready;
+      await openProject(await sharing.load(id) ?? await db.load(id), undefined, undefined, lock);
+    } catch (e) {
+      if (lock !== held) void lock?.release();
+      throw e;
+    } finally {
+      if (coming === lock) coming = null;
+    }
+  });
   if (useStudio.getState().project.id !== id) return;
   const interrupted = await lostRecordings().catch(toastError);
   if (interrupted?.length && useStudio.getState().project.id === id) useApp.setState({ interrupted });
@@ -326,7 +328,7 @@ export async function saveVersion(): Promise<void> {
 export async function restoreVersion(versionId: Id): Promise<void> {
   if (!await settled()) return;
   if (sharing.goBack(withOriginals(await db.load(versionId)))) return;
-  await openProject(await db.restore(versionId));
+  await openSaved((await db.restore(versionId)).id);
   toast({ text: 'The song is back at that version. What you had before is in the version history.' });
 }
 export async function duplicateSong(): Promise<void> {

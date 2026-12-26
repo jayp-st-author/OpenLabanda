@@ -2,7 +2,7 @@
 import type { Id, Project } from '../model/types.ts';
 import { isWhole } from './kept.ts';
 import type { Shares } from './mastering.ts';
-import { encodeWav } from '../export/wav.ts';
+import { encodeWav, type WavBits } from '../export/wav.ts';
 import { readWav } from './files.ts';
 import { inWords, isNoMemory, needRoom } from './memory.ts';
 import { findPcm, listenFor, LONG_SILENCE } from './pcm.ts';
@@ -115,7 +115,14 @@ function find(bytes: Uint8Array, text: string): number {
   return -1;
 }
 
+/** What this browser's decoder makes of a WAV file with these values. */
+async function decoded(decoder: BaseAudioContext, all: Float32Array<ArrayBuffer>, bits: WavBits): Promise<Float32Array> {
+  const file = encodeWav({ length: all.length, numberOfChannels: 1, sampleRate: decoder.sampleRate, getChannelData: () => all } as unknown as AudioBuffer, bits);
+  return (await decoder.decodeAudioData(await file.arrayBuffer())).getChannelData(0).slice();
+}
+
 const tables = new Map<number, Promise<Float32Array | null>>();
+const every16 = () => Float32Array.from({ length: 65536 }, (_, i) => (i - 32768) / 32768);
 /**
  * What this browser's decoder makes of each 16-bit value: not all divide by the same number. So a file read here plays
  * the same samples as a decoded one. Null when its answer makes no sense.
@@ -124,15 +131,28 @@ function valuesOf(decoder: BaseAudioContext): Promise<Float32Array | null> {
   const { sampleRate } = decoder;
   let table = tables.get(sampleRate);
   if (!table) {
-    const all = Float32Array.from({ length: 65536 }, (_, i) => (i - 32768) / 32768);
-    const file = encodeWav({ length: all.length, numberOfChannels: 1, sampleRate, getChannelData: () => all } as unknown as AudioBuffer, 16);
-    table = file.arrayBuffer().then((bytes) => decoder.decodeAudioData(bytes)).then((b) => {
-      const values = b.getChannelData(0).slice();
+    const all = every16();
+    table = decoded(decoder, all, 16).then((values) => {
       return values.length === all.length && values.every((v, i) => Math.abs(v - all[i]!) < 1e-4) && values[32768] === 0 ? values : null;
     }).catch(() => null);
     tables.set(sampleRate, table);
   }
   return table;
+}
+
+const exact = new Map<string, Promise<boolean>>();
+/** Whether whole numbers of so many bits come back from a file exactly as they were. Not every browser divides them alike. */
+function isExact(decoder: BaseAudioContext, bits: 16 | 24): Promise<boolean> {
+  const key = `${bits} ${decoder.sampleRate}`;
+  let known = exact.get(key);
+  if (!known) {
+    // Of the 24-bit ones, all the smallest and some of every size.
+    const all = bits === 16 ? every16() : Float32Array.from({ length: 131072 }, (_, i) => (i < 65536 ? i - 32768 : (i - 98304) * 256 + (i * 167 & 255)) / 2 ** 23);
+    known = (bits === 16 ? valuesOf(decoder) : decoded(decoder, all, 24))
+      .then((values) => values?.length === all.length && values.every((v, i) => Object.is(v, all[i])), () => false);
+    exact.set(key, known);
+  }
+  return known;
 }
 
 const toBuffer = async (bytes: AudioBytes): Promise<ArrayBuffer> => {
@@ -205,6 +225,22 @@ export class AudioStore implements AudioSource {
       const x = from.loaded.get(name);
       if (x) this.loaded.set(id, x);
     }
+  }
+
+  /** The fewest bits of a WAV file that gives back these very samples when it is read here. Most microphones have 16 or 24. */
+  async bitsFor(audio: AudioBuffer): Promise<WavBits> {
+    let bits: WavBits = 16;
+    for (let c = 0; c < audio.numberOfChannels; c++) {
+      const data = audio.getChannelData(c);
+      for (let i = 0; i < data.length; i++) {
+        const v = data[i]! * 2 ** 23;
+        // Whole numbers have no -0.
+        if ((v | 0) !== v || v >= 2 ** 23 || v < -(2 ** 23) || (v === 0 && Object.is(v, -0))) return 32;
+        if (v & 255) bits = 24;
+      }
+    }
+    if (bits === 16 && await isExact(this.decoder, 16)) return 16;
+    return await isExact(this.decoder, 24) ? 24 : 32;
   }
 
   /** Add a file, or a finished recording. A file replaces the recording it was saved from. */

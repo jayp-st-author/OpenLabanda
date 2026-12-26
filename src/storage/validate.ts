@@ -124,7 +124,7 @@ const project = object({
   loop: object({ start: num, end: num, enabled: bool }), notes: str,
   assets: record(object({ id: str, name: str, kind: oneOf('audio', 'midi'), ext: when((v) => typeof v === 'string' && /^[a-z0-9]{1,8}$/i.test(v)), duration: optional(num), takeAt: optional(num), cleaned: optional(object({ assetId: str, at: min(0) })) })),
   origin: optional(object({
-    app: oneOf('bandlab'), revisionId: str, importedAt: str, mixdownAssetId: orNull(str),
+    app: oneOf('bandlab'), revisionId: str, song: optional(str), importedAt: str, mixdownAssetId: orNull(str),
     notes: list(object({ level: oneOf('info', 'approximate', 'missing'), trackId: orNull(str), text: str })),
     modifiedAt: optional(when((v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)))), people: optional(list(str)),
   })),

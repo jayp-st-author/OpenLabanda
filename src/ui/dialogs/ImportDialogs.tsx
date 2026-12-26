@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { finishImport } from '../../import/finish.ts';
 import { importStems } from '../../import/stems.ts';
 import { SendToOpenLabanda } from '../bookmarklet.tsx';
+import { KeepBandlabOnline } from '../online/BandlabOnline.tsx';
 import { Button, Dialog, NumberField, Progress, Select } from '../controls.tsx';
 import { plural } from '../format.ts';
 import { chooseFiles, hasBrought, importDeps, takeFiles, tooLarge } from '../files.ts';
@@ -56,6 +57,7 @@ export function BandlabDialog() {
     <Dialog title={BRING_SONGS} wide onClose={closeDialog}>
       <p className="notice">{DEADLINE}</p>
       <SendToOpenLabanda />
+      <KeepBandlabOnline />
       <details className="ways-more">
         <summary>Use files instead</summary>
         <div className="ways">

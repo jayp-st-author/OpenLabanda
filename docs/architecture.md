@@ -31,6 +31,7 @@ OpenLabanda.Studio is a static web app: audio is processed, stored and exported 
 - **One audio graph for listening and exporting.** The same builder runs on a live `AudioContext` and an `OfflineAudioContext`, so an export is what you heard.
 - **The context runs at 44.1 kHz.** BandLab's renders are 44.1 kHz; matching it means imported audio is never resampled.
 - **AudioWorklets are self-contained source strings** loaded through a Blob URL (`src/engine/worklet.ts`), so they work in the browser, offline and in tests under Node.
+- **Sounds keep every sample.** A recording or render is stored as a WAV of 16 or 24 bits if this browser reads exactly the same samples back from it, otherwise as 32-bit float. In `.olab` files, which are ZIPs, WAVs are deflated when that saves more than a tenth. For their way online they become FLAC (see [online.md](online.md)).
 - **Errors** are thrown as `Error` with a sentence a musician can act on.
 - **Tests** run in Node with `node-web-audio-api` and measure sound: levels, frequencies, timing. The whole suite should stay under a minute.
 - **Clean room.** No BandLab code, sounds, presets or artwork. Effects have neutral names; BandLab's identifiers appear only in the import mapping.

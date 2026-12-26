@@ -60,12 +60,12 @@ export function arrange(entries: readonly Entry[], view: View, sort: Sort, searc
 }
 
 const peopleText = ([first, ...others]: readonly string[]): string => (others.length ? `${first} + ${plural(others.length, 'other')}` : first ?? '');
-/** The line under the name, without what isn't known. */
-export function lineOf({ at, about, online }: Entry): string {
+/** The line under the name, without what isn't known. `way`: it is only on its way online. */
+export function lineOf({ at, about, online }: Entry, way = ''): string {
   const tempo = about && [`${Math.round(about.bpm * 100) / 100} BPM`, about.key].filter(Boolean).join(', ');
   return [
     online ? online.owner : peopleText(about?.people ?? []), at > 0 && formatWhen(at), !!about?.length && formatTime(about.length, 0), tempo,
-    online && (online.role === 'listener' ? 'Online, listen only' : 'Online'),
+    way || (online && (online.role === 'listener' ? 'Online, listen only' : 'Online')),
   ].filter(Boolean).join(' · ');
 }
 
