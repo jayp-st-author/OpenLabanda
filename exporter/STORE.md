@@ -33,7 +33,7 @@ It copies the user's own BandLab projects to OpenLabanda.Studio, or to a file, w
 
 | Permission | Reason |
 |---|---|
-| Access to `https://www.bandlab.com/*` (host permission and content script) | The songs are read there, with the user's own sign-in. When a page loads in a tab that OpenLabanda.Studio opened, the script asks that tab whether it waits for the songs. If not, it does nothing. It runs in the page's own world because BandLab's service only answers requests like the page's own, and the headers for those can be seen only there |
+| Access to `https://www.bandlab.com/*` (content script) | The songs are read there, with the user's own sign-in. When a page loads in a tab that OpenLabanda.Studio opened, the script asks that tab whether it waits for the songs. If not, it does nothing. It runs in the page's own world because BandLab's service only answers requests like the page's own, and the headers for those can be seen only there |
 | `activeTab` | To see, after a click on the toolbar button, whether the tab shows BandLab, and to say so if it doesn't |
 | `scripting` | To open the exporter's window on BandLab's page after that click |
 

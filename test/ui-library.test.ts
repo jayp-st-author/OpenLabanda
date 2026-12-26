@@ -1,18 +1,20 @@
 /** The studio's side of a whole library, as people see it. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { attribute, closeAll, fire, refresh, settle, show, Stand } from './dock-kit.ts';
+import { attribute, closeAll, fire, focused, refresh, settle, show, Stand } from './dock-kit.ts';
 import { newProject } from '../src/model/ops.ts';
 import type { Original } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { twoTabs } from './fixtures/two-tabs.ts';
 
+const { locks } = navigator;
 Object.assign(globalThis, { location: { origin: '', pathname: '' } });
 Object.assign(Stand.prototype, { showModal() {}, close() {} });
 const { db } = await import('../src/ui/session.ts');
+const { useToasts } = await import('../src/ui/toast.ts');
 const { closeDialog, DialogHost } = await import('../src/ui/dialogs/ask.tsx');
 const { Home } = await import('../src/ui/home/Home.tsx');
 const { LibraryStrip, openBandlab, receiveSongs } = await import('../src/ui/library.tsx');
-const { closeSong, openSaved, useApp } = await import('../src/ui/song.ts');
+const { closeSong, openSaved, sharing, useApp } = await import('../src/ui/song.ts');
 const { bringSongs } = await import('../src/ui/dialogs/ImportDialogs.tsx');
 const strip = () => show(LibraryStrip, { showBookmark() {} });
 
@@ -326,4 +328,104 @@ it('shows the bookmark first, and goes straight to BandLab once something came o
   bringSongs();
   refresh();
   expect([open.mock.calls.length, dialog.text(), useApp.getState().asking]).toEqual([1, '', null]);
+});
+
+it('a full localStorage costs no song', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const set = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); });
+  const p = open();
+  p.say({ type: 'library', songs: [songs[0]] });
+  await expect.poll(() => p.heard('have')).toBe(1);
+  p.say({ type: 'begin', revisionId: 'made-up-0', part: 'project', manifest, revision: { name: 'One' }, total: 1 });
+  p.say({ type: 'end', problems: [], files: {} });
+  await expect.poll(() => p.heard('saved')).toBe(1);
+  p.say({ type: 'library-end', stopped: null, failed: [] });
+  await p.done;
+  expect(set).toHaveBeenCalled();
+  expect([(await db.list()).map((s) => s.name), useApp.getState().library!.isOver]).toEqual([['One'], true]);
+});
+
+it('hears the bookmark at once, whatever a newer version of the studio is doing', async () => {
+  vi.stubGlobal('navigator', { serviceWorker: { controller: {}, getRegistration: () => new Promise(() => {}) } });
+  const p = opened();
+  void openBandlab(p.win);
+  p.say({ type: 'hello' });
+  await expect.poll(() => p.heard('go')).toBe(1);
+  await expect.poll(() => p.heard('ready')).toBe(1);
+  p.say({ type: 'cancel' });
+  await expect.poll(() => useApp.getState().notice).toContain('stopped in BandLab');
+});
+
+it('a song that is being opened isn\'t replaced, and one that is being replaced opens as it is then', async () => {
+  vi.stubGlobal('navigator', { locks });
+  await waiting(['One']);
+  const make = async (name: string) => {
+    const original = (await db.original('made-up-0'))!;
+    await db.saveMade({ ...newProject(name), id: original.project ?? 'the-song', masterVolume: 0.5 }, original);
+  };
+  await make('One');
+  const load = vi.spyOn(db, 'load');
+  const volume = async () => (await db.load('the-song')).masterVolume;
+  const again = async (masterVolume: number) => {
+    const original = (await db.original('made-up-0'))!;
+    await db.saveMade({ ...await db.load('the-song'), masterVolume }, original);
+  };
+  // Read, but not on the screen yet.
+  const online = vi.spyOn(sharing, 'load').mockImplementation(async () => { await again(0.6); return null; });
+  await openSaved('the-song');
+  expect(await volume()).toBe(0.5);
+  await closeSong();
+  online.mockResolvedValue(null);
+  await again(0.7);
+  expect(await volume(), 'closed, so it is free').toBe(0.7);
+
+  let done = () => {};
+  const over = locks.request('openlab-song-the-song', { mode: 'shared' }, () => new Promise<void>((r) => { done = r; }));
+  load.mockClear();
+  useToasts.setState({ toasts: [] });
+  const [first, second] = [openSaved('the-song'), openSaved('the-song')];
+  await new Promise((r) => setTimeout(r, 30));
+  expect(load).not.toHaveBeenCalled();
+  done();
+  await Promise.all([over, first, second]);
+  expect([useApp.getState().screen, useToasts.getState().toasts.map((t) => t.text)]).toEqual(['studio', []]);
+  await closeSong();
+  expect((await locks.query()).held!.filter((l) => l.name!.startsWith('openlab-song'))).toEqual([]);
+});
+
+it('the focus on Stop goes to Close or into the Library at the end, and is left alone elsewhere', async () => {
+  const main = vi.fn();
+  vi.spyOn(document, 'querySelector').mockImplementation(() => ({ focus: main }) as never);
+  const screen = strip();
+  const run = async (end: object) => {
+    const p = open();
+    p.say({ type: 'library', songs: [songs[0]] });
+    await expect.poll(() => p.heard('have')).toBe(1);
+    await later();
+    screen.get('Stop').focus();
+    p.say(end);
+    await p.done;
+    await later();
+  };
+  await run({ type: 'library-end', stopped: null, failed: [] });
+  expect([focused.el?.words, main.mock.calls.length]).toEqual(['Close', 0]);
+  await run({ type: 'library-end', stopped: 'BandLab is out.', failed: [] });
+  expect(main).toHaveBeenCalledTimes(1);
+
+  const p = open();
+  p.say({ type: 'library', songs: [songs[0]] });
+  await expect.poll(() => p.heard('have')).toBe(1);
+  p.say({ type: 'library-end', stopped: 'BandLab is out.', failed: [] });
+  await p.done;
+  expect(main).toHaveBeenCalledTimes(1);
+});
+
+it('"Go on" after a stop opens BandLab', async () => {
+  const open = vi.fn(() => null);
+  Object.assign(globalThis, { open });
+  localStorage.setItem('openlab:library', '["made-up-0"]');
+  const start = show(Home, { openFiles: () => {} });
+  await expect.poll(async () => { await later(); return start.text(); }).toContain('0 of 1 song are here.');
+  fire(start.get('Go on'), 'onClick');
+  expect(open).toHaveBeenCalledWith('https://www.bandlab.com/library/projects/recent', '_blank');
 });

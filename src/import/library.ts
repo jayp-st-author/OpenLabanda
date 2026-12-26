@@ -117,19 +117,27 @@ export const isReceiving = async (): Promise<boolean> => (
 );
 
 /**
- * Call when the address ends in #receive-library, or with BandLab's tab as `sender` after `awaitHello`. Resolves when it is
- * over and all songs that came are made: with null when BandLab's tab got to the end, otherwise with what stopped it. That is
+ * Call when the address ends in #receive-library, or with BandLab's `tab` after `awaitHello`, which it then tells to go on.
+ * Resolves when it is over and all songs that came are made: with null when BandLab's tab got to the end, otherwise with what stopped it. That is
  * empty when `signal` did. Before each song is made it waits for `quiet`.
  */
 export function receiveLibrary(
   win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal,
-  sender = win.opener as Window | null, quiet: () => Promise<void> = async () => {},
+  tab?: Window, quiet: () => Promise<void> = async () => {},
 ): Promise<string | null> {
-  const start = () => receive(win, db, deps, tell, signal, sender, quiet);
+  const sender = tab ?? win.opener as Window | null;
+  const start = async () => {
+    if (tab) {
+      const deleted = await db.deletedAtBandlab();
+      if (signal.aborted) return '';
+      tab.postMessage({ openlab: 1, type: 'go', deleted }, BANDLAB);
+    }
+    return receive(win, db, deps, tell, signal, sender, quiet);
+  };
   // Two at once would ask BandLab for everything twice.
   return globalThis.navigator?.locks?.request(LIBRARY_LOCK, { ifAvailable: true }, (lock) => {
     if (lock) return start();
-    sender?.postMessage({ openlab: 1, type: 'taken' }, BANDLAB);
+    if (sender && sender.parent === sender) sender.postMessage({ openlab: 1, type: 'taken' }, BANDLAB);
     return TAKEN;
   }) ?? start();
 }
@@ -195,13 +203,22 @@ function receive(
     /** The songs that need something yet, in their order. The progress is about these. */
     let todo: string[] = [];
 
-    /** `ids` are BandLab's for the songs. `auto` is true when nobody chose them, and unknown from an older exporter. */
-    async function answer(ids: string[], auto: unknown): Promise<void> {
-      const deleted = new Set(auto === true ? await db.deletedAtBandlab() : []);
-      const gone = state.songs.filter((s) => deleted.has(s.revisionId));
+    /** Nobody chose these songs, so deleted ones stay away. */
+    let isAuto = false;
+    /** BandLab's id of each song, which its versions share. */
+    let ids = new Map<string, string | undefined>();
+    /** Tells of a song whether somebody has deleted it here by now, in this version or another. */
+    const deletedNow = async (): Promise<(revisionId: string) => boolean> => {
+      const deleted = new Set(isAuto ? await db.deletedAtBandlab() : []);
+      return (revisionId) => deleted.has(revisionId) || deleted.has(ids.get(revisionId) ?? '');
+    };
+
+    async function answer(): Promise<void> {
+      const isDeleted = await deletedNow();
+      const gone = state.songs.filter((s) => isDeleted(s.revisionId));
       if (gone.length) change({ songs: state.songs.filter((s) => !gone.includes(s)) });
       const chosen = new Set(state.songs.map((s) => s.revisionId));
-      if (auto !== true) await db.wantAgain([...ids, ...chosen], auto === false);
+      if (!isAuto) await db.wantAgain(chosen);
       const originals = await db.originals();
       const free = await freeSpace(win);
       for (const o of originals) stored.set(o.revisionId, new Set(Object.keys(o.files)));
@@ -261,7 +278,9 @@ function receive(
         if (new Set(songs.map((s) => s.revisionId)).size < songs.length) return false;
         change({ songs: songs.map(({ revisionId, title }) => ({ revisionId, title, state: 'waiting', reason: '' })) });
         isListed = true;
-        next(() => answer(songs.flatMap((s) => s.id ?? []), data.auto));
+        ids = new Map(songs.map((s) => [s.revisionId, s.id]));
+        isAuto = data.auto === true;
+        next(answer);
       } else if (data.type === 'begin') {
         const { revisionId, part, manifest, revision, total } = data;
         const at = state.songs.findIndex((s) => s.revisionId === revisionId);
@@ -276,9 +295,13 @@ function receive(
         const here = [...stored.get(revisionId) ?? []].filter((path) => PATHS[part].test(path)).length;
         next(() => needRoom(EXPECTED[part] * Math.max(0, 1 - here / all)));
         if (part === 'project') {
-          next(() => db.changeOriginal(revisionId, (now) => (now ? undefined : {
-            revisionId, title, revision: new Blob([JSON.stringify(revision)]), manifest, files: {}, received: new Date().toISOString(), done: 'no', due: false, project: null, madeAt: null,
-          })));
+          next(async () => {
+            // Without an original nothing of it is kept.
+            const isDeleted = await deletedNow();
+            await db.changeOriginal(revisionId, (now) => (now || isDeleted(revisionId) ? undefined : {
+              revisionId, title, revision: new Blob([JSON.stringify(revision)]), manifest, files: {}, received: new Date().toISOString(), done: 'no', due: false, project: null, madeAt: null,
+            }));
+          });
         }
       } else if (data.type === 'file') {
         const { path, blob } = data;

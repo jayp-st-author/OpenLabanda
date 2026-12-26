@@ -30,7 +30,8 @@ export interface Line {
  * `begun`, the other side is told every second that this one is ready. `over` hears once what ended it.
  */
 export function connect(win: Window, hear: (data: Json) => boolean | void, begun: () => boolean, over: (end: End) => void, sender = win.opener as Window | null): Line | null {
-  if (!sender || sender.closed) { over('unreachable'); return null; }
+  // A frame with BandLab's page could sit in anybody's site.
+  if (!sender || sender.closed || sender.parent !== sender) { over('unreachable'); return null; }
   const post = (message: object) => sender.postMessage({ openlab: 1, ...message }, BANDLAB);
   let since = Date.now();
   const stop = () => {
@@ -61,25 +62,20 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
 }
 
 /**
- * Waits for the exporter in `tab`, which this page opened, and tells it to go on. Nobody else gets an answer. `deleted`
- * gives the ids of songs that shouldn't come. False when the tab is gone or `signal` ended it.
+ * Waits for the exporter in `tab`, which this page opened. `receiveLibrary` then answers it. False when the tab is gone
+ * or `signal` ended it.
  */
-export function awaitHello(win: Window, tab: Window, deleted: () => Promise<string[]>, signal: AbortSignal): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    const stop = () => {
+export function awaitHello(win: Window, tab: Window, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    const over = (isThere: boolean) => {
       win.clearInterval(watch);
       win.removeEventListener('message', onMessage);
       signal.removeEventListener('abort', give);
+      resolve(isThere);
     };
-    const give = () => { stop(); resolve(false); };
+    const give = () => over(false);
     const onMessage = ({ source, origin, data }: MessageEvent<unknown>) => {
-      if (source !== tab || origin !== BANDLAB || !isObject(data) || data.openlab !== 1 || data.type !== 'hello') return;
-      stop();
-      deleted().then((ids) => {
-        if (signal.aborted) { resolve(false); return; }
-        tab.postMessage({ openlab: 1, type: 'go', deleted: ids }, BANDLAB);
-        resolve(true);
-      }).catch(reject);
+      if (source === tab && origin === BANDLAB && isObject(data) && data.openlab === 1 && data.type === 'hello') over(true);
     };
     win.addEventListener('message', onMessage);
     signal.addEventListener('abort', give);

@@ -13,7 +13,7 @@ import { openAddress, watchAddress } from './home/address.ts';
 import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
 import { type DropPlace, receiveSong, takeFiles } from './files.ts';
-import { LIBRARY_READY, receiveSongs, sayUpdated } from './library.tsx';
+import { LIBRARY_READY, receiveSongs } from './library.tsx';
 import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
 import { watchRest } from './rest-watch.ts';
@@ -79,7 +79,6 @@ export function App() {
     // Before a song opens: it may be one that is also online.
     const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
     void watchController().catch(toastError);
-    sayUpdated();
     const many = LIBRARY_READY && location.hash === '#receive-library';
     if (many || location.hash === '#receive') {
       useApp.setState({ busy: { text: 'Looking for the newest version', fraction: 0 } });

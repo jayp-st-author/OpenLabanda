@@ -149,12 +149,14 @@ const DAY = 86_400_000;
 
 /** BandLab's ids of songs deleted for good, and of their versions, so that a library that comes over again leaves them out. */
 const DELETED = 'openlab:deleted';
+/** How many of them are remembered, two for most songs. The oldest go first. */
+const MOST_DELETED = 10_000;
 function deletedIds(): string[] {
   try { return JSON.parse(globalThis.localStorage?.getItem(DELETED) ?? '[]') as string[]; } catch { return []; }
 }
 function rememberDeleted(ids: Iterable<string>): void {
   // Without room for it nothing is lost but this.
-  try { globalThis.localStorage?.setItem(DELETED, JSON.stringify([...new Set(ids)])); } catch (e) { console.warn(e); }
+  try { globalThis.localStorage?.setItem(DELETED, JSON.stringify([...new Set(ids)].slice(-MOST_DELETED))); } catch (e) { console.warn(e); }
 }
 
 const newId = (): Id => crypto.randomUUID();
@@ -173,7 +175,7 @@ function explain(error: unknown): Error {
 /** Whether saving failed because the storage is full. */
 export const isFull = (error: unknown): boolean => ((error as Error | null)?.cause as Error | undefined)?.name === 'QuotaExceededError';
 
-/** Every tab holds the lock of this name while it has the song open. */
+/** Every tab holds the lock of this name while it has the song open, and `saveMade` while it replaces the song. */
 export const songLock = (id: Id): string => `openlab-song-${id}`;
 
 /** A tab holds it while a recording isn't safe in a saved song. It goes with the tab, also in a crash. */
@@ -483,18 +485,14 @@ export class ProjectDb {
     return this.transact('readonly', async (s) => {
       const bin = new Set((await this.infos(s)).filter((i) => i.deletedAt).map((i) => i.id));
       const ids = new Set([...deletedIds(), ...await this.idsOf(s, bin)]);
-      // Another version of the song may still be here, and then its next one is welcome.
-      for (const o of await result(s('originals').getAll()) as Original[]) if (o.project && !bin.has(o.project)) for (const id of bandlabIds(o)) ids.delete(id);
+      // Another version of the song may still be here, or on its way because somebody chose it, and then its next one is welcome.
+      for (const o of await result(s('originals').getAll()) as Original[]) if (!o.project || !bin.has(o.project)) for (const id of bandlabIds(o)) ids.delete(id);
       return [...ids];
     });
   }
 
-  /** Somebody asked for songs with these ids of BandLab's, deleted or not. With `unbin`, those under "Deleted songs" come back. */
-  async wantAgain(ids: string[], unbin: boolean): Promise<void> {
-    const wanted = new Set(ids);
-    const left = deletedIds();
-    if (left.some((id) => wanted.has(id))) rememberDeleted(left.filter((id) => !wanted.has(id)));
-    if (!unbin) return;
+  /** Somebody chose these versions: those under "Deleted songs" come back. One deleted for good does in `saveMade`. */
+  async wantAgain(wanted: ReadonlySet<string>): Promise<void> {
     const bin = new Set((await this.transact('readonly', (s) => this.infos(s))).filter((i) => i.deletedAt).map((i) => i.id));
     for (const o of await this.originals()) if (o.project && bin.has(o.project) && wanted.has(o.revisionId)) await this.unbin(o.project);
   }
@@ -615,17 +613,22 @@ export class ProjectDb {
    * before, unless somebody edited or opened that in the meantime.
    */
   async saveMade(project: Project, original: Original): Promise<void> {
-    // ponytail: a tab that has read the song but not locked it yet can still save its older one over this. The sounds stay in the original.
-    if (await this.standing(original) !== 'free') return;
-    await this.transact('readwrite', async (s) => {
+    const save = () => this.transact('readwrite', async (s) => {
       const [now, info] = await Promise.all([result(s('originals').get(original.revisionId)), result(s('info').get(project.id))]) as [Original?, Info?];
       // Looked at again, because another tab may have been quicker.
-      if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return;
+      if (!now || now.project !== original.project || (now.project && await this.standingIn(s, now.project, now.madeAt) !== 'free')) return false;
       // Giving it another name or picture in the Library doesn't count as a change.
       const cover = info?.about?.cover ?? project.cover;
       const madeAt = await this.write(s, { ...project, name: info?.name ?? project.name, ...(cover && { cover }) }, null, '', project.id, true);
       s('originals').put({ ...now, project: project.id, madeAt, due: now.received !== original.received }, now.revisionId);
+      return true;
     });
+    // Whoever opens a song has this lock before reading it. `shared` tells them that it is only for a moment.
+    const isSaved = await (globalThis.navigator?.locks?.request(songLock(project.id), { mode: 'shared', ifAvailable: true }, (lock) => !!lock && save()) ?? save());
+    if (!isSaved) return;
+    const back = new Set(bandlabIds(original));
+    const left = deletedIds();
+    if (left.some((id) => back.has(id))) rememberDeleted(left.filter((id) => !back.has(id)));
   }
 
   // --- Sampler kits ---------------------------------------------------------------------------

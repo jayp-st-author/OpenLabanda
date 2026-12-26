@@ -411,7 +411,7 @@ test('the one-file version is up to date, and the extension asks for little', ()
   expect(bundle()).not.toMatch(/document\.cookie|localStorage|sessionStorage|indexedDB|console\.|innerHTML/);
   const manifest = JSON.parse(read('manifest.json'));
   expect(manifest.permissions).toEqual(['activeTab', 'scripting']);
-  expect(manifest.host_permissions).toEqual(['https://www.bandlab.com/*']);
+  expect(manifest.host_permissions).toBeUndefined();
   expect(manifest.content_scripts).toEqual([{ matches: ['https://www.bandlab.com/*'], js: ['quiet.js', 'openlabanda-exporter.js'], world: 'MAIN' }]);
 });
 
@@ -1226,15 +1226,15 @@ async function askedPanel(titles: string[], more: object = {}) {
   vi.stubGlobal('indexedDB', new FakeDb().factory());
   cleanUp.push(() => vi.unstubAllGlobals());
   const site = await mock(songsOf(titles.map((name) => ({ name }))));
-  const timers = { setInterval: (f: () => void, ms: number) => setInterval(f, ms / 100), clearInterval: (t: NodeJS.Timeout) => clearInterval(t) };
+  const timers = { setInterval: (f: () => void, ms: number) => setInterval(f, ms / 10), clearInterval: (t: NodeJS.Timeout) => clearInterval(t) };
   const p = await panel(site, (t) => ({ ...LIBRARY, ...timers, opener: t.openlabHandle, ...more }));
-  const studio = Object.assign(p.openlab.self, { opener: null }) as unknown as Window;
+  const studio = Object.assign(p.openlab.self, { opener: null, ...timers }) as unknown as Window;
   const db = new ProjectDb();
   const tab = p.bandlabHandle as Window;
   const main = () => p.body.all().find((e) => /^Bring .*over$/.test(e.textContent))!;
   return {
     ...p, site, db, studio, tab, main, types: () => p.log.map(({ data }) => data.type),
-    wait: (deleted: string[] = []) => awaitHello(studio, tab, async () => deleted, new AbortController().signal),
+    wait: (deleted: string[] = []) => { db.deletedAtBandlab = async () => deleted; return awaitHello(studio, tab, new AbortController().signal); },
     receive: () => receiveLibrary(studio, db, deps, () => {}, new AbortController().signal, tab),
   };
 }
@@ -1276,6 +1276,28 @@ test('songs can be chosen instead, and then go into the same tab', async () => {
   expect(await p.receive()).toBeNull();
   expect(p.log.findLast(({ data }) => data.type === 'library')!.data).toMatchObject({ auto: false, songs: [{ revisionId: 'rev-000001' }] });
   expect(p.opened).toEqual([]);
+});
+
+test('when another tab of the studio is at it, it says so and lists nothing', async () => {
+  const alert = vi.fn();
+  const p = await askedPanel(['Tune'], { alert });
+  p.bandlab.hear(p.openlabHandle, OPENLAB, { openlab: 1, type: 'taken' });
+  await expect.poll(() => alert.mock.calls.flat()).toEqual([expect.stringContaining('already coming over in another tab')]);
+  expect([p.body.children.length, p.site.calls.length]).toEqual([0, 0]);
+});
+
+test.each(['Stop', 'the studio'])('a stop by %s also ends the list', async (by) => {
+  let names: string[] = [];
+  const p = await askedPanel(['Tune'], { performance: { getEntriesByType: () => names.map((name) => ({ name })) } });
+  await p.wait();
+  const over = p.receive();
+  await expect.poll(p.status).toContain('Sign in here');
+  if (by === 'Stop') await p.find('Stop').click(); else p.bandlab.hear(p.openlabHandle, OPENLAB, { openlab: 1, type: 'cancel' });
+  await expect.poll(p.status).toContain('Close this and start the exporter again.');
+  expect(await over).toContain('stopped in BandLab');
+  names = [`${BANDLAB}/api/v1.3/users/${ME}/songs?limit=30`];
+  await new Promise((r) => setTimeout(r, 100));
+  expect([p.site.calls.length, p.frames.length]).toEqual([0, 0]);
 });
 
 test('before the sign-in it says so, asks for nothing, and goes on by itself after it', async () => {

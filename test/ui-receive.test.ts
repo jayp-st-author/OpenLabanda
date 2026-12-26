@@ -12,6 +12,7 @@ describe('a song sent from BandLab\'s tab', () => {
   function page(hasOpener = true) {
     const told: Record<string, unknown>[] = [];
     const opener = { closed: false, postMessage: (data: Record<string, unknown>) => { told.push(data); } };
+    Object.assign(opener, { parent: opener });
     const addresses: string[] = [];
     const win = Object.assign(new EventTarget(), {
       opener: hasOpener ? opener : null, location: { pathname: '/openlabanda/', search: '', hash: '#receive' },
@@ -105,7 +106,7 @@ describe('the "Send to OpenLabanda.Studio" bookmark', () => {
     const link = ui.bookmark.bookmarklet(home);
     expect(link).toMatch(/^javascript:(?:[\w.!~*'()-]|%[0-9A-F]{2})+$/);
     // Firefox keeps no bookmark longer than 65,536. It can list a whole library.
-    expect(link.length).toBeLessThan(50_000);
+    expect(link.length).toBeLessThan(51_000);
     const code = decodeURIComponent(link.slice('javascript:'.length));
     expect(code).toContain(JSON.stringify(home));
     expect(code).not.toContain('OPENLAB_HOME');

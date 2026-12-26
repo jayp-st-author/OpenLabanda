@@ -54,8 +54,11 @@ export function openPanel(win = globalThis, settings = {}) {
   delete win.openlabandaQuiet;
   if (win.location.hostname !== 'www.bandlab.com') return isQuiet ? undefined : win.alert('Open your project or your Library on www.bandlab.com first, then start the exporter there.');
   if (win.opener && !revisionIdFrom(win.location.href)) {
-    // The studio may be looking for its newest version first, and a page that loads can wait for that. A person can't.
-    knock(win, settings.openlab ?? OPENLAB, ...(isQuiet ? [40, 1000] : [])).then((asked) => { if (asked || !isQuiet) showPanel(win, settings, asked); });
+    // After a change of page the studio may still be finishing a song, and a page that loads can wait for that. A person can't.
+    knock(win, settings.openlab ?? OPENLAB, ...(isQuiet ? [40, 1000] : [])).then(
+      (asked) => { if (asked || !isQuiet) showPanel(win, settings, asked); },
+      (error) => { if (!isQuiet) win.alert(error.message); },
+    );
   } else if (!isQuiet) showPanel(win, settings, null);
 }
 
@@ -119,12 +122,15 @@ function showPanel(win, settings, asked) {
   const warn = (/** @type {any} */ e) => e.preventDefault();
 
   const closed = new AbortController();
+  /** Ends the list: along with this window, or with what runs, unless songs are to be chosen from it. */
+  const cut = new AbortController();
   /** Ends what runs, but the studio's tab keeps waiting for this one. */
   const pause = (/** @type {'left' | 'choosing'} */ why) => running?.abort(Object.assign(new DOMException('Stopped.', 'AbortError'), { why }));
   const onLeave = () => pause('left');
   const leave = () => {
     if (running) return running.abort();
     closed.abort();
+    cut.abort();
     host.remove();
   };
   cancel.addEventListener('click', leave);
@@ -315,8 +321,8 @@ function showPanel(win, settings, asked) {
       }
     };
     const timer = win.setInterval(look, 1000);
-    const stop = () => { win.clearInterval(timer); closed.signal.removeEventListener('abort', stop); };
-    closed.signal.addEventListener('abort', stop);
+    const stop = () => { win.clearInterval(timer); cut.signal.removeEventListener('abort', stop); };
+    cut.signal.addEventListener('abort', stop);
     look();
   });
 
@@ -336,7 +342,7 @@ function showPanel(win, settings, asked) {
     let problem = '';
     try {
       for await (const songs of listSongs({
-        userId, signal: closed.signal, every: timers.every, pace, say: show, getHeaders: headersFor(timers.every, settings.now), ...settings,
+        userId, signal: cut.signal, every: timers.every, pace, say: show, getHeaders: headersFor(timers.every, settings.now), ...settings,
       })) {
         songs.forEach(addSong);
         find.hidden = rows.size <= 20;
@@ -348,7 +354,7 @@ function showPanel(win, settings, asked) {
       problem = `The list of your songs could not be read${rows.size ? ' to its end' : ''}. ${/** @type {Error} */ (error).message}`;
     } finally { timers.end(); }
     // What is there can come over, also when the rest of the list is missing.
-    isListed = true;
+    isListed = !cut.signal.aborted;
     count();
     return problem;
   }
@@ -358,7 +364,7 @@ function showPanel(win, settings, asked) {
     else if (rows.size) status.hidden = true;
     else show(NONE, true);
   };
-  /** It goes on when what runs is stopped, because the songs can be chosen then. @type {Promise<string> | undefined} */
+  /** It goes on when songs are to be chosen from it. @type {Promise<string> | undefined} */
   let listing;
   /** Ends the line to the studio's tab of the time before, which would answer that it was stopped. */
   let line = new AbortController();
@@ -369,15 +375,15 @@ function showPanel(win, settings, asked) {
     const job = running = new AbortController();
     const { signal } = job;
     const openlab = settings.openlab ?? OPENLAB;
-    // The studio's tab may have gone on to something else since.
-    if (asked && !everything && !await knock(win, openlab)) asked = null;
+    line.abort();
+    line = new AbortController();
+    // The studio's tab may have gone on to something else since. When another one is at it, a new tab says so.
+    if (asked && !everything && !await knock(win, openlab).catch(() => null)) asked = null;
     const tab = asked ? win.opener : win.open(`${openlab}#receive-library`, '_blank');
     if (!tab) {
       running = null;
       return show('The browser blocked OpenLabanda.Studio\'s tab. Allow pop-ups for this page and try again.', true);
     }
-    line.abort();
-    line = new AbortController();
     const timers = createTimers(win);
     for (const { why } of rows.values()) why.hidden = true;
     setBusy(true);
@@ -398,6 +404,7 @@ function showPanel(win, settings, asked) {
       if (everything) {
         // Signing in may lead to another page.
         win.removeEventListener('beforeunload', warn);
+        signal.addEventListener('abort', () => { if (signal.reason?.why !== 'choosing') cut.abort(); });
         listing = readList();
         const problem = await Promise.race([listing, new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); })]);
         if (problem) throw new Error(problem);
@@ -449,7 +456,7 @@ function showPanel(win, settings, asked) {
       const isTab = signal.aborted && !isCancelled;
       job.abort(error);
       if (signal.reason?.why === 'choosing') status.hidden = isListed;
-      else show(`${isCancelled ? 'Stopped.' : message} ${kept} The button goes on from there.${
+      else show(`${isCancelled ? 'Stopped.' : message} ${kept} ${isListed || !cut.signal.aborted ? 'The button goes on from there.' : 'Close this and start the exporter again.'}${
         isTab && !hasAnswered && !asked ? ' If that tab shows its Library, it is an older version. Reload it first.' : ''}`, !isCancelled);
     } finally {
       running = null;
@@ -457,8 +464,8 @@ function showPanel(win, settings, asked) {
       setBusy(false);
       // What it does was read before the first time, and the list needs the space.
       about.hidden = room.hidden = true;
-      if (isDone) intro.hidden = send.hidden = true;
-      if (!isListed) void listing?.then((problem) => { if (!running) showList(problem); });
+      if (isDone || (!isListed && cut.signal.aborted)) intro.hidden = send.hidden = true;
+      else if (!isListed) void listing?.then((problem) => { if (!running) showList(problem); });
     }
   }
 

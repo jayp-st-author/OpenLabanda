@@ -189,8 +189,9 @@ Both sides check `event.source` and `event.origin`. OpenLabanda.Studio accepts o
 |---|---|---|---|
 | Exporter | `hello` | | To the tab that opened this one, up to three times in 1.2 seconds. From the extension, which runs when a page loads, once a second for up to 40 seconds. Not on the page of a single song |
 | OpenLabanda.Studio | `go` | `deleted` | BandLab's ids of songs and versions that were deleted in the studio |
+| OpenLabanda.Studio | `taken` | | Instead of `go`: another tab is already receiving a library. The exporter lists nothing |
 
-The sender of `go` is `awaitHello` in `src/import/receive.ts`, the receiver `knock` in `exporter/core.js`. OpenLabanda.Studio answers only while it waits, only to `https://www.bandlab.com`, and only to the very window it opened. The exporter takes the answer only from its opener at OpenLabanda.Studio's exact origin. After `go` everything is as below, with the two tabs' roles unchanged: `ready` comes next. Without an answer the exporter shows its list and opens a tab of its own. That is also what happens when signing in cut the two tabs apart. *Which sign-ins do that is not measured.*
+`awaitHello` in `src/import/receive.ts` waits for `hello`, and `receiveLibrary` in `src/import/library.ts` sends `go` once this tab is the only one that receives. The receiver is `knock` in `exporter/core.js`. OpenLabanda.Studio answers only while it waits, only to `https://www.bandlab.com`, and only to the very window it opened. The exporter takes the answer only from its opener at OpenLabanda.Studio's exact origin. After `go` everything is as below, with the two tabs' roles unchanged: `ready` comes next. Without an answer the exporter shows its list and opens a tab of its own. That is also what happens when signing in cut the two tabs apart. *Which sign-ins do that is not measured.*
 
 A `cancel` from the exporter can have a `why`: `left` when its page went elsewhere, `choosing` when somebody wants to choose the songs. Then OpenLabanda.Studio waits for the next `hello`.
 
@@ -212,7 +213,7 @@ Without `go`, on BandLab's Library page, the exporter opens OpenLabanda.Studio a
 
 OpenLabanda.Studio leaves room for people's own work: 500 MB, or 5 % of what the browser allows if that is less. It stops the transfer before a round of a song that would usually take more than the rest (110 MB for the first, 140 MB for the second), and before any file that does.
 
-Songs deleted in the studio stay away when `auto` is true. For those deleted for good the studio remembers BandLab's ids, and nothing else, in `localStorage` (`openlab:deleted`). When `auto` is false, choosing a deleted song brings it back. The id of a song counts only while no other version of it is in the Library. Songs that came over with an exporter before 0.3.0 are known by their version only.
+Songs deleted in the studio stay away when `auto` is true. For those deleted for good the studio remembers BandLab's ids, and nothing else, in `localStorage` (`openlab:deleted`). It looks again before it begins a song, because the lookup can take long. Otherwise choosing a deleted song brings it back, and its ids are forgotten once it is saved. At most 10,000 ids are kept, and the oldest go first. The id of a song counts only while no other version of it is in the Library. Songs that came over with an exporter before 0.3.0 are known by their version only.
 
 A song is `done` only if nothing failed in it. Otherwise the next time asks for the missing parts again. Either side passes over a `type` it doesn't know.
 

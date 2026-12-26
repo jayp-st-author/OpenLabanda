@@ -16,6 +16,7 @@ const SIGN_IN_LIMIT = 20_000; // ms BandLab's page may take to make a call
 const PAUSE = 60_000; // ms to wait when BandLab says "too many requests" without saying how long
 const LONGEST_PAUSE = 300_000; // ms; when BandLab asks for more, the export stops
 const WAITS = [5, 10, 20, 40, 60, 120]; // seconds between tries while there is no connection, for a whole library
+const TAKEN = 'Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.';
 const ASLEEP = 90_000; // ms without a look at the clock. Browsers let timers in the background run once a minute
 
 /**
@@ -198,21 +199,23 @@ export function createZip(write, at = 0) {
 /**
  * Asks the studio that opened this tab whether it waits for BandLab's songs. Nobody else can hear that or answer.
  * @param {any} win @param {string} address @param {number} [tries] @param {number} [ms] between them
- * @returns {Promise<{ deleted: string[] } | null>} the ids of songs that were deleted there, or null without an answer
+ * @returns {Promise<{ deleted: string[] } | null>} the ids of songs that were deleted there, or null without an answer.
+ * Rejects when another tab of the studio is at it.
  */
 export function knock(win, address, tries = 3, ms = 400) {
   const { opener } = win;
   if (!opener) return Promise.resolve(null);
   const { origin } = new URL(address);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const over = (/** @type {{ deleted: string[] } | null} */ answer) => {
       win.clearInterval(timer);
       win.removeEventListener('message', hear);
       resolve(answer);
     };
     const hear = (/** @type {any} */ { source, origin: from, data }) => {
-      if (source !== opener || from !== origin || data?.openlab !== 1 || data.type !== 'go') return;
-      over({ deleted: Array.isArray(data.deleted) ? data.deleted : [] });
+      if (source !== opener || from !== origin || data?.openlab !== 1) return;
+      if (data.type === 'taken') { reject(new Error(TAKEN)); over(null); }
+      if (data.type === 'go') over({ deleted: Array.isArray(data.deleted) ? data.deleted : [] });
     };
     const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello' }, origin); else over(null); };
     win.addEventListener('message', hear);
@@ -292,7 +295,7 @@ export function tabSink(win, tab, address, stop, closed = new AbortController().
     else if (data.type === 'have') answered('have', data);
     else if (data.type === 'saved') answered(`saved ${data.revisionId}`);
     else if (data.type === 'busy' && waiting) waiting.since = now();
-    else if (data.type === 'taken') fail('Your songs are already coming over in another tab of OpenLabanda.Studio. Go on there, or stop there first.');
+    else if (data.type === 'taken') fail(TAKEN);
     else if (data.type === 'full') fail('There is too little room left in this browser for more songs. Free up disk space, or delete songs you don\'t need for good in OpenLabanda.Studio.');
     else if (data.type === 'ready') {
       // It repeats this until the song starts, so a repeat can cross `begin` on the way.

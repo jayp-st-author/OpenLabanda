@@ -8,7 +8,7 @@ import { finishImport } from '../src/import/finish.ts';
 import { type LibraryState, makeSong, receiveLibrary } from '../src/import/library.ts';
 import { matchImported } from '../src/instruments/registry.ts';
 import type { Project } from '../src/model/types.ts';
-import { awaitHello } from '../src/import/receive.ts';
+import { awaitHello, receiveBandlab } from '../src/import/receive.ts';
 import { ProjectDb } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { madeUpAnswer } from './fixtures/made-up-bandlab.ts';
@@ -599,7 +599,8 @@ test('a song deleted for good takes its original along, but no sound that anothe
   for (const id of [one!, two!]) await db.bin(id);
   expect((await db.originals()).length, 'it can still come back').toBe(3);
   expect(Object.keys((await transferHave(db)).songs)).toHaveLength(3);
-  for (const id of [one!, two!]) await db.delete(id);
+  // Choosing them brought them back.
+  for (const id of [one!, two!]) { await db.bin(id); await db.delete(id); }
   expect((await db.originals()).map((o) => o.revisionId)).toEqual(['made-up-3']);
   // The copy of the second has no use for its MIDI file.
   expect(sounds()).toEqual([0, 4]);
@@ -726,6 +727,15 @@ test('it listens to nobody but the BandLab tab that opened it, and says when the
   expect(await receiveLibrary({ opener: null } as Window, newTab(), deps, () => {}, new AbortController().signal)).toContain('can\'t be reached');
 });
 
+test('a frame with BandLab\'s page in somebody\'s site is no opener, for one song or many', async () => {
+  const t = twoTabs();
+  const post = vi.fn();
+  const win = Object.assign(t.openlab.self, { opener: { closed: false, parent: {}, postMessage: post } }) as unknown as Window;
+  expect(await receiveLibrary(win, newTab(), deps, () => {}, new AbortController().signal)).toContain('can\'t be reached');
+  await expect(receiveBandlab(win)).rejects.toThrow('can\'t be reached');
+  expect([post.mock.calls.length, t.openlab.isQuiet()]).toEqual([0, true]);
+});
+
 test('a library is looked up, its pictures arrive, and one that somebody chose stays in round two', async () => {
   const site = bandlab();
   const { fetch: answer } = site.settings;
@@ -780,7 +790,7 @@ test('the export of a single song makes the calls it always made', async () => {
 test('only BandLab in the very tab that the studio opened gets an answer', async () => {
   const t = twoTabs();
   const stop = new AbortController();
-  const answer = awaitHello(t.openlab.self as unknown as Window, t.bandlabHandle as Window, async () => ['a'], stop.signal);
+  const answer = awaitHello(t.openlab.self as unknown as Window, t.bandlabHandle as Window, stop.signal);
   const hello = { openlab: 1, type: 'hello' };
   t.openlab.hear({}, BANDLAB, hello);
   t.openlab.hear(t.bandlabHandle, 'https://evil.test', hello);
@@ -790,9 +800,10 @@ test('only BandLab in the very tab that the studio opened gets an answer', async
   expect(t.log).toEqual([]);
   t.openlab.hear(t.bandlabHandle, BANDLAB, hello);
   expect(await answer).toBe(true);
-  expect(t.log).toEqual([{ to: BANDLAB, data: { openlab: 1, type: 'go', deleted: ['a'] } }]);
+  // `receiveLibrary` answers.
+  expect(t.log).toEqual([]);
   expect(t.openlab.isQuiet()).toBe(true);
-  const gone = awaitHello(t.openlab.self as unknown as Window, t.bandlabHandle as Window, async () => [], stop.signal);
+  const gone = awaitHello(t.openlab.self as unknown as Window, t.bandlabHandle as Window, stop.signal);
   t.bandlab.self.closed = true;
   t.openlab.tick();
   expect(await gone).toBe(false);
@@ -815,10 +826,85 @@ test('deleted songs stay away by themselves, in the bin or gone for good, until 
   expect((await db.list()).map((s) => s.name)).toEqual(['Tune 3']);
 
   const chosen = transfer(site, { db, auto: false });
+  const before: (string | undefined)[] = [];
+  chosen.t.onPost((data) => { if (data.type === 'begin' && data.part === 'project') before.push(kept.get('openlab:deleted')); });
   await chosen.sent;
   expect(await chosen.received).toBeNull();
   await expectAll(db);
+  expect(before, 'remembered until it is saved').toEqual(['["made-up-2"]']);
+  expect([kept.get('openlab:deleted'), await db.deletedAtBandlab()]).toEqual(['[]', []]);
+});
+
+test('an older exporter doesn\'t say who chose, so it was somebody, and deleted songs come back', async () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+  const db = newTab();
+  await transfer(bandlab(), { db }).received;
+  const [one, two] = (await db.originals()).map((o) => o.project!);
+  for (const id of [one!, two!]) await db.bin(id);
+  await db.delete(two!);
+  await transfer(bandlab(), { db }).received;
+  await expectAll(db);
   expect(await db.deletedAtBandlab()).toEqual([]);
+});
+
+test('ten thousand ids of deleted songs are remembered, and the oldest go first', async () => {
+  const kept = new Map([['openlab:deleted', JSON.stringify(Array.from({ length: 10_000 }, (_, i) => `old-${i}`))]]);
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+  const db = newTab();
+  await transfer(bandlab(), { db, songs: [SONGS[0]!] }).received;
+  const id = (await db.originals())[0]!.project!;
+  await db.bin(id);
+  await db.delete(id);
+  const ids = JSON.parse(kept.get('openlab:deleted')!) as string[];
+  expect([ids.length, ids[0], ids.at(-1)]).toEqual([10_000, 'old-1', 'made-up-1']);
+});
+
+test('a song deleted during the lookup, or just before its turn, doesn\'t come back by itself', async () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+  const t = twoTabs();
+  const db = newTab();
+  const stop = new AbortController();
+  const states: LibraryState[] = [];
+  const over = receiveLibrary(t.openlab.self as unknown as Window, db, deps, (s) => states.push(s), stop.signal);
+  const say = (m: object) => t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...m });
+  // By now the first has a newer version than the one that was deleted.
+  kept.set('openlab:deleted', '["song-1"]');
+  say({ ...library, auto: true, songs: SONGS.map((s, i) => ({ ...s, id: `song-${i + 1}` })) });
+  await vi.waitFor(() => expect(t.log.at(-1)!.data).toMatchObject({ type: 'have', songs: { 'made-up-1': { done: 'deleted' } } }));
+  expect(states.at(-1)!.songs.map((s) => s.revisionId)).toEqual(['made-up-2', 'made-up-3']);
+  kept.set('openlab:deleted', '["song-1","song-2"]');
+  for (const revisionId of ['made-up-2', 'made-up-3']) for (const m of [{ ...begin, revisionId }, file, { type: 'end', problems: [], files: {} }]) say(m);
+  await vi.waitFor(() => expect(t.log.filter(({ data }) => data.type === 'saved')).toHaveLength(2));
+  stop.abort();
+  await over;
+  expect((await db.originals()).map((o) => o.revisionId)).toEqual(['made-up-3']);
+  expect([...fake.stores.get('assets')!.keys()].join()).not.toContain('made-up-2');
+});
+
+test('the studio says go only when no other tab receives, and otherwise that one does', async () => {
+  let isTaken = true;
+  const held: boolean[] = [];
+  let isHeld = false;
+  const request = async (_: string, __: object, work: (lock: object | null) => unknown) => {
+    if (isTaken) return work(null);
+    isHeld = true;
+    try { return await work({}); } finally { isHeld = false; }
+  };
+  vi.stubGlobal('navigator', { locks: { request, query: async () => ({ held: [], pending: [] }) } });
+  const t = twoTabs();
+  t.onPost((data) => { if (data.type === 'go') held.push(isHeld); });
+  const stop = new AbortController();
+  const receive = () => receiveLibrary(t.openlab.self as unknown as Window, newTab(), deps, () => {}, stop.signal, t.bandlabHandle as Window);
+  expect(await receive()).toContain('already coming over in another tab');
+  expect(t.log.map(({ data }) => data.type)).toEqual(['taken']);
+  isTaken = false;
+  const over = receive();
+  await vi.waitFor(() => expect(t.log.map(({ data }) => data.type)).toEqual(['taken', 'go', 'ready']));
+  expect(held).toEqual([true]);
+  stop.abort();
+  expect(await over).toBe('');
 });
 
 test('a song whose older version was deleted is still welcome in its next one', async () => {

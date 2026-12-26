@@ -35,7 +35,10 @@ export const importDeps: ImportDeps = {
 /** Set once something came over with the bookmark, so whoever has it isn't told about it again. */
 const BROUGHT = 'openlab:brought';
 export const hasBrought = (): boolean => localStorage.getItem(BROUGHT) !== null;
-export const noteBrought = (): void => localStorage.setItem(BROUGHT, '1');
+export const noteBrought = (): void => {
+  // Without room for it nothing is lost but this.
+  try { localStorage.setItem(BROUGHT, '1'); } catch (e) { console.warn(e); }
+};
 
 const busy = (text: string, fraction = 0) => useApp.setState({ busy: { text, fraction } });
 
