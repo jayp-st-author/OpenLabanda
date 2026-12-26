@@ -10,6 +10,9 @@ export const DRIVE_FRAMES = 32;
 /**
  * Parameters are read once per block. Any message ends the processor.
  *
+ * `currentFrame` and `sampleRate` belong to the browser, and asking it takes longer than working out a sample. So a loop over
+ * samples never does.
+ *
  * Whatever a processor does once every so many frames has to go by the frames of the song and not by its own count, or it
  * would sound different wherever playing starts. Those with `clocked` parameters are told the place, see `Graph.sync`.
  */
@@ -28,9 +31,15 @@ class Base extends AudioWorkletProcessor {
   }
 }
 const mod = (x, n) => ((x % n) + n) % n;
-const quiet = (x) => (x < 1e-15 && x > -1e-15 ? 0 : x);
+// One comparison and not one for each sign, which takes the loops of filters twice as long.
+const quiet = (x) => (Math.abs(x) < 1e-15 ? 0 : x);
 // Sound from outside may hold NaN or Infinity, which would never leave a filter or follower again.
 const ok = (x) => (x - x === 0 ? x : 0);
+/** Whether an input has no sound: no channels, or only zeros in them. */
+const silent = (input) => {
+  for (let c = 0; c < input.length; c++) { const x = input[c]; for (let i = 0; i < x.length; i++) if (x[i] !== 0) return false; }
+  return true;
+};
 `;
 
 /**
@@ -360,11 +369,11 @@ registerProcessor('ol-cycle', class extends Base {
   constructor({ processorOptions: o }) { super(); this.shape = o.shape; this.rate = 0; this.offset = 0; this.last = 0; this.jump = 0; this.since = 0; }
   process(_, [out], p) {
     if (this.dead) return false;
-    const rate = p.rate[0], offset = p.offset[0], shape = this.shape, size = shape.length, all = Math.round(sampleRate * ${ARRIVE});
+    const rate = p.rate[0], offset = p.offset[0], shape = this.shape, size = shape.length, all = Math.round(sampleRate * ${ARRIVE}), start = currentFrame, sr = sampleRate;
     const moved = this.rate !== 0 && (rate !== this.rate || offset !== this.offset);
     this.rate = rate; this.offset = offset;
     for (let i = 0; i < out[0].length; i++) {
-      const at = (currentFrame + i) / sampleRate * rate + offset, x = (at - Math.floor(at)) * size, n = Math.floor(x) % size;
+      const at = (start + i) / sr * rate + offset, x = (at - Math.floor(at)) * size, n = Math.floor(x) % size;
       const v = shape[n] + (shape[(n + 1) % size] - shape[n]) * (x - n);
       if (i === 0 && moved) { this.jump = this.last - v; this.since = 0; }
       // All the way to nothing, so that from then on it is the same as if it had always been there.
@@ -384,48 +393,79 @@ registerProcessor('ol-cycle', class extends Base {
  * those low-passes in dB. Without it there are none.
  */
 defineWorklet('ol-tank', `${base}
+// Frames in a block. Every delay is longer than that, so each can be worked out by itself for the whole block.
+const BLOCK = 128;
 registerProcessor('ol-tank', class extends Base {
   static get parameterDescriptors() { return k({ decay: 1, damp: 8000 }); }
   constructor({ processorOptions: o }) {
     super();
     this.damping = o.damping !== undefined; this.wide = 10 ** (-(o.damping || 0) / 20) / 2; this.longest = Math.max(...o.loops); this.still = this.longest;
-    this.lines = o.loops.map((size) => ({ size, ring: new Float32Array(size), at: 0, back: -1, x1: 0, x2: 0, y1: 0, y2: 0 }));
+    this.lines = o.loops.map((size) => ({ size, ring: new Float32Array(size), at: 0, back: -1, x1: 0, x2: 0, y1: 0, y2: 0, feed: new Float64Array(BLOCK) }));
+    this.input = [new Float64Array(BLOCK), new Float64Array(BLOCK)];
+    this.sides = [new Float64Array(BLOCK), new Float64Array(BLOCK)];
+    this.sum = new Float64Array(BLOCK);
+  }
+  /** How much of a delay's sound comes back, to fall by 60 dB in \`decay\` seconds. */
+  goal(l, decay) { return 10 ** (-3 * l.size / sampleRate / decay); }
+  /** What one delay lets out in this block, and what of it goes back in. */
+  read(l, side, step, b, a1, a2) {
+    const { ring, size, feed } = l, sum = this.sum, n = BLOCK, damping = this.damping;
+    let { at, back, x1, x2, y1, y2 } = l;
+    for (let i = 0; i < n; i++) {
+      const x = ring[at];
+      if (++at === size) at = 0;
+      side[i] += x;
+      let y = x;
+      if (damping) {
+        y = quiet(b * (x + 2 * x1 + x2) - a1 * y1 - a2 * y2);
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+      }
+      back += step;
+      sum[i] += feed[i] = y * back;
+    }
+    l.back = back; l.x1 = x1; l.x2 = x2; l.y1 = y1; l.y2 = y2;
+  }
+  write(l, input) {
+    const { ring, size, feed } = l, sum = this.sum, n = BLOCK;
+    let at = l.at, loud = false;
+    for (let i = 0; i < n; i++) {
+      const v = quiet(input[i] + feed[i] + sum[i]);
+      ring[at] = v;
+      if (v !== 0) loud = true;
+      if (++at === size) at = 0;
+    }
+    l.at = at;
+    return loud;
   }
   process([main], [out], p) {
     if (this.dead) return false;
-    const n = out[0].length, lines = this.lines, count = lines.length, decay = p.decay[0];
+    const n = BLOCK, lines = this.lines, count = lines.length, decay = p.decay[0];
     // Everything has died away and nothing comes in.
     if (!main.length && this.still >= this.longest) return true;
     const w = 2 * Math.PI * Math.min(0.4999, p.damp[0] / sampleRate), cos = Math.cos(w), alpha = Math.sin(w) * this.wide;
-    const b = (1 - cos) / 2 / (1 + alpha), a1 = -2 * cos / (1 + alpha), a2 = (1 - alpha) / (1 + alpha), damping = this.damping;
-    const steps = lines.map((l) => {
-      const back = 10 ** (-3 * l.size / sampleRate / decay);
-      if (l.back < 0) l.back = back;
-      return (back - l.back) / n;
-    });
-    let loud = 0;
-    for (let i = 0; i < n; i++) {
-      let left = 0, right = 0, sum = 0;
-      for (let j = 0; j < count; j++) {
-        const l = lines[j], x = l.ring[l.at];
-        if (j & 1) right += x; else left += x;
-        let y = x;
-        if (damping) {
-          y = quiet(b * (x + 2 * l.x1 + l.x2) - a1 * l.y1 - a2 * l.y2);
-          l.x2 = l.x1; l.x1 = x; l.y2 = l.y1; l.y1 = y;
-        }
-        l.back += steps[j];
-        sum += l.feed = y * l.back;
-      }
-      const mix = -2 / count * sum;
-      for (let j = 0; j < count; j++) {
-        const l = lines[j], from = main[j & 1] || main[0], v = quiet(ok(from ? from[i] : 0) + l.feed + mix);
-        l.ring[l.at] = v;
-        if (v !== 0) loud = 1;
-        if (++l.at === l.size) l.at = 0;
-      }
-      out[0][i] = left; out[1][i] = right;
+    const b = (1 - cos) / 2 / (1 + alpha), a1 = -2 * cos / (1 + alpha), a2 = (1 - alpha) / (1 + alpha);
+    // The same for a recording of silence, once the filters are empty too. Only a change of the decay still goes on.
+    if (this.still >= this.longest && silent(main) && lines.every((l) => l.back >= 0 && !l.x1 && !l.x2 && !l.y1 && !l.y2)) {
+      for (const l of lines) for (let i = 0, step = (this.goal(l, decay) - l.back) / n; i < n; i++) l.back += step;
+      return true;
     }
+    const { input, sides, sum } = this;
+    for (let c = 0; c < 2; c++) {
+      const from = main[c] || main[0], to = input[c];
+      if (from) for (let i = 0; i < n; i++) to[i] = ok(from[i]); else to.fill(0);
+      sides[c].fill(0);
+    }
+    sum.fill(0);
+    for (let j = 0; j < count; j++) {
+      const l = lines[j], back = this.goal(l, decay);
+      if (l.back < 0) l.back = back;
+      this.read(l, sides[j & 1], (back - l.back) / n, b, a1, a2);
+    }
+    const share = -2 / count;
+    for (let i = 0; i < n; i++) sum[i] *= share;
+    let loud = false;
+    for (let j = 0; j < count; j++) if (this.write(lines[j], input[j & 1])) loud = true;
+    out[0].set(sides[0]); out[1].set(sides[1]);
     this.still = loud ? 0 : this.still + n;
     return true;
   }
@@ -447,10 +487,10 @@ registerProcessor('ol-reverse', class extends Base {
   process([main], [out], p) {
     if (this.dead) return false;
     const rate = p.rate[0], offset = p.offset[0], len = sampleRate / rate, edge = Math.min(len / 4, sampleRate * 0.005);
-    const melt = Math.exp(-1 / (sampleRate * 0.004)), t = this.clock(p), moved = this.moved || rate !== this.rate || offset !== this.offset;
+    const sr = sampleRate, melt = Math.exp(-1 / (sr * 0.004)), t = this.clock(p), moved = this.moved || rate !== this.rate || offset !== this.offset;
     this.rate = rate; this.offset = offset;
     for (let i = 0; i < out[0].length; i++) {
-      const place = (t + i) / sampleRate * rate + offset, cell = Math.floor(place), jumped = i === 0 && moved;
+      const place = (t + i) / sr * rate + offset, cell = Math.floor(place), jumped = i === 0 && moved;
       if (cell !== this.cell) {
         this.cell = cell;
         if (!jumped) { this.end = this.w; this.pos = 0; }

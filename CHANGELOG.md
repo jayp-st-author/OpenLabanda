@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- When a song needs more than your computer can do at once and playback has gaps, a message says so and offers to freeze the track that costs the most.
 - Delete your account, in the account menu under Your account. Everything of yours that is online goes, and the songs in your browser stay.
 - Report a published song that shouldn't be there, on its page.
 - A privacy page that says what is stored, where and for how long, and short terms.
@@ -109,6 +110,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Changed
 
+- The first page says what the studio is and how to begin before it speaks of songs from BandLab.
+- Tracks with automatic names take the name of the instrument or drum kit you choose, with a number when the name is already in use.
+- Chorus, Tremolo, Tape, Flanger, Auto Pan and other effects that move need half to a third of the computing they did, and the long tails of Studio, Hybrid, Vocal and Shimmer Reverb about a quarter, so more tracks play without gaps. They sound exactly the same.
 - Without an account, your visit no longer has anything to do with Google. The part for signing in loads only when you open Sign in, Share, an invitation or a link to a published song, or when you are signed in.
 - Sounds take much less room, with every sample as it was: online half to two thirds of what imported songs took before, in this browser for recordings from microphones with 16 or 24 bits, and in project files of imported songs.
 - Track rows are easier to tell apart: a dark gap after each one, and a hint of the track's colour over the whole row, a little stronger on the chosen track. The grid ends at the last track.
@@ -133,6 +137,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Track, bus and master names stay visible when the mixer controls need to scroll.
 - Escape in the middle of a drag leaves everything as it was, also what you could redo. That goes for clips, automation points, markers, the loop on the ruler and the order of tracks.
 - When someone else changes the tempo of a song you share, your playback loop stays on its bars. So it does when you go back to a version with another tempo.
 - Recording over a looped recording silences the loop there, and it goes on in its rhythm after it. Before, you heard both.

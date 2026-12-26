@@ -16,6 +16,7 @@ import { type DropPlace, receiveSong, takeFiles } from './files.ts';
 import { LIBRARY_READY, receiveSongs } from './library.tsx';
 import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
+import { watchOverload } from './overload-watch.ts';
 import { watchRest } from './rest-watch.ts';
 import { useMapping, watchController } from './midi-input.ts';
 import { openNewTrack } from './NewTrack.tsx';
@@ -79,7 +80,7 @@ export function App() {
     for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, coverKey, true);
     document.addEventListener('mousedown', keepFocus);
     // Before a song opens: it may be one that is also online.
-    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
+    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchOverload(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
     void watchController().catch(toastError);
     const many = LIBRARY_READY && location.hash === '#receive-library';
     if (many || location.hash === '#receive') {

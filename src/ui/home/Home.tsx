@@ -115,6 +115,8 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
     </button>
   );
   const isEmpty = !entries?.length;
+  /** The first visit: the page itself says how to begin. */
+  const isFirst = songs?.length === 0 && isEmpty && !signedIn && !arriving;
   const whole = !!songs && isEmpty && <Button icon="bring" className="home-new" onClick={bringSongs}>{BRING_SONGS}</Button>;
 
   return (
@@ -160,8 +162,8 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
                 {!isEmpty && <Menu className="ctl-button" label={`Sort by: ${SORTS[sort]}`} items={sortItems}><span>{SORTS[sort]}</span><Icon name="chevron" size={12} /></Menu>}
                 <span className="home-tools-gap" />
                 <Menu className="ctl-button" label="Import" items={importItems}><Icon name="bring" /><span>Import</span></Menu>
-                {!phone && whole}
-                {!phone && create}
+                {!phone && !isFirst && whole}
+                {!phone && !isFirst && create}
               </div>
               {!isEmpty && (
                 <label className="home-search">
@@ -169,7 +171,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
                   <input className="ctl-input" type="search" aria-label="Search songs and people" placeholder="Search songs and people" value={search} onChange={(e) => useHome.setState({ search: e.target.value })} />
                 </label>
               )}
-              {songs?.length === 0 && isEmpty && !signedIn && !arriving && <Invitation />}
+              {isFirst && <Invitation start={!phone && create} />}
               {shown?.length === 0 && (!isEmpty || signedIn) && <p className="dim home-none">{search.trim() && !isEmpty ? `Nothing here matches "${search.trim()}".` : NONE[view]}</p>}
               <ul className="home-songs" aria-label="Songs">{shown?.map((s) => <Row key={s.key} song={s} then={then} />)}</ul>
               {signedIn && me.invited && !online && <p className="dim" role="status">Your online songs show once there is a connection. Those you have opened here open without one.</p>}

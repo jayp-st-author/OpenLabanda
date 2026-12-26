@@ -212,16 +212,17 @@ it('while another tab brings songs over, it says only that', async () => {
   expect(start.text()).not.toContain('in another tab');
 });
 
-it('offers to bring BandLab songs under one name: in the list, in the Import menu, and beside New song while there are no songs', async () => {
+it('offers to bring BandLab songs under one name: in the list and in the Import menu, and the first page begins with New song', async () => {
   const BRING = 'Bring my BandLab songs';
   const dialog = show(DialogHost, {});
   const start = show(Home, { openFiles: () => {} });
   const called = (s: typeof start) => s.all('button').filter((b) => b.words === BRING);
   const inList = (s: typeof start) => s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words).slice(-3);
-  await expect.poll(async () => { await later(); return called(start).length; }).toBe(2);
+  await expect.poll(async () => { await later(); return start.text(); }).toContain('Make music in your browser');
   expect(inList(start)).toEqual(['Deleted songs', BRING, 'Voice training']);
-  const all = start.all('button');
-  expect(all.indexOf(start.get('New song')) - all.indexOf(called(start)[1]!)).toBe(1);
+  const all = start.all('button').map((b) => b.words);
+  expect([called(start).length, all.filter((x) => x === 'New song').length]).toEqual([1, 1]);
+  expect(all.indexOf('New song')).toBeLessThan(all.indexOf('Open BandLab'));
   for (const button of called(start)) {
     fire(button, 'onClick');
     expect(dialog.all('dialog').length).toBe(1);

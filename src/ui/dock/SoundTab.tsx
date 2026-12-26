@@ -1,6 +1,7 @@
 /** What a track sounds like before effects: its instrument, drum kit or sampler, or vocal tuning for audio. */
 import { useCallback } from 'react';
 import type { ParamValue, Track } from '../../model/types.ts';
+import { editTrack } from '../../model/ops.ts';
 import { SOUND } from '../../instruments/kits.ts';
 import { defaultInstrumentParams } from '../../instruments/registry.ts';
 import type { InstrumentDef } from '../../instruments/types.ts';
@@ -13,7 +14,11 @@ import { PlayBar } from './PlayBar.tsx';
 import { SamplerPanel } from './SamplerPanel.tsx';
 import { usedSound } from './soundShelf.ts';
 import { VocalTuning } from './VocalTuning.tsx';
-import { changeTrack, endGesture, instrumentOf, playsKeys } from './shared.tsx';
+import { changeTrack, edit, endGesture, instrumentOf, playsKeys } from './shared.tsx';
+
+const namedFor = (name: string, base: string): boolean => (
+  name === base || (name.startsWith(base) && /^ [1-9]\d*$/.test(name.slice(base.length)))
+);
 
 export function SoundTab({ track }: { track: Track }) {
   return track.kind === 'audio' ? <VocalTuning track={track} /> : <InstrumentPanel track={track} />;
@@ -29,13 +34,20 @@ function InstrumentPanel({ track }: { track: Track }) {
   const choose = useCallback((next: InstrumentDef) => {
     stopPreview();
     usedSound(next.id);
-    changeTrack('Change instrument', id, (t) => {
+    edit('Change instrument', (p) => editTrack(p, id, (t) => {
       const { pads, ...old } = t.instrument ?? { id: '', params: {} };
+      let name = t.name;
+      // ponytail: names matching these patterns look automatic, track name origin if they need to be distinguished.
+      if (!t.instrument?.importedName && (namedFor(name, t.kind === 'drums' ? 'Drums' : 'Instrument') || namedFor(name, instrumentOf(t).name))) {
+        const taken = new Set(p.tracks.filter((other) => other.id !== id).map((other) => other.name));
+        name = next.name;
+        for (let n = 2; taken.has(name); n++) name = `${next.name} ${n}`;
+      }
       // Drums that were given a sound of their own keep it in another kit. A sampler's pads would replace the kit.
       const kept = Object.entries(old.params).filter(([key]) => key.startsWith(SOUND));
       const keepPads = next.id === 'sampler' ? { pads: pads ?? [] } : pads && old.id !== 'sampler' ? { pads } : {};
-      return { ...t, instrument: { ...old, id: next.id, params: { ...defaultInstrumentParams(next), ...Object.fromEntries(kept) }, ...keepPads } };
-    });
+      return { ...t, name, instrument: { ...old, id: next.id, params: { ...defaultInstrumentParams(next), ...Object.fromEntries(kept) }, ...keepPads } };
+    }));
   }, [id]);
   const stand = track.instrument?.importedName;
   return (

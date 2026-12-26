@@ -2,12 +2,16 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { attribute, closeAll, fire, focused, press, refresh, show } from './dock-kit.ts';
 import { instruments } from '../src/instruments/registry.ts';
+import { newProject } from '../src/model/ops.ts';
+import { useStudio } from '../src/model/store.ts';
 
 const now = vi.hoisted(() => ({ heard: [] as string[], stopped: 0 }));
 vi.mock('../src/ui/dock/preview.ts', () => ({ hearInstrument: async (d: { id: string }) => { now.heard.push(d.id); }, stopPreview() { now.stopped++; } }));
 const { db } = await import('../src/ui/session.ts');
 Object.assign(db, { kits: async () => [] });
 const { InstrumentPicker } = await import('../src/ui/dock/InstrumentPicker.tsx');
+const { SoundTab } = await import('../src/ui/dock/SoundTab.tsx');
+const { changeTrack, createTrack } = await import('../src/ui/actions.ts');
 const { parseShelf, usedSound, useShelf } = await import('../src/ui/dock/soundShelf.ts');
 
 const open = (drums = false, onChoose = (_: { id: string }) => {}) => show(InstrumentPicker, { trackId: 't', drums, current: drums ? 'studio-kit' : 'grand-piano', onChoose });
@@ -18,6 +22,33 @@ const type = (ui: ReturnType<typeof show>, value: string) => fire(ui.get('Search
 
 beforeEach(() => { vi.useFakeTimers(); now.heard = []; now.stopped = 0; localStorage.removeItem('openlab:sounds'); useShelf.setState({ favourites: [], recent: [] }); });
 afterEach(() => { closeAll(); vi.useRealTimers(); });
+
+test('automatic track names follow the sound and undo with it', () => {
+  const studio = useStudio.getState;
+  studio().open(newProject());
+  const first = createTrack('instrument');
+  const second = createTrack('instrument');
+  const named = createTrack('instrument');
+  const drums = createTrack('drums');
+  changeTrack('Rename track', named, { name: 'My keys' });
+  const track = (id: string) => studio().project.tracks.find((t) => t.id === id)!;
+  const choose = (id: string, sound: string) => {
+    const ui = show(SoundTab, { track: track(id) });
+    fire(ui.all('[data-sound]').find((row) => row.dataset.sound === sound)!, 'onClick');
+  };
+  choose(first, 'tine-piano');
+  expect(track(first).name).toBe('Tine Electric Piano');
+  choose(second, 'tine-piano');
+  expect(track(second).name).toBe('Tine Electric Piano 2');
+  choose(named, 'tine-piano');
+  expect(track(named).name).toBe('My keys');
+  choose(drums, 'dembow-kit');
+  expect(track(drums).name).toBe(instruments.find((def) => def.id === 'dembow-kit')!.name);
+  choose(second, 'warm-pad');
+  expect(track(second)).toMatchObject({ name: 'Warm Pad', instrument: { id: 'warm-pad' } });
+  studio().undo();
+  expect(track(second)).toMatchObject({ name: 'Tine Electric Piano 2', instrument: { id: 'tine-piano' } });
+});
 
 test('families show their own sounds, and the search looks at names, families and other words', () => {
   const ui = open();
