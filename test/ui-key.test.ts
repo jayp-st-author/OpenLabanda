@@ -1,6 +1,6 @@
 /** Changing the key of the song: transposing it, or only its label. */
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { closeAll, fire, refresh, show, Stand } from './dock-kit.ts';
+import { attribute, closeAll, fire, focused, press, refresh, show, Stand } from './dock-kit.ts';
 import { addTrack, newAudioRegion, newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
 import type { AudioRegion, MidiRegion, Project } from '../src/model/types.ts';
@@ -60,6 +60,18 @@ it('goes the short way by itself and the other way when asked', () => {
   fire(host.get('Up 9 semitones'), 'onClick');
   fire(host.get('Transpose the song to A'), 'onClick');
   expect(pitch(1)).toBe(69);
+});
+it('moves the radio choice and focus together with the arrows', () => {
+  const host = show(DialogHost, {});
+  changeKey('A');
+  const down = host.get('Down 3 semitones');
+  const up = host.get('Up 9 semitones');
+  down.focus();
+  expect([attribute(down, 'tabIndex'), attribute(up, 'tabIndex')]).toEqual([0, -1]);
+  expect(press(down, 'ArrowDown')).toEqual({ prevented: true, stopped: true });
+  expect(focused.el).toBe(up);
+  expect([attribute(down, 'tabIndex'), attribute(up, 'tabIndex')]).toEqual([-1, 0]);
+  expect(attribute(up, 'aria-checked')).toBe(true);
 });
 it('says what can\'t go that far, leaves it alone, and never moves anything by octaves', () => {
   const host = show(DialogHost, {});

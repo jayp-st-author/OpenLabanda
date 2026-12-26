@@ -81,6 +81,23 @@ test('dragging an effect', () => {
   expect(order()).toEqual(['compressor', 'gain']);
 });
 
+test('dragging an EQ point', () => {
+  studio().edit('Add EQ', (p) => ({ ...p, tracks: [{ ...track(), effects: [toEffect({ type: 'parametric-eq', params: {} })] }] }));
+  studio().edit('Rename', (p) => ({ ...p, name: 'After EQ' }));
+  studio().undo();
+  const ui = show(() => EffectsTab({ track: useStudio((s) => s.project.tracks[0])! }), {});
+  const point = ui.get('Point 1');
+  const before = steps();
+  fire(point, 'onPointerDown');
+  fire(point, 'onPointerMove', { clientX: 300, clientY: 150 });
+  expect(studio().project).not.toBe(before.project);
+  expect(escape()).toBe(true);
+  expect(steps()).toEqual(before);
+  fire(point, 'onPointerMove', { clientX: 450, clientY: 75 });
+  fire(point, 'onPointerUp');
+  expect(steps()).toEqual(before);
+});
+
 test('dragging a fader of the song, also right after its wheel was turned', () => {
   const ui = show(() => Fader({
     label: 'Volume', value: useStudio((s) => s.project.masterVolume), min: 0, max: 2, defaultValue: 1, format: String,

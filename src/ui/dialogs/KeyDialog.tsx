@@ -1,6 +1,7 @@
 /** Another key: move the song there, or only correct what the bar says. */
 import { useState } from 'react';
 import { edit, song } from '../actions.ts';
+import { radioArrow } from '../buttons.tsx';
 import { Button, Dialog } from '../controls.tsx';
 import { keyName } from '../dock/music.ts';
 import { plural } from '../format.ts';
@@ -28,8 +29,8 @@ function KeyDialog({ to, up }: { to: string; up: number }) {
     <Dialog title={`Change the key to ${name}`} onClose={closeDialog}>
       <div className="form">
         <p>Transposing moves every note and audio clip. Drum tracks stay as they are. The song keeps its length and tempo.</p>
-        <div className="choices" role="radiogroup" aria-label="Which way">
-          {ways.map((w) => <button key={w.by} type="button" role="radio" aria-checked={w.by === by} onClick={() => setBy(w.by)}>{w.label}</button>)}
+        <div className="choices" role="radiogroup" aria-label="Which way" onKeyDown={(e) => radioArrow(e, (i) => setBy(ways[i]!.by))}>
+          {ways.map((w) => <button key={w.by} type="button" role="radio" aria-checked={w.by === by} tabIndex={w.by === by ? 0 : -1} onClick={() => setBy(w.by)}>{w.label}</button>)}
         </div>
         {out && <p role="status">{out} {one ? 'is' : 'are'} too {by > 0 ? 'high' : 'low'} to go that far. If you go on, {one ? 'it stays' : 'they stay'} at the old pitch.</p>}
       </div>

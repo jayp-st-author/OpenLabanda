@@ -13,6 +13,7 @@ import {
 } from './actions.ts';
 import { exportTrackMidi } from './clip-work.ts';
 import { colorItems } from './colors.ts';
+import { radioArrow } from './buttons.tsx';
 import { Fader, IconButton, Knob, Menu, type MenuItem, Meter, openMenu, Select, Tooltip } from './controls.tsx';
 import { InputDialog, openInputMenu } from './dialogs/InputDialog.tsx';
 import { ExportDialog } from './dialogs/ExportDialog.tsx';
@@ -144,10 +145,10 @@ export function PlaybackSwitch({ track }: { track: Track }) {
     ['editable', 'Editable', `All of your clips with OpenLabanda.Studio\'s effects${isFarOff(track) ? `. ${FAR_OFF}` : ''}`],
   ] as const;
   return (
-    <div className="head-switch" role="radiogroup" aria-label={`How ${track.name} plays`}>
+    <div className="head-switch" role="radiogroup" aria-label={`How ${track.name} plays`} onKeyDown={(e) => radioArrow(e, (i) => set(options[i]![0]))}>
       {options.map(([value, text, tip]) => (
         <Tooltip key={value} text={tip}>
-          <button type="button" role="radio" aria-checked={track.playback === value} aria-describedby={`${id}${value}`} disabled={value === 'exact' && !fits} onClick={() => set(value)}>
+          <button type="button" role="radio" aria-checked={track.playback === value} tabIndex={track.playback === value ? 0 : -1} aria-describedby={`${id}${value}`} disabled={value === 'exact' && !fits} onClick={() => set(value)}>
             {value === 'exact' && <Icon name="lock" size={11} />}{text}
           </button>
         </Tooltip>

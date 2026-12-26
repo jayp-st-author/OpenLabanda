@@ -1,6 +1,6 @@
 /** Buttons, switches, choices, typed numbers and the meter. */
 import { useEffect, useRef, useState } from 'react';
-import type { ComponentProps, MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { clamp } from '../model/ops.ts';
 import { toDb } from './format.ts';
 import { onFrame } from './frame.ts';
@@ -29,6 +29,24 @@ export function IconButton({ icon, label, shortcut, on, rec, small, className = 
       </button>
     </Tooltip>
   );
+}
+
+export function radioArrow(e: KeyboardEvent, select: (index: number) => void): void {
+  const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!by) return;
+  const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const from = radios.indexOf(e.target as HTMLButtonElement);
+  if (from < 0) return;
+  for (let step = 1; step < radios.length; step++) {
+    const next = (from + by * step + radios.length) % radios.length;
+    const radio = radios[next]!;
+    if (radio.disabled) continue;
+    e.preventDefault();
+    e.stopPropagation();
+    select(next);
+    radio.focus();
+    return;
+  }
 }
 
 export function Switch({ label, checked, onChange, disabled }: { label: ReactNode; checked: boolean; onChange(on: boolean): void; disabled?: boolean }) {

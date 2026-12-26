@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { Id, ParamValue } from '../../model/types.ts';
 import { clamp } from '../../model/ops.ts';
+import { useStudio } from '../../model/store.ts';
+import { useEscape } from '../escape.ts';
 import type { EffectDef, NumberParam } from '../../effects/types.ts';
 import { onFrame, player, useTransportState } from '../session.ts';
 import { type Handle, eqPicture, freqToX, levelCurve, response, xToFreq } from './curves.ts';
@@ -42,6 +44,21 @@ export function EqDisplay({ def, params, selected, onSelect, onChange, onCommit,
   const svg = useRef<SVGSVGElement>(null);
   const spec = useRef<SVGPathElement>(null);
   const [dragging, setDragging] = useState(false);
+  const grab = useRef<{ point: number; key: string | null } | null>(null);
+  const drop = () => {
+    const drag = grab.current;
+    if (drag) {
+      grab.current = null;
+      setDragging(false);
+    }
+    return drag;
+  };
+  const finish = () => { if (drop()) onCommit(); };
+  useEscape(() => {
+    const drag = drop();
+    if (drag?.key) useStudio.getState().cancelGesture(drag.key);
+    return !!drag;
+  });
   const playing = useTransportState((s) => s.playing);
   const picture = eqPicture(def.id, params);
   const live = !!picture && playing && !!trackId && !!effectId;
@@ -133,12 +150,22 @@ export function EqDisplay({ def, params, selected, onSelect, onChange, onCommit,
           onPointerDown={(e) => {
             if (e.button !== 0) return;
             e.currentTarget.setPointerCapture(e.pointerId);
+            onCommit();
             onSelect(i);
+            grab.current = { point: i, key: null };
             setDragging(true);
           }}
-          onPointerMove={(e) => { if (dragging && e.buttons) { const p = at(e); move(h, p.freq, p.gain); } }}
-          onPointerUp={() => { setDragging(false); onCommit(); }}
-          onPointerCancel={() => { setDragging(false); onCommit(); }}
+          onPointerMove={(e) => {
+            const drag = grab.current;
+            if (drag?.point !== i || !e.buttons) return;
+            const { project } = useStudio.getState();
+            const p = at(e);
+            move(h, p.freq, p.gain);
+            const now = useStudio.getState();
+            if (now.project !== project) drag.key = now.mergeKey;
+          }}
+          onPointerUp={finish}
+          onPointerCancel={finish}
           onDoubleClick={() => {
             if (h.onKey) onChange(h.on ? 'Turn point off' : 'Turn point on', { [h.onKey]: !h.on });
             else move(h, h.freq, 0);

@@ -4,6 +4,8 @@ import type { KeyboardEvent, PointerEvent, RefObject } from 'react';
 import type { Id } from '../../model/types.ts';
 import type { Slope } from '../../engine/regions.ts';
 import { clamp } from '../../model/ops.ts';
+import { useStudio } from '../../model/store.ts';
+import { useEscape } from '../escape.ts';
 import { IconButton } from '../controls.tsx';
 import { audio, toastError } from '../session.ts';
 import { levelFor, peakBetween } from '../timeline/peaks.ts';
@@ -178,7 +180,14 @@ function Handle({ name, kind, at, min, max, says, pps, scroller, length, onMove,
   name: string; kind: 'start' | 'end' | 'fade-in' | 'fade-out'; at: number; min: number; max: number; says?: string; pps: number;
   length: number; scroller: RefObject<HTMLDivElement | null>; onMove(to: number): void; onCommit(): void;
 }) {
-  const grab = useRef<number | null>(null);
+  const grab = useRef<{ offset: number; key: string | null } | null>(null);
+  const drop = () => { const drag = grab.current; grab.current = null; return drag; };
+  const finish = () => { if (drop()) onCommit(); };
+  useEscape(() => {
+    const drag = drop();
+    if (drag?.key) useStudio.getState().cancelGesture(drag.key);
+    return !!drag;
+  });
   const timeAt = (e: PointerEvent) => (e.clientX - scroller.current!.getBoundingClientRect().left + scroller.current!.scrollLeft) / pps;
   const move = (to: number) => onMove(clamp(to, min, max));
   return (
@@ -188,11 +197,19 @@ function Handle({ name, kind, at, min, max, says, pps, scroller, length, onMove,
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        grab.current = at - timeAt(e);
+        onCommit();
+        grab.current = { offset: at - timeAt(e), key: null };
       }}
-      onPointerMove={(e) => { if (grab.current !== null) move(timeAt(e) + grab.current); }}
-      onPointerUp={() => { grab.current = null; onCommit(); }}
-      onPointerCancel={() => { grab.current = null; onCommit(); }}
+      onPointerMove={(e) => {
+        const drag = grab.current;
+        if (!drag) return;
+        const { project } = useStudio.getState();
+        move(timeAt(e) + drag.offset);
+        const now = useStudio.getState();
+        if (now.project !== project) drag.key = now.mergeKey;
+      }}
+      onPointerUp={finish}
+      onPointerCancel={finish}
       onKeyDown={(e: KeyboardEvent) => {
         if (!isClipKey(e.key)) return;
         e.preventDefault();
