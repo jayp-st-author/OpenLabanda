@@ -36,7 +36,10 @@ export const useApp = create<App>(() => ({ screen: 'start', interrupted: [], sav
 export const sharing = {
   load: async (_id: Id): Promise<Project | null> => null,
   opened(_project: Project): void {},
-  closing: async (): Promise<void> => {},
+  /** Keep what wasn't sent yet in this browser. */
+  flush: async (): Promise<void> => {},
+  /** Another song comes, or none. At once, so that no edit can come in between. */
+  closing(): void {},
   keepVersion: async (_label: string): Promise<void> => {},
   /** Going back to a version is an edit there, because others are in the song. False for other songs. */
   goBack: (_project: Project): boolean => false,
@@ -165,15 +168,22 @@ export async function settled(): Promise<boolean> {
   };
   if (recording()) return false;
   leaving.finish();
-  await saveNow();
-  // Saving can take a while, and R works all the time.
-  return !recording() && useApp.getState().save !== 'failed';
+  let project: Project;
+  // Both take a while, in which the song can still be changed. The next one opens only once nothing new has come.
+  do {
+    await saveNow();
+    if (useApp.getState().save === 'failed') return false;
+    ({ project } = useStudio.getState());
+    await sharing.flush();
+  } while (useStudio.getState().project !== project);
+  // R works all that time too.
+  return !recording();
 }
 
 /** Show a song. `sounds` are files the storage doesn't have yet; then the song is saved at once. `decoded` has some of them loaded already. */
 export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blob>, decoded?: AudioStore): Promise<void> {
   if (!await settled()) throw new Error('The song you are working on stays open, so nothing in it is lost. The other one was not opened.');
-  await sharing.closing();
+  sharing.closing();
   transport.stop();
   transport.seek(0);
   releaseInput();
@@ -210,7 +220,7 @@ export async function openSaved(id: Id): Promise<void> {
 
 export async function closeSong(): Promise<void> {
   if (!await settled()) return;
-  await sharing.closing();
+  sharing.closing();
   transport.stop();
   releaseInput();
   player.preview(null);

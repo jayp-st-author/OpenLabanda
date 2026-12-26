@@ -59,7 +59,7 @@ export function readScore(score: string, { chords = {}, swing = 0, strum = 0 }: 
 }
 
 /** Rows as in drum-patterns.ts, or the name of a pattern there. */
-type Hits = string | Record<number, string>;
+export type Hits = string | Record<number, string>;
 /** Kind, name, instrument or kit, and what it plays. */
 type Part = readonly ['Drums' | 'Percussion', string, string, Hits] | readonly [Exclude<Kind, 'Drums' | 'Percussion'>, string, string, string];
 
@@ -79,7 +79,7 @@ export interface PackText {
 
 const idOf = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
-function readHits(name: string, on: string, hits: Hits, bpm: number, swing: number) {
+export function readHits(name: string, on: string, hits: Hits, bpm: number, swing: number) {
   const made: DrumPattern | undefined = typeof hits === 'string' ? drumPatterns.find((d) => d.name === hits) : {
     name, style: 'Hip-hop', bpm, meter: [4, 4], bars: Object.values(hits)[0]!.replaceAll(' ', '').length > 16 ? 2 : 1, steps: '16', swing, whole: true, hits,
   };

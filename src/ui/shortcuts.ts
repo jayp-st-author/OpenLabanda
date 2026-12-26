@@ -145,6 +145,8 @@ export function handleKey(e: KeyboardEvent): void {
   // A focused button or tab answers Space and Enter itself.
   if ((e.key === ' ' || e.key === 'Enter') && target?.closest('button, a, [role="button"]')) return;
   const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+  // The browser moves a focused slider with these, unless they are taken from it here.
+  if (plain && /^(Arrow.*|Home|End|PageUp|PageDown)$/.test(e.key) && target?.matches('input[type=range]')) return;
   if (plain && useView.getState().typingNotes && playsNotes(e.code)) return;
   const hit = SHORTCUTS.find((s) => s.run && matches(s.keys, e));
   if (!hit) return;

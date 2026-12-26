@@ -54,6 +54,28 @@ it('counts as open in this tab once another tab has closed the same song', async
   expect(during).not.toContain(name);
 });
 
+it.each(['another song opens', 'it closes'])('keeps what is changed while an online song is put away and %s', async (how) => {
+  await ui.song.openProject(newProject('Shared'));
+  const { id } = studio().project;
+  const names = (tracks: readonly { name: string }[] = []) => tracks.map((t) => t.name);
+  const { flush, closing } = ui.song.sharing;
+  const kept: string[][] = [];
+  let left: string[] = [];
+  Object.assign(ui.song.sharing, {
+    flush: async () => {
+      kept.push(names(studio().project.tracks));
+      await Promise.resolve();
+      if (kept.length === 1) studio().edit('Add', (p) => addTrack(p, newTrack('audio', 'Late')));
+    },
+    closing: () => { left = names(studio().project.tracks); },
+  });
+  try {
+    await (how === 'it closes' ? ui.song.closeSong() : ui.song.openProject(newProject('Other')));
+  } finally { Object.assign(ui.song.sharing, { flush, closing }); }
+  expect(studio().project.id).not.toBe(id);
+  expect([names(disk.songs.get(id)?.tracks), kept.at(-1), left]).toEqual([['Late'], ['Late'], ['Late']]);
+});
+
 it('brings the sound along when a clip is pasted into another song', async () => {
   const wav = new Blob(['sound']);
   disk.sounds.set('tone', wav);
