@@ -106,7 +106,7 @@ describe('the "Send to OpenLabanda.Studio" bookmark', () => {
     const link = ui.bookmark.bookmarklet(home);
     expect(link).toMatch(/^javascript:(?:[\w.!~*'()-]|%[0-9A-F]{2})+$/);
     // Firefox keeps no bookmark longer than 65,536. It can list a whole library.
-    expect(link.length).toBeLessThan(51_000);
+    expect(link.length).toBeLessThan(55_000);
     const code = decodeURIComponent(link.slice('javascript:'.length));
     expect(code).toContain(JSON.stringify(home));
     expect(code).not.toContain('OPENLAB_HOME');

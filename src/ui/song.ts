@@ -100,7 +100,7 @@ async function write(atOnce: boolean): Promise<void> {
     // What isn't saved becomes a copy, see `lose`.
     if (held?.lost) return;
     const lock = held;
-    const isAlone = () => !others || sharing.isOnline() || !lock || lock.got;
+    const isAlone = () => !base?.shared || !others || sharing.isOnline() || !lock || lock.got;
     // It was online in several tabs until just now, and another one goes on with it.
     if (!isAlone() && !await lock!.ready && !isAlone()) { void letGo(lock!); return; }
     const { project } = useStudio.getState();
