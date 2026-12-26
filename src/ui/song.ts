@@ -3,10 +3,10 @@ import { create } from 'zustand';
 import type { AudioStore } from '../engine/audio-store.ts';
 import type { LibraryState } from '../import/library.ts';
 import type { Id, Project } from '../model/types.ts';
-import { newProject, withOriginals } from '../model/ops.ts';
+import { newId, newProject, withOriginals } from '../model/ops.ts';
 import { formatSize, plural } from './format.ts';
 import { useStudio } from '../model/store.ts';
-import { askSure } from './dialogs/ask.tsx';
+import { askSure, closeDialog } from './dialogs/ask.tsx';
 import { writeBundle } from '../storage/bundle.ts';
 import { songLock, whileOpening } from '../storage/db.ts';
 import { isRecording, type LostRecording, lostRecordings, releaseInput } from './recording.ts';
@@ -40,6 +40,8 @@ export const isBringing = (): boolean => { const { library } = useApp.getState()
 export const sharing = {
   load: async (_id: Id): Promise<Project | null> => null,
   opened(_project: Project): void {},
+  /** Whether the open song is online. Such a song may be open in several tabs. */
+  isOnline: (): boolean => false,
   /** Keep what wasn't sent yet in this browser. */
   flush: async (): Promise<void> => {},
   /** Another song comes, or none. At once, so that no edit can come in between. */
@@ -77,14 +79,19 @@ useStudio.subscribe((s, old) => {
   timer = window.setTimeout(() => void saveNow(), AUTOSAVE_MS);
 });
 
-/** Save until nothing is left to save. Never throws: a failure shows in the top bar and as a message. */
-export function saveNow(): Promise<void> {
+/** Save until nothing is left to save. Never throws: a failure shows in the top bar and as a message. `leaving`: the page may be gone in a moment. */
+export function saveNow(leaving = false): Promise<void> {
   clearTimeout(timer);
-  return saving ??= write().finally(() => { saving = null; });
+  return saving ??= write(leaving).finally(() => { saving = null; });
 }
 
-async function write(): Promise<void> {
+async function write(atOnce: boolean): Promise<void> {
   while (useApp.getState().screen === 'studio' && (useStudio.getState().dirty || unsavedSounds().size)) {
+    // This tab may have slept while another one took the song. The browser says so before it answers this.
+    if (!atOnce && held) await navigator.locks.request(`openlab-awake-${newId()}`, () => {}).catch(console.error);
+    atOnce = false;
+    // What isn't saved becomes a copy, see `lose`.
+    if (held?.lost) return;
     const { project } = useStudio.getState();
     const sounds = unsavedSounds();
     useApp.setState({ save: 'saving' });
@@ -141,12 +148,12 @@ export function emptyDeleted(count: number, then: () => unknown): void {
 export const KEEP_DAYS = 30;
 
 export function watchLeaving(): () => void {
-  const onHide = () => { if (document.visibilityState === 'hidden') void saveNow(); };
+  const onHide = () => { if (document.visibilityState === 'hidden') void saveNow(true); };
   const onLeave = (e: BeforeUnloadEvent) => {
     leaving.finish();
     const unsaved = useStudio.getState().dirty || saving || isRecording();
     if (!isBringing() && (useApp.getState().screen !== 'studio' || !unsaved)) return;
-    void saveNow();
+    void saveNow(true);
     e.preventDefault();
   };
   document.addEventListener('visibilitychange', onHide);
@@ -165,35 +172,176 @@ let held: Held | null = null;
 let coming: Held | null = null;
 interface Held {
   id: Id;
-  /** From then on the import doesn't replace the song. */
-  ready: Promise<void>;
-  release(): Promise<void>;
+  /** Whether this tab has the lock, and isn't only in line for it. */
+  got: boolean;
+  /** Another tab took it by force. From then on this one must not save the song. */
+  lost: boolean;
+  /** Once it is known whether this tab has it. From then on the import doesn't replace the song. False: another tab has it open. */
+  ready: Promise<boolean>;
+  /** Once this tab has it, however long that takes. */
+  mine: Promise<void>;
+  /** Take it from a tab that doesn't answer. */
+  take(): void;
+  release(): Promise<unknown>;
 }
-/** Two tabs with the same song would overwrite each other, so say when that is about to happen. */
+/** Two tabs with the same song would overwrite each other, so only one has its lock. */
 function hold(id: Id): Held | null {
   const { locks } = navigator;
   if (!locks) return null;
   const name = songLock(id);
   const leave = new AbortController();
-  const left = new Promise<void>((resolve) => { leave.signal.onabort = () => resolve(); });
-  let safe = () => {};
-  const ready = new Promise<void>((resolve) => { safe = resolve; });
-  const stay = () => { safe(); return left; };
-  const done = (async () => {
-    const first = await locks.request(name, { ifAvailable: true }, (got) => got && stay().then(() => true));
-    if (first || leave.signal.aborted) return;
-    await Promise.all([
-      // In line for it, so the song still counts as open once the other tab has closed it.
-      locks.request(name, { signal: leave.signal }, stay),
-      // The import has it `shared`, for a moment that is worth waiting for. One of the others is ours.
-      locks.query().then(({ held: now = [], pending = [] }) => {
-        if ([...now, ...pending].filter((l) => l.name === name && l.mode !== 'shared').length < 2) return;
-        safe();
-        toast({ text: 'This song is also open in another tab. Close one of them, or the last one you change will replace the other.', tone: 'error' });
-      }),
-    ]);
-  })().catch((e) => { if (!leave.signal.aborted) console.error(e); }).finally(safe);
-  return { id, ready, release: () => { leave.abort(); return done; } };
+  /** Ends the wait in line, also when the lock is taken by force. */
+  const line = new AbortController();
+  const left = new Promise<void>((resolve) => { leave.signal.onabort = () => { line.abort(); resolve(); }; });
+  let [know, have] = [(_mine: boolean) => {}, () => {}];
+  const ready = new Promise<boolean>((resolve) => { know = resolve; });
+  const mine = new Promise<void>((resolve) => { have = resolve; });
+  const stay = () => { lock.got = true; know(true); have(); return left; };
+  /** Right at each request, so that `write` finds `lost` set. */
+  const failed = (e: unknown) => {
+    if (leave.signal.aborted) return;
+    if (!lock.got) { console.error(e); know(true); return; }
+    lock.lost = true;
+    if (held === lock) losing = lose(lock).catch(toastError).finally(() => { losing = null; });
+  };
+  const all: Promise<unknown>[] = [];
+  const lock: Held = {
+    id, got: false, lost: false, ready, mine,
+    take() {
+      if (lock.got || line.signal.aborted) return;
+      line.abort();
+      all.push(locks.request(name, { steal: true }, stay).catch(failed));
+    },
+    release: () => { leave.abort(); return Promise.all(all); },
+  };
+  all.push(locks.request(name, { ifAvailable: true }, (got) => {
+    if (got) return stay();
+    if (leave.signal.aborted) return undefined;
+    // In line for it, so the song still counts as open once the other tab has closed it.
+    all.push(locks.request(name, { signal: line.signal }, stay).catch((e: unknown) => { if (!line.signal.aborted) failed(e); }));
+    // The import has it `shared`, for a moment that is worth waiting for. One of the others is ours.
+    all.push(locks.query().then(({ held: now = [], pending = [] }) => {
+      if ([...now, ...pending].filter((l) => l.name === name && l.mode !== 'shared').length > 1) know(false);
+    }).catch(failed));
+    return undefined;
+  }).catch(failed));
+  return lock;
+}
+
+// --- One song, several tabs -----------------------------------------------------------------
+
+/** Where a tab asks the one that has a song to let go of it, and hears what that says. */
+const others = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('openlab-open-songs');
+/** `busy`: it is saving the song, and lets go of it after that. */
+type Answer = 'busy' | 'online' | 'recording' | 'failed';
+type Word = { ask: Id } | { song: Id; answer: Answer };
+const REFUSED: Partial<Record<Answer, string>> = {
+  recording: 'This song is being recorded in another tab. Stop there first.',
+  failed: 'This song couldn\'t be saved in the other tab where it is open. Look there first, so nothing in it is lost.',
+};
+const movedText = (name: string): string => `“${name}” is open in another tab now.`;
+const warnTwice = (): void => { toast({ text: 'This song is also open in another tab. Close one of them, or the last one you change will replace the other.', tone: 'error' }); };
+
+let giving: Promise<void> | null = null;
+others?.addEventListener('message', ({ data }: MessageEvent<Word>) => {
+  if (!('ask' in data)) return;
+  const say = (answer: Answer) => others.postMessage({ song: data.ask, answer } satisfies Word);
+  const lock = [held, coming].find((l) => l?.id === data.ask);
+  // Who is only in line for it has nothing to give.
+  if (!lock?.got || lock.lost) return;
+  // It is still opening here. The other tab asks again.
+  if (lock !== held) say('busy');
+  else if (sharing.isOnline()) void sharing.flush().finally(() => say('online'));
+  else if (isRecording()) say('recording');
+  else {
+    say('busy');
+    giving ??= give(lock).then((why) => { if (why) say(why); }).catch(toastError).finally(() => { giving = null; });
+  }
+});
+/** Let another tab have the open song, with everything in it saved. Otherwise says why not. */
+async function give(lock: Held): Promise<Answer | undefined> {
+  if (!await settled()) return isRecording() ? 'recording' : 'failed';
+  if (held === lock) await moveAway();
+  return undefined;
+}
+async function moveAway(text = movedText(useStudio.getState().project.name)): Promise<void> {
+  // The other tab has it, so it stays, also when it is new and empty.
+  keepSong(useStudio.getState().project.id);
+  // An open dialog belongs to the song.
+  closeDialog();
+  await leave(text);
+}
+
+/** How often the other tab is asked, and how often in a row it may miss that. Counted here, because its own timers rest while it isn't seen. */
+const ASK_MS = 1000;
+const ASK_TIMES = 3;
+/** Get a song from the tab that has it: here once that has saved it, or by force if it doesn't answer. False when another song was opened here meanwhile. */
+async function bringHere(lock: Held): Promise<boolean> {
+  const before = held;
+  const goesOn = () => held === lock || (coming === lock && held === before);
+  const busy = { text: 'Getting the song from your other tab', fraction: 0 };
+  let silent = 0;
+  let hear = (_e: MessageEvent<Word>) => {};
+  let timer = 0;
+  const answered = new Promise<void>((resolve, reject) => {
+    hear = ({ data }) => {
+      if (!('answer' in data) || data.song !== lock.id) return;
+      silent = 0;
+      if (data.answer === 'online') resolve();
+      const why = REFUSED[data.answer];
+      if (why) reject(new Error(why));
+    };
+    const ask = () => { silent++; others!.postMessage({ ask: lock.id } satisfies Word); };
+    others!.addEventListener('message', hear);
+    timer = window.setInterval(() => {
+      if (!goesOn()) resolve();
+      else if (silent >= ASK_TIMES) lock.take();
+      else {
+        useApp.setState({ busy });
+        ask();
+      }
+    }, ASK_MS);
+    ask();
+  });
+  try {
+    await Promise.race([answered, lock.mine]);
+    return goesOn();
+  } finally {
+    clearInterval(timer);
+    others!.removeEventListener('message', hear);
+    if (useApp.getState().busy === busy) useApp.setState({ busy: null });
+  }
+}
+
+let losing: Promise<void> | null = null;
+/** Another tab has the open song now, and this one didn't let go of it by itself. What isn't saved is kept as a copy. */
+async function lose(lock: Held): Promise<void> {
+  // It may just have got there, before the other tab read it.
+  await saving;
+  if (held !== lock || (lock.got && !lock.lost)) return;
+  if (sharing.isOnline()) { held = hold(lock.id); return; }
+  // Only in line for it: the tab that has it may have saved over what was saved here.
+  const stored = lock.got ? null : await db.load(lock.id).catch(() => null);
+  if (held !== lock) return;
+  leaving.finish();
+  const { project, dirty } = useStudio.getState();
+  const isBehind = !!stored && JSON.stringify({ ...stored, loop: null }) !== JSON.stringify({ ...project, loop: null });
+  if (!dirty && !unsavedSounds().size && !isRecording() && !isBehind) { await moveAway(); return; }
+  const copy: Project = { ...project, id: newId(), name: `${project.name} (other tab)` };
+  keepSong(lock.id);
+  void lock.release();
+  const own = held = hold(copy.id);
+  // From here on the copy is the open song. So it stays open if there is no room for it, and a recording goes on in it.
+  useStudio.getState().open(copy);
+  useStudio.setState({ dirty: true });
+  await saveNow();
+  if (held !== own || useApp.getState().save === 'failed') return;
+  if (isRecording()) { toast({ text: `${movedText(project.name)} Your recording goes on in a copy, “${copy.name}”.` }); return; }
+  await moveAway(`${movedText(project.name)} What wasn't saved in this one is in your Library as “${copy.name}”.`);
+}
+/** The open song was online in several tabs, and isn't online any more. The tab that has its lock goes on with it. */
+export async function onlyHere(): Promise<void> {
+  if (held && !held.got && !await held.ready && !held.got) await (losing ??= lose(held).finally(() => { losing = null; }));
 }
 
 /** Get the open song ready to make way for another. False, after a message, when that would lose something. */
@@ -209,6 +357,7 @@ export async function settled(): Promise<boolean> {
   // Both take a while, in which the song can still be changed. The next one opens only once nothing new has come.
   do {
     await saveNow();
+    await losing;
     if (useApp.getState().save === 'failed') return false;
     ({ project } = useStudio.getState());
     await sharing.flush();
@@ -220,6 +369,7 @@ export async function settled(): Promise<boolean> {
 /** Show a song. `sounds` are files the storage doesn't have yet; then the song is saved at once. `decoded` has some of them loaded already, and `lock` is its lock if that is taken. */
 export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blob>, decoded?: AudioStore, lock?: Held | null): Promise<void> {
   if (!await settled()) throw new Error('The song you are working on stays open, so nothing in it is lost. The other one was not opened.');
+  if (lock?.lost) throw new Error('This song was opened in another tab just now.');
   const left = useStudio.getState().project;
   if (useApp.getState().screen === 'studio' && left.id !== project.id) void dropUntouched(left);
   sharing.closing();
@@ -240,6 +390,7 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
   if (held?.id !== project.id) {
     void held?.release();
     held = lock ?? hold(project.id);
+    if (!lock) void held?.ready.then((mine) => { if (!mine && !sharing.isOnline()) warnTwice(); });
   }
   if (sounds) useStudio.setState({ dirty: true });
   // Side by side, because saving a big song takes seconds, and nothing that comes next needs it.
@@ -259,12 +410,21 @@ export async function openSaved(id: Id): Promise<void> {
     // Before reading it, or the import could replace it in between, and the older one would be saved over that.
     const lock = [held, coming].find((l) => l?.id === id) ?? (coming = hold(id));
     try {
-      await lock?.ready;
-      await openProject(await sharing.load(id) ?? await db.load(id), undefined, undefined, lock);
-    } catch (e) {
-      if (lock !== held) void lock?.release();
-      throw e;
+      const mine = await lock?.ready ?? true;
+      let project = await sharing.load(id);
+      if (!project && !mine) {
+        if (!others) warnTwice();
+        else {
+          if (!await bringHere(lock!)) return;
+          project = await sharing.load(id);
+          if (!project && !lock!.got) throw new Error('This song is open in another tab. Close it there, then open it here.');
+        }
+      }
+      project ??= await db.load(id);
+      // An online song of another account opens as a copy.
+      await openProject(project, undefined, undefined, project.id === id ? lock : null);
     } finally {
+      if (lock !== held) void lock?.release();
       if (coming === lock) coming = null;
     }
   });
@@ -274,7 +434,10 @@ export async function openSaved(id: Id): Promise<void> {
 }
 
 export async function closeSong(): Promise<void> {
-  if (!await settled()) return;
+  if (await settled()) await leave();
+}
+/** To the Library, which shows the `notice`. */
+async function leave(notice = ''): Promise<void> {
   sharing.closing();
   transport.stop();
   releaseInput();
@@ -283,7 +446,7 @@ export async function closeSong(): Promise<void> {
   held = null;
   // Begun before the Library shows, so its list comes after this.
   const dropped = dropUntouched(useStudio.getState().project);
-  useApp.setState({ screen: 'start', interrupted: [] });
+  useApp.setState({ screen: 'start', interrupted: [], ...(notice && { notice }) });
   useStudio.getState().open(newProject());
   // Only now is it certain that undo can't bring back a sound the saved songs no longer use.
   await Promise.all([released, dropped]);
