@@ -5,7 +5,7 @@ import { useStudio } from '../../model/store.ts';
 import type { Project } from '../../model/types.ts';
 import { type Heard, playheadOf } from '../../share/presence.ts';
 import { onFrame, useView } from '../session.ts';
-import { GAP, NAME_HEIGHT } from '../timeline/layout.ts';
+import { NAME_HEIGHT } from '../timeline/layout.ts';
 import { viewRows } from '../timeline/Timeline.tsx';
 import type { ViewState } from '../view.ts';
 import { colorsOf, useOnline } from './state.ts';
@@ -25,7 +25,8 @@ export function outlines(p: Project, v: View, others: Iterable<Heard['who']>, co
   for (const who of others) {
     const color = colorOf(who);
     const row = rows.find((r) => r.track.id === who.trackId);
-    if (heads) { if (row) out.push({ left: 0, top: row.y, width: 0, height: row.height - GAP, color, name: who.name }); continue; }
+    // In a low row the name would cover the buttons. The colour says it too.
+    if (heads) { if (row) out.push({ left: 0, top: row.y, width: 0, height: row.clipHeight, color, name: row.clipHeight < 60 ? '' : who.name }); continue; }
     if (row && v.size === 'phone') out.push({ left: 0, top: row.y - NAME_HEIGHT, width: 0, height: NAME_HEIGHT, color, name: who.name });
     const chosen = new Set(who.regionIds);
     let { name } = who;

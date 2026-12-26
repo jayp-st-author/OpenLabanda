@@ -85,7 +85,7 @@ export function lineText(room: Room | null, signedIn = true): string | null {
     if (room.problem || unsent.some((x) => x.over)) return 'Sounds not sent';
     if (room.upload?.total) return `Sending sounds, ${Math.floor(room.upload.done / room.upload.total * 100)} %`;
     if (unsent.length) return 'Sounds not sent';
-    return room.stuck.length ? 'Sounds missing' : 'Online';
+    return room.stuck.length ? 'Sounds missing' : room.role === 'listener' ? 'Listen only' : 'Online';
   }
   return room.line === 'reconnecting' ? 'Reconnecting' : `Offline${waiting}`;
 }

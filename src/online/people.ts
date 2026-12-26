@@ -9,9 +9,10 @@ export interface Profile extends Person { handle: string | null; about: string; 
 
 export async function whoami(name?: string): Promise<Me> {
   const me = await person();
-  // The sign-in still says what was true when it was made, so look whether the link was opened since.
-  if (!me.emailVerified) { await me.reload(); if (me.emailVerified) await me.getIdToken(true); }
-  return ask<Me>('who', name === undefined ? {} : { name });
+  // The pass still says what was true when it was made, so look whether the link was opened since. Only the pass counts:
+  // `emailVerified` may be ahead of it, when the page was closed or the connection went before a new one came.
+  if (!(await me.getIdTokenResult()).claims.email_verified) { await me.reload(); if (me.emailVerified) await me.getIdToken(true); }
+  return ask<Me>('who', name === undefined ? {} : { name }, { as: me.uid });
 }
 
 /** By exactly this username, or my own. */

@@ -72,6 +72,8 @@ html:not([data-size='phone']) .studio:has(> .chat) {
 .others { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .other { position: absolute; border: 2px solid var(--who); border-radius: 3px; }
 .other > span { position: absolute; right: 0; bottom: 0; max-width: 100%; padding: 0 5px; overflow: hidden; background: var(--who); color: var(--ink); font-size: 11px; font-weight: 600; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
+/* Between the effects and the record button, the only place without a control */
+.heads .other > span { right: 32px; bottom: auto; top: calc(50% - 8px); max-width: 45%; border-radius: 3px; }
 .other-line { position: absolute; left: 0; top: 0; bottom: 0; width: 1px; background: var(--who); will-change: transform; }
 
 html[data-size='phone'] {
@@ -100,8 +102,8 @@ html[data-size='phone'] {
 html .chat.band-chat { width: auto; max-width: none; height: 320px; padding: 0; border: 1px solid var(--line); border-radius: 4px; }
 /* A page of its own, over whatever was open */
 .ctl-dialog:has(.listen) { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
-.listen { max-width: 640px; margin: 0 auto; align-items: center; padding: 8px 0 24px; text-align: center; }
-.listen > .ctl-button { align-self: center; }
-.listen > audio { width: 100%; }
-.listen > .copy-field, .listen > .ctl-progress { align-self: stretch; text-align: left; }
-.listen .online-links { display: inline; }
+.form.listen { max-width: 640px; margin: 0 auto; align-items: center; padding: 8px 0 24px; text-align: center; }
+.form.listen > .ctl-button { align-self: center; }
+.form.listen > audio { width: 100%; }
+.form.listen > .copy-field, .form.listen > .ctl-progress { align-self: stretch; text-align: left; }
+.form.listen .online-links { display: inline; }

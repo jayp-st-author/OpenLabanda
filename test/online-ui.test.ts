@@ -14,7 +14,7 @@ const line = vi.hoisted(() => {
 });
 vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), signInAgain: vi.fn(), hasPassword: vi.fn(async () => true), forgotPassword: vi.fn(), signOut: vi.fn(), ready: vi.fn(async () => {}), watchPerson: vi.fn(async () => () => {}) }));
 vi.mock('../src/online/client.ts', () => ({
-  ask: async (what: string, about: unknown) => { answers.asked.push([what, about]); const it = answers.of[what] ?? []; if (it instanceof Error) throw it; return it; }, read: async (path: string) => answers.at[path] ?? null, write: async (values: unknown) => { answers.asked.push(['write', values]); }, client: async () => ({ fb: line.fb, db: {} }), holdLine: () => () => {}, person: async () => ({ uid: 'a0', reload: async () => {}, getIdToken: async () => 'token' }),
+  ask: async (what: string, about: unknown) => { answers.asked.push([what, about]); const it = answers.of[what] ?? []; if (it instanceof Error) throw it; return it; }, read: async (path: string) => answers.at[path] ?? null, write: async (values: unknown) => { answers.asked.push(['write', values]); }, client: async () => ({ fb: line.fb, db: {} }), holdLine: () => () => {}, person: async () => ({ uid: 'a0', getIdTokenResult: async () => ({ claims: { email_verified: true } }) }),
   Refused: class extends Error { constructor(message: string, readonly status: number) { super(message); } }, DENIED: 'private',
 }));
 const SETTINGS = { VITE_FIREBASE_API_KEY: 'key', VITE_FIREBASE_AUTH_DOMAIN: 'studio.test', VITE_FIREBASE_DATABASE_URL: 'http://database.test', VITE_FIREBASE_PROJECT_ID: 'demo', VITE_DOORMAN_URL: 'http://door.test' };
@@ -211,6 +211,7 @@ it('shows messages, goes to a time in them, and marks what still waits', () => {
 it('says how the connection is, and draws everyone in a colour of their own', () => {
   expect(lineText(null)).toBeNull();
   expect(lineText(online())).toBe('Online');
+  expect(lineText(online({ role: 'listener' }))).toBe('Listen only');
   expect(lineText(online({ line: 'reconnecting', waiting: 2 }))).toBe('Reconnecting');
   expect(lineText(online({ line: 'offline', waiting: 3 }))).toBe('Offline: 3 changes waiting');
   expect(lineText(online({ line: 'offline', waiting: 1 }))).toBe('Offline: 1 change waiting');
@@ -418,11 +419,12 @@ it('outlines what someone else has chosen, with their name once', () => {
   let p = addTrack(addTrack(newProject('Song'), one), two);
   p = addRegion(addRegion(p, two.id, newMidiRegion(1, 2)), two.id, newMidiRegion(4, 1));
   const who = { person: 'b0', name: 'Ben', color: '#ffffff', trackId: two.id, regionIds: p.tracks[1]!.regions.map((r) => r.id), playhead: 0, playing: false, recording: false };
-  const draw = (size: 'wide' | 'phone', heads: boolean) => outlines(p, { pps: 100, rowScale: 1, automation: false, size }, [who], () => '#f2b84b', heads);
+  const draw = (size: 'wide' | 'phone', heads: boolean, rowScale = 1) => outlines(p, { pps: 100, rowScale, automation: false, size }, [who], () => '#f2b84b', heads);
   expect(draw('wide', false)).toEqual([
     { left: 100, top: 77, width: 200, height: 72, color: '#f2b84b', name: 'Ben' }, { left: 400, top: 77, width: 100, height: 72, color: '#f2b84b', name: '' },
   ]);
   expect(draw('wide', true)).toEqual([{ left: 0, top: 77, width: 0, height: 72, color: '#f2b84b', name: 'Ben' }]);
+  expect(draw('wide', true, 0.5)[0]!.name).toBe('');
   expect(draw('phone', false)).toHaveLength(3);
 });
 

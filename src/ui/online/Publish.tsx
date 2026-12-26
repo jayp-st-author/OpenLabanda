@@ -74,7 +74,7 @@ export function PublishDialog({ online, id }: { online: string; id?: string }) {
     <Dialog title={old ? 'Published' : 'Publish this song'} onClose={() => { abort.current?.abort(); closeDialog(); }}>
       {looking ? <p role="status">Looking at what is published</p> : (
         <form className="form" onSubmit={(e) => { e.preventDefault(); if (name.trim()) go(true); }}>
-          <p>{old ? `Published ${formatWhen(old.at)}. What you change in the song since then stays private until you publish a newer version.` : 'One finished mix goes on your profile, with the names of the people in the song. The song itself stays private.'}</p>
+          <p>{old ? `Published: ${formatWhen(old.at)}. What you change in the song since then stays private until you publish a newer version.` : 'One finished mix goes on your profile, with the names of the people in the song. The song itself stays private.'}</p>
           {old && <CopyField label="Link to listen" value={listenLink(old.id)} />}
           <PictureField value={picture} name={name} onChange={setPicture} />
           <Text label="Name" autoComplete="off" required maxLength={256} value={name} onChange={setName} />

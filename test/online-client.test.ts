@@ -49,3 +49,14 @@ test('a song that can\'t be read just now stays on the list as it was, and the o
   broken = /songs/;
   await expect(songs()).rejects.toMatchObject({ status: 503 });
 });
+
+test('a pass from before the link in the mail was opened is renewed, also when the account already knows', async () => {
+  const { whoami } = await import('../src/online/people.ts');
+  const sent: unknown[] = [];
+  vi.stubGlobal('fetch', async (_: string, { headers }: { headers: Record<string, string> }) => { sent.push(headers.authorization); return Response.json({}); });
+  // The page was closed after the account was looked up and before the new pass came.
+  let verified = false;
+  auth.currentUser = { uid: 'b0', emailVerified: true, reload: async () => {}, getIdTokenResult: async () => ({ claims: { email_verified: verified } }), getIdToken: async (renew?: boolean) => { verified ||= !!renew; return verified ? 'new' : 'old'; } };
+  await whoami();
+  expect(sent).toEqual(['Bearer new']);
+});

@@ -119,7 +119,7 @@ function YourRange() {
         <div className="voice-result">
           <h3 className="num">{span(latest)}</h3>
           <p>{describe(latest)}</p>
-          <p className="dim">Measured {formatWhen(latest.at)}, kept in this browser. Voices change with the day and with practice.</p>
+          <p className="dim">Measured: {formatWhen(latest.at)}, kept in this browser. Voices change with the day and with practice.</p>
         </div>
       ) : <p>Press Start, sing your lowest comfortable note, then glide up slowly to your highest. A note counts once you hold it for a moment.</p>}
       {/* The result is on the screen already. */}
