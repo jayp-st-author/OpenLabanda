@@ -10,6 +10,9 @@ export const DRIVE_FRAMES = 32;
 /**
  * Parameters are read once per block. Any message ends the processor.
  *
+ * `currentFrame` and `sampleRate` belong to the browser, and asking it takes longer than working out a sample. So a loop over
+ * samples never does.
+ *
  * Whatever a processor does once every so many frames has to go by the frames of the song and not by its own count, or it
  * would sound different wherever playing starts. Those with `clocked` parameters are told the place, see `Graph.sync`.
  */
@@ -360,11 +363,11 @@ registerProcessor('ol-cycle', class extends Base {
   constructor({ processorOptions: o }) { super(); this.shape = o.shape; this.rate = 0; this.offset = 0; this.last = 0; this.jump = 0; this.since = 0; }
   process(_, [out], p) {
     if (this.dead) return false;
-    const rate = p.rate[0], offset = p.offset[0], shape = this.shape, size = shape.length, all = Math.round(sampleRate * ${ARRIVE});
+    const rate = p.rate[0], offset = p.offset[0], shape = this.shape, size = shape.length, all = Math.round(sampleRate * ${ARRIVE}), start = currentFrame, sr = sampleRate;
     const moved = this.rate !== 0 && (rate !== this.rate || offset !== this.offset);
     this.rate = rate; this.offset = offset;
     for (let i = 0; i < out[0].length; i++) {
-      const at = (currentFrame + i) / sampleRate * rate + offset, x = (at - Math.floor(at)) * size, n = Math.floor(x) % size;
+      const at = (start + i) / sr * rate + offset, x = (at - Math.floor(at)) * size, n = Math.floor(x) % size;
       const v = shape[n] + (shape[(n + 1) % size] - shape[n]) * (x - n);
       if (i === 0 && moved) { this.jump = this.last - v; this.since = 0; }
       // All the way to nothing, so that from then on it is the same as if it had always been there.
@@ -447,10 +450,10 @@ registerProcessor('ol-reverse', class extends Base {
   process([main], [out], p) {
     if (this.dead) return false;
     const rate = p.rate[0], offset = p.offset[0], len = sampleRate / rate, edge = Math.min(len / 4, sampleRate * 0.005);
-    const melt = Math.exp(-1 / (sampleRate * 0.004)), t = this.clock(p), moved = this.moved || rate !== this.rate || offset !== this.offset;
+    const sr = sampleRate, melt = Math.exp(-1 / (sr * 0.004)), t = this.clock(p), moved = this.moved || rate !== this.rate || offset !== this.offset;
     this.rate = rate; this.offset = offset;
     for (let i = 0; i < out[0].length; i++) {
-      const place = (t + i) / sampleRate * rate + offset, cell = Math.floor(place), jumped = i === 0 && moved;
+      const place = (t + i) / sr * rate + offset, cell = Math.floor(place), jumped = i === 0 && moved;
       if (cell !== this.cell) {
         this.cell = cell;
         if (!jumped) { this.end = this.w; this.pos = 0; }

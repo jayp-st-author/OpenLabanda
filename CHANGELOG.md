@@ -109,6 +109,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Changed
 
+- Chorus, Tremolo, Tape, Flanger, Auto Pan and other effects that move need half to a third of the computing they did, so more tracks play without gaps. They sound exactly the same.
 - Without an account, your visit no longer has anything to do with Google. The part for signing in loads only when you open Sign in, Share, an invitation or a link to a published song, or when you are signed in.
 - Sounds take much less room, with every sample as it was: online half to two thirds of what imported songs took before, in this browser for recordings from microphones with 16 or 24 bits, and in project files of imported songs.
 - Track rows are easier to tell apart: a dark gap after each one, and a hint of the track's colour over the whole row, a little stronger on the chosen track. The grid ends at the last track.

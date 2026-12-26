@@ -16,14 +16,14 @@ registerProcessor('ol-flanger', class extends Base {
   }
   process([main], [out], p) {
     if (this.dead) return false;
-    const start = this.clock(p), rate = p.rate[0], offset = p.offset[0], manual = p.manual[0];
+    const start = this.clock(p), sr = sampleRate, rate = p.rate[0], offset = p.offset[0], manual = p.manual[0];
     const travel = Math.min(manual * 0.8, 0.006) * p.depth[0], feedback = p.feedback[0], mix = p.mix[0];
     for (let i = 0; i < out[0].length; i++) {
-      const phase = (start + i) / sampleRate * rate + offset;
+      const phase = (start + i) / sr * rate + offset;
       for (let c = 0; c < out.length; c++) {
         const from = main[c] || main[0], x = from ? ok(from[i]) : 0;
         const seconds = Math.max(0.00002, manual + travel * Math.sin(2 * Math.PI * (phase + c * p.spread[0] / 360)));
-        const at = (this.w - seconds * sampleRate + this.size * 2) % this.size, whole = Math.floor(at), f = at - whole;
+        const at = (this.w - seconds * sr + this.size * 2) % this.size, whole = Math.floor(at), f = at - whole;
         const line = this.lines[c], wet = line[whole] * (1 - f) + line[(whole + 1) % this.size] * f;
         line[this.w] = quiet(x + wet * feedback);
         out[c][i] = x * (1 - mix) + wet * mix;
