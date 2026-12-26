@@ -76,6 +76,7 @@ export class Bucket {
 /** The part of the Realtime Database's REST interface that the doorman uses. */
 export class Database {
   root: Json = {};
+  rules: unknown = RULES;
   constructor(private readonly now: () => number = Date.now) {}
   at(path: string): unknown { return path.split('/').filter(Boolean).reduce<unknown>((x, k) => (x as Json | undefined)?.[k], this.root) ?? null; }
   private put(path: string, value: unknown): void {
@@ -98,6 +99,7 @@ export class Database {
     if (request.headers.get('authorization') !== 'Bearer owner') return Response.json({ error: 'Permission denied' }, { status: 401 });
     const url = new URL(request.url);
     const path = decodeURIComponent(url.pathname).replace(/\.json$/, '');
+    if (path === '/.settings/rules') return Response.json(this.rules);
     const value = this.at(path);
     const etag = createHash('sha256').update(JSON.stringify(value)).digest('base64');
     const reply = (x: unknown, status = 200) => Response.json(x, { status, headers: { etag } });

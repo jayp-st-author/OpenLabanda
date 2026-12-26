@@ -118,6 +118,9 @@ const PRIVATE = () => new Refusal(403, 'This song is private.');
 const CLOSED = () => new Refusal(403, 'This band is private.');
 const LEAVING = () => new Refusal(403, 'This account is being deleted.');
 
+/** The database rules this doorman was made for: SHA-256 of firebase/database.rules.json without its spaces. A test says when it has to change. */
+export const RULES_HASH = '55a197774e8cf36491ee036730c1294b7f7355024320967644cb5d4f6879aeac';
+
 // --- Small things ----------------------------------------------------------------------------
 
 const hash = (x: string): string => createHash('sha256').update(x).digest('hex');
@@ -300,6 +303,14 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     return got;
   }
   const read = async <T>(path: string, query?: Record<string, string>): Promise<T | null> => (await database('GET', path, { query })).json() as Promise<T | null>;
+  let looked = { at: 0, rules: 'unknown' };
+  /** Whether the database has the rules of this version. Others are published by hand, so they can be forgotten. Asked once a minute at most. */
+  async function rulesNow(): Promise<string> {
+    if (now() - looked.at < 60_000) return looked.rules;
+    looked = { at: now(), rules: 'unknown' };
+    try { looked.rules = hash(JSON.stringify(await read('.settings/rules'))) === RULES_HASH ? 'current' : 'old: publish firebase/database.rules.json'; } catch (e) { console.error('Doorman, rules:', e instanceof Error ? e.message : ''); }
+    return looked.rules;
+  }
   const find = async <T>(path: string, child: string, value: string) => Object.entries(await read<Record<string, T>>(path, { orderBy: JSON.stringify(child), equalTo: JSON.stringify(value) }) ?? {});
   /** Several places at once, all or nothing. */
   const write = async (values: Json): Promise<void> => { await database('PATCH', '', { body: values, query: { print: 'silent' } }); };
@@ -1635,7 +1646,10 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     if (origin && !allowed) return reply(403, { error: 'This page may not use this online studio.' });
     if (request.method === 'OPTIONS') return reply(204);
     // For whoever sets it up and opens the address in a browser. Names only.
-    if (request.method === 'GET') return reply(200, { doorman: 'here', missing: SETTINGS.filter((x) => !env[x]?.trim()) });
+    if (request.method === 'GET') {
+      const missing = SETTINGS.filter((x) => !env[x]?.trim());
+      return reply(200, { doorman: 'here', missing, ...(missing.length ? {} : { rules: await rulesNow() }) });
+    }
     if (request.method !== 'POST') return reply(405, { error: 'Only POST works here.' });
     let what = 'request';
     try {

@@ -154,6 +154,20 @@ test('keeps its secrets, whatever goes wrong, and says which setting is missing'
   expect(await look.json()).toEqual({ doorman: 'here', missing: ['B2_KEY'] });
 });
 
+test('says whether the database has the rules it was made for', async () => {
+  const s = studio();
+  const look = async () => (await (await s.door(new Request('http://doorman.test/'))).json() as { rules: string }).rules;
+  // Fails after a change to firebase/database.rules.json? Then RULES_HASH in the doorman needs the new value, and the rules have to be published.
+  expect(await look()).toBe('current');
+  s.database.rules = { rules: { '.read': false, '.write': false } };
+  expect(await look()).toBe('current');
+  s.clock.ahead = 61_000;
+  expect(await look()).toMatch(/^old/);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const down = doorman(settings(), { fetch: (async () => new Response('', { status: 500 })) as typeof fetch });
+  expect(await (await down(new Request('http://doorman.test/'))).json()).toEqual({ doorman: 'here', missing: [], rules: 'unknown' });
+});
+
 test('requests that make no sense are refused', async () => {
   const { ask, door } = studio();
   for (const body of [{}, { do: 'constructor' }, { do: '__proto__' }, { do: 'nothing' }, { do: ['who'] }]) expect((await ask(olga, body)).status).toBe(400);

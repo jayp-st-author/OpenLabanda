@@ -90,7 +90,7 @@ In the examples the studio is at `https://example.github.io/studio/`. Its *origi
    | `DAY_GB` | How much may be sent in a day (UTC) before songs that go online by themselves wait for the next one | `9` |
 
 4. Press **Deploy**. When you change a value later, press **Redeploy** too, or nothing happens.
-5. Open the project's address with `/api` at the end, such as `https://example-doorman.vercel.app/api`. It should say `{"doorman":"here","missing":[]}`. Names in `missing` still need a value. This address is the *doorman address*.
+5. Open the project's address with `/api` at the end, such as `https://example-doorman.vercel.app/api`. It should say `{"doorman":"here","missing":[],"rules":"current"}`. Names in `missing` still need a value, and if `rules` says `old`, publish the rules again (step 1.5). This address is the *doorman address*.
 6. Now delete the key file from step 1.8 from your computer, also from the recycle bin. If it ever gets out, delete the key in the [Google Cloud console](https://console.cloud.google.com/iam-admin/serviceaccounts) and make a new one.
 
 ### 4. The app
