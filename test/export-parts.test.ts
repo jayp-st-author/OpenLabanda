@@ -80,11 +80,12 @@ it('cancelling an mp3, or one part failing, ends every worker', async () => {
   const sound = noise(12 * SR, 1);
   const cancel = new AbortController();
   const job = encodeMp3(audio(sound, sound), 192, () => {}, cancel.signal);
-  expect(running).toBeGreaterThan(1);
+  await expect.poll(() => running).toBeGreaterThan(1);
   cancel.abort();
   await expect(job).rejects.toThrow('abort');
   expect(running).toBe(0);
   const other = encodeMp3(audio(sound, sound), 192);
+  await expect.poll(() => running).toBeGreaterThan(1);
   made.at(-1)!.onerror!();
   await expect(other).rejects.toThrow('Making the MP3 failed');
   expect(running).toBe(0);

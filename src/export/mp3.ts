@@ -1,3 +1,4 @@
+import { pacer } from '../engine/pacer.ts';
 import type { Mp3Job } from './mp3-core.ts';
 
 export type Mp3Bitrate = 128 | 192 | 256 | 320;
@@ -149,7 +150,11 @@ export async function encodeMp3(buffer: AudioBuffer, kbps: Mp3Bitrate = 320, onP
   const make = async (count: number) => {
     const cuts = split(length, count);
     const done = cuts.map(() => 0);
+    const rest = pacer();
+    let turn: Promise<unknown> = Promise.resolve();
     const parts = await Promise.all(cuts.map(async ({ start, end }, i) => {
+      // One copy after the other, because all of them at once would hold up the page.
+      await (turn = turn.then(rest));
       const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c).slice(start, end));
       const job: Mp3Job = { channels, sampleRate, kbps, gain };
       const tell = (fraction: number) => {

@@ -9,6 +9,7 @@ import { createGraph, hearing, heardBuses, heardMix, isPlain, keepCopies, projec
 import { neededAssets } from './audio-store.ts';
 import { isUncut, isWhole } from './kept.ts';
 import { letGo, takeOut } from './memory.ts';
+import { pacer } from './pacer.ts';
 import { type AudioSource, clipOf, stored } from './regions.ts';
 import { keptParts, restEnd } from './rest.ts';
 
@@ -76,6 +77,11 @@ export function room(): number {
   const { maxTouchPoints, deviceMemory = maxTouchPoints > 0 ? 4 : 8 } = navigator as Navigator & { deviceMemory?: number };
   return (Math.min(8, deviceMemory) / 8) * 2 ** 30;
 }
+/**
+ * What workers may take for a render of this many frames. By itself the browser takes 16 bytes a frame, for its result and
+ * our copy. Workers need as many, so on a computer those don't count against them: 15 minutes take 1.5 GB at most.
+ */
+const roomForWorkers = (frames: number): number => (room() < 2 ** 30 ? room() : Math.max(room(), 16 * frames + 0.8 * 2 ** 30));
 /** Leaves a processor for the app itself. */
 const spare = (): number => (navigator.hardwareConcurrency || 1) - 1;
 
@@ -90,8 +96,12 @@ function shareOut(tracks: Track[], count: number): Track[][] {
   return groups.map((g) => g.tracks);
 }
 
+/** Seconds that a stopped render may still run through, so that its memory can be emptied. */
+const SILENT_END = 60;
+
 /** Thrown when a render got ahead of what had been scheduled for it. */
 const LATE = new Error('The render was ahead of its schedule.');
+const STOPPED = new Error('The render was stopped.');
 
 /** Render what `graph` plays between two song seconds, scheduling it piece by piece unless `ahead`. */
 async function play(
@@ -101,30 +111,35 @@ async function play(
   const pausable = !ahead && typeof ctx.suspend === 'function';
   const seconds = ctx.length / ctx.sampleRate;
   const run = graph.schedule(start, lead, end, pausable ? Math.min(end, start + 2 * CHUNK) : end);
-  let problem: { error: unknown } | undefined;
-  // Each pause arranges the next.
-  const pauseAt = (t: number): void => {
-    if (!pausable || t >= seconds) return;
+  let over = false;
+  let halt: (reason: unknown) => void;
+  const halted = new Promise<never>((_, reject) => { halt = reject; });
+  // All planned before it begins: under Node, one that is added on the way can come too late.
+  for (let t = CHUNK; pausable && t < seconds; t += CHUNK) {
     ctx.suspend(t).then(() => {
-      // By now it is taken apart. Running through the silence that is left frees its memory; a paused render would keep it.
-      if (stopped() || problem) return ctx.resume();
-      try {
-        run.advance(t + 2 * CHUNK);
-        onProgress(t / seconds);
-      } catch (error) {
-        problem = { error };
-        graph.dispose();
+      if (!over) {
+        try {
+          if (stopped()) throw STOPPED;
+          run.advance(t + 2 * CHUNK);
+          onProgress(t / seconds);
+          if (stopped()) throw STOPPED;
+        } catch (error) {
+          over = true;
+          halt(error);
+        }
       }
-      pauseAt(t + CHUNK);
-      return ctx.resume();
+      // Running through the silence that is left frees its memory, but takes minutes for a long song. That stays paused for good.
+      return over && seconds - t > SILENT_END ? undefined : ctx.resume();
     }).catch(() => { /* Missed pauses are dealt with below. */ });
-  };
-  pauseAt(CHUNK);
-  const out = await ctx.startRendering();
+  }
+  const rendered = ctx.startRendering();
+  const out = await Promise.race([rendered, halted]).catch((error: unknown) => {
+    rendered.then(letGo, () => {});
+    throw error;
+  });
   // Under Node, a busy computer can render past a pause before it is in place.
   const late = run.scheduled < run.end - 1e-6;
-  if (problem || late || stopped()) letGo(out);
-  if (problem) throw problem.error;
+  if (late || stopped()) letGo(out);
   if (late) throw LATE;
   onProgress(1);
   return out;
@@ -151,9 +166,16 @@ export async function renderProject(project: Project, audio: AudioSource, option
     signal?.throwIfAborted();
     const { length, channels, segments } = finished.clip;
     const out = new AudioBuffer({ length, numberOfChannels: 2, sampleRate });
+    const rest = pacer();
     for (const c of [0, 1]) {
       const dest = out.getChannelData(c);
-      for (const s of segments) dest.set(stored(finished.clip, channels[c] ? c : 0, s.from, s.from + s.frames), s.at);
+      for (const s of segments) {
+        for (let at = 0; at < s.frames; at += 1 << 18) {
+          dest.set(stored(finished.clip, channels[c] ? c : 0, s.from + at, s.from + Math.min(s.frames, at + (1 << 18))), s.at + at);
+          await rest();
+          signal?.throwIfAborted();
+        }
+      }
     }
     options.onProgress?.(1);
     return out;
@@ -250,7 +272,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
         const heard = tracks.filter((t) => isAudible(project, t));
         const out = await renderInWorkers({
           project: heardProject, audio, heavy: heard.filter((t) => !isPlain(t)).toSorted((a, b) => workOf(b) - workOf(a)), plain: heard.filter(isPlain), buses: busesOf(heard),
-          sampleRate, start, end, lead: lead / sampleRate, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: room(), signal: stopping.signal,
+          sampleRate, start, end, lead: lead / sampleRate, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: roomForWorkers(total), signal: stopping.signal,
           onProgress: (parts, last) => onProgress(Math.min(0.999, (1 - LAST) * parts + LAST * last)),
         });
         if (out) return out;
@@ -268,15 +290,15 @@ export async function renderProject(project: Project, audio: AudioSource, option
     // Sound has to reach every effect at the same moment as in a single pass, or some would come out a little different.
     const latency = Math.max(0, ...parts.map((p) => p.graph.trackLatency));
     const done = parts.map(() => 0);
-    const sounds = await Promise.all(parts.map((p, i) => {
-      p.graph.trackLatency = latency;
-      return playAll(p, (f) => {
-        done[i] = f;
-        onProgress(((1 - LAST) * done.reduce((a, b) => a + b, 0)) / done.length);
-      });
-    }));
-
+    const sounds: AudioBuffer[] = [];
     try {
+      await Promise.all(parts.map(async (p, i) => {
+        p.graph.trackLatency = latency;
+        sounds[i] = await playAll(p, (f) => {
+          done[i] = f;
+          onProgress(((1 - LAST) * done.reduce((a, b) => a + b, 0)) / done.length);
+        });
+      }));
       const last = await build(2, parts.length ? { without: new Set(groups.flat().map((t) => t.id)), latency } : undefined);
       parts.forEach((p, i) => {
         last.graph.join(sounds[i]!, [...p.graph.buses.keys()]);
@@ -284,7 +306,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
       });
       const from = parts.length ? 1 - LAST : 0;
       const out = await playAll(last, (f) => { if (f < 1) onProgress(from + f * (1 - from)); });
-      return takeOut(out, Math.min(lead + Math.round(last.graph.latency * sampleRate), total - frames), frames);
+      return await takeOut(out, Math.min(lead + Math.round(last.graph.latency * sampleRate), total - frames), frames);
     } finally {
       sounds.forEach(letGo);
     }

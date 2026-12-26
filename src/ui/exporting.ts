@@ -13,7 +13,7 @@ import { encodeMp3, type Mp3Bitrate } from '../export/mp3.ts';
 import { exportStems } from '../export/stems.ts';
 import type { StemFormat } from '../export/stems.ts';
 import type { Look } from '../export/video.ts';
-import { encodeWav, type WavBits } from '../export/wav.ts';
+import { encodeLongWav, type WavBits } from '../export/wav.ts';
 import { formatDb } from './format.ts';
 import { learnMatches, matchesMeasured, needsMatches } from './match-watch.ts';
 import { isLearning, restMeasured, withRest } from './rest-watch.ts';
@@ -48,14 +48,14 @@ export const wasCancelled = (e: unknown): boolean => e instanceof Cancelled;
 
 /** A rendered mix as a file. It gets quieter as a whole where the file couldn't hold its peaks. */
 async function mixFile(buffer: AudioBuffer, { kind, bits, kbps, m4aKbps = 128, normalise = false, look }: MixFormat, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<Exported> {
-  const peak = peakOf(buffer);
+  const peak = await peakOf(buffer);
   const level = normalise && peak > 0 ? CEILING / peak : levelFor(peak, kind === 'wav', bits);
-  scale(buffer, level);
+  await scale(buffer, level);
   const lowered = normalise ? 1 : 1 / level;
   if (kind === 'mp3') return { blob: await encodeMp3(buffer, kbps, onProgress, signal), ext: 'mp3', lowered, seconds: buffer.duration };
   if (kind === 'm4a') return { blob: await (await import('../export/m4a.ts')).encodeM4a(buffer, m4aKbps, onProgress, signal), ext: 'm4a', lowered, seconds: buffer.duration };
   if (kind === 'video') return { blob: await (await import('../export/video.ts')).encodeVideo(buffer, look!, onProgress, signal), ext: 'mp4', lowered, seconds: buffer.duration };
-  return { blob: encodeWav(buffer, bits, { dither: bits === 16 }), ext: 'wav', lowered };
+  return { blob: await encodeLongWav(buffer, bits, { dither: bits === 16, signal }), ext: 'wav', lowered };
 }
 
 /** What Export offers first: BandLab's finished mix as it is, and ours at 24 bits. */

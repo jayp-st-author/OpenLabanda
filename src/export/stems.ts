@@ -7,7 +7,7 @@ import { writeZip, type ZipEntry } from '../storage/zip.ts';
 import { levelFor, peakOf, scale } from './level.ts';
 import type { M4aBitrate } from './m4a.ts';
 import { encodeMp3, type Mp3Bitrate } from './mp3.ts';
-import { encodeWav, type WavBits } from './wav.ts';
+import { encodeLongWav, type WavBits } from './wav.ts';
 
 export type StemFormat = 'wav' | 'mp3' | 'm4a';
 export interface StemOptions extends Pick<RenderOptions, 'deps' | 'sampleRate' | 'tail' | 'onProgress' | 'signal'> {
@@ -54,13 +54,13 @@ export async function exportStems(project: Project, audio: AudioSource, options:
     const name = t.name.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').replace(/[. ]+$/, '').slice(0, 80) || 'Track';
     try {
       // The second time the level is settled, or they wouldn't add up.
-      if (made[i] === undefined) level = Math.min(level, levelFor(peakOf(stem), format === 'wav', bits));
+      if (made[i] === undefined) level = Math.min(level, levelFor(await peakOf(stem), format === 'wav', bits));
       made[i] = level;
-      scale(stem, level);
+      await scale(stem, level);
       const progress = (f: number) => tell(left, share + f * (1 - share));
       const data = format === 'mp3' ? await encodeMp3(stem, kbps, progress, options.signal)
         : format === 'm4a' ? await (await import('./m4a.ts')).encodeM4a(stem, m4aKbps, progress, options.signal)
-          : encodeWav(stem, bits);
+          : await encodeLongWav(stem, bits, { signal: options.signal });
       const number = tracks.length > 1 ? `${String(i + 1).padStart(Math.max(2, digits), '0')} ` : '';
       files[i] = { name: `${number}${name}.${format}`, data };
       done++;

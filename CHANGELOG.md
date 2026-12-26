@@ -134,6 +134,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Additional amp, cabinet and room choices for imported tracks, a large hall among them. Their editable sound is an approximation.
 - Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
 - Clips from BandLab start on the exact sample BandLab starts them on, and the learned mastering also learns delays. On its own, our mixer now leaves -17.2, -19.8 and -13.4 dB of difference in three test songs, instead of -16.7, -17.5 and -12.3 dB.
+- Exports of long songs use several cores of a computer. Before, a song of 15 minutes or more was mixed on one core, which could take as long as the song plays.
 
 ### Fixed
 
@@ -251,3 +252,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - The first step of a drum pattern is clickable again.
 - Missing audio no longer blocks saving a song. The affected clips keep their positions.
 - A drag on the timeline keeps edits that arrived while the pointer was down.
+- The page no longer stops for a second before a song plays in the Library, nor at the end of a WAV or track export. The files are the same.
+- Cancel really ends an export. Before, the work on a long song could go on in the background for minutes.
+- A MIDI file with an impossible tempo gets the nearest one a song can have, from 1 to 1000 BPM, so the song can still be saved as a project file.
+- MIDI files with a great many notes of one pitch held at once open without a long wait.

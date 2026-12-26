@@ -9,7 +9,7 @@ import { writeZip, type ZipEntry } from '../storage/zip.ts';
 import type { M4aBitrate } from './m4a.ts';
 import { encodeMp3, type Mp3Bitrate } from './mp3.ts';
 import type { StemFormat } from './stems.ts';
-import { encodeWav, type WavBits } from './wav.ts';
+import { encodeLongWav, type WavBits } from './wav.ts';
 
 export interface BatchMasterOptions extends Pick<RenderOptions, 'deps' | 'sampleRate' | 'signal'> {
   mastering: Mastering;
@@ -97,7 +97,7 @@ export async function masterFiles(files: readonly File[], options: BatchMasterOp
       const encodeProgress = (f: number) => onProgress((i + share + f * (1 - share)) / files.length, label);
       const data = format === 'mp3' ? await encodeMp3(rendered, kbps, encodeProgress, signal)
         : format === 'm4a' ? await (await import('./m4a.ts')).encodeM4a(rendered, m4aKbps, encodeProgress, signal)
-          : encodeWav(rendered, bits, { dither: bits === 16 });
+          : await encodeLongWav(rendered, bits, { dither: bits === 16, signal });
       const fileName = unique(`${base} (mastered)`);
       onlyName = `${base} (mastered)`;
       entries.push({ name: fileName, data });

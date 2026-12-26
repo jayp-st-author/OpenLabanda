@@ -1,7 +1,7 @@
 /** Sounds that belong to the open song: kept in memory at once, and in this browser with the next save. */
 import type { Asset, Id } from '../model/types.ts';
 import { inWords, isNoMemory } from '../engine/memory.ts';
-import { encodeWav } from '../export/wav.ts';
+import { encodeLongWav } from '../export/wav.ts';
 import { audio, db } from './session.ts';
 
 /** Files the storage doesn't have yet. */
@@ -19,7 +19,7 @@ export const soundFile = async (id: Id): Promise<Blob | undefined> => unsaved.ge
 export async function storeSound(id: Id, name: string, buffer: AudioBuffer): Promise<Asset> {
   const bits = await audio.bitsFor(buffer);
   audio.put(id, buffer);
-  keepFile(id, encodeWav(buffer, bits));
+  keepFile(id, await encodeLongWav(buffer, bits));
   return { id, name, kind: 'audio', ext: 'wav', duration: buffer.duration };
 }
 
@@ -41,7 +41,7 @@ export async function openSound(file: File): Promise<{ asset: Asset; blob: Blob;
   // The pictures of a video would only fill the storage.
   const small = video && sound.length * sound.numberOfChannels * 4 < file.size;
   const [, name = file.name, ext = 'wav'] = /^(.*)\.([a-z0-9]{1,8})$/i.exec(file.name) ?? [];
-  return { asset: { id, name, kind: 'audio', ext: small ? 'wav' : ext.toLowerCase(), duration: sound.duration }, blob: small ? encodeWav(sound, 32) : file, sound };
+  return { asset: { id, name, kind: 'audio', ext: small ? 'wav' : ext.toLowerCase(), duration: sound.duration }, blob: small ? await encodeLongWav(sound, 32) : file, sound };
 }
 /** The same for the open song. Add the returned asset to its `assets`. */
 export async function readSound(file: File): Promise<Asset> {
