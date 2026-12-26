@@ -816,7 +816,7 @@ describe('the panel', () => {
     vi.stubGlobal('Element', Spot);
     const drop = (...files: File[]) => {
       let handled = false;
-      fire(p.get('Your own choice'), 'onDrop', { target: new Spot(), dataTransfer: { types: ['Files'], files }, preventDefault: () => { handled = true; } });
+      fire(p.get('Your own choice'), 'onDrop', { target: new Spot(), dataTransfer: { types: ['Files'], files, items: [] }, preventDefault: () => { handled = true; } });
       return handled;
     };
     const own = () => usePads.getState().pads.slice(8).map((x) => x?.sound.name ?? '');

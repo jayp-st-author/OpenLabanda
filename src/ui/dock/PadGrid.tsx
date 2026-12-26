@@ -1,4 +1,6 @@
 /** Drum pads: press to play, they light up with the song. The sampler also chooses pads and takes dropped files here. */
+import { droppedFiles } from '../files.ts';
+import { toastError } from '../session.ts';
 import { useEffect, useRef } from 'react';
 import { isWhole } from '../../engine/kept.ts';
 import type { Track } from '../../model/types.ts';
@@ -41,12 +43,11 @@ export function PadGrid({ track, pads, selected, onSelect, onFiles }: {
           onDragOver={(e) => { if (onFiles && e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.currentTarget.classList.add('over'); } }}
           onDragLeave={(e) => e.currentTarget.classList.remove('over')}
           onDrop={(e) => {
-            const files = [...e.dataTransfer.files];
             e.currentTarget.classList.remove('over');
-            if (!onFiles || !files.length) return;
+            if (!onFiles || !e.dataTransfer.files.length) return;
             // The window sees the drop too, and leaves it alone because it is handled.
             e.preventDefault();
-            onFiles(p.pitch, files);
+            droppedFiles(e.dataTransfer).then((files) => onFiles(p.pitch, files), toastError);
           }}
         >
           <span>{p.name}</span><small>{noteName(p.pitch)}</small>

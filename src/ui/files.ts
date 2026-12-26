@@ -70,6 +70,46 @@ export function trackForFile(p: Project, index: number, sound: boolean, place?: 
 
 const isUsable = (f: File): boolean => SOUND.test(f.name) || MIDI.test(f.name) || /^(audio|video)\//.test(f.type);
 
+const OPENS = /\.(olab|zip|midi?)$/i;
+/** More tracks than this from one folder is somebody's whole collection, not a song. */
+const MOST = 100;
+
+const filesOf = async (entry: FileSystemEntry): Promise<File[]> => {
+  if (entry.isFile) return [await new Promise<File>((resolve, reject) => { (entry as FileSystemFileEntry).file(resolve, reject); })];
+  const reader = (entry as FileSystemDirectoryEntry).createReader(), inside: FileSystemEntry[] = [];
+  // It hands them out in portions, and an empty one is the end.
+  for (;;) {
+    const some = await new Promise<FileSystemEntry[]>((resolve, reject) => { reader.readEntries(resolve, reject); });
+    if (!some.length) break;
+    inside.push(...some);
+  }
+  const all: File[] = [];
+  for (const e of inside.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) if (!e.name.startsWith('.') && e.name !== '__MACOSX') all.push(...await filesOf(e));
+  return all;
+};
+
+/**
+ * What was dropped, with the files inside of folders. Of those only sounds are taken, and with `song` also what else a
+ * song is made from. Call it while the drop is handled: the browser forgets the files right after.
+ */
+export async function droppedFiles(data: Pick<DataTransfer, 'files' | 'items'>, song = false): Promise<File[]> {
+  const plain = [...data.files];
+  const entries = [...data.items].flatMap((i) => (i.kind === 'file' ? i.webkitGetAsEntry?.() ?? [] : []));
+  const folder = entries.find((e) => e.isDirectory);
+  if (!folder) return plain;
+  const all: File[] = [];
+  let within = 0;
+  for (const e of entries) {
+    const files = await filesOf(e);
+    const fit = e.isDirectory ? files.filter((f) => SOUND.test(f.name) || (song && OPENS.test(f.name))) : files;
+    if (e.isDirectory) within += fit.length;
+    all.push(...fit);
+  }
+  if (!all.length) throw new Error(`There is nothing in the folder “${folder.name}” that can be used here.`);
+  if (song && within > MOST) throw new Error(`There are ${within} files in the folder, too many for one song. Drop up to ${MOST}, or drop the folder on the Sounds panel to keep them all under Your sounds.`);
+  return all;
+}
+
 /** Take in whatever was chosen or dropped. `askStems` handles files that need a tempo first. */
 export async function takeFiles(files: File[], askStems: (files: File[]) => void, showReport: () => void, place?: DropPlace): Promise<void> {
   if (!files.length) return;

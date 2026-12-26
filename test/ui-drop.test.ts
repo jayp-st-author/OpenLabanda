@@ -12,7 +12,7 @@ vi.stubGlobal('indexedDB', openFake(new FakeDb()));
 const { DropPreview, dropPlace, filesOver, ghostsOf, preview, useDrop } = await import('../src/ui/DropPreview.tsx');
 const { startDrag, watchDrops } = await import('../src/ui/sounds/drag.ts');
 const { addSound } = await import('../src/ui/sounds/put.ts');
-const { takeFiles } = await import('../src/ui/files.ts');
+const { droppedFiles, takeFiles } = await import('../src/ui/files.ts');
 const { useToasts } = await import('../src/ui/toast.ts');
 const { useApp } = await import('../src/ui/song.ts');
 const { transport, useTransportState, useView } = await import('../src/ui/session.ts');
@@ -239,4 +239,27 @@ it('is drawn with its label, and goes with Escape', () => {
   window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
   refresh();
   expect([ui.all('div'), useDrop.getState().look]).toEqual([[], null]);
+});
+
+describe('A dropped folder', () => {
+  const entry = (name: string, inside?: ReturnType<typeof Object>[]): object => ({
+    name, isFile: !inside, isDirectory: !!inside,
+    file: (done: (f: File) => void) => done(new File(['x'], name)),
+    // Two at a time, as browsers hand them out in portions.
+    createReader: () => { const left = [...inside!]; return { readEntries: (done: (some: object[]) => void) => done(left.splice(0, 2)) }; },
+  });
+  const dropped = (...entries: object[]) => ({ files: entries.map((e) => new File([], (e as { name: string }).name)), items: entries.map((e) => ({ kind: 'file', webkitGetAsEntry: () => e })) }) as unknown as DataTransfer;
+  const names = async (data: DataTransfer, song?: boolean) => (await droppedFiles(data, song)).map((f) => f.name);
+
+  it('gives the sounds in it and in the folders inside, in order', async () => {
+    const take = entry('Take', [entry('10 Bass.wav'), entry('2 Drums.wav'), entry('cover.jpg'), entry('._2 Drums.wav'), entry('More', [entry('Keys.mid'), entry('Voice.mp3')])]);
+    expect(await names(dropped(take, entry('notes.txt')), true)).toEqual(['2 Drums.wav', '10 Bass.wav', 'Keys.mid', 'Voice.mp3', 'notes.txt']);
+    expect(await names(dropped(take))).toEqual(['2 Drums.wav', '10 Bass.wav', 'Voice.mp3']);
+  });
+  it('says so when nothing in it can be used, or far too much for one song', async () => {
+    await expect(droppedFiles(dropped(entry('Pictures', [entry('a.jpg')])), true)).rejects.toThrow('nothing in the folder “Pictures”');
+    const all = entry('Samples', Array.from({ length: 101 }, (_, i) => entry(`${i}.wav`)));
+    await expect(droppedFiles(dropped(all), true)).rejects.toThrow('101 files');
+    expect(await droppedFiles(dropped(all))).toHaveLength(101);
+  });
 });

@@ -12,7 +12,7 @@ import { DropPreview, dropPlace, filesOver, preview } from './DropPreview.tsx';
 import { openAddress, watchAddress } from './home/address.ts';
 import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
-import { type DropPlace, receiveSong, takeFiles } from './files.ts';
+import { type DropPlace, droppedFiles, receiveSong, takeFiles } from './files.ts';
 import { LIBRARY_READY, receiveSongs } from './library.tsx';
 import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
@@ -106,7 +106,7 @@ export function App() {
       className="app"
       onDragOver={(e) => { if (hasFiles(e)) { setDragging(!receiving && filesOver(e, screen === 'studio')); e.preventDefault(); } }}
       onDragLeave={(e) => { if (!e.relatedTarget) { setDragging(false); preview(null); } }}
-      onDrop={(e) => { setDragging(false); preview(null); if (e.defaultPrevented || !hasFiles(e)) return; e.preventDefault(); if (!receiving) openFiles([...e.dataTransfer.files], dropPlace(e)); }}
+      onDrop={(e) => { setDragging(false); preview(null); if (e.defaultPrevented || !hasFiles(e)) return; e.preventDefault(); if (receiving) return; const place = dropPlace(e); droppedFiles(e.dataTransfer, true).then((files) => openFiles(files, place), toastError); }}
     >
       {ready && !receiving && (screen === 'start' ? <Home openFiles={openFiles} /> : (
         <div className="studio">

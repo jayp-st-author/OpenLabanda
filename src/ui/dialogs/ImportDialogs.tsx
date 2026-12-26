@@ -6,9 +6,9 @@ import { SendToOpenLabanda } from '../bookmarklet.tsx';
 import { KeepBandlabOnline } from '../online/BandlabOnline.tsx';
 import { Button, Dialog, NumberField, Progress, Select } from '../controls.tsx';
 import { plural } from '../format.ts';
-import { chooseFiles, hasBrought, importDeps, takeFiles, tooLarge } from '../files.ts';
+import { chooseFiles, droppedFiles, hasBrought, importDeps, takeFiles, tooLarge } from '../files.ts';
 import { openBandlab } from '../library.tsx';
-import { useView } from '../session.ts';
+import { toastError, useView } from '../session.ts';
 import { openProject } from '../song.ts';
 import { during, messageOf } from '../toast.ts';
 import { TIME_SIGNATURES } from '../music.ts';
@@ -33,7 +33,7 @@ function DropZone({ text, action, accept, multiple = false, onFiles }: { text: s
       className={`drop${over ? ' over' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
-      onDrop={(e) => { e.preventDefault(); setOver(false); onFiles([...e.dataTransfer.files]); }}
+      onDrop={(e) => { e.preventDefault(); setOver(false); droppedFiles(e.dataTransfer, true).then(onFiles, toastError); }}
     >
       <span>{text}</span>
       <Button icon="folder" onClick={() => void chooseFiles(accept, multiple).then(onFiles)}>{action}</Button>

@@ -43,7 +43,7 @@ export function handleMessage(data: ArrayLike<number>, on: PlayHandlers, device 
  * whenever one is plugged in or out.
  */
 export async function openMidiInput(handlersOf: (device: MidiDevice) => PlayHandlers, onDevices?: (devices: MidiDevice[]) => void): Promise<MidiInput> {
-  if (!('requestMIDIAccess' in navigator)) throw new Error('This browser can\'t use MIDI keyboards. Chrome, Edge and Firefox can.');
+  if (!('requestMIDIAccess' in navigator)) throw new Error('This browser can\'t use MIDI keyboards. Chrome, Edge and Firefox can. You can still play with your computer\'s keys or the keys on the screen.');
   const access = await navigator.requestMIDIAccess().catch(() => {
     throw new Error('MIDI keyboards are blocked. Allow MIDI devices for this page in the browser\'s site settings.');
   });

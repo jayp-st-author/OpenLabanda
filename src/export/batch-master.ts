@@ -2,7 +2,7 @@
 import type { Mastering } from '../model/types.ts';
 import { addRegion, addTrack, newAudioRegion, newProject, newTrack } from '../model/ops.ts';
 import { autoMasteringInput } from '../engine/mastering.ts';
-import { letGo } from '../engine/memory.ts';
+import { isNoMemory, letGo } from '../engine/memory.ts';
 import { renderProject, type RenderOptions } from '../engine/offline.ts';
 import { clipOf, stored, type AudioSource } from '../engine/regions.ts';
 import { writeZip, type ZipEntry } from '../storage/zip.ts';
@@ -35,7 +35,10 @@ const cleanName = (file: File) => file.name.replace(/\.[^.]+$/, '').replace(/[<>
 
 async function decodeFile(file: File): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(1, 1, 44100);
-  return ctx.decodeAudioData(await file.arrayBuffer());
+  const bytes = await file.arrayBuffer();
+  return ctx.decodeAudioData(bytes).catch((e: unknown) => {
+    throw isNoMemory(e) ? e : new Error(`"${file.name}" can't be read as sound. Convert it to WAV or MP3 and add it again.`);
+  });
 }
 
 /**

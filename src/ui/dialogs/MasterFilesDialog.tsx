@@ -108,6 +108,7 @@ export function MasterFilesDialog() {
             <Select label="Quality" value={String(m4aKbps)} disabled={working} onChange={(v) => setM4aKbps(Number(v) as M4aBitrate)} options={m4a.map((n) => ({ value: String(n), label: `${n} kbps` }))} />
           )}
         </div>
+        {m4a?.length === 0 && <p className="dim">This browser can't make M4A files.</p>}
         {about && <p className="dim">{about}</p>}
         <div className="mastering-knobs">
           <Knob label="Intensity" value={intensity} min={0} max={1} defaultValue={0.5} disabled={working} format={formatPercent} onChange={setIntensity} />

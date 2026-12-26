@@ -12,6 +12,7 @@ import { keyName } from '../dock/music.ts';
 import { formatPercent, formatSize, plural } from '../format.ts';
 import { openPack } from '../looper/play.ts';
 import { SideEdge } from '../NotesPanel.tsx';
+import { droppedFiles } from '../files.ts';
 import { db, toast, toastError, useView } from '../session.ts';
 import { type PlaceOf, watchDrops } from './drag.ts';
 import { stopListening } from './listen.ts';
@@ -115,12 +116,11 @@ export default function SoundsPanel({ placeOf }: { placeOf: PlaceOf }) {
       ref={box} tabIndex={-1} className="notes sounds" aria-label="Sounds" style={phone ? undefined : { width }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
       onDrop={(e) => {
-        const files = [...e.dataTransfer.files];
-        if (!files.length) return;
+        if (!e.dataTransfer.files.length) return;
         // The window sees the drop too, and leaves it alone because it is handled.
         e.preventDefault();
         go('Your sounds');
-        addFiles(files).catch(toastError);
+        droppedFiles(e.dataTransfer).then(addFiles).catch(toastError);
       }}
     >
       {!phone && <SideEdge label="Width of the sounds panel" width={width} limits={WIDTH} onWidth={setSoundsWidth} />}

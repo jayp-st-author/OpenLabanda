@@ -12,6 +12,7 @@ import { formatPercent } from '../format.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { isTyping } from '../keys.ts';
 import { startIfAllowed } from '../midi-input.ts';
+import { droppedFiles } from '../files.ts';
 import { onFrame, useView } from '../session.ts';
 import { showSounds } from '../sounds/state.ts';
 import { Effects } from './Effects.tsx';
@@ -133,7 +134,8 @@ export default function LooperPanel() {
             if (!pad) return;
             e.preventDefault();
             pad.classList.remove('over');
-            run(filesToPads([...e.dataTransfer.files], Number(pad.dataset.loopPad)));
+            const index = Number(pad.dataset.loopPad);
+            run(droppedFiles(e.dataTransfer).then((files) => filesToPads(files, index)));
           }}
         >
           {pads.slice(HALF).map((pad, i) => (pad ? <LoopPad key={pad.id} pad={pad} index={HALF + i} back={back} /> : (

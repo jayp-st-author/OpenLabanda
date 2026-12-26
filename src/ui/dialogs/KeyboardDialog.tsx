@@ -31,7 +31,7 @@ export function KeyboardDialog({ trackId }: { trackId: string }) {
           options={choices.map((c) => ({ value: c.device?.id ?? '', label: c.label }))}
         />
         <p className="dim">Any keyboard plays the track you have chosen. One that belongs to a track always plays that track, so two people can play two tracks.</p>
-        {!('requestMIDIAccess' in navigator) ? <p>This browser can&apos;t use MIDI keyboards. Chrome, Edge and Firefox can.</p>
+        {!('requestMIDIAccess' in navigator) ? <p>This browser can&apos;t use MIDI keyboards. Chrome, Edge and Firefox can. You can still play with your computer&apos;s keys or the keys on the screen.</p>
           : !devices.length && !error && <p role="status">No MIDI keyboard is connected.</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>

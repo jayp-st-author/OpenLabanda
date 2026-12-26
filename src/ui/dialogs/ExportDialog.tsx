@@ -32,7 +32,7 @@ export function ExportDialog({ trackId }: { trackId?: string }) {
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   /** What this browser can encode as AAC: nothing in some, and null until it has answered. */
   const [m4a, setM4a] = useState<M4aBitrate[] | null>(null);
-  const [video, setVideo] = useState(false);
+  const [video, setVideo] = useState<boolean | null>(null);
   useEffect(() => {
     void import('../../export/video.ts').then((x) => x.canVideo()).then(setVideo, console.error);
     void import('../../export/m4a.ts').then((x) => x.m4aBitrates()).then((can) => {
@@ -82,7 +82,7 @@ export function ExportDialog({ trackId }: { trackId?: string }) {
           ))}
         </div>
         <p>{about}</p>
-        {m4a?.length === 0 && <p className="dim">This browser can't make M4A files.</p>}
+        {(m4a?.length === 0 || video === false) && <p className="dim">This browser can't make {[m4a?.length === 0 && 'M4A files', video === false && 'videos'].filter(Boolean).join(' or ')}.</p>}
         <div className="form-row">
           {kind === 'stems' && (
             <Select
