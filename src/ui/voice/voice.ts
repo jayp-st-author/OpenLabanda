@@ -22,42 +22,86 @@ export function sungNote(frame: Float32Array, rate: number): number | null {
   return note >= LOWEST && note <= HIGHEST ? note : null;
 }
 
+/**
+ * Whether the sound itself says that a note heard in it is not a wrong octave or twelfth. Taken for too high, the true
+ * note leaves partials at halves and thirds of the frequency; taken for too low, the note has only every second or
+ * third of its own.
+ */
+export function isSure(frame: Float32Array, rate: number, note: number): boolean {
+  const hz = 440 * 2 ** ((note - 69) / 12);
+  const power = (times: number): number => {
+    let re = 0, im = 0;
+    for (let i = 0; i < frame.length; i++) {
+      const v = frame[i]! * (1 - Math.cos((2 * Math.PI * i) / frame.length)), turn = (2 * Math.PI * hz * times * i) / rate;
+      re += v * Math.cos(turn);
+      im += v * Math.sin(turn);
+    }
+    return re * re + im * im;
+  };
+  const own = [1, 2, 3, 4, 5, 6].map(power);
+  const sum = (powers: number[]) => powers.reduce((a, v) => a + v, 0);
+  const without = (n: number) => sum(own.filter((_, i) => (i + 1) % n));
+  const all = sum(own);
+  // The detector goes up an octave when less than about 1.5 % of the power says otherwise.
+  return [1 / 3, 1 / 2, 2 / 3, 3 / 2].every((t) => power(t) < 0.001 * all) && without(2) > 0.01 * all && without(3) > 0.01 * all;
+}
+
 /** Seconds a note has to be held, and for how long a reading may be missing within one breath. */
 const HELD = 0.4;
 const BREAK = 0.2;
+/** The hum of the mains, 100 and 120 Hz, as notes. That of 50 and 60 Hz is below the lowest note anyway. */
+const HUMS = [100, 120].map((hz) => 69 + 12 * Math.log2(hz / 440));
+const isHum = (note: number): boolean => HUMS.some((h) => Math.abs(note - h) < 0.06);
+/** Semitones from what was held that are a step to the next note, and more than anybody glides between two readings. */
+const STEP = 4;
+const LEAP = 7;
 
 export interface Range { low: number; high: number }
 
 /**
- * Takes one reading after the other, with its time in seconds, and gives the lowest and highest note held so far.
- * A note is held while all readings stay within 50 cents of their middle.
+ * Takes one reading after the other, with its time in seconds and whether its octave is sure, and gives the lowest and
+ * highest note held so far. A note is held while all readings stay within 50 cents of their middle. One that is an
+ * octave or a twelfth from a held note may be a mistake of the detector: it counts only when it is sure, or when the
+ * voice came there from the range without a leap.
  */
 export function rangeFinder() {
   let found: Range | null = null;
-  let held: { at: number; note: number }[] = [];
+  /** Whether a sure note is in what was found. */
+  let proven = false;
+  const counted = new Set<number>();
+  let held: { at: number; note: number; sure: boolean }[] = [];
   let last = { at: -Infinity, note: 0 };
-  let counted = false;
+  // About the notes since the last breath or leap.
+  let linked = false;
   let doubtful = false;
-  return (note: number | null, at: number): Range | null => {
+  const isOctaveOff = (note: number) => [...counted].some((c) => [12, 19, 24].some((o) => Math.abs(Math.abs(note - c) - o) <= 1));
+  return (note: number | null, at: number, sure = false): Range | null => {
     if (note === null) { held = []; return found; }
-    if (at - last.at > BREAK) {
-      held = [];
-      counted = doubtful = false;
-    } else {
-      const jump = Math.abs(note - last.note);
-      // Nobody gets from one octave to another between two readings: the detector did, and may stay there. What was
-      // held before is right then, so nothing counts until it is back or the singer takes a breath.
-      // ponytail: a breath that begins in the wrong octave and stays there still counts, because pitch alone can't tell.
-      if (Math.abs(jump - 12) < 1 || Math.abs(jump - 24) < 1) doubtful = !doubtful && counted;
-    }
+    const breath = at - last.at > BREAK;
+    if (breath) held = [];
+    if (breath || Math.abs(note - last.note) > LEAP) linked = doubtful = false;
     last = { at, note };
-    held.push(last);
+    // ponytail: a wrong octave that begins within a step of the range passes as linked; only the sound could tell.
+    if (found && !isHum(note) && note >= found.low - STEP && note <= found.high + STEP) { linked = true; doubtful = false; }
+    // It stays in doubt while it glides on from there.
+    if (!linked && isOctaveOff(note)) doubtful = true;
+    held.push({ at, note, sure });
     while (held.length > 1 && at - held[1]!.at >= HELD) held.shift();
     const notes = held.map((h) => h.note);
     const [low, high] = [Math.min(...notes), Math.max(...notes)];
-    if (doubtful || at - held[0]!.at < HELD || high - low > 1) return found;
-    counted = true;
+    if (at - held[0]!.at < HELD || high - low > 1) return found;
+    const most = (is: (h: typeof held[number]) => boolean) => held.filter(is).length > held.length / 2;
+    // No voice stays within a few cents of the mains for so long. Most readings, because the one where a voice begins is off.
+    if (most((h) => isHum(h.note))) return found;
+    const certain = most((h) => h.sure);
+    if (doubtful && !certain) return found;
     const middle = Math.round((low + high) / 2);
+    // The first note was the wrong one, when it was in doubt and this one isn't.
+    if (certain && !proven && found && found.high - found.low < 3 && !linked && isOctaveOff(middle)) { found = null; counted.clear(); }
+    proven ||= certain;
+    linked = true;
+    doubtful = false;
+    counted.add(middle);
     if (!found || middle < found.low || middle > found.high) found = { low: Math.min(middle, found?.low ?? middle), high: Math.max(middle, found?.high ?? middle) };
     return found;
   };

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attribute, closeAll, fire, press, refresh, settle, show } from './dock-kit.ts';
 import {
-  breathAt, breathing, centsWords, closestVoices, noteAt, rangeFinder, roundsIn, setRanges, sizeOf, spanOf, sungNote, TEMPOS, timesOf, type Tempo, USUAL, useRanges, WARM_UPS,
+  breathAt, breathing, centsWords, closestVoices, isSure, noteAt, rangeFinder, roundsIn, setRanges, sizeOf, spanOf, sungNote, TEMPOS, timesOf, type Tempo, USUAL, useRanges, WARM_UPS,
 } from '../src/ui/voice/voice.ts';
 
 /** The page's frames, run by hand. */
@@ -17,18 +17,18 @@ const sine = (note: number, level = 0.2, length = 4096) => Float32Array.from({ l
 
 describe('the range', () => {
   /** Readings every 50 ms: each part is a note, or none, for so many seconds. */
-  const sing = (...parts: [note: number | null | ((part: number) => number), seconds: number][]) => {
+  const sing = (...parts: [note: number | null | ((part: number) => number), seconds: number, sure?: boolean][]) => {
     const find = rangeFinder();
     let at = 0;
     let found = null as ReturnType<typeof find>;
-    for (const [note, seconds] of parts) {
+    for (const [note, seconds, sure] of parts) {
       const count = Math.round(seconds / 0.05);
-      for (let i = 0; i < count; i++) found = find(typeof note === 'function' ? note(i / count) : note, at += 0.05);
+      for (let i = 0; i < count; i++) found = find(typeof note === 'function' ? note(i / count) : note, at += 0.05, sure);
     }
     return found;
   };
   it('counts notes held for 0.4 s, also with vibrato', () => {
-    expect(sing([48, 0.6], [null, 0.3], [67, 0.6])).toEqual({ low: 48, high: 67 });
+    expect(sing([48, 0.6], [null, 0.3], [65, 0.6])).toEqual({ low: 48, high: 65 });
     expect(sing([(p) => 60 + 0.4 * Math.sin(p * 40), 1])).toEqual({ low: 60, high: 60 });
   });
   it('leaves out short notes, noises and wobbles of more than 50 cents', () => {
@@ -43,11 +43,44 @@ describe('the range', () => {
     expect(sing([48, 0.5], [(p) => 48 + 12 * p, 8], [60, 0.5])).toEqual({ low: 48, high: 60 });
     expect(sing([(p) => 48 + 24 * p, 1])).toBeNull();
   });
-  it('leaves out octave errors, however long they stay, until the next breath', () => {
+  it('leaves out octave errors, however long they stay, also after a breath', () => {
     expect(sing([55, 0.6], [67, 1], [55, 0.3], [43, 1], [55, 0.5])).toEqual({ low: 55, high: 55 });
-    expect(sing([55, 0.6], [67, 1], [null, 0.5], [67, 0.6])).toEqual({ low: 55, high: 67 });
+    for (const off of [12, 19, 24, -12, -19]) expect(sing([60, 0.6], [null, 0.5], [60 + off, 1])).toEqual({ low: 60, high: 60 });
+    expect(sing([55, 0.6], [null, 0.5], [67, 0.3], [(p) => 67 + 4 * p, 3])).toEqual({ low: 55, high: 55 });
+    // The wrong one came first.
+    expect(sing([67, 0.6], [null, 0.5], [55, 0.6, true])).toEqual({ low: 55, high: 55 });
     // An error at the very beginning doesn't make the true note doubtful.
     expect(sing([67, 0.05], [55, 0.6])).toEqual({ low: 55, high: 55 });
+  });
+  it('counts an octave that is sure, or reached by a glide or notes in between', () => {
+    expect(sing([55, 0.6, true], [null, 0.5], [67, 0.6, true])).toEqual({ low: 55, high: 67 });
+    expect(sing([55, 0.6], [null, 0.5], [(p) => 55 + 12 * p, 0.6], [67, 0.6])).toEqual({ low: 55, high: 67 });
+    expect(sing([55, 0.6], [null, 0.5], [59, 0.6], [null, 0.5], [63, 0.6], [null, 0.5], [67, 0.6])).toEqual({ low: 55, high: 67 });
+  });
+  it('tells octave errors and the hum of the mains by their sound', () => {
+    /** Half a second each, with a break after it: the level of every partial. */
+    const listen = (...sounds: [hz: number, partials: number[]][]) => {
+      const find = rangeFinder();
+      let at = 0;
+      let found = null as ReturnType<typeof find>;
+      for (const [hz, partials] of sounds) {
+        const frame = Float32Array.from({ length: 4096 }, (_, i) => partials.reduce((sum, level, k) => sum + level * Math.sin((2 * Math.PI * hz * (k + 1) * i) / RATE), 0));
+        const note = sungNote(frame, RATE)!;
+        heardNotes.push(Math.round(note));
+        for (let i = 0; i < 12; i++) found = find(note, at += 0.05, isSure(frame, RATE, note));
+        at += 0.5;
+      }
+      return found;
+    };
+    const heardNotes: number[] = [];
+    const voice = [0.2, 0.1, 0.05], loudSecond = [0.02, 0.3, 0.005], loudThird = [0.01, 0.01, 0.3];
+    expect(listen([220, voice], [220, loudSecond])).toEqual({ low: 57, high: 57 });
+    expect(listen([220, loudSecond], [220, voice])).toEqual({ low: 57, high: 57 });
+    expect(listen([220, voice], [220, loudThird])).toEqual({ low: 57, high: 57 });
+    // The detector did take them for the octave and the twelfth.
+    expect(heardNotes).toEqual([57, 69, 69, 57, 57, 76]);
+    expect(listen([220, voice], [440, voice], [110, voice])).toEqual({ low: 45, high: 69 });
+    for (const hum of [50, 60, 100, 120]) expect(listen([hum, [0.02, 0.01]], [220, voice], [hum, [0.02, 0.01]])).toEqual({ low: 57, high: 57 });
   });
   it('hears a voice, but no hum below it and nothing quiet', () => {
     expect(sungNote(sine(50), RATE)).toBeCloseTo(50, 1);
@@ -152,6 +185,7 @@ describe('the dialog', () => {
     expect(mic.open).toBe(false);
     expect(s.text()).toContain('C3 to G4');
     expect(s.text()).toMatch(/1 octave and 7 semitones, closest to Baritone and Tenor/);
+    expect(s.all('[role=status]')[0]!.words).toBe('Measured: C3 to G4, 1 octave and 7 semitones, closest to Baritone and Tenor.');
     expect(JSON.parse(localStorage.getItem('openlab:voice')!)).toMatchObject([{ low: 48, high: 67 }]);
     fire(s.get('Forget my range'), 'onClick');
     expect(localStorage.getItem('openlab:voice')).toBe('[]');
@@ -175,6 +209,7 @@ describe('the dialog', () => {
     clock += 100;
     frame(2000); refresh();
     fire(s.get('Go on'), 'onClick');
+    await started();
     clock += 0.35;
     frame(3000); refresh();
     expect(s.text()).toContain('Round 2 of 35');
@@ -182,12 +217,20 @@ describe('the dialog', () => {
     mic.refuse = false;
     fire(s.get('Start'), 'onClick');
     await started();
+    fire(s.get('Pause'), 'onClick');
+    expect(mic.open).toBe(false);
+    const { asked } = mic;
+    const tones = vi.spyOn(player.ctx, 'createOscillator');
+    fire(s.get('Go on'), 'onClick');
+    await started();
+    expect(mic).toMatchObject({ asked: asked + 1, open: true });
     clock += 0.3 + 0.2;
     heard = 47.7;
     frame(4000); refresh();
     expect(s.text()).toMatch(/C3: 30 cents too low/);
+    // The page is hidden: no more frames, only the end of the last tone.
     clock += seconds * 35;
-    frame(5000); refresh();
+    (tones.mock.results.at(-1)!.value as { onended: () => void }).onended(); refresh();
     expect([s.text().includes('Finished.'), mic.open]).toEqual([true, false]);
   });
 

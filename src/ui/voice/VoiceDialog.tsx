@@ -10,7 +10,7 @@ import { stopListening } from '../home/listen.ts';
 import { isRecording, recorder } from '../inputs.ts';
 import { player, toast, transport, useTransportState } from '../session.ts';
 import {
-  breathAt, breathing, centsWords, closestVoices, isClose, noteAt, type Range, rangeFinder, roundsIn, setRanges, sizeOf, spanOf, SSS, sungNote,
+  breathAt, breathing, centsWords, closestVoices, isClose, isSure, noteAt, type Range, rangeFinder, roundsIn, setRanges, sizeOf, spanOf, SSS, sungNote,
   type Tempo, TEMPOS, timesOf, USUAL, useRanges, WARM_UPS,
 } from './voice.ts';
 import './voice.css';
@@ -55,6 +55,7 @@ function hush(): string {
   return '';
 }
 const span = ({ low, high }: Range): string => `${noteName(low)} to ${noteName(high)}`;
+const describe = (r: Range): string => `${sizeOf(r)}, closest to ${closestVoices(r).join(' and ')}.`;
 
 function YourRange() {
   const ranges = useRanges((s) => s.ranges);
@@ -82,7 +83,7 @@ function YourRange() {
       hear(frame, context, at) {
         const note = sungNote(frame, context.sampleRate);
         setNow(note === null ? '–' : noteName(Math.round(note)));
-        setFound(find(note, at / 1000));
+        setFound(find(note, at / 1000, note !== null && isSure(frame, context.sampleRate, note)));
       },
     });
   };
@@ -95,7 +96,7 @@ function YourRange() {
       return;
     }
     setRanges([{ ...found, at: Date.now() }, ...ranges]);
-    setSaid('Measured.');
+    setSaid(`Measured: ${span(found)}, ${describe(found)}`);
   };
   const forget = () => {
     setRanges([]);
@@ -117,11 +118,12 @@ function YourRange() {
       ) : latest ? (
         <div className="voice-result">
           <h3 className="num">{span(latest)}</h3>
-          <p>{sizeOf(latest)}, closest to {closestVoices(latest).join(' and ')}.</p>
+          <p>{describe(latest)}</p>
           <p className="dim">Measured {formatWhen(latest.at)}, kept in this browser. Voices change with the day and with practice.</p>
         </div>
       ) : <p>Press Start, sing your lowest comfortable note, then glide up slowly to your highest. A note counts once you hold it for a moment.</p>}
-      <p role="status" className={said ? undefined : 'sr-only'}>{said}</p>
+      {/* The result is on the screen already. */}
+      <p role="status" className={said && listening ? undefined : 'sr-only'}>{said}</p>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="voice-row">
         <Button primary onClick={listening ? finish : start}>{listening ? 'Done' : latest ? 'Measure again' : 'Start'}</Button>
@@ -201,6 +203,8 @@ function WarmUps() {
       hz: hzOf(root + n.note), toHz: hzOf(root + n.to), at: zero + (from + i) * seconds + n.at, seconds: n.seconds, level: 0.2, wave,
     })));
     playing.current = { zero, bus, sounds };
+    // Not left to the frames: a hidden page has none, and would keep the microphone.
+    sounds.at(-1)!.onended = () => { if (playing.current?.bus === bus) stop('Finished.'); };
     setRound(from);
     setLine('');
     joined.current = false;
@@ -243,8 +247,7 @@ function WarmUps() {
     const p = playing.current;
     if (!p) return;
     const at = player.ctx.currentTime - player.outputLatency - p.zero;
-    const now = Math.max(0, Math.floor(at / seconds));
-    if (now >= rounds.length) { stop('Finished.'); return; }
+    const now = Math.min(rounds.length - 1, Math.max(0, Math.floor(at / seconds)));
     if (now !== round) { setRound(now); setLine(''); joined.current = false; }
     if (head.current) head.current.style.left = `${Math.min(100, Math.max(0, x(at - now * seconds)))}%`;
   });
@@ -253,23 +256,23 @@ function WarmUps() {
     const why = hush();
     setError(why);
     if (why) return;
-    if (step === 'paused') { play(round); return; }
-    if (!listen) { play(0); return; }
+    const from = step === 'paused' ? round : 0;
+    if (!listen) { play(from); return; }
     setStep('opening');
     setSaid('Waiting for the microphone.');
     close.current = listenToInput({
       every: 50,
-      ready: () => live.current.play(0),
+      ready: () => live.current.play(from),
       hear: (frame, context) => live.current.hear(frame, context.sampleRate),
       failed(message) {
         letGo();
         setSung(null);
         setError(`${message} The warm-up only plays for now.`);
-        if (live.current.step === 'opening') live.current.play(0);
+        if (live.current.step === 'opening') live.current.play(from);
       },
     });
   };
-  const pause = () => { silence(); setStep('paused'); setSung(null); setSaid('Paused. It goes on with the same round.'); };
+  const pause = () => { silence(); letGo(); setStep('paused'); setSung(null); setSaid('Paused. It goes on with the same round.'); };
 
   const root = rounds[round];
   return (
