@@ -72,12 +72,12 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Choose the input and channel for each track | ✅ | You can also give each track its own device, or a stereo pair. Tests; checked by hand with synthetic inputs. |
 | Record several tracks at once | ✅ | As many as your sound card has inputs. BandLab in the browser stops at two. Tests; checked by hand with synthetic inputs. |
 | Hear yourself while you record | ✅ | Off, direct or through the effects, for each track by itself. Tests; controls checked by hand. |
-| Latency test, and a correction by hand | ✅ | Eight clicks measure the delay and set the correction. Tests. |
+| Latency test, and a correction by hand | ✅ | Eight clicks measure the delay and set the correction. Tests; checked by hand with made-up sound instead of a real microphone. |
 | Record take after take over the same place ◆ | ✅ | Takes are saved with the song. Tests; checked by hand. |
-| Put the best parts of several takes together ◆ | ✅ | Tests. |
+| Put the best parts of several takes together ◆ | ✅ | Tests; checked by hand with made-up sound instead of a real microphone. |
 | Metronome with a choice of sound, volume and count-in | ✅ | Four sounds of our own, and up to two bars of count-in. Tests; checked by hand. |
-| A metronome tool with tap tempo, subdivisions and accents you choose | ✅ | Tap tempo, 1 to 4 clicks per beat, and accent, normal or silent per beat. Tests. |
-| Tuner | ✅ | Any note or string modes for guitar, drop D, bass, ukulele and violin, with a tone when in tune. Tests. |
+| A metronome tool with tap tempo, subdivisions and accents you choose | ✅ | Tap tempo, 1 to 4 clicks per beat, and accent, normal or silent per beat. Tests; checked by hand. |
+| Tuner | ✅ | Any note or string modes for guitar, drop D, bass, ukulele and violin, with a tone when in tune. Tests; checked by hand with made-up sound instead of a real microphone. |
 | Input level meter | ✅ | Tests. |
 
 ## Arranging
@@ -88,7 +88,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Songs up to 15 minutes long | ✅ | We set no limit. Tests; a made-up song of 15 minutes with 40 tracks was opened, played and exported in Chromium: 33 to 39 seconds for a WAV or MP3, with 2.5 GB of memory at most. |
 | Slice a clip | ✅ | Tests; checked by hand. |
 | Merge clips | ✅ | Works on a computer, and on a phone via Choose several. Tests. |
-| Copy, cut and paste clips | ✅ | Tests. |
+| Copy, cut and paste clips | ✅ | Tests; checked by hand. |
 | Shorten or lengthen clips by their edges | ✅ | Several together on a computer; one at a time on a phone. Tests. |
 | Delete clips | ✅ | Tests. |
 | Rename clips | ✅ | Tests. |
@@ -107,10 +107,10 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Set the tempo and time signature | ✅ | Tests; checked by hand. |
 | Change the key, and move the whole song with it if you like | ✅ | Drums stay as they are. Tests; checked by hand. |
 | Automate volume, pan and every number in an effect | ✅ | On a phone, arm the track and move the control while the song plays. Tests; lanes checked by hand. |
-| Draw and edit automation points | ✅ | Copy, cut and paste points on computers; tap, drag and delete points on phones. Tests. |
+| Draw and edit automation points | ✅ | Copy, cut and paste points on computers; tap, drag and delete points on phones. Tests; checked by hand. |
 | Record automation with a MIDI knob | ✅ | Also with the mouse or a finger. Tests. |
 | Shortcuts for playing and recording | ✅ | Shift+Space plays from the start or the loop, but doesn't pause. For computers. Tests. |
-| Shortcuts for clips, notes and automation points | ✅ | For computers. Tests. |
+| Shortcuts for clips, notes and automation points | ✅ | For computers. Tests; checked by hand. |
 | Shortcuts for tracks, the view and saving | ✅ | For computers. The full list is behind Ctrl+/. Tests. |
 | Undo and redo | ✅ | Everything, step by step. Tests; checked by hand. |
 
@@ -118,32 +118,32 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
-| Draw and delete notes in a piano roll | ✅ | Tests. |
-| Move notes and change their length | ✅ | A new note is as long as the last one. Tests. |
+| Draw and delete notes in a piano roll | ✅ | Tests; checked by hand. |
+| Move notes and change their length | ✅ | A new note is as long as the last one. Tests; checked by hand. |
 | Zoom, with a grid that follows the time signature | ✅ | Tests. |
 | Hear notes as you draw, and hide the empty rows | ✅ | Tests; hiding empty rows checked by hand. |
 | Move notes by a semitone or an octave | ✅ | Tests; checked by hand. |
-| Show only the rows of a scale | ✅ | A note outside the scale keeps its row. You can also lock notes to the scale. Tests. |
+| Show only the rows of a scale | ✅ | A note outside the scale keeps its row. You can also lock notes to the scale. Tests; checked by hand. |
 | How hard each note is played, with a random touch | ✅ | Shown in percent, not up to 127. Tests; checked by hand. |
 | Quantize | ✅ | With strength and swing. Tests; checked by hand. |
 | Humanize and legato | ✅ | Tests; checked by hand. |
 | Smart Tools: Generate parts ◆ | ➖ | We build tools for the music you make, not tools that make the music for you. |
 | Smart Tools: Extend a part ◆ | ➖ | It writes music for you, so the same reason. |
 | Smart Tools: Recompose a part ◆ | ➖ | It writes music for you, so the same reason. |
-| Play chords with one key | ✅ | In the key of the song or one kind everywhere, as triads, 7th or 9th chords. A menu instead of BandLab's pad. Tests. |
-| Arpeggiator | ✅ | All five orders, rate, length and swing, live while you hold keys or for notes that are written. Tests. |
+| Play chords with one key | ✅ | In the key of the song or one kind everywhere, as triads, 7th or 9th chords. A menu instead of BandLab's pad. Tests; checked by hand. |
+| Arpeggiator | ✅ | All five orders, rate, length and swing, live while you hold keys or for notes that are written. Tests; checked by hand. |
 | Drum machine with patterns A to H, one to four bars long | ✅ | In any time signature. BandLab only has 4/4. Tests; checked by hand. |
-| Swing in the drum machine | ✅ | Set for each pattern, not for all at once. Tests. |
-| Three levels for each drum hit | ✅ | You can set exact values as well. Tests. |
+| Swing in the drum machine | ✅ | Set for each pattern, not for all at once. Tests; checked by hand. |
+| Three levels for each drum hit | ✅ | You can set exact values as well. Tests; checked by hand. |
 | Copy, paste and clear a drum pattern | ✅ | One row or the whole pattern. Tests; clearing checked by hand. |
 | Ready-made drum patterns | ✅ | 27 of our own, from rock to trap. Tests; checked by hand. |
 | Swap the sound of one drum in a kit | ✅ | For a sound of another kit or a file of yours. Tests; checked by hand. |
 | Play patterns live | ✅ | The next pattern starts at the next bar. Tests; checked by hand. |
 | Play with a MIDI keyboard | ✅ | Every keyboard plays the track you have chosen, or a track of its own. Not on iPhone or iPad, whose browsers don't offer MIDI. Tests. |
-| Fixed velocity, and a display of the note you play | ✅ | Tests. |
+| Fixed velocity, and a display of the note you play | ✅ | Tests; checked by hand. |
 | Control the studio with MIDI knobs and faders | ✅ | Remembered in this browser. Not on iPhone or iPad. Tests. |
-| Play with the letter keys | ✅ | As a piano, or with every letter a step of the song's key. Hold Tab for sustain. For computers. Tests. |
-| Turn a voice, an instrument or drums into notes ◆ | ✅ | Melodies, chords and drums. Organs and some pads come out badly. Tests. |
+| Play with the letter keys | ✅ | As a piano, or with every letter a step of the song's key. Hold Tab for sustain. For computers. Tests; checked by hand. |
+| Turn a voice, an instrument or drums into notes ◆ | ✅ | Melodies, chords and drums. Organs and some pads come out badly. Tests; checked by hand. |
 | Export the notes of one track as MIDI | ✅ | One track, or the whole song. Tests; checked by hand. |
 
 ## Instruments and sounds
@@ -154,19 +154,19 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Drum kits | ✅ | 19 kits of 16 sounds. Tests; nine checked by hand. |
 | Shape the sound of an instrument ◆ | ✅ | Attack, release, tone, vibrato, width and octave on every instrument, plus glide and one-voice mode on basses, leads, brass, woodwinds and retro game sounds, alongside each instrument's own knobs. Tests. |
 | Sampler with 16 pads | ✅ | Sounds can be longer than a minute. Tests; checked by hand. |
-| Save your own kits | ✅ | Kept in this browser with their sounds, for all your songs. Tests. |
+| Save your own kits | ✅ | Kept in this browser with their sounds, for all your songs. Tests; checked by hand. |
 | Fill a pad from a recording, a file or a clip | ✅ | Drag an audio clip onto a pad, or use its menu. On a phone, use the menu. Tests; recordings and files checked by hand. |
-| Settings for each pad | ✅ | Volume, pan, tuning, start, end, reverse, normalise, copy and paste. Attack, release and tone are shared by all pads until you give a pad its own. Tests. |
-| Play a pad to the end, while held, or in a loop | ✅ | A loop crossfades for 5 ms where it starts over. Tests. |
+| Settings for each pad | ✅ | Volume, pan, tuning, start, end, reverse, normalise, copy and paste. Attack, release and tone are shared by all pads until you give a pad its own. Tests; checked by hand. |
+| Play a pad to the end, while held, or in a loop | ✅ | A loop crossfades for 5 ms where it starts over. Tests; checked by hand. |
 | Let one pad cut off another | ✅ | Tests; checked by hand. |
-| Colours for pads | ✅ | The colours that tracks have. Tests. |
+| Colours for pads | ✅ | The colours that tracks have. Tests; checked by hand. |
 | Slice a sound across the pads ◆ | ✅ | At each hit, or in equal parts. Tests; checked by hand. |
-| Starter kits for the sampler | ✅ | Six kits of 16 pads in different styles, made from our own drums and instruments when you choose one. Tests. |
+| Starter kits for the sampler | ✅ | Six kits of 16 pads in different styles, made from our own drums and instruments when you choose one. Tests; checked by hand. |
 | Make a drum kit with AI | ➖ | We don't make music or sounds with AI. |
-| Play one sound across the keyboard | ✅ | With loop, normalise and reverse. It takes your own files, which BandLab's doesn't. Tests. |
-| Library of free loops and single sounds | ✅ | 16 packs of 128 loops and 489 single sounds made from our own instruments and kits, plus your own files. BandLab's own library stays with BandLab. Tests. |
-| Packs, favourites and collections | ✅ | 16 packs, hearts for favourites, named collections and recently used sounds, kept in this browser. Tests. |
-| Find sounds by genre, instrument, tempo and key | ✅ | Search by name, pack, genre, instrument or mood, and filter by kind, genre, instrument, major or minor, and tempo range. Tests. |
+| Play one sound across the keyboard | ✅ | With loop, normalise and reverse. It takes your own files, which BandLab's doesn't. Tests; checked by hand. |
+| Library of free loops and single sounds | ✅ | 16 packs of 128 loops and 489 single sounds made from our own instruments and kits, plus your own files. BandLab's own library stays with BandLab. Tests; checked by hand. |
+| Packs, favourites and collections | ✅ | 16 packs, hearts for favourites, named collections and recently used sounds, kept in this browser. Tests; checked by hand. |
+| Find sounds by genre, instrument, tempo and key | ✅ | Search by name, pack, genre, instrument or mood, and filter by kind, genre, instrument, major or minor, and tempo range. Tests; checked by hand. |
 | Listen to sounds and drag them into the song | ✅ | Hear loops in the song's key and tempo, and drag or double-click them into the song or onto a sampler pad or drum row. Press L to open. Tests; adding loops checked by hand. |
 | Your own sounds online, with tags ◆ | 🟡 | Add your own files with tempo, key, genre and mood, and have them follow the song's key and tempo. Kept in this browser, and online too if you turn that on, up to 500 MB. Tests, also on emulators; not tried yet with a real account. |
 | Finished beats to sing or rap over | ✅ | Sixteen of our own, one for each genre, in the Sounds panel. Use one as a song with a track for your voice, or add it to yours in its tempo and key. Loudness and peaks are measured. Tests; looked at in a browser. Nobody has listened to all of them yet. |
@@ -210,15 +210,15 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Wah, distortion, fuzz, phaser, flanger and tremolo | ✅ | Flanger, pedal mode on Auto Wah, plus distortion, fuzz, phaser and tremolo. Tests. |
 | Guitar and bass amps with speaker cabinets | ✅ | Eight guitar and bass amp characters in one effect with matched or chosen cabinets, plus standalone amp heads and cabinets. Tests. |
 | Presets for voice, guitar and bass | ✅ | 63 for voice, 25 for guitar and 15 for bass, in groups with a search. Tests. |
-| Save your own presets and share them | ✅ | As a file or as a link. Whoever opens the link is asked whether to add the preset. Tests. |
+| Save your own presets and share them | ✅ | As a file or as a link. Whoever opens the link is asked whether to add the preset. Tests; checked by hand. |
 | Describe a sound and get a preset ◆ | ➖ | Not planned. There are 140 presets with a search, and you can save and share your own. |
 | Improve your effects with AI ◆ | ➖ | Not planned. AutoMix sets level, EQ and compression for you. |
-| 24 named vocal tuning effects ◆ | ✅ | 24 characters of our own, in four groups, and three ways of tuning. Tests. |
+| 24 named vocal tuning effects ◆ | ✅ | 24 characters of our own, in four groups, and three ways of tuning. Tests; checked by hand with made-up sound instead of a real microphone. |
 | Tune a voice to a key and scale, also while you record | ✅ | The key can be found from a clip. Tests; controls checked by hand. |
 | Choose the notes to tune to ◆ | ✅ | Tests; controls checked by hand. |
 | Choose how the tuning works ◆ | ✅ | Natural, Tight and Gentle. Tests. |
-| Harmonies mixed in with the tuned voice ◆ | ✅ | Up to two extra voices in the song's scale, with level and side. Tests. |
-| Voice Cleaner: noise, room echo and tone ◆ | ✅ | Made for rooms. In a hall that rings for more than about a second it helps little. Tests. |
+| Harmonies mixed in with the tuned voice ◆ | ✅ | Up to two extra voices in the song's scale, with level and side. Tests; checked by hand. |
+| Voice Cleaner: noise, room echo and tone ◆ | ✅ | Made for rooms. In a hall that rings for more than about a second it helps little. Tests; checked by hand. |
 | Voice Changer ◆ | ➖ | Not now, and probably never: an AI voice in place of your own. |
 | Harmonizer ◆ | 🟡 | Up to four voices with their own level, side and interval, made from your own voice. None of BandLab's eight AI singers. |
 | Move single sung notes ◆ | 🟡 | Move, slice, join, steady and reset notes. The voice always keeps its colour: no mode that changes it, and no solo button in the editor. |
@@ -234,9 +234,9 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Master a song with a preset | ✅ | Seven presets of our own. Tests; checked by hand. |
 | More mastering styles, and how strong they are ◆ | ✅ | Tests; checked by hand. |
 | Low, mid and high in the mastering ◆ | ✅ | Tests; checked by hand. |
-| Master a song to sound like another one ◆ | ✅ | Choose a reference audio file to measure a smoothed tone curve and loudness match (only the curve and name are kept), or keep BandLab's learned mastering. Tests. |
-| Input level before mastering, set by hand or by itself | ✅ | Manual input knob plus Auto button calibrated to -18 LUFS. Tests. |
-| Master finished files, several at once | ✅ | Master files dialog in the Library and song menu processes one file at a time into one file or one ZIP. Tests. |
+| Master a song to sound like another one ◆ | ✅ | Choose a reference audio file to measure a smoothed tone curve and loudness match (only the curve and name are kept), or keep BandLab's learned mastering. Tests; checked by hand. |
+| Input level before mastering, set by hand or by itself | ✅ | Manual input knob plus Auto button calibrated to -18 LUFS. Tests; checked by hand. |
+| Master finished files, several at once | ✅ | Master files dialog in the Library and song menu processes one file at a time into one file or one ZIP. Tests; checked by hand. |
 | AutoMix ◆ | 🟡 | One press sets level, side, EQ, compression and a little room for every track, in four styles, with Before and After and a way back. It tells voices from drums by their sound: right for 138 of 138 real voices and 10 of 11 drum recordings. Tests; checked by hand. Nobody has judged it by ear on real songs yet. |
 | Split a song into voice, drums, bass and the rest | ⬜ | Planned. |
 | Split into seven parts, strings and backing vocals ◆ | ⬜ |  |
@@ -249,8 +249,8 @@ Most of our effects do the same job as BandLab's and have the same main controls
 | Mix as WAV | ✅ | 16, 24 or 32 bits, for the whole song or the loop. Tests; checked by hand. |
 | Mix as MP3 | ✅ | 128 to 320 kbps. Tests; checked by hand. |
 | Mix as M4A | 🟡 | Only in browsers that can make M4A. The others say that they can't. Checked by hand in Chromium. |
-| Every track as its own file | ✅ | WAV, MP3 or M4A (when supported), all starting together at equal length, in a ZIP. Tests. |
-| One track by itself | ✅ | Choose Export this track in the track menu or tick one track in Export to get the file directly. Tests. |
+| Every track as its own file | ✅ | WAV, MP3 or M4A (when supported), all starting together at equal length, in a ZIP. Tests; checked by hand. |
+| One track by itself | ✅ | Choose Export this track in the track menu or tick one track in Export to get the file directly. Tests; checked by hand. |
 | One clip as sound or MIDI | ✅ | WAV or MIDI for one clip, ZIP for several. Tests; checked by hand. |
 | Video or picture of the song | 🟡 | An MP4 with the song's picture, title and a moving waveform, square, tall or wide. Only in browsers that can make H.264 and AAC; the others say that they can't. Tests; checked by hand in Chromium. |
 

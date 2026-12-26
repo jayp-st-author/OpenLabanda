@@ -68,6 +68,7 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     velocityLane, grid: rollGrid(project), scale, marquee, pressed, names,
   });
 
+  const drawnTop = useRef(0);
   const draw = () => {
     const el = canvas.current;
     const ctx = el?.getContext('2d');
@@ -77,6 +78,7 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     if (el.width !== w || el.height !== h) { el.width = w; el.height = h; }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     drawRoll(ctx, scene());
+    drawnTop.current = scroller.current?.scrollTop ?? 0;
   };
 
   useLayoutEffect(() => {
@@ -88,14 +90,14 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     return () => watch.disconnect();
   }, []);
 
-  // When rows come or go, the ones in view stay there.
+  // When rows come or go, the ones in view stay there. With fewer rows the browser has scrolled up by now, so what was drawn last counts.
   const lastRows = useRef(rows);
   useLayoutEffect(() => {
     const el = scroller.current!;
     const was = lastRows.current;
     lastRows.current = rows;
     if (was.length === rows.length) return;
-    const top = el.scrollTop / roll.rowHeight;
+    const top = drawnTop.current / roll.rowHeight;
     const pitch = was[Math.floor(top)] ?? 0;
     el.scrollTop = (Math.max(0, rows.findIndex((p) => p <= pitch)) + (top % 1)) * roll.rowHeight;
   }, [rows]);

@@ -148,6 +148,14 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Notes you play to warm up during the count-in no longer land at the start of the recording. A note you hold into the first bar, or strike a moment early, stays.
+- A drum pattern you paste into another slot stays there, so you can vary it without changing the first. Clips keep their slot whatever you call them.
+- Showing only the scale's rows, or only rows with notes, keeps your notes in view.
+- The list of instruments opens at the sound the track has.
+- Dropping a file while New track is open puts the file in and closes the question.
+- Buttons such as Listen and mix in the drum machine and piano roll can be read again. Mute and solo in the mixer stay in sight when a track has many effects.
+- On phones: messages no longer cover the tabs and the clip's buttons, the pads of the sampler stand right below its name, the effects toolbar and the play controls fit small screens, and hints say double-tap.
+- The Shortcuts window opens at its top, and symbols in menus line up.
 - After opening the link in the email, the studio could go on saying that it wasn't opened, for up to an hour, when the page was closed or the connection dropped at that moment.
 - The page of a published song stands in the middle again. Its picture and buttons had moved to the left. After looking at a profile from there it no longer opens again by itself.
 - In a shared song the name of whoever has a track selected no longer covers that track's pan knob, and a song you may only listen to says so at the top.

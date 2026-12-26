@@ -20,11 +20,12 @@ export function Dock({ tab, onTab }: { tab: DockContent; onTab(tab: DockContent)
   const track = useDockTrack();
   const clip = useDockClip(track);
   const bus = useFxBus();
+  const twice = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'Double-tap' : 'Double-click';
   if (tab === 'effects' && bus) return <EffectsTab key={bus.id} track={busAsTrack(bus)} bus />;
   if (!track) {
     return (
       <Empty>
-        {tab === 'clip' ? 'Select a clip to edit it here. Double-click an empty spot on an instrument track to make one.'
+        {tab === 'clip' ? `Select a clip to edit it here. ${twice} an empty spot on an instrument track to make one.`
           : tab === 'sound' ? 'Select a track to choose its sound.' : 'Select a track to add effects to it.'}
       </Empty>
     );
@@ -34,7 +35,7 @@ export function Dock({ tab, onTab }: { tab: DockContent; onTab(tab: DockContent)
   if (!clip) {
     return (
       <Empty>
-        <span>Select a clip on {track.name} to edit it here{track.kind === 'audio' ? '.' : ', or double-click an empty spot on the track to make one.'}</span>
+        <span>Select a clip on {track.name} to edit it here{track.kind === 'audio' ? '.' : `, or ${twice.toLowerCase()} an empty spot on the track to make one.`}</span>
         <Button onClick={() => onTab('sound')}>{track.kind === 'audio' ? 'Vocal tuning' : 'Choose its sound'}</Button>
       </Empty>
     );

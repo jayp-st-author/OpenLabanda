@@ -99,7 +99,8 @@
 
 /* A phone may be wider than 899 pixels on its side. */
 html[data-size='phone'] {
-  .dock-sound .dock-picker { height: min(420px, calc(var(--room) * .6)); }
+  /* A short list leaves the room to the pads or keys below it. */
+  .dock-sound .dock-picker { height: auto; max-height: min(420px, calc(var(--room) * .6)); }
   .dock-picker-body { flex-direction: column; }
   .dock-families { width: auto; flex-direction: row; padding: 0 8px 6px; overflow: auto hidden; }
   .dock-families button { min-height: 44px; padding: 0 12px; }
