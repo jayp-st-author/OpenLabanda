@@ -14,15 +14,18 @@ it('leaves the online library out when no server is configured', async () => {
     const [publicDir, dist] = [join(dir, 'public'), join(dir, 'dist')];
     await Promise.all([mkdir(publicDir), mkdir(join(dist, 'assets'), { recursive: true })]);
     const chunk = (id: string, isDynamicEntry = true) => ({ type: 'chunk', isDynamicEntry, moduleIds: [`C:/x/${id}`] });
+    // Copied as they are. The privacy page has to open without internet too, and nobody in the studio needs the others.
+    const copied = ['404.html', 'preview.png', 'privacy.html', 'robots.txt'];
     const bundle = { 'index.html': { type: 'asset' }, 'assets/app.js': chunk('src/main.tsx', false), 'assets/mp3.js': chunk('src/export/mp3-core.ts'), 'assets/online.js': chunk('node_modules/@firebase/database/dist/index.esm.js') };
-    for (const name of Object.keys(bundle)) writeFileSync(join(dist, name), name);
+    for (const name of [...Object.keys(bundle), ...copied]) writeFileSync(join(dist, name), name);
+    for (const name of copied) writeFileSync(join(publicDir, name), name);
     const plugin = (config.plugins as unknown[]).flat().find((p) => (p as Plugin).name === 'offline') as { configResolved(c: object): void; writeBundle: { handler(o: object, b: object): void } };
     const build = (env: object) => {
       plugin.configResolved({ publicDir, env });
       plugin.writeBundle.handler({ dir: dist }, bundle);
       return [...readFileSync(join(dist, 'sw.js'), 'utf8').matchAll(/"([^"]+)": "sha256/g)].map((m) => m[1]);
     };
-    expect(build({})).toEqual(['assets/app.js', 'assets/mp3.js', 'index.html']);
+    expect(build({})).toEqual(['assets/app.js', 'assets/mp3.js', 'index.html', 'privacy.html']);
     expect(build({ VITE_FIREBASE_API_KEY: 'k', VITE_DOORMAN_URL: 'https://x' })).toContain('assets/online.js');
   } finally { rmSync(dir, { recursive: true }); }
 });

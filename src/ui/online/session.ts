@@ -3,17 +3,17 @@ import { signOut, watchPerson } from '../../online/auth.ts';
 import { bands } from '../../online/bands.ts';
 import { onlineAvailable } from '../../online/config.ts';
 import { accept, myInvites } from '../../online/invites.ts';
-import { whoami } from '../../online/people.ts';
+import { deleteAccount, whoami } from '../../online/people.ts';
 import { songs } from '../../online/songs.ts';
 import { closeSong } from '../song.ts';
 import { toastError } from '../toast.ts';
 import { keep } from './keep.ts';
-import { linkedPerson, openOnline, watchRoom } from './room.ts';
+import { linkedPerson, openOnline, unlinkAll, watchRoom } from './room.ts';
 import { setMe, useOnline } from './state.ts';
 
 /** Filled in by the dialogs, which this file would otherwise have to import. */
 export const screens = {
-  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {}, band: (_id: string): void => {}, listen: (_id: string): void => {},
+  signIn: (_about: string): void => {}, notInvited: (): void => {}, name: (): void => {}, band: (_id: string): void => {}, listen: (_id: string): void => {}, account: (): void => {},
 };
 
 const INVITE = 'openlab:invite';
@@ -90,6 +90,17 @@ async function changed(id: string | null, email: string, pressed: boolean): Prom
 
 export async function leaveAccount(): Promise<void> {
   if (linkedPerson()) await closeSong();
+  await signOut();
+}
+
+/** Deletes everything online, and then lets go of it here. The songs in this browser stay. */
+export async function endAccount(id: string): Promise<void> {
+  if (linkedPerson()) await closeSong();
+  if (linkedPerson()) throw new Error('The open song couldn\'t be saved. Close it first.');
+  await deleteAccount(id);
+  forget();
+  await unlinkAll(id);
+  await (await import('../sounds/sync.ts')).forgetAccount(id);
   await signOut();
 }
 

@@ -22,5 +22,18 @@ export async function publish(song: string, about: About, mix?: { file: Blob; se
   return (await ask<{ id: string }>('publish', { song, ...about, asset, seconds: mix?.seconds })).id;
 }
 export const takeDown = (id: string) => ask('unpublish', { id });
+/** What can be wrong with a song, as the server knows it, and as people read it. */
+export const REASONS = {
+  rights: 'It is somebody else\'s music, used without permission', hurts: 'It insults or threatens somebody', law: 'It breaks the law in another way', other: 'Something else',
+};
+export type Reason = keyof typeof REASONS;
+/** Goes to whoever runs the online studio. Once for each song. */
+export const report = (id: string, reason: Reason, text: string) => ask('report', { id, reason, text });
+/** A song with reports that nobody has decided about yet. `at`: the newest. */
+export interface Reported { id: string; name: string; by: string; at: number; reports: { reason: Reason; text: string; name: string; at: number }[] }
+/** Only for whoever runs the online studio, like the two after it. */
+export const reports = () => ask<Reported[]>('reports');
+export const dismiss = ({ id, at }: Reported) => ask('reportEnd', { id, at });
+export const takeDownReported = (id: string) => ask('reportEnd', { id, down: true });
 /** Returns my new song. */
 export const copySong = async (id: string) => (await ask<{ song: string }>('copy', { id })).song;

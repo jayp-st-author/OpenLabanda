@@ -6,6 +6,11 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Delete your account, in the account menu under Your account. Everything of yours that is online goes, and the songs in your browser stay.
+- Report a published song that shouldn't be there, on its page.
+- A privacy page that says what is stored, where and for how long, and short terms.
+- Links to the studio show a picture and a description, and addresses that don't exist lead back to it.
+- A browser that is too old for the studio says so instead of showing an empty page.
 - If you already use Splice, the Sounds panel can show the sounds it keeps on your computer: under Your sounds, press Use your Splice sounds and choose the folder. Browse, search, hear and drag them like all others. Nothing in the folder is changed or uploaded. Chrome and Edge remember the folder; in Firefox and Safari you choose it on each visit. OpenLabanda.Studio isn't a partner of Splice and earns nothing from it.
 - While you drag a file or a sound over the studio, the timeline shows which track it will land on, or that it gets a new one, and at which bar it will start.
 - Your own sounds can follow you to your other devices: turn on Keep my sounds online in Sounds, under Your sounds. Up to 500 MB a person. For people who were invited.

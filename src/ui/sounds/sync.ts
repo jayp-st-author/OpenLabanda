@@ -107,6 +107,13 @@ export function setOn(on: boolean): void {
   void syncMine();
 }
 
+/** An account that is gone. Its sounds in this browser belong to nobody online, so another account may take them. */
+export async function forgetAccount(id: string): Promise<void> {
+  const { [id]: _, ...others } = all();
+  localStorage.setItem(KEY, JSON.stringify(others));
+  for (const s of await db.sounds()) if (s.account === id) await db.changeSound(s.id, (now) => (now?.account === id ? { ...now, account: undefined } : undefined));
+}
+
 /** Compares and sends. While it is at it, another call makes it look again afterwards. Never fails: `useSync` says what went wrong. */
 export function syncMine(): Promise<void> {
   if (!isOn()) return Promise.resolve();

@@ -12,7 +12,7 @@ import { formatSize, plural } from '../format.ts';
 import { Icon, Mark } from '../icons.tsx';
 import { LIBRARY_READY, LibraryLine } from '../library.tsx';
 import { AccountButton } from '../online/Account.tsx';
-import { Glyph } from '../online/bits.tsx';
+import { Glyph, PrivacyLink, TermsLink } from '../online/bits.tsx';
 import { refreshQuietly } from '../online/session.ts';
 import { Invitations, useLinks } from '../online/Songs.tsx';
 import { useOnline } from '../online/state.ts';
@@ -121,7 +121,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           </nav>
           <p className="dim">
             {songs && `${plural(songs.length, 'song')}${space ? `, ${formatSize(space)} in this browser` : ''}. `}
-            Songs stay in this browser, on this {phone ? 'device' : 'computer'}. {onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'}
+            Songs stay in this browser, on this {phone ? 'device' : 'computer'}. {onlineAvailable ? 'Only what you share goes online.' : 'Nothing is uploaded.'} <PrivacyLink />, <TermsLink />
           </p>
         </div>
         <main className="home-main">

@@ -6,7 +6,7 @@ import { config } from '../../online/config.ts';
 import { Button, Dialog } from '../controls.tsx';
 import { closeDialog } from '../dialogs/ask.tsx';
 import { toast, toastError } from '../toast.ts';
-import { Failed, Text, useJob } from './bits.tsx';
+import { Failed, PrivacyLink, TermsLink, Text, useJob } from './bits.tsx';
 import { forget, leaveAccount, proceed, refreshMe, refreshQuietly } from './session.ts';
 import { useOnline } from './state.ts';
 
@@ -70,6 +70,7 @@ export function SignInDialog({ about = '' }: { about?: string }) {
           {way !== 'new' && <button type="button" onClick={() => go('new')}>Create account</button>}
           {way === 'password' && <button type="button" onClick={() => go('forgot')}>Forgot the password</button>}
         </div>
+        <p className="dim">By signing in you accept what stands under <TermsLink />. What is stored about you stands under <PrivacyLink />.</p>
       </form>
     </Dialog>
   );

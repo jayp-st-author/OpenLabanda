@@ -579,6 +579,12 @@ export async function endSharing(s: string, role: Role): Promise<void> {
   else for (const l of await keep.links()) if (l.song === s) await keep.remove(l.id);
 }
 
+/** Their account is gone, so the songs that were online with it are ordinary ones in this browser. */
+export async function unlinkAll(who: string): Promise<void> {
+  if (now?.link.person === who) await unlink();
+  for (const l of await keep.links()) if (l.person === who) await keep.remove(l.id);
+}
+
 async function keepVersion(title: string): Promise<void> {
   if (now?.live.connected && now.live.song.settled) await saveVersion(now.link.song, now.live.song.confirmed, title.slice(0, 256));
 }

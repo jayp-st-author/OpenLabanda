@@ -166,6 +166,11 @@ Everything is refused unless it is listed here. Everyone in the list has a verif
 - A copy is made from the song as it was when it was last published with copies allowed, not from the song as it is now. It is a private song of whoever opened it, and says whose it was. It stays when the original is taken down or deleted.
 - A copy of a song from BandLab doesn't say who worked on it there, nor what the import had to report. It does hold the song as it was when it came over, with takes that were removed since, because its sound depends on that. The Publish window says so.
 
+**Reports**
+
+- Anyone with a pass can report somebody else's published song on its page. Only the account in `OWNER_EMAIL` sees the reports, under **Your account**, and can open the song, take it down or dismiss them. Other admins can't, and no browser can read them from the database.
+- A dismissed report can't be sent again by the same person. Whoever published the song isn't told of a report, nor that it was taken down.
+
 **Own sounds**
 
 - What someone keeps online under **Your sounds** is only for them, on every device where they sign in. Nobody else can see that it is there: not the people in their songs, and not an admin in the studio. Whoever runs the studio can get at it in the Firebase console and at Backblaze.
@@ -189,6 +194,7 @@ The browser writes edits, messages, presence and versions straight into the data
 | `own/<person>/<sound>` | name, words, tempo, key, length and last change of an own sound, or when it was deleted | only the doorman |
 | `bandsongs`, `names`, `published`, `masters` | songs of each band, whose username is whose, published songs, and the song text that copies are made from | only the doorman |
 | `passes`, `people`, `invites`, `files`, `store`, `look`, `bucket` | who is let in, names and addresses, invitations, stored files, how full it is, how far the search for leftovers is, which bucket belongs to it | only the doorman |
+| `reports/<published song>/<person>`, `reported/<person>` | open reports with reason, words and name, and what each person has reported and when | only the doorman |
 
 `edits`, `saves`, `messages`, `here` and `talk` are the ones browsers write into as well. Pictures of people and published songs are under `pictures` too, but only the doorman reads those. `test/online/rules.emulator.ts` and `test/doorman.test.ts` attack all of this as strangers, listeners, removed people and with forged sign-ins.
 
@@ -246,6 +252,7 @@ Searching is free there too, but it is the real Splice: getting a new sound uses
 | A song without its sounds | 5 MB |
 | One edit | 1 MB |
 | A message | 2,000 characters. The newest 500 are shown |
+| Reports | One for each person and song, 20 a day for each person, 500 characters |
 | Tabs of one person that the others see in a song | 4 |
 | Versions that saved themselves | 20 a song. Those with a name stay until the owner deletes them |
 
@@ -285,25 +292,29 @@ One bucket belongs to one database. Never let two databases use the same bucket 
 
 **Starting anew, with an empty database:** make a new, empty bucket as in step 2, and enter its name and key in Vercel. Delete the old bucket when nobody needs its sounds any more. With the old bucket the studio would work, but the doorman wouldn't look for leftovers, and the old sounds would take room without being counted.
 
+## Deleting an account
+
+Everybody can do this themselves, under **Your account** in the account menu. It works without a pass too. The sign-in has to be at most ten minutes old.
+
+- **First** the doorman writes `gone` under `people/<person>` and takes away the pass. From then on it refuses that account everything but going on with this. An address that was never verified may be somebody else's, so its pass and invitations are left alone.
+- **Then** it goes through everything in an order that can break off anywhere: bands, songs, own sounds, published songs, username and profile, reports, invitations. Files are let go of in the usual way. Each request does as much as fits, and the app asks until all is done. After a stop the person presses the button again, and doesn't have to sign in anew.
+- **Last** it deletes the sign-in at Google. The service account of step 1 may do that. If Google refuses, Vercel's log says so and the app shows an error.
+- **Songs of theirs** go for everyone in them. The dialog names those songs and people before, and the songs that aren't in this browser.
+- **Bands of theirs** go to whoever has been in them longest and still has a pass, going by the band's chat. Open invitations to such a band end. Without anyone like that the band is deleted, and its songs go back to their owners.
+- **Messages** go in the songs and bands they are in at that moment. Those in songs and bands they left before stay, and so do their edits and sounds in other people's songs, their name on what others published, and copies others made.
+- `people/<person>` keeps only the time in `gone`, because a sign-in still works for up to an hour and mustn't bring anything back.
+
+What is stored about people, and how long, is also in [`public/privacy.html`](../public/privacy.html). Whoever changes that here changes it there. **Put an address there that people can write to in private**; the place is marked `CONTACT`.
+
 ## Still by hand
 
-There is no screen yet for these two. Both are done in the [Firebase console](https://console.firebase.google.com), under **Realtime Database → Data** unless it says otherwise.
+There is no screen yet for this. It is done in the [Firebase console](https://console.firebase.google.com), under **Realtime Database → Data**.
 
 **Taking back a pass**, so that someone is out of the whole studio:
 
 1. Under `invites`, look for entries whose `mail` is their address or whose `person` is their number, and delete them. One that says `opens: true` would let them in again.
 2. Under `passes`, delete their address. There it has commas instead of points. From that moment they can't read or change any song, their own included. A link to a sound that they already have works for up to ten minutes more.
 3. Their songs stay, and the people in them can go on.
-
-**Deleting an account:**
-
-1. Ask the person to open the studio, delete each of their own bands and leave the others, press **Stop sharing** for each of their own songs and **Leave song** for all others. This deletes the sounds and what they published too. Then they delete what is in **Your sounds** while **Keep my sounds online** is on. If all of that worked, go on with step 4.
-2. Otherwise find their number in **Authentication → Users**, under **User UID**, and look at `mine/<their number>`. For each song that says `owner`, make yourself the owner: write your own number at `songs/<song>/owner`, add `members/<song>/<your number>` with `role: "owner"` and `name`, add `mine/<your number>/<song>` with the value `"owner"`, and delete `members/<song>/<their number>`. If the song has a `listen`, write your number at `published/<that id>/by` too. Then press **Stop sharing** in the studio, or keep the song. Never delete a song in the console: its sounds would stay and go on counting.
-3. For each song that says anything else, delete `members/<song>/<their number>`. Then look at `mybands/<their number>`. In a band that says `member`, delete `crew/<band>/<their number>`. For one that says `owner`, write your own number at `bands/<band>/owner`, add `crew/<band>/<your number>` with `role: "owner"` and `name`, add `mybands/<your number>/<band>` with the value `"owner"`, and delete `crew/<band>/<their number>`. Then delete the band in the studio, or keep it.
-4. If there is still something under `sounds/<their number>`, look up each `file` it names under `files`. In its `in`, delete the entry that begins with their number. If nothing else was in there, write `gone: true` beside it instead: then the doorman deletes the file when room is needed. Afterwards delete `sounds/<their number>` and `own/<their number>`.
-5. Take back the pass as above. If `people/<their number>` has a `handle`, delete the entry with that name under `names`. Then delete `mine/<their number>`, `mybands/<their number>`, `pictures/<their number>` and `people/<their number>`.
-6. In **Authentication → Users** delete the account. Do this last.
-7. Messages they wrote stay in the songs of others, with their name. To remove those too, delete the entries under `messages/<song>` and `talk/<band>` whose `by` is their number.
 
 ## Tests
 

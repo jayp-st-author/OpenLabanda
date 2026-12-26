@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#171412" />
+    <meta name="description" content="What OpenLabanda.Studio stores, where, for how long, and how to delete it." />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'" />
+    <link rel="canonical" href="https://openlabanda.studio/privacy.html" />
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./pages.css" />
+    <title>Privacy, OpenLabanda.Studio</title>
+  </head>
+  <body>
+    <main>
+      <!-- test/pages.test.ts compares the numbers and addresses here with the code. Change both together. -->
+      <nav><a href="./">OpenLabanda.Studio</a><a href="./terms.html">Terms</a></nav>
+      <h1>Privacy</h1>
+      <p class="dim">Last changed on December 26, 2026.</p>
+      <p>Without an account your songs never leave your browser. With one, only what you put online does. There are no ads, no tracking and no visitor statistics, and we set no cookies.</p>
+
+      <h2>In your browser</h2>
+      <ul>
+        <li>Your songs, recordings, own sounds, settings and saved presets are in this browser's storage (IndexedDB and local storage), on this device. So is the studio itself, which is why it opens without internet.</li>
+        <li>If you sign in, your browser also remembers who you are, which songs are online, and messages and changes that aren't sent yet.</li>
+        <li>The microphone is used only after you allow it. The recording goes into your song in this browser.</li>
+        <li>A song you delete stays under Deleted songs for 30 days. You can also delete it for good there at once. Clearing this site's data in your browser deletes everything the studio has stored there.</li>
+      </ul>
+
+      <h2>What other companies get to see on every visit</h2>
+      <ul>
+        <li><b>GitHub Pages</b> delivers this site. Like every web server it learns your IP address, and GitHub says it logs it for security.</li>
+        <li><b>Google.</b> The studio uses Google Firebase for signing in, and starts it a moment after the page opens, also if you have no account. On phones and in Safari it then loads a script from <code>apis.google.com</code> and a page from <code>openlabanda-studio.firebaseapp.com</code>, so Google learns your IP address and which browser you use.</li>
+      </ul>
+      <p>Everything else, such as fonts, sounds and the parts that listen to music, comes with the studio itself.</p>
+
+      <h2>If you have an account</h2>
+      <ul>
+        <li><b>Google Firebase</b> keeps your sign-in and everything about your online songs except the sounds. That is your email address, your name, your profile, the songs with their notes, words, changes and versions, messages, bands, invitations, published songs and reports. The database is in the USA (<code>openlabanda-studio-default-rtdb.firebaseio.com</code>). Your password goes only to Google, and we never see it. If you sign in with Google, the name and picture of your Google account are kept with your sign-in too.</li>
+        <li><b>Backblaze</b> keeps the sound files: those of your online songs, your published mixes, and your own sounds if you turn on Keep my sounds online.</li>
+        <li><b>Vercel</b> runs the small program between them (<code>openlabanda-doorman.vercel.app</code>), which decides who may open what. Your requests pass through it. It has no storage of its own. Vercel keeps a log of the requests for a short time, and when something fails, the reason is in it.</li>
+      </ul>
+      <p>These companies also see your IP address when your browser talks to them. <a href="https://firebase.google.com/support/privacy">Google says</a> it keeps those for a few days with the database and a few weeks with sign-ins. We don't sell or pass on anything.</p>
+
+      <h2>Who can see it</h2>
+      <ul>
+        <li>An online song: only the people you invite, and your band if you put it in one. They see your name, your messages and, while you have the song open, where you are in it.</li>
+        <li>Your profile and published songs: anyone who was let into this online studio and has the link or your username. Your email address isn't shown there.</li>
+        <li>If you invite someone by email address, whoever owns that song or band sees the address in the list of invitations until it is used up, taken back or runs out.</li>
+        <li>Whoever runs this studio can technically see everything that is stored online, messages and sounds included. A report you send is read by them, with your name.</li>
+      </ul>
+
+      <h2>How long it stays</h2>
+      <ul>
+        <li>What you put online stays until you delete it.</li>
+        <li>When you delete an online song or sound, nobody can open it any more. A link to a sound that somebody got just before works for up to 10 minutes. The files of a whole song are deleted along with it. A single sound, a published mix, and anything sent within about the last 70 minutes are deleted a little later: when somebody next sends a sound or deletes a song.</li>
+        <li>Invitations run out after 30 days, and links without an address after 7 days. A used or expired one is deleted, sometimes only when the next one is made.</li>
+        <li>Of a deleted own sound, a number and the time stay, so that your other devices delete it too.</li>
+      </ul>
+
+      <h2>Your rights, and how to use them</h2>
+      <ul>
+        <li><b>See and correct:</b> your name, username, text and picture are under Your profile, and your address is under Your account. Both are in the account menu, at the top right. You can change all but the address there.</li>
+        <li><b>Take along:</b> in the Library, a song's menu saves it as a project file with everything in it, or as WAV or MP3.</li>
+        <li><b>Delete:</b> account menu, Your account, Delete account. It deletes your online songs and their sounds, your published songs, your own sounds online, your profile, your place in the songs and bands of others with your messages there, and your sign-in.</li>
+      </ul>
+      <p>Some things stay after that: what you added to other people's songs, your name on songs they published, copies others made of your songs, and messages in songs and bands you had left before. We also keep your old account number with the time it was deleted, so that nothing comes back. Google says it can take up to 180 days until a deleted sign-in is gone from its backups.</p>
+      <p>Depending on where you live, the law may give you more rights, such as asking what is stored about you, or complaining to a data protection authority. Write to us for anything the studio can't do by itself.</p>
+
+      <h2>Bringing songs from BandLab</h2>
+      <p>The exporter runs in your own browser, on BandLab's page, with the sign-in you already have there. It sends that sign-in only to BandLab and doesn't store it. The song goes straight from one tab to the other, or into a file you save. We never get it.</p>
+
+      <h2>Splice</h2>
+      <p>If you connect your Splice account, the key to it is kept only in your browser. Searches and downloads pass through our program at Vercel, because Splice doesn't answer web pages directly. It stores and logs nothing of them. Splice sees what you search for and get. If you choose your Splice folder instead, it is only read, on your computer. We aren't partners of Splice or BandLab.</p>
+
+      <h2>Children</h2>
+      <p>You need no account to make music here. To make one you have to be at least 13, or older if your country asks for that.</p>
+
+      <h2 id="contact">Contact</h2>
+      <!--
+        CONTACT: the only place where it stands; terms.html links here. This is a public page, so whoever runs the studio
+        should put an email address here that people can write to in private, and say who is responsible.
+      -->
+      <p>Write to us at <a id="contact-link" href="https://github.com/jayp-st-author/OpenLabanda/issues">github.com/jayp-st-author/OpenLabanda/issues</a>. Everybody can read what is written there, so leave out anything private.</p>
+    </main>
+  </body>
+</html>
