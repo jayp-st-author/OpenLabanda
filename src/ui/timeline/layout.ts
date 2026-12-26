@@ -10,8 +10,8 @@ export const GROUP_HEIGHT = 32;
 export const LANE_HEIGHT = 56;
 /** The dark strip at the end of every row, which sets it apart from the next. heads.css draws the same one. */
 export const GAP = 5;
-/** On phones each track's name stands above its clips, and the clips are a little lower. */
-export const NAME_HEIGHT = 30;
+/** On phones each track's name stands above its clips, as high as a finger needs, and the clips are a little lower. */
+export const NAME_HEIGHT = 44;
 const PHONE = { track: 60, group: 44, take: 48, foot: 52 };
 /** Takes unfold under their track, with a line of buttons below the last one. */
 export const TAKE_HEIGHT = 40;

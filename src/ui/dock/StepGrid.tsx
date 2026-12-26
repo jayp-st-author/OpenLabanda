@@ -6,7 +6,7 @@ import { addRegion, barLength, mapRegions, regionEnd } from '../../model/ops.ts'
 import { useStudio } from '../../model/store.ts';
 import { formatPercent, plural } from '../format.ts';
 import { Button, IconButton, Knob, NumberField, Switch, openMenu } from '../controls.tsx';
-import { toast, transport, useTransportState } from '../session.ts';
+import { toast, transport, useTransportState, useView } from '../session.ts';
 import { PadGrid } from './PadGrid.tsx';
 import { setLoop } from './audioEdits.ts';
 import { launch, liveNow, machine, playPattern, toggleLive, usePatternPlay, withPatterns } from './pattern-play.ts';
@@ -24,8 +24,10 @@ import { Choice, type PadInfo, Pop, edit, endGesture, flash, holdNote, padsOf, u
 const LEVELS = [{ value: 'soft', label: 'Soft', velocity: 0.4 }, { value: 'medium', label: 'Medium', velocity: 0.75 }, { value: 'loud', label: 'Loud', velocity: 1 }] as const;
 const KINDS = [{ value: '16', label: '1/16' }, { value: '32', label: '1/32' }, { value: '16T', label: 'Triplet' }] as const;
 const BARS = [1, 2, 4] as const;
-/** Bars shown at once; longer clips turn pages. */
-const PAGE = 4;
+/** Bars shown at once; longer clips turn pages. On a phone one bar is already wider than the screen. */
+const PAGE = { computer: 4, phone: 1 };
+/** Pixels a finger may wander and still be a tap. */
+const SLOP = 8;
 
 let copied: { notes: Note[]; length: number } | null = null;
 let strokes = 0;
@@ -39,6 +41,8 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   const [plannedSwing, setPlannedSwing] = useState(0);
   const [linked, setLinked] = useState(true);
   const [page, setPage] = useState(0);
+  const phone = useView((v) => v.size === 'phone');
+  const perPage = phone ? PAGE.phone : PAGE.computer;
   const [lastCursor, setCursor] = useState({ row: 0, step: 0 });
   // Another pattern opens in its own step size; the level and the link setting stay as they were.
   const [shown, setShown] = useState(clip.id);
@@ -55,12 +59,12 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
 
   const length = patternLength(clip);
   const allBars = Math.max(1, Math.ceil(length / bar - 1e-3));
-  const pages = Math.ceil(allBars / PAGE);
+  const pages = Math.ceil(allBars / perPage);
   const at = Math.min(page, pages - 1);
-  const bars = Math.min(PAGE, allBars - at * PAGE);
+  const bars = Math.min(perPage, allBars - at * perPage);
   const whole = useMemo(() => stepGrid(clip.offset, allBars, bar, project.bpm, kind), [clip.offset, allBars, bar, project.bpm, kind]);
   const swing = useMemo(() => readSwing(whole, clip.notes) ?? plannedSwing, [whole, clip.notes, plannedSwing]);
-  const grid = useMemo(() => stepGrid(clip.offset + at * PAGE * bar, bars, bar, project.bpm, kind, swing), [clip.offset, at, bars, bar, project.bpm, kind, swing]);
+  const grid = useMemo(() => stepGrid(clip.offset + at * perPage * bar, bars, bar, project.bpm, kind, swing), [clip.offset, at, perPage, bars, bar, project.bpm, kind, swing]);
 
   const pads = useMemo(() => {
     const known = padsOf(track);
@@ -95,14 +99,14 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   );
 
   const stroke = useRef<{ on: boolean; key: string; last: string } | null>(null);
-  const paint = (row: number, step: number, fresh: boolean) => {
+  const paint = (row: number, step: number, hear?: typeof holdNote) => {
     const pad = pads[row];
     const s = stroke.current;
     if (!pad || !s || s.last === `${row}:${step}`) return;
     s.last = `${row}:${step}`;
     setCursor({ row, step });
     changeNotes('Draw beat', (g, notes) => setStep(g, notes, pad.pitch, step, s.on ? velocity : null), s.key);
-    if (fresh && s.on) holdNote(track.id, pad.pitch, velocity);
+    if (s.on) hear?.(track.id, pad.pitch, velocity);
   };
   const cellOf = (e: { clientX: number; clientY: number }) => {
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-step]');
@@ -117,18 +121,62 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
     const note = isOn(row, step);
     return !note || Math.abs(note.velocity - velocity) > 0.02;
   };
+  const beginStroke = (row: number, step: number, hear?: typeof holdNote) => {
+    stroke.current = { on: wants(row, step), key: `steps-${++strokes}`, last: '' };
+    paint(row, step, hear);
+  };
+  const endStroke = () => { if (stroke.current) { stroke.current = null; endGesture(); } };
+
+  /** Where each finger is. The browser scrolls up and down by itself and then takes the finger away; see touch-action in roll.css. */
+  const fingers = useRef(new Map<number, number>());
+  /** A finger on a step that may still become a tap, a line along the row or scrolling. */
+  const waiting = useRef<{ row: number; step: number; x: number; y: number } | null>(null);
   const onPointerDown = (e: PointerEvent) => {
     const hit = e.button === 0 ? cellOf(e) : null;
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+      if (e.isPrimary) fingers.current.clear();
+      fingers.current.set(e.pointerId, e.clientX);
+      endStroke();
+      waiting.current = hit && fingers.current.size === 1 ? { ...hit, x: e.clientX, y: e.clientY } : null;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
     if (!hit) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    stroke.current = { on: wants(hit.row, hit.step), key: `steps-${++strokes}`, last: '' };
-    paint(hit.row, hit.step, true);
+    beginStroke(hit.row, hit.step, holdNote);
   };
   const onPointerMove = (e: PointerEvent) => {
+    const x = fingers.current.get(e.pointerId);
+    if (x !== undefined) {
+      fingers.current.set(e.pointerId, e.clientX);
+      if (fingers.current.size > 1) {
+        // Two fingers go the same way, so following one is enough.
+        if (e.isPrimary) scroller.current!.scrollLeft -= e.clientX - x;
+        return;
+      }
+      const from = waiting.current;
+      if (from) {
+        const [along, across] = [Math.abs(e.clientX - from.x), Math.abs(e.clientY - from.y)];
+        if (Math.max(along, across) < SLOP) return;
+        waiting.current = null;
+        if (across >= along) return;
+        beginStroke(from.row, from.step, holdNote);
+      }
+    }
     const hit = stroke.current && cellOf(e);
-    if (hit) paint(hit.row, hit.step, false);
+    if (hit) paint(hit.row, hit.step);
   };
-  const onPointerUp = () => { if (stroke.current) { stroke.current = null; endGesture(); } };
+  const onPointerCancel = (e: PointerEvent) => {
+    fingers.current.delete(e.pointerId);
+    waiting.current = null;
+    endStroke();
+  };
+  const onPointerUp = (e: PointerEvent) => {
+    const tapped = waiting.current;
+    // Heard a moment later, or this same letting go would end the note.
+    if (tapped) beginStroke(tapped.row, tapped.step, (id, pitch, level) => { setTimeout(() => tapNote(id, pitch, level)); return () => {}; });
+    onPointerCancel(e);
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
     const cell = (e.target as HTMLElement).closest<HTMLElement>('[data-step]');
@@ -143,9 +191,8 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
         setCursor(next);
         table.current?.querySelector<HTMLElement>(`[data-row="${next.row}"][data-step="${next.step}"]`)?.focus();
       } else if (e.key === ' ' || e.key === 'Enter') {
-        stroke.current = { on: wants(row, step), key: `steps-${++strokes}`, last: '' };
-        paint(row, step, false);
-        onPointerUp();
+        beginStroke(row, step);
+        endStroke();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         changeNotes('Draw beat', (g, notes) => setStep(g, notes, pads[row]!.pitch, step, null));
       } else if (/^[123]$/.test(e.key)) {
@@ -164,6 +211,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   };
 
   const table = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const begin = () => {
     // The pressed button goes away, so someone using the keyboard goes on in the grid.
     if (document.activeElement?.closest('.dock-start')) requestAnimationFrame(() => table.current?.querySelector<HTMLElement>('[data-step][tabindex="0"]')?.focus());
@@ -235,10 +283,19 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
   openSound.current = (el, pad) => openMenu(el, soundMenu(track, pad), `Sound of ${pad.name}`);
   const next = Math.min(Infinity, ...track.regions.filter((r) => r.id !== clip.id && r.start >= regionEnd(clip) - 1e-6).map((r) => r.start));
   const start = !live && pads.length > 0 && begun !== clip.id && !track.regions.some((r) => r.type === 'midi' && r.notes.length > 0);
+  /** First on a phone, where the tools are one line that scrolls. */
+  const turn = pages > 1 && (
+    <>
+      <IconButton icon="chevron" className="dock-turn-left" label="Earlier bars" disabled={at === 0} onClick={() => setPage(at - 1)} />
+      <span className="num">{bars > 1 ? `Bars ${at * perPage + 1}–${at * perPage + bars}` : `Bar ${at * perPage + 1}`} of {allBars}</span>
+      <IconButton icon="chevronRight" label="Later bars" disabled={at === pages - 1} onClick={() => setPage(at + 1)} />
+    </>
+  );
   return (
     <div ref={box} className="dock-steps">
       {!start && (
         <div className="dock-tools" role="toolbar" aria-label="Step grid">
+          {phone && turn}
           <IconButton
             icon={alone ? 'stop' : 'play'} on={alone} label={alone ? 'Stop the pattern' : 'Play this pattern alone'}
             onClick={() => { if (playing && !alone) transport.stop(); playPattern(track.id, clip); }}
@@ -261,13 +318,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
           <span className="dim">Swing {formatPercent(swing)}</span>
           <span className="dock-push" />
           {loose > 0 && <Button title="Move them to the nearest step" onClick={() => changeNotes('Snap to steps', snapToSteps)}>{plural(loose, 'hit')} off the grid: snap</Button>}
-          {pages > 1 && (
-            <>
-              <IconButton icon="chevron" className="dock-turn-left" label="Earlier bars" disabled={at === 0} onClick={() => setPage(at - 1)} />
-              <span className="num">Bars {at * PAGE + 1}–{at * PAGE + bars} of {allBars}</span>
-              <IconButton icon="chevronRight" label="Later bars" disabled={at === pages - 1} onClick={() => setPage(at + 1)} />
-            </>
-          )}
+          {!phone && turn}
           {pads.length > 0 && <Pop label="Patterns">{(close) => <PatternList track={track} onPick={(d) => { close(); choosePattern(d); }} />}</Pop>}
           <Button icon="trash" disabled={!clip.notes.length} onClick={clearPattern}>Clear pattern</Button>
           <IconButton icon="copy" label="Copy pattern" onClick={copy} />
@@ -308,7 +359,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
         ))}
         {twins > 1 && <Switch label={`Change all ${twins} clips with this pattern`} checked={linked} onChange={setLinked} />}
       </div>
-      <div className="dock-grid-scroll">
+      <div ref={scroller} className="dock-grid-scroll">
         {pads.length === 0 ? <p className="dim dock-pad">Choose a drum kit for this track to get pads here.</p> : live ? <PadGrid track={liveTrack} pads={pads} /> : start ? (
           <div className="dock-start">
             <div className="dock-row">
@@ -322,14 +373,14 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
         ) : (
           <div
             ref={table} className="dock-grid" role="grid" aria-label={`Steps of ${clip.name}. Arrow keys move, Space sets a step, 1 to 3 set its level.`}
-            style={{ '--steps': steps, '--pad-color': track.color, minWidth: 210 + steps * 14 } as CSSProperties}
+            style={{ '--steps': steps, '--pad-color': track.color } as CSSProperties}
             // Clicked steps don't take the focus, so Space still plays.
             onMouseDown={(e) => { if (cellOf(e)) e.preventDefault(); }}
-            onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onKeyDown={onKeyDown}
+            onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onKeyDown={onKeyDown}
             onContextMenu={(e) => {
               e.preventDefault();
               // Holding a finger on a step is drawing.
-              if (stroke.current) return;
+              if (stroke.current || waiting.current) return;
               openMenu({ x: e.clientX, y: e.clientY }, [
                 { label: 'Copy pattern', icon: 'copy', run: copy },
                 { label: 'Paste pattern here', icon: 'bring', run: paste },
@@ -338,7 +389,7 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
               ], 'Pattern');
             }}
           >
-            <div className="dock-grid-head" aria-hidden="true"><Counts grid={grid} project={project} first={at * PAGE} /></div>
+            <div className="dock-grid-head" aria-hidden="true"><Counts grid={grid} project={project} first={at * perPage} /></div>
             {pads.map((pad, i) => (
               <Row
                 key={pad.pitch} pad={pad} index={i} trackId={track.id} grid={grid} notes={notesFor(clip.notes, pad.pitch)}
@@ -463,8 +514,8 @@ const Row = memo(function Row({ pad, index, trackId, grid, notes, cursor, count,
 }, (a, b) => a.notes === b.notes && a.grid === b.grid && a.sound === b.sound && a.pad.name === b.pad.name && a.pad.pitch === b.pad.pitch && a.cursor === b.cursor
   && a.index === b.index && a.trackId === b.trackId && a.count === b.count);
 
-function tapNote(trackId: string, pitch: number): void {
-  setTimeout(holdNote(trackId, pitch, 0.85), 150);
+function tapNote(trackId: string, pitch: number, velocity = 0.85): void {
+  setTimeout(holdNote(trackId, pitch, velocity), 150);
 }
 
 /** Open a clip in the step size most of its notes sit on. */

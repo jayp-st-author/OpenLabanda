@@ -433,6 +433,17 @@ export class ProjectDb {
     await this.remove((i) => !!i.expiredAt && i.expiredAt <= now - DAY && !open.has(i.id), open);
   }
 
+  /** Delete a new song that was saved once, when it was made, and never again. Anything else stays. */
+  async dropNew(id: Id): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      const all = await this.infos(s);
+      const info = all.find((i) => i.id === id);
+      if (!info || info.createdAt !== info.savedAt || info.deletedAt || info.assets.length || all.some((i) => i.of === id)) return;
+      s('info').delete(id);
+      s('projects').delete(id);
+    });
+  }
+
   private async remove(which: (song: Info) => boolean, open: ReadonlySet<Id>, keep?: ReadonlySet<Id>): Promise<ReadonlySet<Id>> {
     const ids = await this.transact('readwrite', async (s) => {
       const all = await this.infos(s);

@@ -49,11 +49,25 @@ const AUTOSAVE_MS = 1000;
 
 // --- Saving ---------------------------------------------------------------------------------
 
+/** New songs nobody has touched yet, noted for this tab so that a reload doesn't forget it. */
+const untouched = (id: Id): string => `openlab:new:${id}`;
+/** From now on this song stays in the Library, whatever is in it. */
+export function keepSong(id: Id): void { try { sessionStorage.removeItem(untouched(id)); } catch { /* Nothing was noted either. */ } }
+/** On the way out of a new song in which nothing was done: it leaves no "Untitled song" behind. */
+async function dropUntouched(project: Project): Promise<void> {
+  try { if (!sessionStorage.getItem(untouched(project.id))) return; } catch { return; }
+  keepSong(project.id);
+  if (JSON.stringify({ ...newProject(), id: project.id }) === JSON.stringify(project)) await db.dropNew(project.id).catch(console.error);
+}
+
 let timer = 0;
 let saving: Promise<void> | null = null;
+/** Takes away the message that the song couldn't be saved. */
+let savedAgain = (): void => {};
 
 useStudio.subscribe((s, old) => {
   if (s.project === old.project || !s.dirty || useApp.getState().screen !== 'studio') return;
+  keepSong(s.project.id);
   if (useApp.getState().save !== 'saving') useApp.setState({ save: 'waiting' });
   clearTimeout(timer);
   timer = window.setTimeout(() => void saveNow(), AUTOSAVE_MS);
@@ -76,7 +90,7 @@ async function write(): Promise<void> {
       useApp.setState({ save: 'failed' });
       console.error(e);
       const bin = await db.deleted().catch(() => null);
-      toast({
+      savedAgain = toast({
         text: (e as Error).message, tone: 'error',
         actions: [
           ...(bin?.songs.length ? [{ label: 'Empty deleted songs', run: () => emptyDeleted(bin.songs.length, saveNow) }] : []),
@@ -85,6 +99,7 @@ async function write(): Promise<void> {
       });
       return;
     }
+    savedAgain();
     useApp.setState({ savedAt: Date.now() });
     soundsSaved(sounds);
     useStudio.getState().markSaved(project);
@@ -183,6 +198,8 @@ export async function settled(): Promise<boolean> {
 /** Show a song. `sounds` are files the storage doesn't have yet; then the song is saved at once. `decoded` has some of them loaded already. */
 export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blob>, decoded?: AudioStore): Promise<void> {
   if (!await settled()) throw new Error('The song you are working on stays open, so nothing in it is lost. The other one was not opened.');
+  const left = useStudio.getState().project;
+  if (useApp.getState().screen === 'studio' && left.id !== project.id) void dropUntouched(left);
   sharing.closing();
   transport.stop();
   transport.seek(0);
@@ -207,7 +224,9 @@ export async function openProject(project: Project, sounds?: ReadonlyMap<Id, Blo
 /** What comes right after an empty song has opened. Filled in by the app: the question what to begin with. */
 export const beginning = { ask: (): void => {} };
 export async function newSong(): Promise<void> {
-  await openProject(newProject(), new Map());
+  const project = newProject();
+  try { sessionStorage.setItem(untouched(project.id), '1'); } catch { /* Then it stays in the Library. */ }
+  await openProject(project, new Map());
   beginning.ask();
 }
 export async function openSaved(id: Id): Promise<void> {
@@ -226,10 +245,12 @@ export async function closeSong(): Promise<void> {
   player.preview(null);
   const released = held?.release();
   held = null;
+  // Begun before the Library shows, so its list comes after this.
+  const dropped = dropUntouched(useStudio.getState().project);
   useApp.setState({ screen: 'start', interrupted: [] });
   useStudio.getState().open(newProject());
   // Only now is it certain that undo can't bring back a sound the saved songs no longer use.
-  await released;
+  await Promise.all([released, dropped]);
   await db.collect().catch(console.error);
 }
 
@@ -276,6 +297,7 @@ export async function restoreVersion(versionId: Id): Promise<void> {
 }
 export async function duplicateSong(): Promise<void> {
   if (!await settled()) return;
+  keepSong(useStudio.getState().project.id);
   await openProject(await db.duplicate(useStudio.getState().project.id));
   toast({ text: 'This is the copy. The original is in your Library.' });
 }

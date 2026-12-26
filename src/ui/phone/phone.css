@@ -91,11 +91,9 @@ html[data-size='phone'] {
   .lanes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
   .lanes > div { position: relative; }
   .lane-name {
-    position: absolute; left: 0; display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 64px; height: 30px; padding: 0 12px 0 10px;
+    position: absolute; left: 0; display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 64px; height: 44px; padding: 0 12px 0 10px;
     background: none; border: 0; border-left: 5px solid var(--track); font-size: 15px; font-weight: 500; pointer-events: auto;
   }
-  /* 44 pixels high, reaching over the end of the lane above. */
-  .lane-name::after { content: ''; position: absolute; inset: -13px 0 -1px; }
   .lane-name > span { padding-block: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lane-name.selected > span { text-decoration: underline; text-decoration-color: var(--lamp); text-decoration-thickness: 2px; text-underline-offset: 4px; }
   .lane-name.muted > span { color: var(--dim); }
@@ -164,13 +162,24 @@ html[data-size='phone'] {
   .dock-tuning > section { width: 100%; max-width: 420px; }
   .dock-tiles .none { min-height: 44px; }
   .dock-wave { flex: none; height: 130px; }
-  .dock-handle::before { content: ''; position: absolute; inset: 0 -16px; }
-  .dock-handle-fade-in::before, .dock-handle-fade-out::before { inset: -8px -18px -26px; }
+  .dock-handle::before { content: ''; position: absolute; inset: 0 -18px; }
+  .dock-handle-fade-in::before, .dock-handle-fade-out::before { inset: -4px -18px -32px; }
+  /* One line that scrolls, so the steps keep their room. */
+  .dock-steps > .dock-tools { flex-wrap: nowrap; overflow-x: auto; }
+  .dock-slot button { min-width: 44px; height: 44px; }
+  .dock-grid { --pads: 128px; --step: 36px; }
+  .dock-grid-row { height: 44px; }
   .dock-sound { flex-direction: column; overflow: auto; }
   .dock-picker { width: auto; height: 220px; border-right: 0; border-bottom: 1px solid var(--line); }
   .dock-instrument { flex: none; }
   .mastering { width: auto; }
 }
+
+/* In a song, messages stand over the tabs or the open panel, so what was just recorded or added stays in sight. While typing they stay above. */
+html[data-size='phone']:not([data-keyboard]):has(.studio) .toasts:not(.ctl-dialog > *) {
+  inset: auto calc(8px + var(--right)) calc(73px + var(--down)) calc(8px + var(--left));
+}
+html[data-size='phone'][data-side]:not([data-keyboard]):has(.studio) .toasts:not(.ctl-dialog > *) { bottom: calc(8px + var(--down)); }
 
 /* On its side: one row above, and tabs and sheet beside the timeline, so the clips get the height. */
 html[data-size='phone'][data-side] {

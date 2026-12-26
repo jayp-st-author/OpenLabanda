@@ -11,7 +11,7 @@ import type { Kept } from '../../share/session.ts';
 import { usedAssets } from '../../storage/validate.ts';
 import { edit, song } from '../actions.ts';
 import { db, syncPlayer, toast, transport, useTransportState } from '../session.ts';
-import { openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
+import { keepSong, openProject, openSaved, saveNow, sharing, useApp } from '../song.ts';
 import { keepFile, unsavedSounds } from '../sounds.ts';
 import { messageOf, toastError } from '../toast.ts';
 import { keep, type Link, type Outgoing } from './keep.ts';
@@ -516,6 +516,7 @@ export async function putOnline(): Promise<void> {
   if (!me || now) return;
   await saveNow();
   const project = song();
+  keepSong(project.id);
   for (const id of usedAssets(project)) {
     if (!await localSound(id)) throw new Error(`The sound "${project.assets[id]?.name ?? id}" is missing, so others couldn't hear the song. Add the file again or remove its clips.`);
   }
