@@ -31,7 +31,7 @@ export interface TrackInput {
 /** `direct` is the input as it is, `effects` sends it through the effects of its track. Recordings are always dry. */
 export type Monitoring = 'off' | 'direct' | 'effects';
 
-/** The input chosen last is also that of tracks that never got one of their own. */
+/** The input chosen last is also that of new tracks. */
 interface Input extends TrackInput {
   /** The tracks that R records onto. */
   armed: readonly Id[];
@@ -215,9 +215,11 @@ export function setMonitoring(trackIds: readonly Id[], value: Monitoring): void 
 /** Choose where a track records from. Only while nothing is being recorded. */
 export async function setTrackInput(trackId: Id, input: TrackInput): Promise<void> {
   if (useTransportState.getState().recording) throw new Error('Stop recording before changing the input.');
-  useInput.setState(({ tracks: { [trackId]: _, ...others } }) => ({
-    ...input, tracks: Object.fromEntries([...Object.entries(others), [trackId, input]].slice(-REMEMBERED)),
-  }));
+  useInput.setState(({ deviceId, channels, tracks: { [trackId]: _, ...others } }) => {
+    // The tracks that are there already keep the input they show, also when nobody chose it.
+    const shown = song().tracks.flatMap((t) => (t.kind === 'audio' && t.id !== trackId && !others[t.id] ? [[t.id, { deviceId, channels }] as const] : []));
+    return { ...input, tracks: Object.fromEntries([...Object.entries(others), ...shown, [trackId, input] as const].slice(-REMEMBERED)) };
+  });
   remember();
   if (recorders().some((r) => r.isOpen)) await openInput();
 }
@@ -242,7 +244,8 @@ export async function arm(track: Track | null, add = useInput.getState().several
   if (!audioArmed()) closeInputs();
   try {
     if (audioArmed()) await openInput();
-    if (track && track.kind !== 'audio' && next.includes(track.id)) await startMidi();
+    // The browser may ask first. Letter keys and screen keys don't wait for the answer, and nor does recording.
+    if (track && track.kind !== 'audio' && next.includes(track.id)) startMidi().catch(toastError);
   } catch (e) {
     if (track?.kind === 'audio' && useInput.getState().armed.includes(track.id)) {
       setArmed(useInput.getState().armed.filter((id) => id !== track.id));

@@ -11,6 +11,8 @@ export interface Pass {
 
 /** A pass over the loop has to hold at least this share of it to be worth keeping. */
 const WORTH_KEEPING = 0.1;
+/** Seconds into the next round at which Stop may just have been pressed late. */
+const LATE = 0.5;
 /** Finer than a sample. */
 const round = (seconds: number): number => Math.round(seconds * 1e5) / 1e5;
 
@@ -56,7 +58,11 @@ export function arrange(passes: Pass[], loopStarts: Iterable<number>): Arrangeme
   }
   const start = Math.min(...later.map((p) => p.start));
   const length = Math.max(...passes.map((p) => p.start + p.length)) - start;
-  const takes = passes.filter((p) => p.start + p.length - Math.max(p.start, start) >= length * WORTH_KEEPING);
+  const inLoop = (p: Pass) => p.start + p.length - Math.max(p.start, start);
+  const long = passes.filter((p) => inLoop(p) >= length * WORTH_KEEPING);
+  // Shorter ones stay where nothing else was recorded.
+  const covered = (p: Pass) => long.some((q) => q.start <= Math.max(p.start, start) + 1e-3 && q.start + q.length >= p.start + p.length - 1e-3);
+  const takes = passes.filter((p) => long.includes(p) || (!covered(p) && (p === first ? inLoop(p) >= 0.05 : p.length > LATE)));
   // What was recorded on the way to the loop.
   const before = first.start < start ? [{ ...first, length: start - first.start }] : [];
   if (takes.length > 1) return { clips: before, takes, start, length };

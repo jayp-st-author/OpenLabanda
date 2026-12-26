@@ -94,6 +94,15 @@ test('a take is only used where it has sound, and a join moves only that far', (
   expect(alone.map((r) => [r.assetId, +r.start.toFixed(3), +regionEnd(r).toFixed(3)])).toEqual([[B, 11, 13]]);
 });
 
+test('a take beyond the clips can be chosen, all of it or a part', () => {
+  const later = { ...p, assets: { ...p.assets, [B]: { ...p.assets[B]!, takeAt: 6 } } };
+  const spans = (q: Project) => clips(q).map((r) => [r.assetId, +r.start.toFixed(3), +regionEnd(r).toFixed(3), +r.offset.toFixed(3)]);
+  expect(spans(chooseTake(later, comp(later), B))).toEqual([[A, 10, 14, 0], [B, 16.01, 17.99, 0.01]]);
+  expect(spans(chooseTake(later, comp(later), B, 16.5, 17))).toEqual([[A, 10, 14, 0], [B, 16.5, 17, 0.5]]);
+  expect(chooseTake(later, comp(later), B, 11, 12)).toBe(later);
+  expect(spans(onlyTake(later, comp(later), B))).toEqual([[B, 16, 18, 0]]);
+});
+
 test('a deleted take leaves the song and gives its place to the others', () => {
   const q = chooseTake(p, comp(), B, 11.5, 12.5);
   const gone = deleteTake(q, comp(q), B);
