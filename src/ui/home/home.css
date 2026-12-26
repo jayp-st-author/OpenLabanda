@@ -48,6 +48,7 @@
 
 .home-invite { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; padding: 16px 0; }
 .home-invite h2 { font-size: 30px; }
+.home-invite h3 { font-size: 20px; margin-top: 20px; }
 .home-invite > * { max-width: 56ch; }
 
 .home-player { display: flex; align-items: center; gap: 12px; padding: 8px 24px; background: var(--panel); border-top: 1px solid var(--line); }

@@ -17,14 +17,15 @@ const ownLink = () => bookmarklet(location.origin + location.pathname);
 // React refuses javascript: links, so the address is set on the element itself.
 const setLink = (a: HTMLAnchorElement | null) => { if (a) a.href = ownLink(); };
 
-export function SendToOpenLabanda() {
+/** `quiet`: something else on the page is what most people press. */
+export function SendToOpenLabanda({ quiet = false }: { quiet?: boolean }) {
   // Phones have no bookmarks bar to drag it to.
   return useView((v) => v.size) === 'phone' ? (
     <p className="send">This way needs a computer. Bring your songs over there, choose Export project file in a song's menu, and open that file on this device.</p>
-  ) : <Bookmark />;
+  ) : <Bookmark quiet={quiet} />;
 }
 
-function Bookmark() {
+function Bookmark({ quiet }: { quiet: boolean }) {
   const [clicked, setClicked] = useState(false);
   const copy = () => navigator.clipboard.writeText(ownLink()).then(
     () => toast({ text: 'Copied. Add a bookmark in your browser and paste this as its address.' }), toastError,
@@ -45,7 +46,7 @@ function Bookmark() {
             )}
           </div>
         </li>
-        <li><Button primary large onClick={() => void openBandlab()}>Open BandLab</Button></li>
+        <li><Button primary={!quiet} large onClick={() => void openBandlab()}>Open BandLab</Button></li>
         <li>Click <b>Send to OpenLabanda.Studio</b> in the bookmarks bar there. All your songs then come into this tab by themselves, and you can go on working here.</li>
       </ol>
       <p className="dim send-terms">Just one song? Open it in BandLab's studio and click the bookmark there.</p>
