@@ -156,6 +156,8 @@ export class Computer {
       // Fetched now, or every tab would get the copy of the one that was opened last.
       await tab.app.api.client();
       tab.off = tab.app.session.watchOnline();
+      // As the window for signing in does.
+      await tab.app.session.warmUp();
     });
     return tab;
   }

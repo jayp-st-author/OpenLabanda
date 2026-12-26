@@ -12,7 +12,7 @@ const line = vi.hoisted(() => {
   const on = new Map<string, { tell(value: unknown): void; refuse(): void }>();
   return { on, fb: { ref: (_: unknown, path: string) => path, query: (path: string) => path, orderByChild() {}, limitToLast() {}, serverTimestamp: () => 'now', onValue: (path: string, tell: (x: { val(): unknown }) => void, refuse: () => void) => { on.set(path, { tell: (value) => tell({ val: () => value }), refuse }); return () => { on.delete(path); }; } } };
 });
-vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), signInAgain: vi.fn(), hasPassword: vi.fn(async () => true), forgotPassword: vi.fn(), signOut: vi.fn(), watchPerson: vi.fn(async () => () => {}) }));
+vi.mock('../src/online/auth.ts', () => ({ ...auth, google: vi.fn(), signInAgain: vi.fn(), hasPassword: vi.fn(async () => true), forgotPassword: vi.fn(), signOut: vi.fn(), ready: vi.fn(async () => {}), watchPerson: vi.fn(async () => () => {}) }));
 vi.mock('../src/online/client.ts', () => ({
   ask: async (what: string, about: unknown) => { answers.asked.push([what, about]); const it = answers.of[what] ?? []; if (it instanceof Error) throw it; return it; }, read: async (path: string) => answers.at[path] ?? null, write: async (values: unknown) => { answers.asked.push(['write', values]); }, client: async () => ({ fb: line.fb, db: {} }), holdLine: () => () => {}, person: async () => ({ uid: 'a0', reload: async () => {}, getIdToken: async () => 'token' }),
   Refused: class extends Error { constructor(message: string, readonly status: number) { super(message); } }, DENIED: 'private',

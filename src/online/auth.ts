@@ -3,6 +3,11 @@ import { client, person } from './client.ts';
 
 const home = () => new URL('.', location.href).href;
 
+/** Once this is through, `google` opens its window right from the press, which browsers insist on. */
+export async function ready(): Promise<void> {
+  const { auth } = await client();
+  await auth.authStateReady();
+}
 export async function google(): Promise<void> {
   const { fb, auth } = await client();
   await fb.signInWithPopup(auth, new fb.GoogleAuthProvider());

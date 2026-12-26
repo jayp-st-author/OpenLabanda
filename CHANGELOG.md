@@ -107,6 +107,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Changed
 
+- Without an account, your visit no longer has anything to do with Google. The part for signing in loads only when you open Sign in, Share, an invitation or a link to a published song, or when you are signed in.
 - Track rows are easier to tell apart: a dark gap after each one, and a hint of the track's colour over the whole row, a little stronger on the chosen track. The grid ends at the last track.
 - Imported tracks that play with OpenLabanda.Studio's own sounds are closer to BandLab's. Measured on 53 tracks of six real songs: drums are off by 2.6 dB in loudness and 5.5 in tone, which was 5.6 and 8.4; instruments by 1.6 and 4.6, which was 1.8 and 5.0. For that, the Studio, Rock, Dusty and House kits, Tine Electric Piano, Zither, Boom Bass, Synth Bass and Pizzicato Strings changed, so your own songs with them sound a little different. BandLab's Atlanta kits now play with the Trap Kit, and rap tuning is closer. For the last two, import the song again.
 - Auto Wah sways as far as BandLab's, a quarter of before, and begins at the same point. Songs that use it sound different.
