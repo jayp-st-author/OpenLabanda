@@ -125,6 +125,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 ### Fixed
 
 - Writing fader, pan, send and effect moves as automation while the song plays keeps the whole move. Only its last point stayed before. The fader follows your hand, and what was there before the move stays as it was.
+- The browser's Back takes an open dialog, such as Export, away together with the song.
 - Going through the tracks with the Tab key moves the timeline along. The names could slide away from their clips before.
 - Record with no track chosen makes a track and records on it at once. Before, it only made the track.
 - Recording on an instrument track starts at once, also while the browser still asks whether it may use MIDI. A MIDI keyboard joins in when you allow it.
