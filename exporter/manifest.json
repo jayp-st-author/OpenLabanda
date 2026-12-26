@@ -1,9 +1,11 @@
 {
   "manifest_version": 3,
   "name": "OpenLabanda.Studio exporter",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Brings your own BandLab projects to OpenLabanda.Studio. Not affiliated with BandLab.",
+  "icons": { "128": "icon-128.png" },
   "permissions": ["activeTab", "scripting"],
+  "content_scripts": [{ "matches": ["https://www.bandlab.com/*"], "js": ["quiet.js", "openlabanda-exporter.js"], "world": "MAIN" }],
   "action": { "default_title": "Bring this song, or your whole Library, to OpenLabanda.Studio" },
   "background": { "service_worker": "background.js", "scripts": ["background.js"] },
   "minimum_chrome_version": "121",

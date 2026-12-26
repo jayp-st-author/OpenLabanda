@@ -100,6 +100,8 @@ One dialog, from the Library and from the song menu, with three tabs: Your range
 
 The home page, and where the logo leads from everywhere. At the left All songs, From BandLab, your bands (once working together is switched on) and Deleted songs; on phones these are a row above the list, without icons, and go on in a second line when there are many. Bring my BandLab songs is below them, and on phones at the top of From BandLab. Voice training comes last. Each song is one row: its picture, or its tracks drawn small when it has none, the name, and below it where it comes from, the people, the last change, length, tempo and key. A click opens it, the button on the picture plays it, and the three dots hold everything else. The song changed last comes first; one that came from BandLab keeps BandLab's date until you change it. No feed, no trends, nobody else's songs.
 
+Songs that come over from BandLab show in one strip at the top of the list: how many are here, Stop, and what failed and why. Everything else stays in use, and the strip can be closed at the end.
+
 With no songs yet the page shows how to bring them over, in three steps, and says plainly that BandLab's free accounts lose Studio on January 22, 2027.
 
 Every song has an address of its own (`#song/…`), and so has each part of the Library. A band's page sits between the Library and a song in the browser's history.

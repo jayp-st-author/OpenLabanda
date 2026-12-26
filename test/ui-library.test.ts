@@ -6,13 +6,17 @@ import type { Original } from '../src/storage/db.ts';
 import { FakeDb } from './fixtures/fake-db.ts';
 import { twoTabs } from './fixtures/two-tabs.ts';
 
+const { locks } = navigator;
 Object.assign(globalThis, { location: { origin: '', pathname: '' } });
 Object.assign(Stand.prototype, { showModal() {}, close() {} });
 const { db } = await import('../src/ui/session.ts');
+const { useToasts } = await import('../src/ui/toast.ts');
 const { closeDialog, DialogHost } = await import('../src/ui/dialogs/ask.tsx');
 const { Home } = await import('../src/ui/home/Home.tsx');
-const { LibraryScreen, receiveSongs } = await import('../src/ui/library.tsx');
-const { useApp } = await import('../src/ui/song.ts');
+const { LibraryStrip, openBandlab, receiveSongs } = await import('../src/ui/library.tsx');
+const { closeSong, openSaved, sharing, useApp } = await import('../src/ui/song.ts');
+const { bringSongs } = await import('../src/ui/dialogs/ImportDialogs.tsx');
+const strip = () => show(LibraryStrip, { showBookmark() {} });
 
 const BANDLAB = 'https://www.bandlab.com';
 const songs = ['One', 'Two', 'Three'].map((title, i) => ({ revisionId: `made-up-${i}`, title }));
@@ -25,8 +29,8 @@ beforeEach(() => {
   } });
   vi.stubGlobal('navigator', undefined);
   Object.assign(db, { db: null });
-  localStorage.removeItem('openlab:library');
-  useApp.setState({ library: null, notice: '', busy: null, screen: 'start' });
+  for (const key of ['library', 'brought', 'deleted']) localStorage.removeItem(`openlab:${key}`);
+  useApp.setState({ library: null, asking: null, notice: '', busy: null, screen: 'start' });
 });
 afterEach(() => { closeAll(); vi.restoreAllMocks(); });
 
@@ -41,33 +45,32 @@ function open() {
 }
 const manifest = { format: 'openlab-bandlab-export', version: 1, title: 'x' };
 const later = async () => { await new Promise((r) => setTimeout(r, 30)); await settle(); };
-const states = (screen: ReturnType<typeof show>) => screen.all('li').map((li) => attribute(li, 'className'));
+const states = () => useApp.getState().library!.songs.map((s) => s.state);
 
-it('shows each song\'s state, speaks once for a song, and ends with what is here', async () => {
+it('shows how far it is in one strip, speaks once for a song, and ends with what is here and what isn\'t', async () => {
   const p = open();
-  const screen = show(LibraryScreen, {});
+  const screen = strip();
   expect(p.addresses).toEqual(['/studio/']);
   expect(screen.text()).toContain('Waiting for BandLab\'s tab');
-  expect(focused.el, 'the heading').toBe(screen.get('Bringing your songs over'));
   p.say({ type: 'library', songs });
   await expect.poll(() => p.heard('have')).toBe(1);
   await later();
-  expect(states(screen)).toEqual(['waiting', 'waiting', 'waiting']);
+  expect(states()).toEqual(['waiting', 'waiting', 'waiting']);
   p.say({ type: 'begin', revisionId: 'made-up-0', part: 'project', manifest, revision: { name: 'One' }, total: 2 });
   p.say({ type: 'file', path: 'samples/a.wav', blob: new Blob(['x']) });
   await later();
-  expect(states(screen)).toEqual(['coming', 'waiting', 'waiting']);
+  expect(states()).toEqual(['coming', 'waiting', 'waiting']);
   const [status, ...others] = screen.all('[role=status]');
-  expect([status!.fiber.props.children, others.length]).toEqual(['Song 1 of 3: One', 0]);
+  expect([status!.fiber.props.children, others.length]).toEqual(['0 of 3 songs: One', 0]);
   expect(attribute(screen.all('[role=progressbar]')[0]!, 'aria-valuenow')).toBe(8);
-  expect(attribute(screen.all('a')[0]!, 'target')).toBe('_blank');
   p.say({ type: 'end', problems: [], files: { samples: { a: 'samples/a.wav' }, renders: {}, mixdown: null } });
   await expect.poll(() => p.heard('saved')).toBe(1);
   await expect.poll(() => useApp.getState().library!.songs[0]!.state).toBe('ready');
   // The second couldn't be read, so the third is next.
   p.say({ type: 'begin', revisionId: 'made-up-2', part: 'project', manifest, revision: { name: 'Three' }, total: 1 });
   await later();
-  expect(states(screen)).toEqual(['ready', 'failed', 'coming']);
+  expect(states()).toEqual(['ready', 'failed', 'coming']);
+  expect(screen.text()).toContain('1 of 3 songs: Three');
   p.say({ type: 'end', problems: [], files: {} });
   await expect.poll(() => p.heard('saved')).toBe(2);
   p.say({ type: 'library-end', stopped: null, failed: [{ revisionId: 'made-up-1', title: 'Two', reason: 'It is gone.' }] });
@@ -75,8 +78,8 @@ it('shows each song\'s state, speaks once for a song, and ends with what is here
   await later();
   expect(screen.text()).toContain('2 of 3 songs are here');
   expect(screen.text()).toMatch(/Two\s+Needs another try\s+It is gone\./);
-  expect(focused.el).toBe(screen.get('2 of 3 songs are here'));
-  fire(screen.get('Show my songs'), 'onClick');
+  expect(screen.text()).toContain('1 song to look at');
+  fire(screen.get('Close'), 'onClick');
   expect(screen.text()).toBe('');
   const start = show(Home, { openFiles: () => {} });
   await later();
@@ -85,7 +88,7 @@ it('shows each song\'s state, speaks once for a song, and ends with what is here
 
 it('stops, and the Library says how far it came until that is dismissed', async () => {
   const p = open();
-  const screen = show(LibraryScreen, {});
+  const screen = strip();
   p.say({ type: 'library', songs });
   await expect.poll(() => p.heard('have')).toBe(1);
   p.say({ type: 'begin', revisionId: 'made-up-0', part: 'project', manifest, revision: {}, total: 1 });
@@ -232,4 +235,254 @@ it('offers to bring BandLab songs under one name: in the list, in the Import men
   expect([called(next).length, inList(next)]).toEqual([1, ['Deleted songs', BRING, 'Voice training']]);
   const items = (next.get('Import').fiber.parent!.props.items as () => { label: string }[])();
   expect(items.map((i) => i.label)).toEqual([BRING, 'Open a file', 'Master finished files']);
+});
+
+/** The studio with BandLab's tab opened from it. */
+function opened() {
+  const t = twoTabs();
+  const addresses: string[] = [];
+  const win = Object.assign(t.openlab.self, { opener: null, open: (to: string) => { addresses.push(to); return t.bandlabHandle; } }) as unknown as Window;
+  const heard = (type: string) => t.log.filter(({ data }) => data.type === type).length;
+  const say = (data: object) => t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...data });
+  return { t, win, addresses, heard, say };
+}
+const send = (p: ReturnType<typeof opened>, n: number) => {
+  p.say({ type: 'begin', revisionId: `made-up-${n}`, part: 'project', manifest, revision: { name: songs[n]!.title }, total: 1 });
+  p.say({ type: 'end', problems: [], files: {} });
+};
+
+it('opens BandLab, waits for the bookmark there, and brings songs in while one of them is open', async () => {
+  vi.stubGlobal('navigator', {});
+  const p = opened();
+  const start = show(Home, { openFiles: () => {} });
+  const over = openBandlab(p.win);
+  expect(p.addresses).toEqual(['https://www.bandlab.com/library/projects/recent']);
+  await later();
+  expect(start.text()).toContain('Press the bookmark in BandLab\'s tab. Everything else happens by itself.');
+  expect(start.find('Show the bookmark') && start.find('Cancel') && true).toBe(true);
+  p.say({ type: 'hello' });
+  await expect.poll(() => p.heard('ready')).toBe(1);
+  p.say({ type: 'library', auto: true, songs });
+  await expect.poll(() => p.heard('have')).toBe(1);
+  send(p, 0);
+  await expect.poll(async () => { await later(); return start.all('button').some((b) => b.words.startsWith('One')); }).toBe(true);
+  await openSaved((await db.list())[0]!.id);
+  expect(useApp.getState().screen).toBe('studio');
+  send(p, 1);
+  await expect.poll(() => p.heard('saved')).toBe(2);
+  expect(p.heard('cancel')).toBe(0);
+  await closeSong();
+  send(p, 2);
+  await expect.poll(() => p.heard('saved')).toBe(3);
+  p.say({ type: 'library-end', stopped: null, failed: [] });
+  await over;
+  await later();
+  expect((await db.list()).map((s) => s.name).sort()).toEqual(['One', 'Three', 'Two']);
+  expect(start.text()).toContain('3 songs came over from BandLab.');
+  expect(localStorage.getItem('openlab:brought')).not.toBeNull();
+
+  // The next time only what is new counts.
+  const next = opened();
+  void openBandlab(next.win);
+  await later();
+  next.say({ type: 'hello' });
+  await expect.poll(() => next.heard('ready')).toBe(1);
+  next.say({ type: 'library', auto: true, songs: [{ revisionId: 'made-up-9', title: 'Nine' }, ...songs] });
+  await expect.poll(async () => { await later(); return start.text(); }).toContain('1 new song, the others are here already.');
+  fire(start.get('Stop'), 'onClick');
+  await expect.poll(() => next.heard('cancel')).toBe(1);
+});
+
+it('waits again when BandLab\'s tab goes to another page, and says so when it is gone', async () => {
+  const p = opened();
+  const screen = strip();
+  void openBandlab(p.win);
+  await later();
+  p.say({ type: 'hello' });
+  await expect.poll(() => p.heard('go')).toBe(1);
+  await expect.poll(() => p.heard('ready')).toBe(1);
+  p.say({ type: 'cancel', why: 'left' });
+  await expect.poll(async () => { await later(); return screen.text(); }).toContain('Press the bookmark');
+  p.say({ type: 'hello' });
+  await expect.poll(() => p.heard('go')).toBe(2);
+  await expect.poll(() => p.heard('ready')).toBe(2);
+  p.say({ type: 'cancel', why: 'left' });
+  await later();
+  p.t.bandlab.self.closed = true;
+  p.t.openlab.tick();
+  await later();
+  expect(screen.text()).toContain('BandLab\'s tab was closed');
+  fire(screen.get('Close'), 'onClick');
+  expect(screen.text()).toBe('');
+});
+
+it('answers another press in BandLab\'s tab on every screen for as long as that tab is there', async () => {
+  vi.stubGlobal('navigator', {});
+  const p = opened();
+  const screen = strip();
+  void openBandlab(p.win);
+  await later();
+  /** One round, which finds these songs. */
+  const round = async (n: number, numbers: number[]) => {
+    p.say({ type: 'hello', quiet: false });
+    await expect.poll(() => p.heard('go')).toBe(n);
+    await expect.poll(() => p.heard('ready')).toBe(n);
+    p.say({ type: 'library', auto: true, songs: numbers.map((i) => songs[i]) });
+    await expect.poll(() => p.heard('have')).toBe(n);
+  };
+  const end = async () => {
+    p.say({ type: 'library-end', stopped: null, failed: [] });
+    await expect.poll(() => useApp.getState().library?.isOver).toBe(true);
+  };
+  await round(1, [0]);
+  send(p, 0);
+  await end();
+  // The extension greets on every page that loads, and nobody asked for more.
+  p.say({ type: 'hello', quiet: true });
+  await later();
+  expect([p.heard('go'), useApp.getState().asking]).toEqual([1, null]);
+
+  await openSaved((await db.list())[0]!.id);
+  await round(2, [1, 0]);
+  p.say({ type: 'hello', quiet: false });
+  await later();
+  expect(p.heard('go'), 'one at a time').toBe(2);
+  send(p, 1);
+  await end();
+  expect([useApp.getState().screen, (await db.list()).map((s) => s.name).sort()]).toEqual(['studio', ['One', 'Two']]);
+  await closeSong();
+
+  // Also after Stop, and after Cancel while it waited.
+  await round(3, [2]);
+  await later();
+  fire(screen.get('Stop'), 'onClick');
+  await expect.poll(() => useApp.getState().library).toBeNull();
+  await round(4, [2]);
+  p.say({ type: 'cancel', why: 'left' });
+  await expect.poll(async () => { await later(); return screen.text(); }).toContain('Press the bookmark');
+  fire(screen.get('Cancel'), 'onClick');
+  p.say({ type: 'hello', quiet: true });
+  await later();
+  expect(p.heard('go')).toBe(4);
+  await round(5, [2]);
+  await end();
+
+  p.t.bandlab.self.closed = true;
+  p.t.openlab.tick();
+  await later();
+  expect([useApp.getState().asking, p.t.openlab.isQuiet()], 'nothing to say about it').toEqual([null, true]);
+});
+
+it('shows the bookmark first, and goes straight to BandLab once something came over with it', async () => {
+  const open = vi.fn(() => null);
+  Object.assign(globalThis, { open });
+  const dialog = show(DialogHost, {});
+  bringSongs();
+  refresh();
+  expect([open.mock.calls.length, dialog.text().includes('Use files instead')]).toEqual([0, true]);
+  closeDialog();
+  localStorage.setItem('openlab:brought', '1');
+  bringSongs();
+  refresh();
+  expect([open.mock.calls.length, dialog.text(), useApp.getState().asking]).toEqual([1, '', null]);
+});
+
+it('a full localStorage costs no song', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const set = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); });
+  const p = open();
+  p.say({ type: 'library', songs: [songs[0]] });
+  await expect.poll(() => p.heard('have')).toBe(1);
+  p.say({ type: 'begin', revisionId: 'made-up-0', part: 'project', manifest, revision: { name: 'One' }, total: 1 });
+  p.say({ type: 'end', problems: [], files: {} });
+  await expect.poll(() => p.heard('saved')).toBe(1);
+  p.say({ type: 'library-end', stopped: null, failed: [] });
+  await p.done;
+  expect(set).toHaveBeenCalled();
+  expect([(await db.list()).map((s) => s.name), useApp.getState().library!.isOver]).toEqual([['One'], true]);
+});
+
+it('hears the bookmark at once, whatever a newer version of the studio is doing', async () => {
+  vi.stubGlobal('navigator', { serviceWorker: { controller: {}, getRegistration: () => new Promise(() => {}) } });
+  const p = opened();
+  void openBandlab(p.win);
+  p.say({ type: 'hello' });
+  await expect.poll(() => p.heard('go')).toBe(1);
+  await expect.poll(() => p.heard('ready')).toBe(1);
+  p.say({ type: 'cancel' });
+  await expect.poll(() => useApp.getState().notice).toContain('stopped in BandLab');
+});
+
+it('a song that is being opened isn\'t replaced, and one that is being replaced opens as it is then', async () => {
+  vi.stubGlobal('navigator', { locks });
+  await waiting(['One']);
+  const make = async (name: string) => {
+    const original = (await db.original('made-up-0'))!;
+    await db.saveMade({ ...newProject(name), id: original.project ?? 'the-song', masterVolume: 0.5 }, original);
+  };
+  await make('One');
+  const load = vi.spyOn(db, 'load');
+  const volume = async () => (await db.load('the-song')).masterVolume;
+  const again = async (masterVolume: number) => {
+    const original = (await db.original('made-up-0'))!;
+    await db.saveMade({ ...await db.load('the-song'), masterVolume }, original);
+  };
+  // Read, but not on the screen yet.
+  const online = vi.spyOn(sharing, 'load').mockImplementation(async () => { await again(0.6); return null; });
+  await openSaved('the-song');
+  expect(await volume()).toBe(0.5);
+  await closeSong();
+  online.mockResolvedValue(null);
+  await again(0.7);
+  expect(await volume(), 'closed, so it is free').toBe(0.7);
+
+  let done = () => {};
+  const over = locks.request('openlab-song-the-song', { mode: 'shared' }, () => new Promise<void>((r) => { done = r; }));
+  load.mockClear();
+  useToasts.setState({ toasts: [] });
+  const [first, second] = [openSaved('the-song'), openSaved('the-song')];
+  await new Promise((r) => setTimeout(r, 30));
+  expect(load).not.toHaveBeenCalled();
+  done();
+  await Promise.all([over, first, second]);
+  expect([useApp.getState().screen, useToasts.getState().toasts.map((t) => t.text)]).toEqual(['studio', []]);
+  await closeSong();
+  expect((await locks.query()).held!.filter((l) => l.name!.startsWith('openlab-song'))).toEqual([]);
+});
+
+it('the focus on Stop goes to Close or into the Library at the end, and is left alone elsewhere', async () => {
+  const main = vi.fn();
+  vi.spyOn(document, 'querySelector').mockImplementation(() => ({ focus: main }) as never);
+  const screen = strip();
+  const run = async (end: object) => {
+    const p = open();
+    p.say({ type: 'library', songs: [songs[0]] });
+    await expect.poll(() => p.heard('have')).toBe(1);
+    await later();
+    screen.get('Stop').focus();
+    p.say(end);
+    await p.done;
+    await later();
+  };
+  await run({ type: 'library-end', stopped: null, failed: [] });
+  expect([focused.el?.words, main.mock.calls.length]).toEqual(['Close', 0]);
+  await run({ type: 'library-end', stopped: 'BandLab is out.', failed: [] });
+  expect(main).toHaveBeenCalledTimes(1);
+
+  const p = open();
+  p.say({ type: 'library', songs: [songs[0]] });
+  await expect.poll(() => p.heard('have')).toBe(1);
+  p.say({ type: 'library-end', stopped: 'BandLab is out.', failed: [] });
+  await p.done;
+  expect(main).toHaveBeenCalledTimes(1);
+});
+
+it('"Go on" after a stop opens BandLab', async () => {
+  const open = vi.fn(() => null);
+  Object.assign(globalThis, { open });
+  localStorage.setItem('openlab:library', '["made-up-0"]');
+  const start = show(Home, { openFiles: () => {} });
+  await expect.poll(async () => { await later(); return start.text(); }).toContain('0 of 1 song are here.');
+  fire(start.get('Go on'), 'onClick');
+  expect(open).toHaveBeenCalledWith('https://www.bandlab.com/library/projects/recent', '_blank');
 });

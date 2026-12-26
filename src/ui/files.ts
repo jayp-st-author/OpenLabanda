@@ -35,6 +35,14 @@ export const importDeps: ImportDeps = {
   effectForBandlab, resolveParams, matchImported, coverFrom,
 };
 
+/** Set once something came over with the bookmark, so whoever has it isn't told about it again. */
+const BROUGHT = 'openlab:brought';
+export const hasBrought = (): boolean => localStorage.getItem(BROUGHT) !== null;
+export const noteBrought = (): void => {
+  // Without room for it nothing is lost but this.
+  try { localStorage.setItem(BROUGHT, '1'); } catch (e) { console.warn(e); }
+};
+
 const busy = (text: string, fraction = 0) => useApp.setState({ busy: { text, fraction } });
 
 /** Ask for files with the browser's own dialog, or for a folder, which gives all files in it. */
@@ -129,6 +137,7 @@ export async function receiveSong(showReport: () => void, win: Window = window):
   try {
     await Promise.race([cancelled, receiveBandlab(win, tell).then((sent) => openBandlab(sent, tell, signal))]);
     showReport();
+    noteBrought();
   } catch (e) {
     if (useApp.getState().screen === 'studio') toastError(e);
     else useApp.setState({ notice: messageOf(e) });

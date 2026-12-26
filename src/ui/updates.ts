@@ -2,15 +2,15 @@
 import { useStudio } from '../model/store.ts';
 import { isRecording } from './recording.ts';
 import { toast, toastError, useTransportState } from './session.ts';
-import { settled, useApp } from './song.ts';
+import { isBringing, settled, useApp } from './song.ts';
 import { useWork } from './toast.ts';
 
 const HOUR = 3_600_000;
 
 /** Whether something is being worked on that a reload would stop. */
 const isWorking = (): boolean => {
-  const { busy, library } = useApp.getState();
-  return !!busy || !!library || useWork.getState().running > 0;
+  const { busy, asking } = useApp.getState();
+  return !!busy || isBringing() || (!!asking && asking !== 'lost') || useWork.getState().running > 0;
 };
 
 /** A message now would come at a bad time: something isn't saved, is being recorded, or is still being worked on. */

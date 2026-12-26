@@ -3,6 +3,7 @@ import { useState } from 'react';
 // Minified on the way in by vite.config.ts.
 import exporter from '../../exporter/openlabanda-exporter.js?raw';
 import { Button } from './controls.tsx';
+import { openBandlab } from './library.tsx';
 import { toast, toastError, useView } from './session.ts';
 
 const EXPORTER = 'https://github.com/jayp-st-author/OpenLabanda/tree/main/exporter#readme';
@@ -33,7 +34,7 @@ function Bookmark() {
       <ol className="steps">
         <li>
           Drag this button to your bookmarks bar:
-          <a ref={setLink} className="ctl-button primary large send-link" onClick={(e) => { e.preventDefault(); setClicked(true); }}>Send to OpenLabanda.Studio</a>
+          <a ref={setLink} className="ctl-button large send-link" onClick={(e) => { e.preventDefault(); setClicked(true); }}>Send to OpenLabanda.Studio</a>
           <span className="dim">No bookmarks bar? Press Ctrl+Shift+B, or Cmd+Shift+B on a Mac.</span>
           <div role="status">
             {clicked && (
@@ -44,9 +45,10 @@ function Bookmark() {
             )}
           </div>
         </li>
-        <li>On bandlab.com, open a song in the studio to bring just that one, or open your Library to choose from all your songs.</li>
-        <li>Click <b>Send to OpenLabanda.Studio</b> in the bookmarks bar there.</li>
+        <li><Button primary large onClick={() => void openBandlab()}>Open BandLab</Button></li>
+        <li>Click <b>Send to OpenLabanda.Studio</b> in the bookmarks bar there. All your songs then come into this tab by themselves, and you can go on working here.</li>
       </ol>
+      <p className="dim send-terms">Just one song? Open it in BandLab's studio and click the bookmark there.</p>
       <p className="dim send-terms">
         BandLab's terms restrict automated tools, and this is one, even though you start it yourself. Using it is your decision. Use it only for songs that are yours. <a href={EXPORTER} target="_blank" rel="noreferrer">What it does</a>
       </p>

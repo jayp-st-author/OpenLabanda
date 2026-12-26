@@ -154,7 +154,7 @@ The exporter can also bring a whole library, one song after the other (`src/impo
 - The song made from it uses the very same assets, so nothing is stored twice. Closing a song sweeps away only what neither a song nor an original uses.
 - A song is made as soon as everything but the renders is here, and made anew when those have come. If somebody has edited it by then, it stays as it is, and the renders are only kept with the original. Opening a song saves it too, because the rest is measured then, but that is no edit: `isAsImported` in `src/model/ops.ts` compares the song with `exactMix.untouched`, which has no copy of the picture. A name or picture somebody gave it stays. One that is open waits.
 - An original that is `due` has more in it than its song, for example because the page was closed before the song was made. The Library then makes those songs, one at a time.
-- An original goes when the song made from it is deleted for good. One that has no song yet is listed in the Library, where what came of it can be deleted.
+- An original goes when the song made from it is deleted for good. BandLab's ids of it are remembered, so that it doesn't come back by itself. One that has no song yet is listed in the Library, where what came of it can be deleted.
 
 The exporter is started by the user, reads one project at a time at an unhurried pace, writes nothing to the account and sends nothing anywhere except to the user's own computer.
 
