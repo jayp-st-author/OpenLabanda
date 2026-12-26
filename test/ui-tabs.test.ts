@@ -3,10 +3,12 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { afterEach, expect, it, vi } from 'vitest';
 import './dock-kit.ts';
 import { indexedDb } from './online-kit.ts';
+import { writeMidi } from '../src/midi/file.ts';
 import { newProject } from '../src/model/ops.ts';
 import type { Project } from '../src/model/types.ts';
 
-const online = vi.hoisted(() => ({ lines: [] as { onGone(): void }[] }));
+const online = vi.hoisted(() => ({ lines: [] as { onGone(): void }[], made: async () => ({ song: 'online', there: false }) }));
+vi.mock('../src/online/songs.ts', async (real) => ({ ...await real<object>(), newSong: () => online.made() }));
 vi.mock('../src/online/live.ts', () => ({
   MESSAGES: 500,
   goLive: (_song: string, hooks: { start: { project: Project; shown: Project }; onGone(): void }) => {
@@ -17,7 +19,7 @@ vi.mock('../src/online/live.ts', () => ({
 
 const load = async () => ({
   song: await import('../src/ui/song.ts'), session: await import('../src/ui/session.ts'), store: await import('../src/model/store.ts'), toast: await import('../src/ui/toast.ts'),
-  room: await import('../src/ui/online/room.ts'), keep: await import('../src/ui/online/keep.ts'), online: await import('../src/ui/online/state.ts'),
+  room: await import('../src/ui/online/room.ts'), keep: await import('../src/ui/online/keep.ts'), online: await import('../src/ui/online/state.ts'), files: await import('../src/ui/files.ts'),
 });
 type App = Awaited<ReturnType<typeof load>>;
 
@@ -188,21 +190,29 @@ it('goes on recording in a copy when the song was taken meanwhile', async () => 
   expect([a.project.name, a.app.song.useApp.getState().screen]).toEqual(['Tune (other tab)', 'studio']);
 });
 
-it('an online song is open in both, without a message, until it isn\'t online any more', async () => {
+/** The same, online and open in both. */
+async function twoOnline(): Promise<{ id: string; a: Tab; b: Tab; took: number }> {
   const { id, a, b } = await two();
   await a.run((x) => x.song.closeSong());
   const project = await stored(a, id);
   const slot = crypto.randomUUID();
   await a.run((x) => x.keep.keep.put({ id, song: 'online', person: 'anna0', name: 'Tune', role: 'owner', messages: [], seen: 0 }, slot, { project, shown: project, number: 1, client: crypto.randomUUID(), n: 0, sent: null, rounded: false }));
   await a.opens(id);
-  expect(await timed(b.opens(id))).toBeLessThan(900);
+  return { id, a, b, took: await timed(b.opens(id)) };
+}
+const gone = (t: Tab, line: number) => t.run(() => online.lines.at(line)!.onGone());
+const saves = (t: Tab, now = false) => t.run((x) => x.song.saveNow(now));
+
+it('an online song is open in both, without a message, until it isn\'t online any more', async () => {
+  const { id, a, b, took } = await twoOnline();
+  expect(took).toBeLessThan(900);
   await new Promise((r) => { later(r, 200); });
   expect([a.shows, b.shows, a.messages, b.messages]).toEqual([id, id, [], []]);
   expect([a, b].map((t) => t.app.online.useOnline.getState().room?.song)).toEqual(['online', 'online']);
   // From now on two tabs would write over each other, so the first one goes on alone.
   b.note('only here');
-  await a.run(async () => { online.lines.at(-2)!.onGone(); });
-  await b.run(async () => { online.lines.at(-1)!.onGone(); });
+  gone(a, -2);
+  gone(b, -1);
   await expect.poll(() => b.shows).toContain('“Tune (other tab)”');
   expect(a.shows).toBe(id);
 });
@@ -230,4 +240,117 @@ it('doesn\'t open over a song that was opened while it waited', async () => {
   await b.opens(other.id);
   await first;
   expect(b.shows).toBe(other.id);
+});
+
+it('doesn\'t save over a newer state when the page is left before the tab hears that it lost the song', async () => {
+  const { id, a, b } = await two();
+  a.note('unsaved');
+  a.sleep();
+  await b.opens(id);
+  b.note('from the second');
+  await saves(b);
+  // As `beforeunload` and `visibilitychange` do.
+  void saves(a, true);
+  a.wake();
+  await expect.poll(() => a.shows).toContain('is in your Library as “Tune (other tab)”');
+  expect([(await stored(b, id)).notes, await names(b)]).toEqual(['from the second', ['Tune', 'Tune (other tab)']]);
+  b.note('goes on');
+  await saves(b);
+  expect([b.shows, (await stored(b, id)).notes]).toEqual([id, 'goes on']);
+});
+
+it('only the tab with the lock saves a song that isn\'t online any more, whatever still waits in the other', async () => {
+  const { id, a, b } = await twoOnline();
+  a.note('first');
+  await saves(a);
+  b.note('second');
+  gone(b, -1);
+  await saves(b);
+  await expect.poll(() => b.shows).toContain('is in your Library as “Tune (other tab)”');
+  expect((await stored(a, id)).notes).toBe('first');
+  gone(a, -2);
+  a.note('goes on');
+  await saves(a);
+  expect([a.shows, (await stored(a, id)).notes, await names(a)]).toEqual([id, 'goes on', ['Tune', 'Tune (other tab)']]);
+});
+
+it('goes on in the tab with the lock when the other one was the last to save the same state of an online song', async () => {
+  const { id, a, b } = await twoOnline();
+  for (const t of [a, b]) { t.note('both'); await saves(t); }
+  gone(a, -2);
+  a.note('goes on');
+  gone(b, -1);
+  await saves(a);
+  await expect.poll(() => b.shows).toContain('Library');
+  expect([a.shows, (await stored(a, id)).notes]).toEqual([id, 'goes on']);
+});
+
+it('isn\'t handed over while it is still being put online', async () => {
+  const { id, a, b } = await two();
+  let answer = () => {};
+  online.made = () => new Promise((resolve) => { answer = () => resolve({ song: 'online', there: false }); });
+  a.run((x) => { x.online.useOnline.setState({ me: { id: 'anna0', name: 'Anna' } as never }); });
+  const going = a.run((x) => x.room.putOnline());
+  const opening = b.opens(id);
+  await new Promise((r) => { later(r, 1500); });
+  expect([a.shows, b.shows]).toEqual([id, 'Library: ']);
+  answer();
+  await Promise.all([going, opening]);
+  expect([a, b].map((t) => [t.shows, t.app.online.useOnline.getState().room?.song])).toEqual([[id, 'online'], [id, 'online']]);
+});
+
+/** A MIDI file with one note, that takes as long to read as the test wants. */
+function slowMidi(): { file: File; read(): void } {
+  const bytes = writeMidi({ bpm: 120, timeSignature: [4, 4], tracks: [{ name: 'Notes', drums: false, notes: [{ pitch: 60, start: 0, duration: 1, velocity: 0.8 }] }] });
+  let read = () => {};
+  const file = new File([bytes], 'Notes.mid');
+  file.arrayBuffer = () => new Promise((resolve) => { read = () => resolve(bytes.buffer); });
+  return { file, read: () => read() };
+}
+
+it('isn\'t handed over while a file is being read into it', async () => {
+  const { id, a, b } = await two();
+  const { file, read } = slowMidi();
+  const taking = a.run((x) => x.files.takeFiles([file], () => {}, () => {}));
+  const opening = b.opens(id);
+  await new Promise((r) => { later(r, 1500); });
+  expect([a.shows, b.shows]).toEqual([id, 'Library: ']);
+  read();
+  await Promise.all([taking, opening]);
+  expect([b.shows, b.project.tracks.length]).toEqual([id, 1]);
+  await expect.poll(() => a.shows).toContain('Library: “Tune”');
+});
+
+it('says so when the song was taken by force while a file was read', async () => {
+  const { id, a, b } = await two();
+  const { file, read } = slowMidi();
+  const taking = a.run((x) => x.files.takeFiles([file], () => {}, () => {}));
+  a.sleep();
+  await b.opens(id);
+  a.wake();
+  await expect.poll(() => a.shows).toContain('Library: “Tune”');
+  read();
+  await taking;
+  expect([a.messages.join(), a.project.tracks.length]).toEqual([expect.stringContaining('Add the files again there.'), 0]);
+});
+
+it('saves a song stored without a time, and one that got another name in the Library', async () => {
+  const { id, a, b } = await two();
+  await a.run((x) => x.song.closeSong());
+  await new Promise<void>((done) => {
+    const request = indexedDB.open('openlab-studio', 5);
+    request.onsuccess = () => {
+      const info = request.result.transaction(['info'], 'readwrite').objectStore('info');
+      const old = info.get(id);
+      old.onsuccess = () => { const { savedAt: _, ...rest } = old.result as { savedAt: number }; info.put(rest, id).onsuccess = () => done(); };
+    };
+  });
+  await a.opens(id);
+  a.note('one');
+  await saves(a);
+  expect((await stored(a, id)).notes).toBe('one');
+  await b.run((x) => x.session.db.rename(id, 'New name'));
+  a.note('two');
+  await saves(a);
+  expect([a.shows, (await stored(a, id)).notes, (await names(a)).length, a.messages]).toEqual([id, 'two', 1, []]);
 });

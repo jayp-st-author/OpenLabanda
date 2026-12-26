@@ -230,6 +230,14 @@ const bandlabIds = (o: Original): string[] => [o.revisionId, bandlabSong(o) ?? [
 
 const gone = () => new Error('This project is no longer stored in this browser.');
 
+const versions = new WeakMap<Project, number>();
+/** Which saved state of its song this is, if it was loaded or saved here: its `savedAt`, which no other state of the song has. */
+export const versionOf = (project: Project): number | undefined => versions.get(project);
+/** Another tab saved the song since, so nothing was written. */
+export class Replaced extends Error {
+  constructor() { super('This song was changed in another tab, so it was not saved over that.'); }
+}
+
 export class ProjectDb {
   private readonly name: string;
   private db: Promise<IDBDatabase> | null = null;
@@ -322,8 +330,9 @@ export class ProjectDb {
   }
 
   async load(id: Id): Promise<Project> {
-    const project = await this.transact('readonly', (s) => result(s('projects').get(id))) as Project | undefined;
+    const [info, project] = await this.transact('readonly', (s) => Promise.all([result(s('info').get(id)), result(s('projects').get(id))])) as [Info?, Project?];
     if (!project) throw gone();
+    if (info?.savedAt !== undefined) versions.set(project, info.savedAt);
     return project;
   }
 
@@ -341,11 +350,17 @@ export class ProjectDb {
 
   /**
    * Save a project with any audio that isn't stored yet. Returns what its clips, pads and renders play that
-   * is neither stored nor given; the project keeps its place for them.
+   * is neither stored nor given; the project keeps its place for them. With `after`, see `versionOf`, it fails with
+   * `Replaced` when the stored song is another state than that.
    */
-  async save(project: Project, assets: ReadonlyMap<Id, Blob> = new Map()): Promise<Asset[]> {
+  async save(project: Project, assets: ReadonlyMap<Id, Blob> = new Map(), after?: number): Promise<Asset[]> {
     this.askToStay();
     const lost = await this.transact('readwrite', async (s) => {
+      if (after !== undefined) {
+        const now = await result(s('info').get(project.id)) as Info | undefined;
+        // One that was deleted meanwhile comes back.
+        if (now?.savedAt !== undefined && now.savedAt !== after) throw new Replaced();
+      }
       const stored = new Set(await result(s('assets').getAllKeys()));
       await this.write(s, project, null, '');
       for (const [id, blob] of assets) s('assets').put(blob, id);
@@ -365,6 +380,9 @@ export class ProjectDb {
     const info: Info = { id, name: project.name, savedAt, of, label, assets: Object.keys(project.assets) };
     if (of === null) {
       const old = await result(s('info').get(id)) as Info | undefined;
+      // Each state has a time of its own, also two in the same millisecond.
+      if (old?.savedAt === savedAt) info.savedAt++;
+      versions.set(project, info.savedAt);
       // Somebody else may have signed in since an original came, so that says whose it is.
       // Of a song from before that was noted, when it was saved last is the oldest that is known here.
       Object.assign(info, { createdAt: old ? old.createdAt ?? old.savedAt : savedAt, about: aboutOf(project, made && true), ...(old?.copy && { copy: true }), whose: (old ?? made ?? { whose: this.person() }).whose } satisfies Partial<Info>);

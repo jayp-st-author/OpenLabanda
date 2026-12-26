@@ -3,6 +3,7 @@ import type { Asset, Id } from '../model/types.ts';
 import { inWords, isNoMemory } from '../engine/memory.ts';
 import { encodeLongWav } from '../export/wav.ts';
 import { audio, db } from './session.ts';
+import { during } from './toast.ts';
 
 /** Files the storage doesn't have yet. */
 const unsaved = new Map<Id, Blob>();
@@ -45,7 +46,7 @@ export async function openSound(file: File): Promise<{ asset: Asset; blob: Blob;
 }
 /** The same for the open song. Add the returned asset to its `assets`. */
 export async function readSound(file: File): Promise<Asset> {
-  const { asset, blob, sound } = await openSound(file);
+  const { asset, blob, sound } = await during(() => openSound(file));
   if (blob !== file) return storeSound(asset.id, asset.name, sound);
   unsaved.set(asset.id, file);
   return asset;

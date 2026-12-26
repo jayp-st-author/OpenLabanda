@@ -20,7 +20,7 @@ import { db, toast, toastError, transport } from './session.ts';
 import { readSound } from './sounds.ts';
 import { openProject, useApp } from './song.ts';
 import { showClip } from './timeline/Timeline.tsx';
-import { messageOf } from './toast.ts';
+import { during, messageOf } from './toast.ts';
 
 export const SOUND = /\.(wav|wave|mp3|m4a|aac|flac|ogg|opus|webm|aiff?|mp4|m4v|mov|3gp)$/i;
 const MIDI = /\.midi?$/i;
@@ -85,7 +85,7 @@ export async function takeFiles(files: File[], askStems: (files: File[]) => void
     const usable = files.filter(isUsable);
     if (!usable.length) throw new Error(`"${files[0]!.name}" is not something the studio can open. It opens .olab songs, BandLab exports, audio, video and MIDI files.`);
     if (useApp.getState().screen === 'start') await openProject(newProject(usable[0]!.name.replace(/\.\w+$/, '')), new Map());
-    await addFiles(files, place);
+    await during(() => addFiles(files, place));
   } catch (e) {
     toastError(e);
   } finally {
@@ -149,6 +149,7 @@ export async function receiveSong(showReport: () => void, win: Window = window):
 /** Add sounds and notes to the open song: one track each, except that a sound dropped on an audio track goes there. */
 async function addFiles(files: File[], place?: DropPlace): Promise<void> {
   const at = startOf(place);
+  const { id } = song();
   const made: { track: Track; asset?: Asset }[] = [];
   let tempo: Pick<Project, 'bpm' | 'timeSignature'> | null = null;
   const failed: string[] = [];
@@ -184,6 +185,8 @@ async function addFiles(files: File[], place?: DropPlace): Promise<void> {
       failed.push((e as Error).message);
     }
   }
+  // Another tab can take the song by force when this one didn't answer it.
+  if (song().id !== id) throw new Error('The song was opened in another tab meanwhile, so nothing was added to it. Add the files again there.');
   if (made.length) {
     edit(made.length > 1 ? 'Add files' : 'Add file', (p) => {
       const assets = Object.fromEntries(made.flatMap((m) => (m.asset ? [[m.asset.id, m.asset]] : [])));
