@@ -289,7 +289,7 @@ Working on songs together is written on Firebase, Backblaze B2 and a small Verce
 | Feature | State | What is missing or good to know |
 |---|:-:|---|
 | Community presets and plugins | ⬜ | Planned after January 22, 2027. |
-| A practice tool that slows a song down to a standstill | 🟡 | Clips play from a quarter of the speed to four times it, in any key. No standstill, and no screen for practising. |
+| A practice tool that slows a song down to a standstill | 🟡 | Practice plays up to a minute of the song round and round at 25 to 100 % of its speed, a little faster each time if you like, and without the track you play yourself. No standstill, and at 25 % long notes flutter. Tests; tried by hand in the browser, nobody has judged it by ear yet. |
 | Voice training: your range, warm-ups and breathing | ✅ | Finds your lowest and highest note, five warm-ups that stay inside them and show your voice beside the notes, and three breathing patterns. Tests; nobody has sung into it yet. |
 | Film yourself with your song | ⬜ |  |
 | Lyric videos | ⬜ |  |

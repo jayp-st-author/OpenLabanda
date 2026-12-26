@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Practice, in the bottom bar and the song menu: play a part of the song slower (25 to 100 %) at the same pitch, round and round, a little faster each time if you like, and without the track you play yourself. Your song doesn't change.
 - Copy link beside a saved effects preset. Whoever opens the link is asked whether to add it to their presets.
 - 284 instruments and 19 drum kits (70 and 9 before), with attack, release, tone, vibrato, width and octave on every instrument, plus glide and one-voice mode on basses, leads, brass, woodwinds and retro game sounds. Find them by family or search, keep favourites and recent sounds, and step through them with the arrow keys. Existing sounds are unchanged.
 - Sounds panel (L, or Sounds at the bottom): 16 packs of 128 loops and 489 single sounds, plus your own sound files kept in this browser. Search and filter by kind, genre, instrument, major or minor and tempo, keep favourites and collections, hear loops in the song's key and tempo, and drag or double-click them into the song, onto a sampler pad or onto a drum row. The first loop in an empty song sets its tempo, and the first loop with a key sets its key while only drums are there. Your own sounds follow the song's key and tempo.
