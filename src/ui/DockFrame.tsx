@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { clamp } from '../model/ops.ts';
 import { useStudio } from '../model/store.ts';
 import type { TrackKind } from '../model/types.ts';
+import { run } from './actions.ts';
 import { IconButton, Tooltip } from './controls.tsx';
 import { InputColumn } from './dialogs/InputDialog.tsx';
 import { Dock } from './dock/Dock.tsx';
@@ -92,6 +93,7 @@ export function BottomBar() {
         <Tooltip text="Lyrics and notes" shortcut="Shift+N"><button type="button" className={news ? 'bar-dot' : ''} aria-label={`Lyrics and notes${news ? '. The import brought some' : ''}`} aria-pressed={notes} onClick={toggleNotes}><Icon name="file" size={16} />Lyrics and notes</button></Tooltip>
         <Tooltip text="Loops and single sounds" shortcut="L"><button type="button" aria-pressed={sounds} onClick={toggleSounds}><Icon name="note" size={16} />Sounds</button></Tooltip>
         <Tooltip text="Start and stop loops in time"><button type="button" aria-pressed={looper} onClick={toggleLooper}><Icon name="loop" size={16} />Looper</button></Tooltip>
+        <Tooltip text="Play a part of the song slower, round and round"><button type="button" aria-haspopup="dialog" onClick={() => run(import('./practice/PracticeDialog.tsx').then((p) => p.openPractice()))}><Icon name="metronome" size={16} />Practice</button></Tooltip>
         <Tooltip text="Keyboard shortcuts" shortcut={showKeys('Ctrl+/')}><button type="button" onClick={() => openers.shortcuts()}><Icon name="info" size={16} />Shortcuts</button></Tooltip>
       </div>
     </footer>

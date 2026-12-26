@@ -139,6 +139,14 @@ async function render(source: AudioBuffer, span: Span): Promise<Clip> {
   return { channels, sampleRate, length, segments: [{ at, from: 0, frames: Math.min(channels[0]!.length, length - at) }] };
 }
 
+/** A finished sound at another speed, with its pitch as it was. At full speed it is the sound itself. */
+export async function atSpeed(sound: AudioBuffer, rate: number): Promise<Float32Array<ArrayBuffer>[]> {
+  const channels = Array.from({ length: sound.numberOfChannels }, (_, c) => sound.getChannelData(c));
+  if (rate === 1) return channels;
+  const job: StretchJob = { input: channels.map((c) => c.slice()), sampleRate: sound.sampleRate, rate, semitones: 0 };
+  return typeof Worker === 'undefined' ? inline(job) : inWorker(job);
+}
+
 async function inline(job: StretchJob) {
   const { stretch } = await import('./stretch-core.ts');
   return stretch(job.input, job.sampleRate, job.rate, job.semitones);

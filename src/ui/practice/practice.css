@@ -1,0 +1,9 @@
+.practice { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.practice > .ctl-switch { align-self: flex-start; }
+.practice > .ctl-field { min-width: 0; }
+.practice-speed { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; }
+.practice-speed output { font-size: 18px; }
+.practice-speed input { grid-column: 1 / -1; width: 100%; min-height: 32px; margin: 0; }
+.practice-speed .dock-choice { grid-column: 1 / -1; justify-self: start; }
+.practice-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.practice-row:has(.primary) { align-items: center; }
