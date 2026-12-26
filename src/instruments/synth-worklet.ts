@@ -605,10 +605,10 @@ registerProcessor('openlabanda-synth', class extends AudioWorkletProcessor {
       for (let c = 0; c < 2; c++) { this.tone[c] = new Filter(); this.tone[c].y = B[c][0]; }
     } else if (this.toned && !this.voices.length && this.quiet > 0.1 * SR) this.toned = tone < 19999;
     if (this.toned) for (let c = 0; c < 2; c++) this.tone[c].sweep(B[c], 0, n, tone, 0.7);
-    const ch = p.chorus || 0, tm = p.trem || 0, W = this.line, rate = p.chorusrate || 0.6;
+    const ch = p.chorus || 0, tm = p.trem || 0, W = this.line, rate = p.chorusrate || 0.6, start = currentFrame;
     for (let i = 0; i < n; i++) {
       let l = this.L[i], r = this.R[i];
-      const t = (currentFrame + i) / SR + this.song;
+      const t = (start + i) / SR + this.song;
       if (ch) {
         W[this.w] = (l + r) * 0.5;
         const m = Math.sin(TAU * rate * t), q = Math.cos(TAU * rate * t), depth = p.chorusdepth || 1.8;
