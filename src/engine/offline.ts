@@ -79,9 +79,13 @@ export function room(): number {
 }
 /**
  * What workers may take for a render of this many frames. By itself the browser takes 16 bytes a frame, for its result and
- * our copy. Workers need as many, so on a computer those don't count against them: 15 minutes take 1.5 GB at most.
+ * our copy. Workers need as many, and as many again for each bus, so on a computer those don't count against them: 15 minutes
+ * take 1.5 GB at most without buses. With buses the limit is 3 GB: enough for 15 minutes with three of them.
  */
-const roomForWorkers = (frames: number): number => (room() < 2 ** 30 ? room() : Math.max(room(), 16 * frames + 0.8 * 2 ** 30));
+const roomForWorkers = (frames: number, buses: number): number => {
+  const roomWith = (sums: number) => 16 * frames * sums + 0.8 * 2 ** 30;
+  return room() < 2 ** 30 ? room() : Math.max(room(), roomWith(1), Math.min(3 * 2 ** 30, roomWith(1 + buses)));
+};
 /** Leaves a processor for the app itself. */
 const spare = (): number => (navigator.hardwareConcurrency || 1) - 1;
 
@@ -286,7 +290,7 @@ export async function renderProject(project: Project, audio: AudioSource, option
         const heard = tracks.filter((t) => isAudible(project, t));
         const out = await renderInWorkers({
           project: heardProject, audio, heavy: heard.filter((t) => !isPlain(t)).toSorted((a, b) => workOf(b) - workOf(a)), plain: heard.filter(isPlain), buses: busesOf(heard),
-          sampleRate, start, end, lead: lead / sampleRate, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: roomForWorkers(total), signal: stopping.signal,
+          sampleRate, start, end, lead: lead / sampleRate, total, frames, onlyTracks, includeMaster, workers: Math.max(1, Math.min(12, spare())), room: roomForWorkers(total, busesOf(heard).length), signal: stopping.signal,
           onProgress: (parts, last) => onProgress(Math.min(0.999, (1 - LAST) * parts + LAST * last)),
         });
         if (out) return out;

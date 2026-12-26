@@ -5,7 +5,7 @@ import { encodeLongWav, encodeWav } from '../src/export/wav.ts';
 import { peakOf, scale } from '../src/export/level.ts';
 import { readMidi } from '../src/midi/file.ts';
 import { inRange, newProject, setTempo } from '../src/model/ops.ts';
-import type { Effect } from '../src/model/types.ts';
+import type { Bus, Effect } from '../src/model/types.ts';
 import { validateProject } from '../src/storage/validate.ts';
 import { audio, audioTrack, midiTrack, noise, song, SR } from './engine-kit.ts';
 
@@ -50,7 +50,7 @@ const songOf = (seconds: number) => song(...Array.from({ length: 40 }, (_, i) =>
   : audioTrack(`drums ${i}`, [{ assetId: 'a', duration: seconds, loopLength: 10 }], { effects: [drive] }))));
 
 /** Workers for tracks that a song gets, before anything is worked out. */
-async function workersFor(seconds: number, deviceMemory: number, phone = false): Promise<number> {
+async function workersFor(seconds: number, deviceMemory: number, phone = false, buses: Bus[] = []): Promise<number> {
   let [open, ended] = [0, 0];
   const stop = new AbortController();
   const enough = () => setTimeout(() => stop.abort(new Error('Enough')), 50);
@@ -64,7 +64,9 @@ async function workersFor(seconds: number, deviceMemory: number, phone = false):
       if (length > 1) enough();
     }
   });
-  await expect(renderProject(songOf(seconds), sounds, { signal: stop.signal })).rejects.toThrow('Enough');
+  const p = songOf(seconds);
+  const sends = buses.map((b) => ({ busId: b.id, level: 0.5 }));
+  await expect(renderProject({ ...p, buses, tracks: p.tracks.map((t) => ({ ...t, sends })) }, sounds, { signal: stop.signal })).rejects.toThrow('Enough');
   vi.unstubAllGlobals();
   expect(ended).toBe(open);
   // One of them is for the last pass.
@@ -75,6 +77,12 @@ test('long songs get workers on a computer, and phones keep their limit', async 
   expect(await workersFor(15 * 60, 8)).toBeGreaterThanOrEqual(4);
   expect(await workersFor(60 * 60, 8)).toBeGreaterThanOrEqual(2);
   expect(await workersFor(15 * 60, 4, true)).toBe(0);
+  const buses = ['room', 'echo', 'wide'].map((id): Bus => ({ id, name: id, returnLevel: 1, effects: [] }));
+  expect(await workersFor(15 * 60, 8, false, buses)).toBeGreaterThanOrEqual(4);
+  // Too long for 3 GB, a small computer, and a phone.
+  expect(await workersFor(60 * 60, 8, false, buses)).toBe(0);
+  expect(await workersFor(15 * 60, 4, false, buses)).toBe(0);
+  expect(await workersFor(15 * 60, 4, true, buses)).toBe(0);
 });
 
 test.each([[1, 'in a pause'], [3, 'in a pause'], [1, 'between two']])('after Cancel the browser works nothing more out: %i group(s), %s', async (groups, when) => {
