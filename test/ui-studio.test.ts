@@ -1,7 +1,7 @@
 /** The interface's own code running against the real store, engine and importers. No browser: what it looks like is not checked here. */
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { addEffect, addTrack, editTrack, findTrack, newMastering, newMidiRegion, newProject, newTrack, withOriginals } from '../src/model/ops.ts';
 import type { AudioRegion } from '../src/model/types.ts';
 import { encodeWav } from '../src/export/wav.ts';
@@ -245,6 +245,28 @@ describe('mastering', () => {
     expect(JSON.stringify(mastering())).toBe(JSON.stringify(before));
     studio().open({ ...studio().project, mastering: { ...before, preset: 'balanced', learned: { ...learned, table: [] } } });
     expect(panel()).not.toContain('Universal');
+  });
+});
+
+describe('writing automation', () => {
+  it('keeps the whole move of a fader, and what was there before it', () => {
+    const { id } = studio().project.tracks[0]!;
+    const at = vi.spyOn(ui.session.transport, 'position');
+    ui.session.useView.setState({ armedAutomation: new Set([id]) });
+    ui.session.useTransportState.setState({ playing: true });
+    for (const [time, volume] of [[2, 0.9], [2.1, 0.7], [2.2, 0.5], [2.2, 0.4]] as const) { at.mockReturnValue(time); ui.actions.setVolume(id, volume); }
+    const lane = () => studio().project.tracks[0]!.automation.volume!.map((pt) => [pt.time, pt.value]);
+    expect(lane()).toEqual([[1.99, 1], [2, 0.9], [2.1, 0.7], [2.2, 0.4]]);
+    expect(studio().project.tracks[0]!.volume).toBe(0.4);
+    expect(studio().past).toHaveLength(1);
+    // A second pass over the middle replaces only that.
+    ui.actions.endGesture();
+    at.mockReturnValue(2.05); ui.actions.setVolume(id, 2);
+    at.mockReturnValue(2.15); ui.actions.setVolume(id, 2);
+    expect(lane().map(([time]) => time)).toEqual([1.99, 2, 2.04, 2.05, 2.15, 2.2]);
+    at.mockRestore();
+    ui.session.useTransportState.setState({ playing: false });
+    ui.session.useView.setState({ armedAutomation: new Set() });
   });
 });
 

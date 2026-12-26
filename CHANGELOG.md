@@ -124,6 +124,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
+- Writing fader, pan, send and effect moves as automation while the song plays keeps the whole move. Only its last point stayed before. The fader follows your hand, and what was there before the move stays as it was.
+- Going through the tracks with the Tab key moves the timeline along. The names could slide away from their clips before.
 - The studio no longer stops when a message appears in the moment a dialog closes, for example after Add preset. Your song was safe, but you had to reload.
 - On a very busy computer, a recording no longer loses its last few thousandths of a second.
 - A change you make in the moment before another song opens is saved too.
