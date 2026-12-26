@@ -27,6 +27,7 @@
 .online-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .online-links button { padding: 4px 0; background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; }
 .online-links button:disabled { color: var(--dim); }
+.online-links.in-text { display: block; }
 .copy-field { display: flex; align-items: flex-end; gap: 8px; }
 .copy-field .ctl-field { flex: 1; min-width: 0; }
 

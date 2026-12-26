@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { projectEnd } from '../../engine/offline.ts';
 import type { M4aBitrate } from '../../export/m4a.ts';
 import { song } from '../actions.ts';
@@ -70,12 +71,22 @@ export function ExportDialog({ trackId }: { trackId?: string }) {
   // Also when the song is left with the browser's Back.
   useEffect(() => () => abort.current?.abort(), []);
   const working = progress !== null;
+  const kinds = KINDS.filter((k) => (k.value === 'm4a' ? m4a?.length : k.value !== 'video' || video));
+  const choose = (to: typeof kind) => { setKind(to); set(options.range === 'start' ? { range: 'song' } : {}); };
+  const onArrow = (e: KeyboardEvent) => {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const next = (kinds.findIndex((k) => k.value === kind) + by + kinds.length) % kinds.length;
+    choose(kinds[next]!.value);
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
+  };
   return (
     <Dialog title="Export" onClose={closeDialog}>
       <div className="form">
-        <div className="choices" role="radiogroup" aria-label="What to export">
-          {KINDS.filter((k) => (k.value === 'm4a' ? m4a?.length : k.value !== 'video' || video)).map((k) => (
-            <button key={k.value} type="button" role="radio" aria-checked={k.value === kind} disabled={working} onClick={() => { setKind(k.value); set(options.range === 'start' ? { range: 'song' } : {}); }}>{k.label}</button>
+        <div className="choices" role="radiogroup" aria-label="What to export" onKeyDown={onArrow}>
+          {kinds.map((k) => (
+            <button key={k.value} type="button" role="radio" aria-checked={k.value === kind} tabIndex={k.value === kind ? 0 : -1} disabled={working} onClick={() => choose(k.value)}>{k.label}</button>
           ))}
         </div>
         <p>{about}</p>

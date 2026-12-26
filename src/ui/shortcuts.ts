@@ -10,7 +10,7 @@ import { isTyping, matches, pianoStep } from './keys.ts';
 import { letterScale, toggleTyping } from './midi-input.ts';
 import { toggleNotes } from './notes.ts';
 import { toggleRecording } from './recording.ts';
-import { gridSeconds, transport, useTransportState, useView } from './session.ts';
+import { gridSeconds, toast, transport, useTransportState, useView } from './session.ts';
 import { saveVersion, useApp } from './song.ts';
 import { toggleSounds } from './sounds/state.ts';
 import { zoomTo } from './view.ts';
@@ -42,6 +42,18 @@ function movePlayhead(by: 1 | -1, step: number): void {
 const gridStep = () => gridSeconds(song()) || divisionSeconds(song(), '1/16', 1);
 const wholeBar = () => divisionSeconds(song(), 'bar', 1);
 
+let told = false;
+/** Only ever on: from then on K is a note. */
+function lettersOn(): void {
+  toggleTyping();
+  if (!told) toast({ text: 'Letter keys play notes now. Press Escape to stop.' });
+  told = true;
+}
+/** The letter keys stop last, when nothing else had a use for Escape. A tooltip is a popover too, but a manual one. */
+function escape(): void {
+  if (!clearSelection() && useView.getState().typingNotes && !document.querySelector('dialog[open], [role="menu"], [popover="auto"]:popover-open')) toggleTyping();
+}
+
 /** Filled in by the app, which owns the dialogs. */
 export const openers = { shortcuts: () => {}, addTrack: () => { createTrack('audio'); }, nameVersion: () => {} };
 
@@ -57,7 +69,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: 'R', label: 'Record, or stop recording', group: 'Play and record', run: () => run(toggleRecording()) },
   { keys: 'C', label: 'Loop on or off', group: 'Play and record', run: toggleLoop },
   { keys: 'M', label: 'Metronome on or off', group: 'Play and record', run: () => transport.setMetronome(!useTransportState.getState().metronome) },
-  { keys: 'K', label: 'Play notes with the letter keys', group: 'Play and record', run: toggleTyping },
+  { keys: 'K', label: 'Play notes with the letter keys', group: 'Play and record', run: lettersOn },
   { keys: 'Hold Tab', label: 'Sustain, while the letter keys play notes', group: 'Play and record' },
   { keys: 'Z and X', label: 'An octave down or up, while the letter keys play notes. In the Scale layout: comma and full stop', group: 'Play and record' },
   { keys: 'Shift+L', label: 'Drum machine live: patterns switch at the next bar', group: 'Play and record', run: toggleLive },
@@ -66,7 +78,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: 'Q', label: 'Quantize notes', group: 'Clips and notes', run: quantizeSelection },
   { keys: 'Delete', label: 'Delete chosen clips, notes or automation points', group: 'Clips and notes', run: deleteSelection },
   { keys: 'Backspace', label: 'Delete', group: 'Clips and notes', run: deleteSelection },
-  { keys: 'Escape', label: 'Clear selection, or cancel a drag', group: 'Clips and notes', run: clearSelection },
+  { keys: 'Escape', label: 'Clear selection, cancel a drag, or stop playing notes with the letter keys', group: 'Clips and notes', run: escape },
   { keys: 'Ctrl+C', label: 'Copy clips, notes or automation points', group: 'Clips and notes', run: copy },
   { keys: 'Ctrl+X', label: 'Cut clips, notes or automation points', group: 'Clips and notes', run: cut },
   { keys: 'Ctrl+V', label: 'Paste clips, notes or automation points at the playhead', group: 'Clips and notes', run: () => paste() },
@@ -161,7 +173,7 @@ export function handleKey(e: KeyboardEvent): void {
   const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
   // The browser moves a focused slider with these, unless they are taken from it here.
   if (plain && /^(Arrow.*|Home|End|PageUp|PageDown)$/.test(e.key) && target?.matches('input[type=range]')) return;
-  if (plain && useView.getState().typingNotes && playsNotes(e.code)) return;
+  if (plain && !e.shiftKey && useView.getState().typingNotes && playsNotes(e.code)) return;
   const hit = SHORTCUTS.find((s) => s.run && matches(s.keys, e));
   if (!hit) return;
   e.preventDefault();

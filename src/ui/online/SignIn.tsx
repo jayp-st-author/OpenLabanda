@@ -1,6 +1,6 @@
 /** Signing in, and what to do when that isn't enough yet. */
 import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { forgotPassword, google, register, signIn, verifyMail } from '../../online/auth.ts';
 import { config } from '../../online/config.ts';
 import { Button, Dialog } from '../controls.tsx';
@@ -16,7 +16,7 @@ const WAYS: Record<Way, { title: string; action: string }> = {
   new: { title: 'Create account', action: 'Create account' }, forgot: { title: 'Reset password', action: 'Send link' },
 };
 
-export function SignInDialog({ about = '' }: { about?: string }) {
+export function SignInDialog({ about = '', instead }: { about?: string; instead?: ReactNode }) {
   const [way, setWay] = useState<Way>('password');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -73,6 +73,7 @@ export function SignInDialog({ about = '' }: { about?: string }) {
           {way !== 'new' && <button type="button" onClick={() => go('new')}>Create account</button>}
           {way === 'password' && <button type="button" onClick={() => go('forgot')}>Forgot the password</button>}
         </div>
+        {instead}
         <p className="dim">By signing in you accept what stands under <TermsLink />. What is stored about you stands under <PrivacyLink />.</p>
       </form>
     </Dialog>

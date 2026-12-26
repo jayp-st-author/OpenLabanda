@@ -6,8 +6,10 @@ import { useStudio } from '../src/model/store.ts';
 
 const { TransportBar } = await import('../src/ui/TopBar.tsx');
 const { Ruler } = await import('../src/ui/timeline/Ruler.tsx');
+const { Timeline } = await import('../src/ui/timeline/Timeline.tsx');
+const { MenuHost } = await import('../src/ui/controls.tsx');
 const { toggleRecording } = await import('../src/ui/recording.ts');
-const { player, useView } = await import('../src/ui/session.ts');
+const { player, transport, useView } = await import('../src/ui/session.ts');
 
 Object.assign(document, { fonts: { ready: Promise.resolve() } });
 const studio = () => useStudio.getState();
@@ -81,4 +83,23 @@ test.each(['mouse', 'touch'])('with Loop off, a drag along the top of the ruler 
   // Switched on, it is moved as a whole.
   drag(300, 400);
   expect(studio().project.loop).toEqual({ start: 3, end: 6, enabled: true });
+});
+
+test('the menu key on the timeline is about the chosen track at the playhead, and makes an empty clip there', () => {
+  const [track] = studio().project.tracks;
+  studio().selectTrack(track!.id);
+  const at = vi.spyOn(transport, 'position').mockReturnValue(5);
+  const menu = show(MenuHost, {});
+  const lanes = show(Timeline, {}).get(/^Timeline\. /);
+  fire(lanes, 'onContextMenu');
+  fire(menu.get('Add clip'), 'onClick');
+  const [clip] = studio().project.tracks[0]!.regions;
+  expect(clip).toMatchObject({ type: 'midi', start: 4, duration: 2, notes: [] });
+  expect([...studio().selection.regionIds]).toEqual([clip!.id]);
+  // On a clip it is that clip's menu, as with the right button, and nothing can be put on top of it.
+  studio().selectRegions([], track!.id);
+  fire(lanes, 'onContextMenu');
+  expect(menu.find('Add clip')).toBeUndefined();
+  expect([...studio().selection.regionIds]).toEqual([clip!.id]);
+  at.mockRestore();
 });

@@ -12,6 +12,8 @@ import SpliceSearch from './SpliceSearch.tsx';
 interface Props {
   /** What the search of the panel leaves, of all packs or of the open one. */
   found: readonly Sound[];
+  /** Says how many that are, or that they only come closest. */
+  count: string;
   /** Whether something is searched for. */
   looking: boolean;
   /** Name of the open pack. */
@@ -42,7 +44,7 @@ const again = () => {
   }, toastError);
 };
 
-function Folder({ found, looking, inside, open }: Props) {
+function Folder({ found, count: said, looking, inside, open }: Props) {
   const { state, name, sounds, looking: busy, problem, stays } = useSplice();
   useEffect(() => {
     lookSoon();
@@ -94,7 +96,7 @@ function Folder({ found, looking, inside, open }: Props) {
         )}
         {problem && <p role="alert">{problem}</p>}
       </div>
-      {looking && <p className="sounds-count dim" role="status">{plural(found.length, 'sound')} found</p>}
+      {looking && <p className="sounds-count dim" role="status">{said}</p>}
       {!sounds.length ? (
         !problem && <p className="sounds-empty dim" role="status">{busy ? `Looking through “${name}”` : `There are no sound files in “${name}”. Choose the folder that is called Splice.`}</p>
       ) : looking || inside ? (

@@ -14,6 +14,7 @@ const { player, useTransportState, useView } = await import('../src/ui/session.t
 const { arpSteps, lift, press, setPlaying, silence, usePlaying } = await import('../src/ui/play.ts');
 const { giveKeyboard, keyboardChoices } = await import('../src/ui/keyboards.ts');
 const { startMidi, toggleTyping } = await import('../src/ui/midi-input.ts');
+const { useToasts } = await import('../src/ui/toast.ts');
 const { toggleRecording } = await import('../src/ui/recording.ts');
 const { setArmed } = await import('../src/ui/inputs.ts');
 const { handleKey, SHORTCUTS } = await import('../src/ui/shortcuts.ts');
@@ -354,4 +355,26 @@ test('Ctrl+Y and Cmd+Y do an undone step again, also while held', () => {
   key({ metaKey: true });
   expect(studio().project.name).toBe('Three more');
   expect(SHORTCUTS.some((s) => s.keys === 'Ctrl+Y')).toBe(true);
+});
+
+test('K says how to stop the letter keys, Shift+letter is a shortcut, and Escape stops them last', () => {
+  addEventListener('keydown', handleKey as never);
+  useToasts.setState({ toasts: [] });
+  const typing = () => useView.getState().typingNotes;
+  const said = () => useToasts.getState().toasts.map((t) => t.text);
+  letter('keydown', 'KeyK');
+  expect([typing(), said()]).toEqual([true, ['Letter keys play notes now. Press Escape to stop.']]);
+  letter('keydown', 'KeyS', { shiftKey: true, key: 'S' });
+  expect([sounding, studio().project.tracks[0]!.solo]).toEqual([[], true]);
+  const clip = newMidiRegion(0, 2, []);
+  studio().edit('Add clip', (p) => ({ ...p, tracks: p.tracks.map((t) => (t.id === keys.id ? { ...t, regions: [clip] } : t)) }));
+  studio().selectRegions([clip.id], keys.id);
+  letter('keydown', 'Escape', { key: 'Escape' });
+  expect([typing(), studio().selection.regionIds.size]).toEqual([true, 0]);
+  letter('keydown', 'Escape', { key: 'Escape' });
+  expect(typing()).toBe(false);
+  useToasts.setState({ toasts: [] });
+  letter('keydown', 'KeyK');
+  expect([typing(), said()]).toEqual([true, []]);
+  removeEventListener('keydown', handleKey as never);
 });

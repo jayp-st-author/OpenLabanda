@@ -34,7 +34,7 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
   const roll = useRoll();
   const velocityLane = view((v) => v.velocityLane);
   const target = { trackId: track.id, clip };
-  const chosen = useMemo(() => new Set(clip.notes.filter((n) => roll.chosen.has(n))), [clip.notes, roll.chosen]);
+  const chosen = useMemo(() => chosenIn(clip), [clip.notes, roll.chosen]);
 
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -318,6 +318,7 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     ], 'Notes');
   };
 
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const focusNotes = () => canvas.current?.focus({ preventScroll: true });
   const only = chosen.size === 1 ? [...chosen][0]! : null;
   const said = only
@@ -353,6 +354,11 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
             />
           </div>
         </div>
+        {!clip.notes.length && (
+          <p className="dock-roll-hint" aria-hidden="true" style={{ inset: `${RULER}px 0 ${velocityLane ? VELOCITY : 0}px ${KEYS}px` }}>
+            {roll.pencil ? (touch ? 'Tap' : 'Click') : touch ? 'Double-tap' : 'Double-click'} to add a note
+          </p>
+        )}
         <div ref={playhead} className="dock-playhead" />
       </div>
       <div className="sr-only" aria-live="polite">{said}</div>

@@ -165,7 +165,8 @@ export function OnTop({ children }: { children: ReactNode }) {
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose(): void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
+  // Not useEffect: its clean-up comes when the dialog is already off the page, and then the browser can't give the focus back.
+  useLayoutEffect(() => {
     const el = ref.current;
     if (el && !el.open) {
       el.showModal();

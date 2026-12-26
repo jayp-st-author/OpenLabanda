@@ -134,6 +134,10 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Additional amp, cabinet and room choices for imported tracks, a large hall among them. Their editable sound is an approximation.
 - Files from an untouched import are turned down as a whole when they would clip, instead of being cut off at the top.
 - Clips from BandLab start on the exact sample BandLab starts them on, and the learned mastering also learns delays. On its own, our mixer now leaves -17.2, -19.8 and -13.4 dB of difference in three test songs, instead of -16.7, -17.5 and -12.3 dB.
+- The search in Sounds knows ordinary words such as 808, sad, happy, rap and beat. When nothing fits all words, it shows what comes closest, and when there is nothing at all, it says so.
+- An empty piano roll says how to add a note.
+- The empty effects page of a bus says what a bus is for.
+- Share, without an account, also says that Export makes an MP3 you can send.
 
 ### Fixed
 
@@ -251,3 +255,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - The first step of a drum pattern is clickable again.
 - Missing audio no longer blocks saving a song. The affected clips keep their positions.
 - A drag on the timeline keeps edits that arrived while the pointer was down.
+- A dialog that closes gives the keyboard back to where it was, so Tab goes on from there.
+- Escape switches the letter keys off again, and with Shift a letter is its shortcut and not a note. The first K of a visit says how to stop.
+- After undo and redo in the piano roll, either all the notes you had chosen stay chosen or none, so the next change doesn't hit only some of them.
+- The arrow keys move between the choices in Export.
+- The menu key and Shift+F10 on the timeline also work with no clip chosen: they open the menu of the chosen track at the playhead, where Add clip makes an empty one.

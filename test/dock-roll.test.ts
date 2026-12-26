@@ -15,7 +15,7 @@ vi.mock('../src/ui/session.ts', async () => {
   };
 });
 vi.stubGlobal('window', globalThis);
-const { rollKey, chosenIn, choose, insertChord, stampFor, transposeNotes } = await import('../src/ui/dock/rollActions.ts');
+const { rollKey, chosenIn, choose, insertChord, legatoNotes, stampFor, transposeNotes } = await import('../src/ui/dock/rollActions.ts');
 const { useRoll } = await import('../src/ui/dock/rollState.ts');
 
 const note = (start: number, pitch: number): Note => ({ start, pitch, duration: 0.25, velocity: 0.8 });
@@ -99,4 +99,19 @@ test('scale lock steps through the scale; keys for the studio pass through', () 
   for (const key of [' ', 'r', 'ArrowUpx']) expect(press(key)).toBe(false);
   expect(press('z', { ctrlKey: true })).toBe(false);
   expect(press('ArrowUp', { ctrlKey: true })).toBe(false);
+});
+
+test('undo and redo leave all notes chosen or none, never some', () => {
+  press('a', { ctrlKey: true });
+  // The last note stays as it is, and so stays the same object.
+  legatoNotes({ trackId: track.id, clip: clip() });
+  expect(chosenIn(clip()).size).toBe(2);
+  useStudio.getState().undo();
+  expect(chosenIn(clip())).toEqual(new Set(clip().notes));
+  useStudio.getState().redo();
+  expect(chosenIn(clip()).size).toBe(2);
+  // Somewhere else than before: quantizing moves only the second one.
+  press('q');
+  useStudio.getState().undo();
+  expect(chosenIn(clip()).size).toBe(0);
 });

@@ -144,10 +144,11 @@ export function openComputerKeyboard(
   const release = () => { for (const pitch of down.values()) on.noteOff(pitch); down.clear(); };
   const press = (event: Event) => {
     const e = event as KeyboardEvent;
-    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+    // Shift+letter is a shortcut, and Shift+Tab still moves the focus.
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isTyping(e.target)) return;
     if (e.code === 'Tab') {
-      // Shift+Tab still moves the focus, and in a dialog or menu so does Tab.
-      if (e.shiftKey || !on.sustain || (e.target as Partial<Element> | null)?.closest?.('dialog, [popover]')) return;
+      // In a dialog or menu Tab moves the focus as ever.
+      if (!on.sustain || (e.target as Partial<Element> | null)?.closest?.('dialog, [popover]')) return;
       e.preventDefault();
       if (!e.repeat) on.sustain(true);
       return;
