@@ -518,6 +518,33 @@ describe('undo with others around', () => {
     expect(server.batches.at(-1)!.changes).toEqual([{ at: [], tempo: 120, stretch: false }]);
   });
 
+  test('a new tempo from someone else keeps my playback loop on its bars, also through undo', () => {
+    const { a, b, sync } = studio(2);
+    const loop = (start: number, end: number) => ({ start: expect.closeTo(start, 9), end: expect.closeTo(end, 9), enabled: true });
+    a.edit((p) => ({ ...p, loop: { start: 4, end: 8, enabled: true } }));
+    a.edit((p) => ({ ...p, name: 'After' }));
+    sync();
+    b.edit((p) => ops.setTempo(p, 97));
+    sync();
+    const k = 120 / 97;
+    expect([a.project.bpm, a.project.loop, a.state.past.length]).toEqual([97, loop(4 * k, 8 * k), 2]);
+    expect(b.project.loop.enabled).toBe(false);
+    a.undo();
+    expect([a.project.name, a.project.loop]).toEqual(['Song', loop(4 * k, 8 * k)]);
+    a.redo();
+    sync();
+    b.undo();
+    sync();
+    expect([a.project.bpm, a.project.loop]).toEqual([120, loop(4, 8)]);
+    // My tempo gives way to theirs. Rounding must not leave the loop as a difference between the two songs.
+    a.edit((p) => ops.setTempo(p, 101));
+    sync();
+    b.edit((p) => ops.setTempo(p, 87));
+    sync();
+    expect(a.project.loop).toEqual(loop(4 * 120 / 87, 8 * 120 / 87));
+    expect(a.state.past.at(-1)!.project.loop).toBe(a.project.loop);
+  });
+
   test('a tempo drag, later edit, undo and redo all use the numbered times, including history', () => {
     const { a, net, sync, server, people } = studio(2);
     for (const bpm of [121, 122, 127]) a.edit((p) => ops.setTempo(p, bpm, true), 'tempo');

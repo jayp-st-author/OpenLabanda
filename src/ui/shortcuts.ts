@@ -138,6 +138,18 @@ export function saveKey(e: KeyboardEvent): boolean {
   return true;
 }
 
+/**
+ * While a screen says what is being read, no key reaches what lies under it, such as a button that still has the focus.
+ * Tab goes on to that screen's own button, and the browser keeps its keys. Letting go is still heard, so no note hangs.
+ */
+export function coverKey(e: KeyboardEvent): void {
+  if (!useApp.getState().busy || (e.target as Partial<Element> | null)?.closest?.('.app-busy, .toasts')) return;
+  if (e.key === 'Tab') return;
+  const browsers = (e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) && e.key !== ' ' && e.key !== 'Enter' && !isTyping(e.target);
+  if (!browsers) e.preventDefault();
+  if (e.type === 'keydown') e.stopPropagation();
+}
+
 export function handleKey(e: KeyboardEvent): void {
   // Nobody can see what a key would change behind the screen that says what is being read.
   if (e.defaultPrevented || saveKey(e) || e.isComposing || isTyping(e.target) || useApp.getState().busy) return;

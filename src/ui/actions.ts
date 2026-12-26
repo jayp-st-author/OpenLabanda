@@ -404,7 +404,7 @@ export function changeTempo(bpm: number): void {
       if (song() !== after) return;
       // Goes on with the step of the new tempo.
       useStudio.setState({ mergeKey: 'tempo' });
-      edit('Change tempo', () => setTempo(gestureBase('tempo'), bpm, true), 'tempo');
+      edit('Change tempo', () => setTempo(gestureBase('tempo'), bpm, 'own'), 'tempo');
       endGesture();
     } }] });
     const off = useStudio.subscribe((s) => { if (s.project !== after) { off(); dismiss(); } });

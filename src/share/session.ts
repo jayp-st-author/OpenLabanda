@@ -9,6 +9,7 @@
  * Only one batch is on its way at a time. Whatever happens until its answer goes into the next one, as
  * the difference between `base` and `shown`: a drag or a day offline becomes one small batch.
  */
+import { loopAt, settled } from '../model/ops.ts';
 import { reuse } from '../model/store.ts';
 import type { Id, Project } from '../model/types.ts';
 import { applyBatch, firstBatch } from './batch.ts';
@@ -205,7 +206,7 @@ export class SharedSong {
     this.sent = null;
     this.rounded = false;
     this.base = this.server;
-    this.shown = reuse(mine, { ...this.server, loop: mine.loop });
+    this.shown = reuse(mine, { ...this.server, loop: loopAt(mine, this.server.bpm) });
     const { shown } = this;
     this.options.onChange(() => shown);
     this.options.onRefused(reason, mine);
@@ -266,12 +267,14 @@ export class SharedSong {
   /** What to show next. Only `put` changes anything. */
   private prepare(project: Project, steps: Step[]): { next: Project; put(): void } {
     const { shown: before, rounded } = this;
-    const next = reuse(before, { ...project, id: before.id, loop: before.loop });
+    const next = reuse(before, { ...project, id: before.id, loop: loopAt(before, project.bpm) });
     const older = forHistory(steps);
     const change = (p: Project): Project => {
       if (p === before) return next;
       try {
-        const old = older(p);
+        let old = older(p);
+        // The loop is personal, so no change brings it along. Rounding must not make a step of it.
+        if (old.bpm !== p.bpm) old = { ...old, loop: settled(loopAt(p, old.bpm), next.loop) };
         if (!rounded || old.bpm !== next.bpm) return old;
         // Later undo steps at the same tempo must use the very same rounded times too.
         return { ...apply(next, diff(next, old, true)), loop: old.loop };

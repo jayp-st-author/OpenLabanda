@@ -43,6 +43,24 @@ test('counts the beats down to 1, and then shows the place again', async () => {
   await toggleRecording();
 });
 
+test.each([['a marker', 300, 185], ['a loop edge', 400, 165], ['the loop', 200, 165], ['a new range', 600, 185]])('Escape takes back a drag of %s, and keeps what can be redone', (_, x, y) => {
+  studio().edit('Start', (p) => ({ ...p, loop: { start: 1, end: 4, enabled: true }, markers: [{ id: 'm', time: 3, name: 'Verse' }] }));
+  studio().edit('Rename', (p) => ({ ...p, name: 'Later' }));
+  studio().undo();
+  const { project, past, future } = studio();
+  const ruler = show(Ruler, {}).get('Playhead');
+  fire(ruler, 'onPointerDown', { clientX: x, clientY: y });
+  fire(ruler, 'onPointerMove', { clientX: x + 150, clientY: y });
+  expect(studio().project).not.toBe(project);
+  const key = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' });
+  window.dispatchEvent(key);
+  fire(ruler, 'onPointerMove', { clientX: x + 200, clientY: y });
+  fire(ruler, 'onPointerUp', { clientX: x + 200, clientY: y });
+  expect(key.defaultPrevented).toBe(true);
+  expect(studio().project).toBe(project);
+  expect([studio().past, studio().future]).toEqual([past, future]);
+});
+
 test.each(['mouse', 'touch'])('with Loop off, a drag along the top of the ruler makes the range that was dragged (%s)', (pointerType) => {
   const ruler = show(Ruler, {}).get('Playhead');
   // The stand-in is 200 high, and what the ruler shows is at its bottom.

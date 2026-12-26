@@ -646,7 +646,7 @@ export function automationAt(points: readonly AutomationPoint[], time: number): 
 // --- Song -----------------------------------------------------------------------------------
 
 /** With every number that is `old`'s but for its last digits replaced by it. */
-function settled<T>(now: T, old: unknown): T {
+export function settled<T>(now: T, old: unknown): T {
   if (typeof now === 'number') return typeof old === 'number' && Math.abs(now - old) < 1e-6 ? old as T : now;
   if (typeof now !== 'object' || now === null || typeof old !== 'object' || old === null) return now;
   const from = old as Record<string, unknown>;
@@ -670,17 +670,23 @@ export const inTempo = (t: Track, r: AudioRegion): boolean => !!r.inTempo || (r.
 /** Whether there are clips that a new tempo leaves at their own speed, other than those of an original render. */
 export const hasOwnSpeed = (p: Project): boolean => p.tracks.some((t) => !hasRender(thawed(t)) && t.regions.some((r) => r.type === 'audio' && !inTempo(t, r)));
 
+/** The playback loop on the same bars at another tempo. */
+export const loopAt = ({ loop, bpm }: Project, to: number): Project['loop'] => (
+  bpm === to ? loop : { ...loop, start: loop.start * (bpm / to), end: loop.end * (bpm / to) }
+);
+
 /**
  * Change the tempo and keep everything on its beat. Notes and loops follow. Other audio keeps its speed unless
- * `stretchAudio` is set. Tracks whose finished render doesn't fit are editable for as long as that is so.
+ * `stretchAudio` is set; 'own' leaves out the tracks of an original render, as `hasOwnSpeed` does. Tracks whose finished render doesn't fit are editable for as long as that is so.
  */
-export function setTempo(p: Project, bpm: number, stretchAudio = false): Project {
+export function setTempo(p: Project, bpm: number, stretchAudio: boolean | 'own' = false): Project {
   const k = p.bpm / bpm;
   if (k === 1) return p;
   p = thaw(p);
+  const stretches = (t: Track) => stretchAudio === true || (stretchAudio === 'own' && !hasRender(t));
   const scaleRegion = (t: Track, r: Region): Region => {
     const moved = { ...r, start: r.start * k };
-    return r.type === 'midi' || stretchAudio || inTempo(t, r) ? stretchTo(moved, r.duration * k) : moved;
+    return r.type === 'midi' || stretches(t) || inTempo(t, r) ? stretchTo(moved, r.duration * k) : moved;
   };
   // Back at the tempo a song was imported at, its times are what they were to the last digit, and its finished mix fits again.
   const { untouched } = p.exactMix ?? {};
@@ -689,11 +695,11 @@ export function setTempo(p: Project, bpm: number, stretchAudio = false): Project
   return {
     ...p,
     bpm,
-    loop: { ...p.loop, start: p.loop.start * k, end: p.loop.end * k },
+    loop: loopAt(p, bpm),
     markers: p.markers.map((m) => ({ ...m, time: m.time * k })),
     tracks: p.tracks.map((t) => atTempo({
       ...t,
-      ...playbackAt(t, bpm, stretchAudio),
+      ...playbackAt(t, bpm, stretches(t)),
       regions: t.regions.map((r) => settled(scaleRegion(t, r), old.get(t.id)?.regions.find((x) => x.id === r.id))),
       ...(t.sparePatterns && { sparePatterns: t.sparePatterns.map((r) => ({ ...r, duration: r.duration * k, notes: scaleNotes(r.notes, k) })) }),
       automation: Object.fromEntries(Object.entries(t.automation).map(([key, pts]) => [key, settled(pts.map((pt) => ({ ...pt, time: pt.time * k })), lanesOf(t)[key])])),

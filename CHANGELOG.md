@@ -130,7 +130,8 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Fixed
 
-- Escape in the middle of a drag leaves everything as it was, also what you could redo.
+- Escape in the middle of a drag leaves everything as it was, also what you could redo. That goes for clips, automation points, markers, the loop on the ruler and the order of tracks.
+- When someone else changes the tempo of a song you share, your playback loop stays on its bars.
 - Sound files from your computer can be dropped on the lower pads of the Looper. They are kept under Your sounds, and several fill the next empty pads. Before, they went into the song.
 - A loop dragged from Sounds onto a pad of the sampler is played into that pad, in the key and tempo of the song. Before, the pad lit up and nothing happened.
 - Several files dropped on a pad of the sampler fill that pad and the ones after it, as one step. Before, only the first was used.
@@ -143,7 +144,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - Copies of a song are numbered, so you can tell them apart.
 - When you drop several files, those that aren't sound or MIDI are named in the message too. Before, they were left out without a word.
 - A sound dropped on the ruler begins at that bar, and one dropped on the head of a track goes onto that track.
-- Keys no longer change the song while a screen such as Reading files covers it.
+- Keys no longer change the song or press a button while a screen such as Reading files covers it.
 - While you drag a sound, the label also says when it would begin between two beats.
 - A MIDI file that brings its tempo to an empty song begins at the bar you dropped it on.
 - Beats can be made on a phone: the drum machine scrolls with a finger and its steps are big enough to hit. Drag along a row to draw, up or down to scroll, and with two fingers or on the drums' names to go sideways. Longer patterns show one bar at a time.
