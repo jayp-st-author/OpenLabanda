@@ -264,12 +264,13 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 - A drag on the timeline keeps edits that arrived while the pointer was down.
 - The page no longer stops for a second before a song plays in the Library, nor at the end of a WAV or track export. The files are the same.
 - Cancel really ends an export. Before, the work on a long song could go on in the background for minutes.
+- The studio keeps answering while a long song with many recorded tracks is exported. Before, it could stand still for seconds at a time, and Cancel with it.
 - A MIDI file with an impossible tempo gets the nearest one a song can have, from 1 to 1000 BPM, so the song can still be saved as a project file.
 - MIDI files with a great many notes of one pitch held at once open without a long wait.
 - Record goes to the track you have chosen, also when it recorded on another one before. A track you armed yourself stays the one it records on.
 - Pieces of one recording that meet, such as the best parts of several takes, stay together when you change the tempo. Before, a voice could get holes.
 - When you stop a loop recording before the middle of a round, you go on hearing the last whole take. The unfinished round is kept as a take.
-- Escape also takes back a drag of notes in the piano roll, of effects in the Effects tab, and of faders, knobs and sliders, with everything you could undo or redo.
+- Escape also takes back a drag of notes in the piano roll, of effects in the Effects tab, of the handles on a clip's wave, of points in an equaliser, and of faders, knobs and sliders, with everything you could undo or redo.
 - On phones and touch screens, a line at the drum machine says once that two fingers move the grid sideways.
 - Screen readers hear the right bar for each step of a longer drum pattern on a phone. Before, every page began at bar 1.
 - Turn into notes finds the drum hit at the very start of a sound.

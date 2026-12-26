@@ -43,6 +43,8 @@ export interface PoolOptions {
 
 /** Seconds in a piece. */
 const PIECE = 5;
+/** Frames of the plain tracks that are added up in one go. */
+const SLICE = 1 << 14;
 /** Seconds between two looks at whether anything has come in, and how many in vain mean that nothing will. */
 const LOOK = 10, LOOKS = 6;
 /** Bytes a worker takes besides its sounds. Measured in Node: 16 MB with nothing to do, 51 to 66 with the effects of a heavy track. */
@@ -208,19 +210,27 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
         for (let i = 0; i < data.length; i++) to[skip + i]! += data[i]!;
       });
     };
-    /** A track has given its piece. After the last one, the plain ones join in and it goes on. */
-    const count = (at: number) => {
-      if (--missing[at]!) return;
+    const rest = pacer();
+    /** All heavy tracks have given this piece: the plain ones join in, a little at a time so that the page can answer, and it goes on. */
+    const join = async (at: number) => {
+      if (ended) return;
       const first = Math.round(start * sampleRate), origin = at * step - late + first;
       const from = Math.max(first, origin), to = Math.min(Math.round(end * sampleRate), origin + Math.min(step, total - at * step));
-      if (light && to > from) {
-        const silent = [new Float32Array(), new Float32Array()], ids = [...light.buses.keys()];
-        const sound = [null, ...ids].map((id) => light.plainMix(from, to, id));
-        if (sound.some(Boolean)) add(at, sound.flatMap((x) => x ?? silent), ids, from - origin);
+      const silent = [new Float32Array(), new Float32Array()], ids = light ? [...light.buses.keys()] : [];
+      for (let a = from; light && a < to; a += SLICE) {
+        const sound = [null, ...ids].map((id) => light.plainMix(a, Math.min(to, a + SLICE), id));
+        if (sound.some(Boolean)) add(at, sound.flatMap((x) => x ?? silent), ids, a - origin);
+        await rest();
+        if (ended) return;
       }
-      const whole = sums.get(at)?.map((data) => Float32Array.from(data)) ?? null;
+      const whole = sums.get(at)?.map((data) => new Float32Array(data)) ?? null;
       sums.delete(at);
       send(last, { sound: whole }, whole?.map((c) => c.buffer));
+    };
+    // One piece after the other, because the last worker takes them as they come.
+    let joined = Promise.resolve();
+    const count = (at: number) => {
+      if (!--missing[at]!) joined = joined.then(() => join(at)).catch(fail);
     };
 
     const queue = jobs.map((j) => j.job);
@@ -253,7 +263,6 @@ async function render(options: PoolOptions): Promise<AudioBuffer | null> {
     };
     await Promise.all([finished, ...Array.from({ length: most }, () => run(open()))]);
     const out = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate });
-    const rest = pacer();
     for (let piece = made.pop(); piece; piece = made.pop()) {
       const { from, sound } = piece;
       sound.forEach((data, c) => out.copyToChannel(data.subarray(Math.max(0, -from)), c, Math.max(0, from)));
