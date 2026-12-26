@@ -90,6 +90,7 @@
 .ctl-dialog::backdrop { background: #0c0a09b8; }
 .ctl-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 20px 0 24px; }
 .ctl-dialog-body { padding: 16px 24px 24px; font-size: 14px; }
+.ctl-dialog-body > p + p { margin-top: 8px; }
 .ctl-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 
 .ctl-tip {

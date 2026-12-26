@@ -6,6 +6,7 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- Your own sounds can follow you to your other devices: turn on Keep my sounds online in Sounds, under Your sounds. Up to 500 MB a person. For people who were invited.
 - Practice, in the bottom bar and the song menu: play a part of the song slower (25 to 100 %) at the same pitch, round and round, a little faster each time if you like, and without the track you play yourself. Your song doesn't change.
 - Copy link beside a saved effects preset. Whoever opens the link is asked whether to add it to their presets.
 - 284 instruments and 19 drum kits (70 and 9 before), with attack, release, tone, vibrato, width and octave on every instrument, plus glide and one-voice mode on basses, leads, brass, woodwinds and retro game sounds. Find them by family or search, keep favourites and recent sounds, and step through them with the arrow keys. Existing sounds are unchanged.

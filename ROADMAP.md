@@ -167,7 +167,7 @@ What we aim for comes from [docs/scope.md](docs/scope.md). This table and the on
 | Packs, favourites and collections | ✅ | 16 packs, hearts for favourites, named collections and recently used sounds, kept in this browser. Tests. |
 | Find sounds by genre, instrument, tempo and key | ✅ | Search by name, pack, genre, instrument or mood, and filter by kind, genre, instrument, major or minor, and tempo range. Tests. |
 | Listen to sounds and drag them into the song | ✅ | Hear loops in the song's key and tempo, and drag or double-click them into the song or onto a sampler pad or drum row. Press L to open. Tests; adding loops checked by hand. |
-| Your own sounds online, with tags ◆ | 🟡 | Add your own files with tempo, key, genre and mood, and have them follow the song's key and tempo. Kept in this browser, not synced online yet. Tests. |
+| Your own sounds online, with tags ◆ | 🟡 | Add your own files with tempo, key, genre and mood, and have them follow the song's key and tempo. Kept in this browser, and online too if you turn that on, up to 500 MB. Tests, also on emulators; not tried yet with a real account. |
 | Finished beats to sing or rap over | ✅ | Sixteen of our own, one for each genre, in the Sounds panel. Use one as a song with a track for your voice, or add it to yours in its tempo and key. Loudness and peaks are measured. Tests; looked at in a browser. Nobody has listened to all of them yet. |
 | Weekly limits on sounds | ➖ | We have no paid plans, so there is nothing to limit. |
 | SongStarter | ➖ | It makes song ideas for you. Our tools work on what you made. |
