@@ -63,8 +63,8 @@ export function useRows(): Row[] {
 }
 
 /** Room to work after the last clip. */
-const widthOf = (p: Project, pps: number, visible: number, scrollX: number): number => (
-  Math.max(visible + scrollX, (Math.max(contentEnd(p), p.loop.end) + divisionSeconds(p, 'bar', pps) * 8) * pps + visible / 2)
+const widthOf = (p: Project, end: number, pps: number, visible: number, scrollX: number): number => (
+  Math.max(visible + scrollX, (Math.max(end, p.loop.end) + divisionSeconds(p, 'bar', pps) * 8) * pps + visible / 2)
 );
 
 const CURSORS = { body: 'default', left: 'ew-resize', right: 'ew-resize', fadeIn: 'ew-resize', fadeOut: 'ew-resize', loop: 'cell', takes: 'pointer' } as const;
@@ -115,6 +115,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
     const v = useView.getState();
     const { project, selection } = useStudio.getState();
     const { chosen } = usePoints.getState();
+    if (v.size === 'phone' && (!width || !height)) return;
     const labels = takeLabels(project);
     paintTimeline({
       ctx, width, height, scrollX: v.scrollX, scrollY: v.scrollY, pps: v.pps, project, selected: selection.regionIds, trackId: selection.trackId,
@@ -130,10 +131,15 @@ export function Timeline({ children }: { children?: ReactNode }) {
   // The view store holds the scroll position; the browser's scrollbars and the store follow each other.
   useEffect(() => {
     const el = scroller.current!;
+    // Scrolling and pinching don't change where the last of thousands of clips ends.
+    let measured = song();
+    let end = contentEnd(measured);
     const apply = () => {
       const v = useView.getState();
-      sizer.current!.style.width = `${widthOf(song(), v.pps, el.clientWidth, v.scrollX)}px`;
-      sizer.current!.style.height = `${Math.max(rowsHeight(viewRows(song(), v)) + 120, el.clientHeight)}px`;
+      const p = song();
+      if (measured !== p) { measured = p; end = contentEnd(p); }
+      sizer.current!.style.width = `${widthOf(p, end, v.pps, el.clientWidth, v.scrollX)}px`;
+      sizer.current!.style.height = `${Math.max(rowsHeight(viewRows(p, v)) + 120, el.clientHeight)}px`;
       if (Math.abs(el.scrollLeft - v.scrollX) >= 1) el.scrollLeft = v.scrollX;
       if (Math.abs(el.scrollTop - v.scrollY) >= 1) el.scrollTop = v.scrollY;
     };

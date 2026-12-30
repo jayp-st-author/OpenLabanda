@@ -1,10 +1,25 @@
 /** Redraw canvases at most once per frame, whenever something they show has changed. */
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
-import { useStudio } from '../../model/store.ts';
+import { shallow } from 'zustand/shallow';
+import { type StudioState, useStudio } from '../../model/store.ts';
 import { useTransportState, useView } from '../session.ts';
 import { onPeaks } from './peak-store.ts';
 import { usePoints } from './points.ts';
+
+/** A fader changes no pixels on the phone timeline unless its automation is visible. */
+function changed(now: StudioState, old: StudioState): boolean {
+  const v = useView.getState();
+  if (v.size !== 'phone' || v.automation) return true;
+  if (now.selection.trackId !== old.selection.trackId || !shallow(now.selection.regionIds, old.selection.regionIds)) return true;
+  if (now.project === old.project) return false;
+  const { tracks, ...song } = now.project;
+  const { tracks: before, ...previous } = old.project;
+  return !shallow(song, previous) || tracks.length !== before.length || tracks.some((t, i) => {
+    const was = before[i]!;
+    return t !== was && !shallow(t, { ...was, volume: t.volume, pan: t.pan });
+  });
+}
 
 export function useRedraw(canvas: RefObject<HTMLCanvasElement | null>, paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): () => void {
   const latest = useRef(paint);
@@ -29,7 +44,7 @@ export function useRedraw(canvas: RefObject<HTMLCanvasElement | null>, paint: (c
   useEffect(() => {
     const size = new ResizeObserver(draw);
     size.observe(canvas.current!);
-    const off = [useStudio.subscribe(draw), useView.subscribe(draw), usePoints.subscribe(draw), useTransportState.subscribe(draw), onPeaks(draw)];
+    const off = [useStudio.subscribe((now, old) => { if (changed(now, old)) draw(); }), useView.subscribe(draw), usePoints.subscribe(draw), useTransportState.subscribe(draw), onPeaks(draw)];
     void document.fonts.ready.then(draw);
     draw();
     return () => { size.disconnect(); for (const stop of off) stop(); cancelAnimationFrame(handle.current); handle.current = 0; };
