@@ -108,6 +108,12 @@ it('messages in a song on a phone stay off the tracks, and in a dialog they stay
 
 const phoneStyle = (file: string, element: string) => situations(rulesOf(read(file)), element).find((s) => s.page === "html[data-size='phone']" && !s.media)!.style;
 
+it('the phone sheet fills and dims the window while the controls stay at the bottom', () => {
+  const phone = (el: string) => phoneStyle('phone/phone.css', el);
+  expect(phone('.phone-sheet')).toMatchObject({ position: 'fixed', inset: '0 !important', width: 'auto', height: 'auto', background: '#0c0a0959' });
+  for (const panel of ['.dock-pop', '.ctl-menu']) expect(phone(panel).inset).toBe('auto 0 var(--keyboard, 0px) !important');
+});
+
 it('keeps the picker in the panel scroll and editor tools on one line', () => {
   expect(phoneStyle('dock/sound.css', '.dock-picker-list')['overflow-y']).toBe('visible');
   expect(phoneStyle('phone/phone.css', '.dock-sound')['overflow-y']).toBe('auto');

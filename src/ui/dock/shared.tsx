@@ -9,6 +9,7 @@ import { fallbackInstrument, instrumentById } from '../../instruments/registry.t
 import { edit, endGesture } from '../actions.ts';
 import { noteOff, noteOn, onFrame, player, syncPlayer, transport, useTransportState, useView } from '../session.ts';
 import { Icon, type IconName } from '../icons.tsx';
+import { Popover } from '../overlays.tsx';
 import { editChain } from './chain.ts';
 import { putNotes, toContent } from './noteEdits.ts';
 
@@ -142,6 +143,10 @@ export function Pop({ label, icon, children, title, on, bare }: {
   const panel = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const close = () => {
+    panel.current?.hidePopover();
+    if (useView.getState().size === 'phone') button.current?.focus({ preventScroll: true });
+  };
   const place = () => {
     const el = panel.current!;
     const box = button.current!.getBoundingClientRect();
@@ -164,12 +169,12 @@ export function Pop({ label, icon, children, title, on, bare }: {
       >
         {icon && <Icon name={icon} />}{!bare && <>{label}<Icon name="chevron" size={12} /></>}
       </button>
-      <div
-        ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dock-pop"
+      <Popover
+        ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dock-pop" close={close}
         onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.newState === 'open'); }}
       >
-        {open && (typeof children === 'function' ? children(() => panel.current?.hidePopover()) : children)}
-      </div>
+        {open && (typeof children === 'function' ? children(close) : children)}
+      </Popover>
     </>
   );
 }

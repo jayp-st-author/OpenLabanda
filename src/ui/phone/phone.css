@@ -38,11 +38,15 @@ html[data-size='phone'] {
   .ctl-type { width: 84px; height: 44px; }
 
   /* Menus, panels and dialogs come from below, clear of the keyboard. */
+  .phone-sheet {
+    position: fixed; inset: 0 !important; width: auto; height: auto; max-width: none; max-height: none;
+    margin: 0; padding: 0; border: 0; overflow: hidden; background: #0c0a0959;
+  }
   .ctl-menu, .dock-pop {
     inset: auto 0 var(--keyboard, 0px) !important; width: auto; min-width: 0; max-width: none; max-height: calc(var(--room) - var(--up) - 48px);
     padding: 8px calc(8px + var(--right)) calc(8px + var(--down)) calc(8px + var(--left)); border-width: 1px 0 0; border-radius: 8px 8px 0 0;
   }
-  .dock-pop:popover-open { align-items: stretch; white-space: normal; }
+  .phone-sheet > .dock-pop { display: flex; flex-direction: column; gap: 10px; align-items: stretch; white-space: normal; }
   .dock-pop .ctl-button { white-space: normal; height: auto; overflow-wrap: anywhere; }
   .dock-pop .ctl-button[aria-pressed='true'] { box-shadow: inset 4px 0 var(--lamp); }
   .dock-pop .ctl-switch { max-width: 100%; }

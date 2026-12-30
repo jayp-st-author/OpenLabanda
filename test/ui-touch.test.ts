@@ -285,13 +285,22 @@ it.each(['instrument', 'drums'] as const)('loops a clip with notes from the Clip
   expect(shown.find('Loop')).toBeUndefined();
   const more = shown.get('More');
   expect(attribute(more, 'popoverTarget')).toBeDefined();
-  fire(shown.all('[role="dialog"]').find((el) => attribute(el, 'id') === attribute(more, 'popoverTarget'))!, 'onToggle', { newState: 'open' });
+  const tools = shown.all('[role="dialog"]').find((el) => attribute(el, 'id') === attribute(more, 'popoverTarget'))!;
+  tools.hidePopover = () => fire(tools, 'onToggle', { newState: 'closed' });
+  fire(tools, 'onToggle', { newState: 'open' });
   if (kind === 'instrument') {
     for (const label of ['Change', 'Chords', 'Arpeggiate', 'Scale', 'List view', 'Show only rows with notes', 'Zoom in', 'Zoom out', 'Velocities']) expect(shown.get(label)).toBeDefined();
     const panel = shown.get('List view');
+    panel.hidePopover = () => fire(panel, 'onToggle', { newState: 'closed' });
     fire(panel, 'onToggle', { newState: 'open' });
     expect(panel.words).toContain('velocity 100 %');
-    fire(panel, 'onToggle', { newState: 'closed' });
+    expect(fire(panel, 'onClick').stopped).toBe(true);
+    expect(panel.words).not.toContain('velocity 100 %');
+    fire(panel, 'onToggle', { newState: 'open' });
+    window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
+    refresh();
+    expect(panel.words).not.toContain('velocity 100 %');
+    expect(attribute(more, 'aria-expanded')).toBe(true);
     fire(shown.get('Velocities'), 'onClick');
     expect(useView.getState().velocityLane).toBe(true);
   }
@@ -424,6 +433,12 @@ it('puts this song first and opens recent songs from one line', async () => {
     expect(menu.find('Earlier')).toBeUndefined();
     fire(menu.get('Recent songs'), 'onClick');
     expect(menu.get('Earlier')).toBeDefined();
+    const sheet = menu.all('[role=menu]')[0]!;
+    expect(attribute(sheet, 'className')).toBe('phone-sheet');
+    expect(fire(sheet, 'onPointerDown').stopped).toBe(true);
+    expect(menu.get('Earlier')).toBeDefined();
+    expect(fire(sheet, 'onClick').stopped).toBe(true);
+    expect(menu.all('[role=menu]')).toHaveLength(0);
   } finally { list.mockRestore(); }
 });
 
