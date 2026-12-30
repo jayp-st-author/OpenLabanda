@@ -7,7 +7,7 @@ import type { Access } from './invites.ts';
 import type { Person } from './people.ts';
 
 export type Role = 'owner' | Access;
-/** `at`: when it was last changed, in ms. `listen`: where it is published. `from`: what it is a copy of. */
+/** `folded`: only set for copies from before joining. `at`: when it was last changed, in ms. `listen`: where it is published. `from`: what it is a copy of. */
 export interface OnlineSong { folded?: boolean; id: string; name: string; owner: string; role: Role; at: number; band?: string; listen?: string; from?: { name: string; by: string } }
 /** `band`: in the song because of its band. */
 export type SongPerson = Person & { role: Role; band?: boolean };
@@ -31,7 +31,7 @@ export async function songs(known: readonly OnlineSong[] = []): Promise<OnlineSo
       // Get the time and edit number together, without the list of edits.
       const edits = song.into && await read<{ at: number; last: number }>(`edits/${id}`, { orderBy: '"$key"', endAt: '"last"' });
       const at = song.into ? edits?.at : await read<number>(`edits/${id}/at`);
-      const folded = !!song.into && edits?.last === song.into.number && mine.some(([s]) => s === song.into!.song);
+      const folded = song.into && edits?.last === song.into.number && mine.some(([s]) => s === song.into!.song);
       const name = song.into && !folded && !song.title.endsWith(' (my version)') ? song.title + ' (my version)' : song.title;
       return [{ id, role, name, owner: song.by, at: at ?? 0, band: song.band, listen: song.listen, from: song.from, folded }];
     } catch (e) {
@@ -52,7 +52,7 @@ export const setRole = (song: string, who: string, role: Access) => ask<{ links?
 /** Also how someone leaves by themselves. `links`: how many open invitation links could let them in again. */
 export const removeMember = (song: string, who: string) => ask<{ links?: number }>('remove', { song, person: who });
 /** Automatic cleanup passes the account that started the unfinished upload. */
-export const deleteSong = (song: string, as?: string, signal?: AbortSignal) => ask('delete', { song, unfinished: !!as }, { as, signal });
+export const deleteSong = (song: string, { as, signal, copy }: { as?: string; signal?: AbortSignal; copy?: boolean } = {}) => ask('delete', { song, copy }, { as, signal });
 export const setTitle = (song: string, title: string) => ask('title', { song, title });
 
 /** In ms. Whoever put a song online without what is in it won't come back to it after this long. */
@@ -71,7 +71,7 @@ export async function newSong(doc: Project, as?: string, key?: string, begun = f
     if (!begun && since > Date.now() - LEFT) throw new Error('This song is just going online from another device. Try again later.');
   }
   try { await saveVersion(song, { project, number: 0 }); } catch (e) {
-    await deleteSong(song, as).catch(() => {});
+    await deleteSong(song, { as }).catch(() => {});
     throw e;
   }
   return { song, there: false };

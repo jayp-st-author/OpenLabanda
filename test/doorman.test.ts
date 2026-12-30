@@ -1017,10 +1017,73 @@ describe('matching BandLab songs', () => {
     expect(s.database.at(`together/stan0/joined/${s.key}`)).toBeNull();
   });
 
-  test('a stale hash never discloses an online id', async () => {
+  test('a stale hash cannot grant access at join time', async () => {
     const s = await copies();
     await server(s, { [`saves/${s.song}/base`]: null });
+    expect((await s.join()).status).toBe(403);
+    expect(s.database.at(`members/${s.song}/stan0`)).toBeNull();
+  });
+
+  test('only explicit deletion or account deletion can remove a marked copy', async () => {
+    const s = await copies();
+    await server(s, { [`songs/${s.copy}/into`]: { song: s.song, number: 0 } });
+    const remove = { do: 'delete', song: s.copy };
+    expect((await s.ask(stan, remove)).status).toBe(409);
+    expect((await s.ask(stan, { ...remove, copy: 'true' })).status).toBe(409);
+    expect((await s.ask(stan, { ...remove, copy: true })).status).toBe(200);
+    expect(s.database.at(`songs/${s.copy}`)).toBeNull();
+    await server(s, { [`songs/${s.song}/into`]: { song: s.copy, number: 0 } });
+    expect((await s.ask(olga, { do: 'deleteAccount' })).status).toBe(200);
+    expect(s.database.at(`songs/${s.song}`)).toBeNull();
+  });
+
+  test('a completed join repairs a missing Library row', async () => {
+    const s = await copies();
+    await s.join();
+    await server(s, { [`mine/stan0/${s.song}`]: null });
+    expect((await s.report(stan)).body.plans[s.key].joined).toBe(true);
+    expect(s.database.at(`mine/stan0/${s.song}`)).toBe('editor');
+  });
+
+  test('a marked copy cannot host a join or win as our own song', async () => {
+    const s = await copies();
+    await server(s, { [`songs/${s.song}/into`]: { song: crypto.randomUUID(), number: 0 } });
     expect((await s.report(stan)).body.plans[s.key]?.song).toBeUndefined();
+    expect((await s.join()).status).toBe(403);
+    expect((await s.report(olga)).body.plans[s.key]?.song).toBe(s.copy);
+  });
+
+  test('another upload cannot replace a destination someone has joined', async () => {
+    const s = await copies();
+    await s.join();
+    const other = crypto.randomUUID();
+    await server(s, { [`songs/${other}`]: { owner: olga.uid }, [`saves/${other}`]: s.database.at(`saves/${s.song}`) });
+    expect((await s.report(olga, other)).status).toBe(200);
+    expect(s.database.at(`together/olga0/songs/${s.key}`)).toBe(s.song);
+    await server(s, { [`songs/${s.song}/into`]: { song: other, number: 0 } });
+    await s.report(olga, other);
+    expect(s.database.at(`together/olga0/songs/${s.key}`)).toBe(other);
+  });
+
+  test('a second report of 50 joined songs reads no saved projects', async () => {
+    const s = await copies();
+    const songs: Record<string, true> = {};
+    const rows: Record<string, unknown> = {};
+    for (let i = 0; i < 50; i++) {
+      const key = crypto.randomUUID(), song = crypto.randomUUID(), base = crypto.randomUUID();
+      songs[key] = true;
+      rows[`songs/${song}`] = { owner: olga.uid };
+      rows[`members/${song}/stan0`] = { role: 'editor' };
+      rows[`saves/${song}`] = { base: { key: base }, songs: { [base]: JSON.stringify({ origin: { app: 'bandlab', song: key } }) } };
+      rows[`together/olga0/songs/${key}`] = song;
+      rows[`together/stan0/joined/${key}`] = { song, owner: olga.uid };
+    }
+    await server(s, rows);
+    const report = () => s.ask(stan, { do: 'matches', songs });
+    await report();
+    const requests = vi.spyOn(s.database, 'handle');
+    expect(Object.keys((await report()).body.plans)).toHaveLength(50);
+    expect(requests.mock.calls.filter(([r]) => /\/saves\/[^/]+\/songs\//.test(r.url)).length).toBe(0);
   });
 
   test('a completed join survives a change of answer, and only the owner can mark the copy', async () => {
@@ -1036,10 +1099,10 @@ describe('matching BandLab songs', () => {
     expect(await may(s, stan, s.copy)).toBe(true);
   });
 
-  test.each(['membership', 'base'])('a report clears a reservation missing its %s', async (missing) => {
+  test.each(['membership', 'song'])('a report clears a reservation missing its %s', async (missing) => {
     const s = await copies();
     await s.join();
-    await server(s, { [missing === 'membership' ? `members/${s.song}/stan0` : `saves/${s.song}/base`]: null });
+    await server(s, { [missing === 'membership' ? `members/${s.song}/stan0` : `songs/${s.song}`]: null });
     await s.report(stan);
     expect(s.database.at(`together/stan0/joined/${s.key}`)).toBeNull();
   });

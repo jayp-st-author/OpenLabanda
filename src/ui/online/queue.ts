@@ -44,7 +44,7 @@ export const useQueue = create<Queue>(() => ({ choice: choiceOf(useOnline.getSta
 
 const HOUR = 3_600_000;
 /** In ms: how soon a change is looked at, the shortest wait after something went wrong, and the longest without a look. Tests set them shorter. */
-export const pace = { look: 2000, wait: 60_000, idle: 10 * 60_000 };
+export const pace = { look: 2000, wait: 60_000, idle: 10 * 60_000, compare: 5 * 60_000 };
 const quietly = (e: unknown): void => console.debug('Songs from BandLab:', e);
 
 /** Whoever can have songs online here. */
@@ -68,11 +68,11 @@ async function look(compare?: Map<string, Local>): Promise<Waiting[]> {
   // Copies that somebody made stay here. One that was put online by hand is still sent to its end.
   const bandlab = songs.filter((s) => s.about?.isImport && (!s.copy || linked.has(s.id)));
   const mine = bandlab.filter(({ id, whose }) => { const l = linked.get(id); return l ? l.person === me.id && l.role === 'owner' : whose === me.id; });
-  if (compare) for (const { id, name, whose, copy, about } of bandlab) {
+  if (compare) for (const { id, name, whose, copy, about, savedAt } of bandlab) {
     const link = linked.get(id);
     if (copy || link?.install || coming.has(id) || about?.people.length === 1 || (link ? link.person !== me.id || (link.role !== 'owner' && !link.joined) : whose !== me.id)) continue;
     const key = about?.song ?? (await db.load(id)).origin?.song;
-    if (key && /^[0-9a-f-]{36}$/.test(key) && compare.size < 500 && (!compare.has(key) || link?.role === 'owner')) compare.set(key, { id, name, link });
+    if (key && /^[0-9a-f-]{36}$/.test(key) && compare.size < 500 && (!compare.has(key) || link?.role === 'owner')) compare.set(key, { id, name, link, savedAt });
   }
   const free = bandlab.filter(({ id, whose }) => whose === undefined && !linked.has(id)).map((s) => s.id);
   const waiting = mine.map(({ id, about, savedAt }): Waiting => ({ id, link: linked.get(id), coming: coming.has(id), at: about?.cameAt ?? savedAt }))
@@ -94,7 +94,7 @@ export function stir(): void {
   }, pace.look);
 }
 
-interface Local { id: string; name: string; link?: Link }
+interface Local { id: string; name: string; link?: Link; savedAt: number }
 interface Result { id: string; name: string; joined: string[]; separate: string[]; apart: string[]; keys: string[] }
 interface Notice { id: string; name: string; title: string; kind: 'joined' | 'separate' | 'apart' }
 const notices = (person: string) => `openlab:joined:${person}`;
@@ -131,19 +131,29 @@ export async function answerMatch(person: string, yes: boolean) {
   await ask('together', { person, yes }, { as: me.id });
   if (who()?.id !== me.id) return;
   useQueue.setState((s) => ({ people: s.people.map((p) => p.id === person ? { ...p, answer: yes, agreed: false } : p) }));
+  compared = '';
   channel?.postMessage({ person: me.id, answered: true });
   stir();
 }
 
+let compared = '', nextCheck = 0;
 /** Once per wake-up, before sending even the first sound. Also look at songs that finished long ago. */
-async function compare(me: Me, signal: AbortSignal) {
+async function checkSongs(me: Me, signal: AbortSignal) {
   const songs = new Map<string, Local>();
   for (const link of await keep.links()) if (link.person === me.id && link.install) {
     try { await whileClosed(link.id, () => finishJoin(link)); } catch (e) { quietly(e); }
   }
   await look(songs);
   signal.throwIfAborted();
-  if (!songs.size) { tell({ people: [] }); return; }
+  if (!songs.size) { compared = ''; tell({ people: [] }); return; }
+  const key = me.id + JSON.stringify([...songs].map(([k, s]) => [k, s.id, s.savedAt, s.name, s.link?.song, s.link?.role, s.link?.renamed, s.link?.joined]));
+  if (key === compared && Date.now() < nextCheck) return;
+  compared = key;
+  nextCheck = Date.now() + pace.compare;
+  await compare(me, signal, songs);
+}
+
+async function compare(me: Me, signal: AbortSignal, songs: Map<string, Local>) {
   const report = Object.fromEntries([...songs].map(([key, { link }]) => [key, link?.role === 'owner' ? link.song : true]));
   const { people, plans } = await ask<Matches>('matches', { songs: report }, { as: me.id, signal });
   signal.throwIfAborted();
@@ -189,7 +199,7 @@ async function tidy(me: Me, signal: AbortSignal): Promise<void> {
     try {
       await whileClosed(id, async () => {
         // Whoever opens it waits for this, so not for long.
-        await deleteSong(song, me.id, AbortSignal.timeout(15_000)).catch((e: unknown) => { if (!(e instanceof Refused && e.status === 403)) throw e; });
+        await deleteSong(song, { as: me.id, signal: AbortSignal.timeout(15_000) }).catch((e: unknown) => { if (!(e instanceof Refused && e.status === 403)) throw e; });
         await keep.remove(id);
       });
       useOnline.setState((s) => ({ songs: s.songs && s.songs.filter((x) => x.id !== song) }));
@@ -276,7 +286,7 @@ let misses = 0;
 let rests = 0;
 /** One song after the other, until none is left that can go now. */
 async function round(me: Me, signal: AbortSignal): Promise<Waiting[]> {
-  await compare(me, signal).catch(quietly);
+  await checkSongs(me, signal).catch(quietly);
   if (useQueue.getState().rest) return [];
   for (;;) {
     await tidy(me, signal);
@@ -348,6 +358,7 @@ function restart(): void {
   const sends = choice.on && choice.told && !choice.paused;
   const to = watching && who() ? `${me!.id} ${sends}` : '';
   if (to === going) return;
+  if (!to) compared = '';
   going = to;
   over.abort(new Error('Cancelled.'));
   over = new AbortController();
@@ -389,8 +400,9 @@ export function watchQueue(): () => void {
   };
   if (typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel('openlab-bandlab-online');
-    channel.onmessage = ({ data }: MessageEvent<{ person?: string; news?: Partial<Queue> }>) => {
+    channel.onmessage = ({ data }: MessageEvent<{ person?: string; news?: Partial<Queue>; answered?: boolean }>) => {
       if (data.person !== useOnline.getState().me?.id) return;
+      if (data.answered) compared = '';
       if (data.news) useQueue.setState(data.news);
       stir();
     };

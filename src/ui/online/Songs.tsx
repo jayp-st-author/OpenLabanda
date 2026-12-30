@@ -46,13 +46,13 @@ const about = (s: OnlineSong): string => [
 export function askEndSharing(s: OnlineSong, isHere: boolean): void {
   const owner = s.role === 'owner';
   askSure({
-    title: owner ? `Stop sharing "${s.name}"?` : `Leave "${s.name}"?`,
+    title: owner ? `${endLabel(s)} "${s.name}"?` : `Leave "${s.name}"?`,
     text: `${owner ? 'It goes offline for everyone, with its messages and online versions. If you published it, that is taken down too.' : 'You no longer see what the others change.'} ${isHere ? 'The copy on this computer stays.' : 'It was never opened on this computer, so there is no copy of it here.'}`,
-    action: owner ? 'Stop sharing' : 'Leave song',
-    done: () => run(endSharing(s.id, s.role).then(() => { refreshQuietly(); toast({ text: owner ? 'The song is no longer online.' : 'You left the song.' }); })),
+    action: endLabel(s),
+    done: () => run(endSharing(s.id, s.role, s.folded !== undefined).then(() => { refreshQuietly(); toast({ text: owner ? 'The song is no longer online.' : 'You left the song.' }); })),
   });
 }
-export const endLabel = (s: OnlineSong): string => (s.role === 'owner' ? 'Stop sharing' : 'Leave song');
+export const endLabel = (s: OnlineSong): string => (s.role !== 'owner' ? 'Leave song' : s.folded === undefined ? 'Stop sharing' : 'Delete');
 
 /** With a `band` only what is in it. */
 export function OnlineSongs({ band }: { band?: string }) {

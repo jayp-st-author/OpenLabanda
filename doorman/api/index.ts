@@ -805,10 +805,14 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
 
   // --- Deleting --------------------------------------------------------------------------------
 
-  async function deleteSong(owner: string, song: string): Promise<void> {
+  async function deleteSong(owner: string, song: string, copy = false): Promise<void> {
     // From now on nothing can be added: whoever does looks for this mark afterwards. The title stays, for when this breaks off.
     let band: string | undefined;
-    await change<Song>(`songs/${song}`, (s) => { band = s?.band; return s && !s.gone ? { ...s, gone: true } : undefined; });
+    await change<Song>(`songs/${song}`, (s) => {
+      if (s?.into && !copy) throw new Refusal(409, 'To delete a copy from before joining, use the Library.');
+      band = s?.band;
+      return s && !s.gone ? { ...s, gone: true } : undefined;
+    });
     const [members, invites, out] = await Promise.all([read<Record<string, Member>>(`members/${song}`), find<Invite>('invites', 'song', song), find<Published>('published', 'by', owner)]);
     // First everyone else is out. The owner stays in to the end: if this breaks off, it can be asked for again.
     const others = Object.keys(members ?? {}).filter((x) => x !== owner);
@@ -885,7 +889,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
   }
   /** Their own songs are deleted. In those of others only their name and what they wrote in the chat go. */
   async function quitSong(person: string, song: string): Promise<void> {
-    if (await read<Role>(`members/${song}/${person}/role`) === 'owner') { await deleteSong(person, song); return; }
+    if (await read<Role>(`members/${song}/${person}/role`) === 'owner') { await deleteSong(person, song, true); return; }
     await write({ [`members/${song}/${person}`]: null, [`here/${song}/${person}`]: null, [`mine/${person}/${song}`]: null, ...await saidBy(person, `messages/${song}`) });
   }
   /** Everything of theirs except the sign-in. False: there is more to do than fits in one request. */
@@ -967,7 +971,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const song = all[owner]?.songs?.[key];
       if (typeof song !== 'string' || mine?.left?.[song] || (joined && (joined.song !== song || joined.owner !== owner))) return null;
       const [it, members] = await Promise.all([songAt(song), read<Record<string, Member>>(`members/${song}`)]);
-      if (it?.owner !== owner || members?.[owner]?.role !== 'owner' || (members[id] && named(members[id]) === 'listener')) return null;
+      if (it?.owner !== owner || it.into || members?.[owner]?.role !== 'owner' || (members[id] && named(members[id]) === 'listener')) return null;
       return { song, owner, created: it.created, count: Object.keys(members).length, members };
     }));
     const own = found[0];
@@ -975,7 +979,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     if (!best) return {};
     if (own && own.count > 1 && found.some((x) => x && x !== own && x.count > 1)) return { apart: true };
     if (best.owner === id) return { shared: others.filter((x) => best.members[x] && all[x]?.joined?.[key]?.song === best.song) };
-    return await imported(best.owner, key, best.song) ? { song: best.song, owner: best.owner } : {};
+    return { song: best.song, owner: best.owner };
   }
 
   async function forgetMatches(id: string): Promise<void> {
@@ -998,30 +1002,46 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const entries = Object.entries(ask.songs);
       if (entries.length > SONGS) throw new Refusal(400, 'Send at most 500 songs.');
       const checked = new Map<string, true | string>();
-      const known = await read<Matches>(`together/${me.id}`);
-      await each(entries, async ([key, value]) => {
-        text(key, UUID, 'song');
-        const song = value === true ? true : text(value, UUID, 'song');
-        if (song !== true && known?.songs?.[key] !== song && !await imported(me.id, key, song)) throw PRIVATE();
-        checked.set(key, song);
-      });
-      await change<Matches>(`together/${me.id}`, async (old) => {
+      for (const [key, value] of entries) checked.set(text(key, UUID, 'song'), value === true ? true : text(value, UUID, 'song'));
+      let all: Together = {};
+      const verified = new Set<string>();
+      let repair: Json = {};
+      await change<Together>('together', async (current) => {
+        all = current ?? {};
+        repair = {};
+        const old = all[me.id];
         const songs = { ...old?.songs };
         let changed = false;
+        const library = old?.joined && await read<Record<string, Role>>(`mine/${me.id}`);
         await each(Object.entries(old?.joined ?? {}), async ([key, { song, owner }]) => {
-          if (!old?.left?.[song] && await roleIn(song, me.id) && await imported(owner, key, song)) return;
+          const [role, it] = await Promise.all([roleIn(song, me.id), songAt(song)]);
+          if (!old?.left?.[song] && role && it?.owner === owner && !it.into) {
+            if (!library?.[song]) repair[`mine/${me.id}/${song}`] = role;
+            return;
+          }
           delete old!.joined![key];
           changed = true;
         });
-        for (const [key, value] of checked) {
-          if (songs[key] && (value === true || songs[key] === value)) continue;
+        await each([...checked], async ([key, value]) => {
+          const previous = songs[key];
+          if (previous && (value === true || previous === value)) return;
+          if (typeof previous === 'string' && Object.values(all).some((p) => p.joined?.[key]?.song === previous)) {
+            const it = await songAt(previous);
+            if (it?.owner === me.id && !it.into) return;
+          }
+          if (value !== true && !verified.has(key)) {
+            if (!await imported(me.id, key, value)) throw PRIVATE();
+            verified.add(key);
+          }
           songs[key] = value;
           changed = true;
-        }
+        });
         if (Object.keys(songs).length > SONGS) throw new Refusal(409, 'You can compare at most 500 songs.');
-        if (changed) return { ...old, songs };
+        if (!changed) return;
+        all[me.id] = { ...old, songs };
+        return all;
       });
-      const all = await read<Together>('together') ?? {};
+      if (Object.keys(repair).length) await write(repair);
       const mine = all[me.id];
       const people: { id: string; name: string; handle?: string; same: string[]; answer?: boolean; agreed: boolean }[] = [];
       const keys = [...checked.keys()];
@@ -1036,7 +1056,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       await each(keys, async (key) => {
         const join = mine?.joined?.[key];
         if (join) {
-          if (people.some((p) => p.id === join.owner) && await roleIn(join.song, me.id) && await imported(join.owner, key, join.song)) plans[key] = { ...join, joined: true };
+          if (people.some((p) => p.id === join.owner)) plans[key] = { ...join, joined: true };
           return;
         }
         const others = people.filter((p) => p.agreed && p.same.includes(key)).map((p) => p.id);
@@ -1071,6 +1091,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         const active = await Promise.all(others.map(workWith));
         const chosen = await destination(all, me.id, key, active.flatMap((p) => p ? [p.id] : []));
         if (chosen.song !== song || !chosen.owner || !await workWith(me.id)) throw PRIVATE();
+        if (owner !== chosen.owner && !await imported(chosen.owner, key, song)) throw PRIVATE();
         owner = chosen.owner;
         mine.joined = { ...mine.joined, [key]: { song, owner } };
         return all;
@@ -1089,11 +1110,11 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
           [`mine/${me.id}/${song}`]: 'editor',
           ...(added && { [`messages/${song}/${message}`]: { by: me.id, name, kind: 'joined', text: 'joined', at: NOW } }),
         });
-        const [a, b, valid, role, all] = await Promise.all([
-          workWith(me.id), workWith(owner), imported(owner, key, song), roleIn(song, me.id), read<Together>('together'),
+        const [a, b, target, role, all] = await Promise.all([
+          workWith(me.id), workWith(owner), songAt(song), roleIn(song, me.id), read<Together>('together'),
         ]);
         const mine = all?.[me.id], join = mine?.joined?.[key];
-        if (!a || !b || !valid || role !== 'editor' || !all || !agreed(all, me.id, owner) || !mine?.songs?.[key]
+        if (!a || !b || target?.owner !== owner || target.into || role !== 'editor' || !all || !agreed(all, me.id, owner) || !mine?.songs?.[key]
           || all[owner]?.songs?.[key] !== song || mine.left?.[song] || join?.owner !== owner || join.song !== song) throw PRIVATE();
         return { song };
       } catch (e) {
@@ -1185,11 +1206,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     },
     async delete(me, ask) {
       const song = await songOf(me, ask, ['owner']);
-      // A second computer may still be cleaning up its unfinished upload after a join.
-      if (ask.unfinished && !await change<Song>(`songs/${song}`, (s) => s && !s.into ? { ...s, gone: true } : undefined)) {
-        throw new Refusal(409, 'The copy from before joining stays online.');
-      }
-      await deleteSong(me.id, song);
+      await deleteSong(me.id, song, ask.copy === true);
       // The song is gone. What is left of its files goes now if it can, or when room is needed.
       await sweep(50).catch(tell('delete'));
       return {};

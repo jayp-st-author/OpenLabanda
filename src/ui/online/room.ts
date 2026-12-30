@@ -648,7 +648,7 @@ export function begin(all: Project, me: Pick<Me, 'id'>, slot: string, byHand: bo
     if (!made.there) {
       try { return await closed(() => put(made.song, mine, fresh(project, 0), false)); } catch (e) {
         // It was opened meanwhile. Its turn comes again when it is closed. Should this fail, the same key finds it then.
-        if (!(await keep.links()).some((l) => l.song === made.song)) await deleteSong(made.song, me.id).catch(quietly);
+        if (!(await keep.links()).some((l) => l.song === made.song)) await deleteSong(made.song, { as: me.id }).catch(quietly);
         throw e;
       }
     }
@@ -739,8 +739,8 @@ export async function openOnline(s: string): Promise<void> {
 }
 
 /** The owner takes the song offline for everyone; others only leave it. */
-export async function endSharing(s: string, role: Role): Promise<void> {
-  if (role === 'owner') await deleteSong(s); else await removeMember(s, my()!.id);
+export async function endSharing(s: string, role: Role, copy = false): Promise<void> {
+  if (role === 'owner') await deleteSong(s, { copy }); else await removeMember(s, my()!.id);
   if (now?.link.song === s) await unlink();
   else for (const l of await keep.links()) if (l.song === s) { await db.belong([l.id], ''); await keep.remove(l.id); }
 }

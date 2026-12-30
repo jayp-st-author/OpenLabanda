@@ -270,6 +270,7 @@ it('offers the mix of every song that is here, shared or not, and gives each ent
   expect(items(here, [])).toEqual(['Open', 'Version history', 'Rename', 'Change picture', 'Remove picture', 'Duplicate', 'Save as project file', ...mix, '-', 'Delete']);
   expect(items(here, [online])).toEqual(['Open', 'Version history', 'Duplicate', 'Save as project file', ...mix, '-', 'Stop sharing']);
   expect(items([], [online])).toEqual(['Open', '-', 'Stop sharing']);
+  for (const folded of [true, false]) expect(items([], [{ ...online, folded }])).toEqual(['Open', '-', 'Delete']);
 });
 
 it('shows all of 40 songs on a phone, with the search and the tabs', async () => {

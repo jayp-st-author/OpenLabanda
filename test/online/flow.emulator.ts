@@ -673,7 +673,7 @@ test('two imports with different ids join as one song with both changes, without
     };
     const mine = { ...p, exactMix: { assetId: asset, delay: 0, masterVolume: 1, signature: soundSignature(p), untouched: p }, tracks: [{ ...p.tracks[0]!, ...change }] };
     await tab.run(async (x) => {
-      Object.assign(x.queue.pace, { look: 25, wait: 100, idle: 1000 });
+      Object.assign(x.queue.pace, { look: 25, wait: 100, idle: 1000, compare: 500 });
       await x.studio.db.save(mine, new Map([[asset, files.get('guitar')!]]));
       x.queue.choice({ told: true });
       x.queue.stir();
