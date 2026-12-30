@@ -166,7 +166,7 @@ export function Pop({ label, icon, children, title, on, bare }: {
       </button>
       <div
         ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dock-pop"
-        onToggle={(e) => setOpen(e.newState === 'open')}
+        onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.newState === 'open'); }}
       >
         {open && (typeof children === 'function' ? children(() => panel.current?.hidePopover()) : children)}
       </div>
