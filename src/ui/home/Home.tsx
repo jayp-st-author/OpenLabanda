@@ -115,6 +115,22 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
     </button>
   );
   const isEmpty = !entries?.length;
+  const field = !isEmpty && (
+    <label className="home-search">
+      <Icon name="search" />
+      <input className="ctl-input" type="search" aria-label="Search songs and people" placeholder="Search songs and people" value={search} onChange={(e) => useHome.setState({ search: e.target.value })} />
+    </label>
+  );
+  const voice = () => run(import('../voice/VoiceDialog.tsx').then((v) => v.openVoice()));
+  const places = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!phone) return;
+    const nav = places.current!;
+    const current = nav.querySelector('[aria-current="page"]');
+    if (!current) return;
+    const row = nav.getBoundingClientRect(), item = current.getBoundingClientRect();
+    nav.scrollLeft += Math.min(0, item.left - row.left) + Math.max(0, item.right - row.right);
+  }, [phone, view, band, screens, signedIn]);
   /** The first visit: the page itself says how to begin. */
   const isFirst = songs?.length === 0 && isEmpty && !signedIn && !arriving;
   const whole = !!songs && isEmpty && <Button icon="bring" className="home-new" onClick={bringSongs}>{BRING_SONGS}</Button>;
@@ -127,15 +143,25 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
       </header>
       <div ref={body} className="home-body" onScroll={(e) => { if (listed) scrolled = e.currentTarget.scrollTop; }}>
         <div className="home-side">
-          <nav aria-label="Library">
-            {PLACES.map((p) => link(p))}
-            {signedIn && ONLINE_PLACES.map((p) => link(p))}
-            {signedIn && bands && screens && <><h2>Bands</h2><screens.BandLinks open={showBand} current={band} /></>}
-            <hr />
-            {link({ view: 'deleted', name: 'Deleted songs', icon: <Icon name="trash" /> }, bin.songs.length)}
-            {!phone && <button type="button" onClick={bringSongs}><Icon name="bring" /><span>{BRING_SONGS}</span></button>}
-            <button type="button" aria-haspopup="dialog" onClick={() => run(import('../voice/VoiceDialog.tsx').then((v) => v.openVoice()))}><Icon name="mic" /><span>Voice training</span></button>
-          </nav>
+          <div className="home-links">
+            <nav ref={places} aria-label="Library">
+              {PLACES.map((p) => link(p))}
+              {signedIn && ONLINE_PLACES.map((p) => link(p))}
+              {signedIn && bands && screens && <><h2>Bands</h2><screens.BandLinks open={showBand} current={band} /></>}
+              {!phone && <>
+                <hr />
+                {link({ view: 'deleted', name: 'Deleted songs', icon: <Icon name="trash" /> }, bin.songs.length)}
+                <button type="button" onClick={bringSongs}><Icon name="bring" /><span>{BRING_SONGS}</span></button>
+                <button type="button" aria-haspopup="dialog" onClick={voice}><Icon name="mic" /><span>Voice training</span></button>
+              </>}
+            </nav>
+            {phone && (
+              <Menu className="home-places" label={`More places, ${plural(bin.songs.length, 'deleted song')}`} items={() => [
+                { label: `Deleted songs (${bin.songs.length})`, icon: 'trash', checked: view === 'deleted', run: () => { useHome.setState({ view: 'deleted' }); showBand(null); } },
+                { label: 'Voice training', icon: 'mic', run: voice },
+              ]}><Icon name="more" />{!!bin.songs.length && <span>{bin.songs.length}</span>}</Menu>
+            )}
+          </div>
           <p className="dim">
             {songs && `${plural(songs.length, 'song')}${space && songs.length ? `, ${formatSize(space)} in this browser` : ''}. `}
             {goesOnline || wentOnline
@@ -159,18 +185,14 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
               {/* The list has no room for it on a phone. Without any songs it is at the bottom. */}
               {phone && view === 'bandlab' && !isEmpty && <Button icon="bring" className="home-bring" onClick={bringSongs}>{BRING_SONGS}</Button>}
               <div className="home-tools">
-                {!isEmpty && <Menu className="ctl-button" label={`Sort by: ${SORTS[sort]}`} items={sortItems}><span>{SORTS[sort]}</span><Icon name="chevron" size={12} /></Menu>}
+                {phone && field}
+                {!isEmpty && <Menu className="ctl-button" label={`Sort by: ${SORTS[sort]}`} items={sortItems}>{phone ? <Icon name="sort" /> : <><span>{SORTS[sort]}</span><Icon name="chevron" size={12} /></>}</Menu>}
                 <span className="home-tools-gap" />
-                <Menu className="ctl-button" label="Import" items={importItems}><Icon name="bring" /><span>Import</span></Menu>
+                <Menu className="ctl-button" label="Import" items={importItems}><Icon name="bring" />{!phone && <span>Import</span>}</Menu>
                 {!phone && !isFirst && whole}
                 {!phone && !isFirst && create}
               </div>
-              {!isEmpty && (
-                <label className="home-search">
-                  <Icon name="search" />
-                  <input className="ctl-input" type="search" aria-label="Search songs and people" placeholder="Search songs and people" value={search} onChange={(e) => useHome.setState({ search: e.target.value })} />
-                </label>
-              )}
+              {!phone && field}
               {isFirst && <Invitation start={!phone && create} />}
               {shown?.length === 0 && (!isEmpty || signedIn) && <p className="dim home-none">{search.trim() && !isEmpty ? `Nothing here matches "${search.trim()}".` : NONE[view]}</p>}
               <ul className="home-songs" aria-label="Songs">{shown?.map((s) => <Row key={s.key} song={s} then={then} />)}</ul>
