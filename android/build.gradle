@@ -86,10 +86,13 @@ dependencies { implementation 'org.mozilla.geckoview:geckoview:162.0.20261218144
     tasks.matching { it.name == "pre${variant.capitalize()}Build" }.configureEach { dependsOn assetsTask }
 }
 
-tasks.register('apk', Copy) {
+tasks.register('apk') {
     dependsOn 'assembleRelease'
-    from layout.buildDirectory.dir('outputs/apk/release')
-    include '*.apk'
-    rename { 'OpenLabanda.apk' }
-    into secrets
+    def apk = layout.buildDirectory.file('outputs/apk/release/OpenLabanda-release.apk')
+    def output = new File(secrets, 'OpenLabanda.apk')
+    inputs.file(apk)
+    outputs.file(output)
+    doLast {
+        java.nio.file.Files.copy(apk.get().asFile.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
 }
