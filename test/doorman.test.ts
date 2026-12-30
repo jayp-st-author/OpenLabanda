@@ -1028,13 +1028,29 @@ describe('matching BandLab songs', () => {
     const s = await copies();
     await server(s, { [`songs/${s.copy}/into`]: { song: s.song, number: 0 } });
     const remove = { do: 'delete', song: s.copy };
-    expect((await s.ask(stan, remove)).status).toBe(409);
-    expect((await s.ask(stan, { ...remove, copy: 'true' })).status).toBe(409);
+    expect((await s.ask(stan, remove)).status).toBe(403);
+    expect((await s.ask(stan, { ...remove, copy: 'true' })).status).toBe(403);
     expect((await s.ask(stan, { ...remove, copy: true })).status).toBe(200);
     expect(s.database.at(`songs/${s.copy}`)).toBeNull();
     await server(s, { [`songs/${s.song}/into`]: { song: s.copy, number: 0 } });
     expect((await s.ask(olga, { do: 'deleteAccount' })).status).toBe(200);
     expect(s.database.at(`songs/${s.song}`)).toBeNull();
+  });
+
+  test('only the second yes confirms an agreement', async () => {
+    const s = await pair();
+    await s.report(stan);
+    expect((await s.answer(stan, olga)).body.agreed).toBe(false);
+    expect((await s.answer(olga, stan)).body.agreed).toBe(true);
+  });
+
+  test('a repair racing removal cannot put the song back in the Library', async () => {
+    const s = await copies();
+    await s.join();
+    await server(s, { [`mine/stan0/${s.song}`]: null });
+    during(s, (r) => r.method === 'PATCH', () => s.ask(olga, { do: 'remove', song: s.song, person: stan.uid }));
+    expect((await s.report(stan)).body.plans[s.key]?.joined).toBeFalsy();
+    expect(s.database.at(`mine/stan0/${s.song}`)).toBeNull();
   });
 
   test('a completed join repairs a missing Library row', async () => {
