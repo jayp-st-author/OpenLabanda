@@ -14,15 +14,15 @@ export function watchKeyboard(): () => void {
   const view = window.visualViewport;
   if (!view) return () => {};
   const root = document.documentElement;
-  let open = false;
+  let height = 0;
   const measure = () => {
     const { keyboard, pan } = covered(root.clientHeight, view);
     root.style.setProperty('--keyboard', `${keyboard}px`);
     root.style.setProperty('--pan', `${pan}px`);
     const now = keyboard + pan > 0;
     root.toggleAttribute('data-keyboard', now);
-    if (now && !open && isTyping(document.activeElement)) requestAnimationFrame(() => document.activeElement?.scrollIntoView({ block: 'nearest' }));
-    open = now;
+    if (now && view.height !== height && isTyping(document.activeElement)) requestAnimationFrame(() => document.activeElement?.scrollIntoView({ block: 'nearest' }));
+    height = now ? view.height : 0;
   };
   view.addEventListener('resize', measure);
   view.addEventListener('scroll', measure);
