@@ -101,6 +101,22 @@ function stopWaiting(): void {
   toLibrary();
 }
 
+/** A replacement window needs a new opener. Finish writing the old transfer before taking its lock. */
+export function resumeBandlab(): void {
+  const again = () => {
+    waiting.abort();
+    useApp.setState({ asking: null });
+    void openBandlab();
+  };
+  if (!isBringing()) return again();
+  const off = useApp.subscribe(() => {
+    if (isBringing()) return;
+    off();
+    queueMicrotask(again);
+  });
+  useApp.getState().library?.stop();
+}
+
 /** Opens BandLab's Library in a tab, from which the bookmark or the extension sends all songs here. */
 export async function openBandlab(win: Window = window): Promise<void> {
   if (inApp() && (isBringing() || ['bookmark', 'choosing'].includes(useApp.getState().asking ?? ''))) return android('band');

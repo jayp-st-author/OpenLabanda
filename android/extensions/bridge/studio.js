@@ -3,9 +3,9 @@ if (window === top && location.origin === '@studio@') {
   const port = browser.runtime.connectNative('studio');
   window.addEventListener('message', ({ source, origin, data }) => {
     if (source === window && origin === location.origin && typeof data === 'string'
-        && /^studio:(band|home|background|[01]{2})$/.test(data)) port.postMessage({ action: data.slice(7) });
+        && /^studio:(band|home|ready|bringing|finished|background|[01]{2})$/.test(data)) port.postMessage({ action: data.slice(7) });
   });
   port.onMessage.addListener(({ action }) => {
-    if (action === 'back' || action === 'timeout') window.postMessage('android:' + action, location.origin);
+    if (action === 'resume' || action === 'back' || action === 'timeout') window.postMessage('android:' + action, location.origin);
   });
 }

@@ -107,9 +107,14 @@ describe('screens', () => {
     vi.stubGlobal('document', { documentElement: { dataset: { openlabanda: 'https://www.bandlab.com' } }, querySelector: () => null });
     const back = (from: string) => page.dispatchEvent(Object.assign(new Event('message'), { source: page, origin: from, data: 'android:back' }));
     ui.song.useApp.setState({ screen: 'studio' });
-    const stop = watchAndroid(ui.app.closeTopmost);
+    const resume = vi.fn();
+    const stop = watchAndroid(ui.app.closeTopmost, resume);
     try {
       ui.session.useView.setState({ dockOpen: true });
+      for (const from of ['https://www.bandlab.com', origin]) {
+        page.dispatchEvent(Object.assign(new Event('message'), { source: page, origin: from, data: 'android:resume' }));
+      }
+      expect(resume).toHaveBeenCalledTimes(1);
       back('https://www.bandlab.com');
       expect(ui.session.useView.getState().dockOpen).toBe(true);
       back(origin);

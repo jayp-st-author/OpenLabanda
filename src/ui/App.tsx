@@ -13,7 +13,7 @@ import { openAddress, watchAddress } from './home/address.ts';
 import { Home } from './home/Home.tsx';
 import { watchExact } from './exact-watch.ts';
 import { canOpen, type DropPlace, droppedFiles, receiveSong, takeFiles } from './files.ts';
-import { LIBRARY_READY, receiveSongs } from './library.tsx';
+import { LIBRARY_READY, receiveSongs, resumeBandlab } from './library.tsx';
 import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
 import { watchOverload } from './overload-watch.ts';
@@ -118,7 +118,7 @@ export function App() {
     for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, coverKey, true);
     document.addEventListener('mousedown', keepFocus);
     // Before a song opens: it may be one that is also online.
-    const off = [watchAndroid(closeTopmost), watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchOverload(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
+    const off = [watchAndroid(closeTopmost, resumeBandlab), watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchOverload(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
     void watchController().catch(toastError);
     const many = LIBRARY_READY && location.hash === '#receive-library';
     if (many || location.hash === '#receive') {

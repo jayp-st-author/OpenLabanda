@@ -2,6 +2,7 @@ package studio.openlabanda.app
 
 import android.Manifest.permission.RECORD_AUDIO
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -42,6 +43,10 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     private var port: WebExtension.Port? = null
     private var types = 0
     private var limited = false
+    private val failures = mutableListOf<Long>()
+    private var bringing: Boolean
+        get() = saved.getBoolean("bringing", false)
+        set(value) { saved.edit().putBoolean("bringing", value).apply() }
     private val service by lazy { Intent(this, SessionService::class.java) }
     private val saved by lazy { getPreferences(MODE_PRIVATE) }
     private val picked by lazy { File(cacheDir, "picked") }
@@ -79,6 +84,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         }
         SessionService.timedOut = {
             limited = true
+            bringing = false
             work(0)
             port?.postMessage(JSONObject().put("action", "timeout"))
             tell("Android paused background work. Open the studio to continue.")
@@ -107,14 +113,52 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
             if (!isDestroyed && extension != null) {
                 configure(studio)
                 studio.webExtensionController.setMessageDelegate(extension, this, "studio")
-                studio.open(runtime)
-                show(studio)
-                studio.loadUri(link(intent) ?: saved.getString("page", null)?.takeIf { it.at(home) } ?: "$home/")
+                openStudio(if (state == null) link(intent) else null)
             }
         }, { error ->
             android.util.Log.e("Studio", "Could not load extensions", error)
             tell("The studio could not start. Reopen the app.")
         })
+    }
+
+    private fun openStudio(link: String? = null) {
+        studio.open(checkNotNull(engine))
+        show(studio)
+        studio.loadUri(link ?: saved.getString("page", null)?.takeIf { it.at(home) } ?: "$home/")
+    }
+
+    override fun onKill(session: GeckoSession) = onCrash(session)
+
+    override fun onCrash(session: GeckoSession) {
+        if (isDestroyed) return
+        if (session !== studio && session !== library) {
+            onCloseRequest(session)
+            return
+        }
+        // A closed Gecko window loses its opener. Only the studio can create the replacement.
+        if (view.session === session) view.releaseSession()
+        if (session === studio) {
+            port = null
+            work(0)
+            library?.let { onCloseRequest(it) }
+        } else {
+            onCloseRequest(session)
+            if (!bringing) return
+        }
+        fun retry() {
+            if (session === studio) openStudio()
+            else port?.postMessage(JSONObject().put("action", "resume"))
+        }
+        val now = SystemClock.elapsedRealtime()
+        failures.removeAll { now - it > 60000 }
+        failures.add(now)
+        if (failures.size < 3) return retry()
+        work(0)
+        AlertDialog.Builder(this).setMessage("The page keeps closing. Your saved songs are still here.")
+            .setCancelable(false).setPositiveButton("Try again") { _, _ ->
+                failures.clear()
+                retry()
+            }.show()
     }
 
     private fun link(intent: Intent) = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW && it.at(home) }
@@ -198,6 +242,9 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     override fun onPortMessage(message: Any, connection: WebExtension.Port) {
         if (port !== connection || message !is JSONObject || message.length() != 1) return
         when (message.opt("action")) {
+            "ready" -> if (bringing) connection.postMessage(JSONObject().put("action", "resume"))
+            "bringing" -> bringing = true
+            "finished" -> bringing = false
             "home" -> show(studio)
             "band" -> library?.let { show(it) }
             "background" -> if (view.session === studio) moveTaskToBack(true)
@@ -254,7 +301,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         popups.remove(session)
         addresses.remove(session)
         if (view.session === session) show(popups.lastOrNull() ?: library ?: studio)
-        session.close()
+        if (session.isOpen) session.close()
     }
 
     private fun back() {
@@ -270,6 +317,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     override fun onBackPressed() = back()
 
     override fun onDestroy() {
+        port = null
         SessionService.timedOut = null
         work(0)
         view.releaseSession()
