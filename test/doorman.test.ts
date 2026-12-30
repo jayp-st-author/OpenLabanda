@@ -982,8 +982,7 @@ describe('matching BandLab songs', () => {
     await s.report(stan, song);
     await s.answer(olga, stan);
     await s.answer(stan, olga);
-    const retire = (more = {}) => s.ask(stan, { do: 'retire', song, created: 1, number: 0, changed: false, to: s.song, ...more });
-    return { ...s, copy: song, retire };
+    return { ...s, copy: song };
   }
 
   function during(s: Studio, when: (r: Request) => boolean, work: () => Promise<unknown>) {
@@ -1024,59 +1023,25 @@ describe('matching BandLab songs', () => {
     expect((await s.report(stan)).body.plans[s.key]?.song).toBeUndefined();
   });
 
-  test.each(['version', 'message', 'edit', 'different song', 'local edit'])('retirement protects a private %s', async (what) => {
+  test('a completed join survives a change of answer, and only the owner can mark the copy', async () => {
     const s = await copies();
-    expect((await s.join()).status).toBe(200);
-    const song = s.copy;
-    if (what === 'version') await server(s, { [`saves/${song}/list/v`]: { name: 'Keep' } });
-    if (what === 'message') await server(s, { [`messages/${song}/m`]: { by: stan.uid, text: 'Hi' } });
-    if (what === 'edit') await server(s, { [`edits/${song}/last`]: 1 });
-    if (what === 'different song') await server(s, { [`saves/${song}/base`]: null });
-    await s.retire({ number: what === 'edit' ? 1 : 0, changed: what === 'local edit', client: crypto.randomUUID() });
-    expect(s.database.at(`members/${song}/stan0/role`)).toBe('owner');
-    expect(s.database.at(`songs/${song}/retiring`)).toBeNull();
+    const mark = { do: 'into', song: s.copy, to: s.song, number: 0 };
+    expect((await s.ask(stan, mark)).status).toBe(403);
+    await s.join();
+    await s.answer(stan, olga, false);
+    expect((await s.report(stan)).body.plans[s.key]).toMatchObject({ song: s.song, owner: olga.uid, joined: true });
+    expect((await s.ask(olga, mark)).status).toBe(403);
+    expect((await s.ask(stan, mark)).status).toBe(200);
+    expect(s.database.at(`songs/${s.copy}/into`)).toEqual({ song: s.song, number: 0 });
+    expect(await may(s, stan, s.copy)).toBe(true);
   });
 
-  test.each(['retry', 'open', 'committed'])('interrupted retirement leaves an owner and recovers on %s', async (how) => {
+  test.each(['membership', 'base'])('a report clears a reservation missing its %s', async (missing) => {
     const s = await copies();
     await s.join();
-    const song = s.copy;
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { handle } = s.database;
-    const stop = vi.spyOn(s.database, 'handle').mockImplementation(async (r) => {
-      if (s.database.at(`songs/${song}/${how === 'committed' ? 'gone' : 'retiring'}`)) throw new Error('Connection lost');
-      return handle.call(s.database, r);
-    });
-    expect((await s.retire()).status).not.toBe(200);
-    stop.mockRestore();
-    expect(s.database.at(`songs/${song}/retiring`)).toBeTruthy();
-    expect(s.database.at(`members/${song}/stan0/role`)).toBe('owner');
-    if (how === 'open') {
-      await server(s, { [`members/${s.song}/stan0`]: null });
-      await s.ask(stan, { do: 'retire', song, resume: true });
-      expect(s.database.at(`songs/${song}/retiring`)).toBeNull();
-      expect(await may(s, stan, song)).toBe(true);
-    } else {
-      if (how === 'committed') {
-        await server(s, { [`members/${s.song}/stan0`]: null });
-        expect((await s.ask(stan, { do: 'retire', song, resume: true })).status).toBe(200);
-      } else await Promise.all([s.retire(), s.retire()]);
-      expect(s.database.at(`songs/${song}`)).toBeNull();
-      expect(s.database.at(`members/${song}`)).toBeNull();
-    }
-  });
-
-  test('retirement needs a confirmed edit from this person and the exact private edit number', async () => {
-    const s = await copies();
-    await s.join();
-    const client = crypto.randomUUID();
-    const proof = `edits/${s.song}/clients/${client}`;
-    await server(s, { [`edits/${s.copy}/last`]: 2, [proof]: { uid: ed.uid, n: 1 } });
-    expect((await s.retire({ client, number: 2 })).body.kept).toBe(true);
-    await server(s, { [proof]: { uid: stan.uid, n: 1 } });
-    expect((await s.retire({ client, number: 1 })).body.kept).toBe(true);
-    expect((await s.retire({ client, number: 2 })).status).toBe(200);
-    expect(s.database.at(`songs/${s.copy}`)).toBeNull();
+    await server(s, { [missing === 'membership' ? `members/${s.song}/stan0` : `saves/${s.song}/base`]: null });
+    await s.report(stan);
+    expect(s.database.at(`together/stan0/joined/${s.key}`)).toBeNull();
   });
 
   test('a hash alone, a forged id and one yes open nothing, and no is private', async () => {
@@ -1131,20 +1096,11 @@ describe('matching BandLab songs', () => {
   });
 
   test('an older song with fewer people cannot replace a shared song, and two shared songs stay apart', async () => {
-    const s = await pair();
-    const song = crypto.randomUUID(), base = crypto.randomUUID();
-    await server(s, {
-      [`songs/${song}`]: { owner: stan.uid, created: 1 }, [`members/${song}/stan0`]: { role: 'owner', name: 'Stan' },
-      [`saves/${song}`]: { base: { key: base }, songs: { [base]: JSON.stringify({ origin: { app: 'bandlab', song: s.key } }) } },
-    });
-    await s.report(stan, song);
-    await s.answer(olga, stan);
-    await s.answer(stan, olga);
+    const s = await copies(), song = s.copy;
     expect((await s.report(stan, song)).body.plans[s.key]).toMatchObject({ song: s.song });
     await server(s, { [`members/${song}/ed0`]: { role: 'editor', name: 'Ed' } });
     expect((await s.report(stan, song)).body.plans[s.key]).toEqual({ apart: true });
     expect((await s.join()).status).toBe(403);
-    expect((await s.ask(stan, { do: 'retire', song, created: 1, number: 0, to: s.song })).status).toBe(403);
     expect(s.database.at(`songs/${song}/owner`)).toBe(stan.uid);
   });
 
