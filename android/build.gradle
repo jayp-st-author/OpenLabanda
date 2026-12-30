@@ -59,6 +59,8 @@ dependencies { implementation 'org.mozilla.geckoview:geckoview:153.0.20260810162
                     .replace(' Keep both tabs open.', '').replace(' Go on in its tab.', '')
                     .replace(' in a new tab', '').replace('press the bookmark again', 'return to the studio and try again')
                     .replace("OpenLabanda.Studio\\'s tab", 'OpenLabanda.Studio')
+                    .replace('another tab of OpenLabanda.Studio', 'OpenLabanda.Studio')
+                    .replace('If that tab shows its Library', 'If the studio shows its Library')
                 site.startsWith('http://localhost:') ? js.replace('const GAP = 1200;', 'const GAP = 100;') : js
             }
         }

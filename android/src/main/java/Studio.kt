@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo.*
 import android.net.Uri
 import android.os.*
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.view.*
 import android.webkit.URLUtil
 import android.widget.*
@@ -18,6 +19,7 @@ import org.mozilla.geckoview.GeckoSession.*
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate.*
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.*
 import java.io.File
+import java.nio.file.Files
 import kotlin.concurrent.thread
 
 private val home = BuildConfig.STUDIO
@@ -42,6 +44,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     private var limited = false
     private val service by lazy { Intent(this, SessionService::class.java) }
     private val saved by lazy { getPreferences(MODE_PRIVATE) }
+    private val picked by lazy { File(cacheDir, "picked") }
     private fun tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     override fun onCreate(state: Bundle?) {
@@ -91,8 +94,12 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
   toolkit.telemetry.server: ""
   browser.crashReports.unsubmittedCheck.autoSubmit2: false
 """)
+        if (engine == null) picked.deleteRecursively()
         val runtime = engine ?: GeckoRuntime.create(applicationContext, GeckoRuntimeSettings.Builder()
-            .configFilePath(prefs.path).crashHandler(null).consoleOutput(BuildConfig.DEBUG).build()).also { engine = it }
+            .configFilePath(prefs.path).crashHandler(null).consoleOutput(BuildConfig.DEBUG).build()).also {
+            engine = it
+            it.notifyTelemetryPrefChanged(false)
+        }
         val extensions = runtime.webExtensionController
         extensions.ensureBuiltIn("resource://android/assets/exporter/", "exporter@openlabanda").then {
             extensions.ensureBuiltIn("resource://android/assets/bridge/", "bridge@openlabanda")
@@ -160,7 +167,9 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         keepRunning()
     }
 
+    private val idle = Runnable { work(0) }
     private fun work(next: Int) {
+        view.removeCallbacks(idle)
         if (next == types || limited && next != 0) return
         types = next
         if (next == 0) stopService(service)
@@ -192,7 +201,8 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
             "home" -> show(studio)
             "band" -> library?.let { show(it) }
             "background" -> if (view.session === studio) moveTaskToBack(true)
-            "00" -> work(0)
+            // The upload queue goes idle briefly between songs. Android may reject a background restart.
+            "00" -> if (types == FOREGROUND_SERVICE_TYPE_DATA_SYNC) view.postDelayed(idle, 2000) else work(0)
             "01" -> work(FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             "10" -> work(FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             "11" -> work(FOREGROUND_SERVICE_TYPE_DATA_SYNC or FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -305,11 +315,34 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         files = { data ->
             val uris = data?.clipData?.let { clip -> (0 until clip.itemCount).map { clip.getItemAt(it).uri } }
                 ?: listOfNotNull(data?.data)
-            result.complete(if (uris.isEmpty()) prompt.dismiss() else prompt.confirm(this, uris.toTypedArray()))
+            if (uris.isEmpty() || !multiple && uris.size != 1) result.complete(prompt.dismiss())
+            else thread {
+                // Gecko needs filesystem paths. A document grant only gives us a readable stream.
+                val copies = runCatching { uris.map { copyDocument(it) }.toTypedArray() }.getOrNull()
+                runOnUiThread {
+                    if (copies == null) tell("Could not read those files. Check the space left and try again.")
+                    result.complete(if (copies == null) prompt.dismiss() else prompt.confirm(this, copies))
+                }
+            }
         }
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple), 2)
         return result
+    }
+
+    private fun copyDocument(uri: Uri): Uri {
+        require(uri.scheme == "content")
+        val column = OpenableColumns.DISPLAY_NAME
+        val name = contentResolver.query(uri, arrayOf(column), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: "sound"
+        require(name.isNotBlank() && name != "." && name != ".." && name == File(name).name)
+        picked.mkdirs()
+        val file = File(Files.createTempDirectory(picked.toPath(), "file").toFile(), name)
+        checkNotNull(contentResolver.openInputStream(uri)).use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        return Uri.fromFile(file)
     }
 
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
