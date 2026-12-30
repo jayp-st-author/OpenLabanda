@@ -6,7 +6,7 @@ import type { BandlabExport } from './bandlab/import.ts';
 import type { OnProgress } from './types.ts';
 
 // Only a local test studio may receive songs from the emulator's stand-in.
-const local = globalThis.location?.hostname === 'localhost' && document.documentElement.dataset.openlabanda;
+const local = globalThis.location?.hostname === 'localhost' && document.documentElement?.dataset.openlabanda;
 export const BANDLAB = local && /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(local) ? local : 'https://www.bandlab.com';
 /** How long BandLab's tab may take to start sending, in ms. */
 const START_LIMIT = 90_000;
