@@ -8,7 +8,7 @@ import type { Person } from './people.ts';
 
 export type Role = 'owner' | Access;
 /** `at`: when it was last changed, in ms. `listen`: where it is published. `from`: what it is a copy of. */
-export interface OnlineSong { id: string; name: string; owner: string; role: Role; at: number; band?: string; listen?: string; from?: { name: string; by: string } }
+export interface OnlineSong { folded?: boolean; id: string; name: string; owner: string; role: Role; at: number; band?: string; listen?: string; from?: { name: string; by: string } }
 /** `band`: in the song because of its band. */
 export type SongPerson = Person & { role: Role; band?: boolean };
 export interface OnlineVersion { id: string; name: string | null; number: number; author: string; at: number }
@@ -26,8 +26,14 @@ export async function songs(known: readonly OnlineSong[] = []): Promise<OnlineSo
   let failed = 0;
   const about = async ([id, role]: [string, Role]): Promise<OnlineSong[]> => {
     try {
-      const [song, at] = await Promise.all([read<{ title: string; by: string; band?: string; listen?: string; from?: { name: string; by: string } }>(`songs/${id}`), read<number>(`edits/${id}/at`)]);
-      return song ? [{ id, role, name: song.title, owner: song.by, at: at ?? 0, band: song.band, listen: song.listen, from: song.from }] : [];
+      const song = await read<{ title: string; by: string; into?: { song: string; number: number }; band?: string; listen?: string; from?: { name: string; by: string } }>(`songs/${id}`);
+      if (!song) return [];
+      // Get the time and edit number together, without the list of edits.
+      const edits = song.into && await read<{ at: number; last: number }>(`edits/${id}`, { orderBy: '"$key"', endAt: '"last"' });
+      const at = song.into ? edits?.at : await read<number>(`edits/${id}/at`);
+      const folded = !!song.into && edits?.last === song.into.number && mine.some(([s]) => s === song.into!.song);
+      const name = song.into && !folded && !song.title.endsWith(' (my version)') ? song.title + ' (my version)' : song.title;
+      return [{ id, role, name, owner: song.by, at: at ?? 0, band: song.band, listen: song.listen, from: song.from, folded }];
     } catch (e) {
       // Taken out of it just now.
       if (e instanceof Refused && e.status === 403) return [];
@@ -45,8 +51,8 @@ export async function songs(known: readonly OnlineSong[] = []): Promise<OnlineSo
 export const setRole = (song: string, who: string, role: Access) => ask<{ links?: number }>('role', { song, person: who, role });
 /** Also how someone leaves by themselves. `links`: how many open invitation links could let them in again. */
 export const removeMember = (song: string, who: string) => ask<{ links?: number }>('remove', { song, person: who });
-/** `as`: only while that person is signed in. */
-export const deleteSong = (song: string, as?: string, signal?: AbortSignal) => ask('delete', { song }, { as, signal });
+/** Automatic cleanup passes the account that started the unfinished upload. */
+export const deleteSong = (song: string, as?: string, signal?: AbortSignal) => ask('delete', { song, unfinished: !!as }, { as, signal });
 export const setTitle = (song: string, title: string) => ask('title', { song, title });
 
 /** In ms. Whoever put a song online without what is in it won't come back to it after this long. */

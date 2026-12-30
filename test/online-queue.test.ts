@@ -163,10 +163,8 @@ it('they go up one after the other, the one changed last first, private to their
 });
 
 it('when the day is full it waits for the next one and goes on by itself', async () => {
-  const real = Date.now;
-  // Shortly before midnight in UTC.
-  const shift = Date.UTC(2027, 0, 6) - 900 - real();
-  vi.spyOn(Date, 'now').mockImplementation(() => real() + shift);
+  const midnight = Date.UTC(2027, 0, 6);
+  const now = vi.spyOn(Date, 'now').mockReturnValue(midnight - 900);
   begin({ day: 30 });
   await fromBandlab('A', 9, ['A 45678901234567890']);
   await fromBandlab('B', 1, ['B 45678901234567890']);
@@ -176,18 +174,19 @@ it('when the day is full it waits for the next one and goes on by itself', async
   const asked = vi.spyOn(net, 'ask');
   await idle();
   expect(asked).not.toHaveBeenCalled();
+  now.mockReturnValue(midnight);
   await done();
   expect([names(olga), Date.now() >= Date.UTC(2027, 0, 6)]).toEqual([['A', 'B'], true]);
 });
 
 it('a song whose sounds are refused halfway goes on with the rest the next day', async () => {
-  const real = Date.now;
-  const shift = Date.UTC(2027, 0, 6) - 900 - real();
-  vi.spyOn(Date, 'now').mockImplementation(() => real() + shift);
+  const midnight = Date.UTC(2027, 0, 6);
+  const now = vi.spyOn(Date, 'now').mockReturnValue(midnight - 900);
   begin({ day: 30 });
   await fromBandlab('Big', 1, ['Big 1 78901234567890', 'Big 2 78901234567890']);
   start();
   await expect.poll(() => useQueue.getState().rest?.why, wait).toBe('day');
+  now.mockReturnValue(midnight);
   await done();
   expect([names(olga), puts.length]).toEqual([['Big'], 2]);
 });
@@ -287,6 +286,19 @@ it('turning it off while a song is put there or sent takes it down again, and co
   line = true;
   stirAgain();
   await expect.poll(() => names(olga), wait).toEqual(['Whole']);
+});
+
+it('turning off a partial upload keeps a copy already joined on another computer', async () => {
+  const id = await fromBandlab('Joined');
+  onPut = () => new Promise(() => {});
+  start();
+  await expect.poll(() => puts.length, wait).toBe(2);
+  const [song] = online();
+  await net.write({ [`songs/${song}/into`]: { song: crypto.randomUUID(), number: 0 } });
+  choice({ on: false });
+  await idle();
+  expect((await keep.links()).map((l) => l.id)).toContain(id);
+  expect(names(olga)).toEqual(['Joined']);
 });
 
 it('deleting a song while it is put there or sent takes it down again', async () => {
@@ -535,7 +547,7 @@ it('sends nothing before the line was there to be read, and nothing after "Not n
   start(olga, false);
   await expect.poll(() => useQueue.getState().waiting.size, wait).toBe(1);
   const s1 = show(UploadLine, { songs: null });
-  expect(s1.text()).not.toContain('People with matching songs');
+  expect(s1.text()).not.toContain('Your private online copy stays');
   expect(s1.text()).toContain('go online into your account too');
   await idle();
   expect(names(olga)).toEqual([]);
@@ -549,7 +561,7 @@ it('sends nothing before the line was there to be read, and nothing after "Not n
   refresh();
   expect([s1.text(), names(olga)]).toEqual(['', []]);
   const box = show(KeepBandlabOnline, {});
-  expect(box.text()).toContain('People with matching songs');
+  expect(box.text()).toContain('Your private online copy stays');
   expect(box.text()).toContain('Only you can open them until you share one.');
   fire(box.get('Keep my BandLab songs online too'), 'onClick');
   await done();
@@ -639,33 +651,7 @@ it('an older doorman without matches still receives private songs', async () => 
   expect(names(olga)).toEqual(['Old']);
 });
 
-it('a recording made on another computer keeps the original link and both online songs', async () => {
-  const key = crypto.randomUUID(), base = crypto.randomUUID();
-  const original: Project = {
-    ...addTrack(newProject('Voice'), newTrack('audio', 'Voice')),
-    assets: { mix: { id: 'mix', name: 'Mix', kind: 'audio', ext: 'mp3' } },
-    origin: { app: 'bandlab', song: key, revisionId: 'one', importedAt: 'today', notes: [], mixdownAssetId: 'mix' },
-  };
-  const p = { ...original, exactMix: { assetId: 'mix', signature: 'mix', masterVolume: 1, delay: 0, untouched: original } };
-  const { body: { song } } = await s.ask(stan, { do: 'create', title: 'Voice' });
-  await net.write({ [`saves/${song}`]: { base: { key: base, number: 0 }, songs: { [base]: JSON.stringify(p) } } });
-  await s.ask(stan, { do: 'matches', songs: { [key]: song } });
-  await db.save(p, new Map([['mix', new Blob(['mix'])]]));
-  start();
-  await done();
-  const link = (await keep.links())[0]!;
-  const recording = addRegion({ ...p, assets: { ...p.assets, remote: { ...p.assets.mix!, id: 'remote' } } }, p.tracks[0]!.id, newAudioRegion('remote', 0, 1, 'Other'));
-  await net.write({ [`saves/${link.song}`]: { base: { key: base, number: 0 }, songs: { [base]: JSON.stringify(recording) } } });
-  await s.ask(stan, { do: 'together', person: olga.uid, yes: true });
-  await (await import('../src/ui/online/queue.ts')).answerMatch(stan.uid, true);
-  await expect.poll(() => useQueue.getState().results[0]?.joined.length, wait).toBe(1);
-  expect((await keep.links())[0]?.song).toBe(link.song);
-  expect((await db.load(p.id)).name).toBe('Voice (my version)');
-  expect(online()).toHaveLength(2);
-  expect(s.database.at(`edits/${song}/last`)).toBe(0);
-});
-
-it.each(['retry', 'open'])('joins once across lost replies and interrupted local writes on %s', async (how) => {
+it.each(['retry', 'edited base', 'clean', 'state', 'outbox', 'rename', 'stale', 'remote recording'])('joining a private online song with %s', async (how) => {
   const key = crypto.randomUUID();
   const make = (id: string): Project => {
     const track = newTrack('audio', 'Voice');
@@ -690,37 +676,58 @@ it.each(['retry', 'open'])('joins once across lost replies and interrupted local
   expect(show(UploadLine, { songs: null }).text()).toContain('Stan has one of the same songs');
   await s.ask(stan, { do: 'together', person: olga.uid, yes: true });
   const { answerMatch } = await import('../src/ui/online/queue.ts');
-  if (how === 'open') {
-    const old = (await keep.links())[0]!.song;
-    const { ask } = net;
-    net.ask = async (what, ...args) => {
-      if (what === 'retire' && !('check' in args[0])) {
-        off();
-        await net.write({ [`songs/${old}/retiring`]: crypto.randomUUID() });
-        throw new TypeError('Failed to fetch');
-      }
-      return ask(what, ...args);
-    };
+  const link = (await keep.links())[0]!;
+  const old = link.song;
+  const { openSong, songs } = await import('../src/online/songs.ts');
+  if (how === 'remote recording') {
+    const p = addRegion({ ...mine, assets: { ...mine.assets, remote: { ...mine.assets['my-file']!, id: 'remote' } } }, mine.tracks[0]!.id, newAudioRegion('remote', 0, 1, 'Other'));
+    await net.write({ [`saves/${old}`]: { base: { key: base, number: 0 }, songs: { [base]: JSON.stringify(p) } } });
+  }
+  if (how === 'edited base') {
+    await db.save(mine);
+    await keep.put({ ...link, unopened: false });
+    vi.spyOn(db, 'originals').mockResolvedValue([{ project: id } as Awaited<ReturnType<typeof db.originals>>[number]]);
+    vi.spyOn(db, 'standing').mockResolvedValue('free');
+    await net.write({ [`saves/${song}/songs/${base}`]: JSON.stringify({ ...theirs, tracks: [], notes: 'theirs', exactMix: { ...theirs.exactMix, untouched: { ...theirs.exactMix!.untouched, tracks: [] } } }) });
+  }
+  if (how === 'edited base' || how === 'remote recording') {
     await answerMatch(stan.uid, true);
-    await expect.poll(() => s.database.at(`songs/${old}/retiring`), wait).toBeTruthy();
-    await s.ask(stan, { do: 'remove', song, person: olga.uid });
-    net.ask = ask;
-    await openSaved(id);
-    expect(useStudio.getState().project).toMatchObject({ id, name: 'Song (my version)', tracks: [{ volume: 0.5 }] });
-    expect(s.database.at(`songs/${old}/retiring`)).toBeNull();
-    expect(s.database.at(`members/${old}/olga0/role`)).toBe('owner');
+    await expect.poll(() => useQueue.getState().results[0]?.separate, wait).toEqual(['Song']);
+    expect((await db.load(id)).name).toBe('Song (my version)');
+    expect((await keep.links())[0]?.song).toBe(old);
+    expect(online()).toHaveLength(2);
+    expect((await openSong(song)).number).toBe(0);
+    if (how === 'edited base') expect((await openSong(old)).project.tracks[0]!.volume).toBe(0.5);
+    return;
+  }
+  if (how !== 'retry') {
+    await net.write({ [`songs/${old}/into`]: { song, number: how === 'stale' ? 1 : 0 } });
+    const slot = (await keep.slots(id))[0]!;
+    const state = (await keep.state(id, slot))!;
+    if (how === 'state') await keep.put({ ...link, unopened: false }, slot, { ...state, shown: { ...state.shown, notes: 'waiting' } });
+    if (how === 'rename') await keep.rename(id, 'waiting');
+    if (how === 'outbox') await keep.say(id, { key: crypto.randomUUID(), text: 'waiting', at: 'today' });
+    await answerMatch(stan.uid, true);
+    await expect.poll(() => useQueue.getState().results.length, wait).toBe(1);
+    expect((await keep.links()).map((l) => l.song)).toEqual([how === 'clean' ? song : old]);
+    expect((await openSong(song)).number).toBe(0);
+    if (how === 'state') expect((await keep.state(id, slot))?.shown.notes).toBe('waiting');
+    if (how === 'outbox') expect((await keep.outbox(id))[0]?.text).toBe('waiting');
+    if (how === 'rename') expect((await keep.links())[0]?.renamed).toBe('waiting');
     return;
   }
   const failed = new Set<string>();
   function cut(step: string) {
     if (failed.has(step)) return;
     failed.add(step);
+    expect(s.database.at(`members/${old}/olga0/role`)).toBe('owner');
+    expect(s.database.at(`members/${song}/olga0/role`)).toBe('editor');
     throw new TypeError('Failed to fetch');
   }
   const { ask, write } = net;
   net.ask = async (what, ...rest) => {
     const reply = await ask(what, ...rest);
-    if (what === 'joinSong' || (what === 'retire' && !('check' in rest[0]))) cut(what);
+    if (what === 'joinSong' || what === 'into') cut(what);
     return reply;
   };
   net.write = async (values) => { await write(values); cut(Object.keys(values)[0]!.startsWith('saves/') ? 'backup' : 'edit'); };
@@ -731,11 +738,12 @@ it.each(['retry', 'open'])('joins once across lost replies and interrupted local
   await answerMatch(stan.uid, true);
   await expect.poll(async () => {
     const link = (await keep.links()).find((l) => l.id === id);
-    return [link?.song, !!link?.install, !!link?.retire];
-  }, wait).toEqual([song, false, false]);
-  expect([...failed]).toEqual(['joinSong', 'backup', 'edit', 'retire', 'replace', 'install']);
+    return [link?.song, !!link?.install];
+  }, wait).toEqual([song, false]);
+  expect([...failed]).toEqual(['joinSong', 'backup', 'edit', 'into', 'replace', 'install']);
   expect(Object.values(s.database.at(`saves/${song}/list`) as object).map((v) => v.name)).toEqual(["Before olga0's changes were joined"]);
-  expect(online()).toEqual([song]);
+  expect((await songs()).find((x) => x.id === old)?.folded).toBe(true);
+  expect((await openSong(old)).project.tracks[0]!.volume).toBe(0.5);
   expect(s.database.at(`edits/${song}/last`)).toBe(1);
   expect((await db.versions(id)).map((v) => v.label)).toEqual(["Before it was joined with Stan's"]);
   expect(await db.load(id)).toMatchObject({ id, notes: 'theirs', tracks: [{ volume: 0.5 }] });
@@ -768,7 +776,7 @@ it('keeps long notices folded across restarts until closed in this browser', asy
   expect(useQueue.getState().results).toEqual([]);
 });
 
-it('a later import joins before sending sounds and keeps incomparable work only here', async () => {
+it.each([false, true])('a later import joins before sending sounds unless joining fails (%s)', async (fail) => {
   const key = crypto.randomUUID();
   const local: Project = {
     ...newProject('Words'), notes: 'mine',
@@ -783,9 +791,10 @@ it('a later import joins before sending sounds and keeps incomparable work only 
   await s.ask(olga, { do: 'together', person: stan.uid, yes: true });
   const asked: string[] = [];
   const real = net.ask;
-  net.ask = (what, ...rest) => { asked.push(what); return real(what, ...rest); };
+  net.ask = (what, ...rest) => { asked.push(what); if (fail && what === 'joinSong') throw new Error('Offline'); return real(what, ...rest); };
   await db.save(local);
   start();
+  if (fail) { await done(); expect(asked).toContain('joinSong'); expect(names(olga)).toEqual(['Words']); return; }
   await expect.poll(async () => (await db.load(local.id)).name, wait).toBe('Words (my version)');
   expect((await db.load(local.id)).notes).toBe('mine');
   expect(await keep.links()).toEqual([]);

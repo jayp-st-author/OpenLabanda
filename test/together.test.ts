@@ -66,3 +66,12 @@ it('keeps take families together and rejects different empty automation lanes', 
   b.exactMix!.untouched!.tracks[0]!.automation = { pan: [] };
   expect(joining({ ...a, notes: 'a' }, { ...b, notes: 'b' }).separate).toBe(true);
 });
+
+it('drops only untouched tracks and clips, including everything inside', () => {
+  const a = song(), b = song();
+  const gone = { ...a, tracks: [] };
+  expect(joining(gone, b).separate).toBe(false);
+  expect(joining(gone, addRegion(b, b.tracks[0]!.id, newAudioRegion(b.exactMix!.assetId, 4, 1, 'New'))).separate).toBe(true);
+  const trimmed = { ...b, tracks: [{ ...b.tracks[0]!, regions: [{ ...b.tracks[0]!.regions[0]!, duration: 0.5 }] }] };
+  expect(joining({ ...a, tracks: [{ ...a.tracks[0]!, regions: [] }] }, trimmed).separate).toBe(true);
+});

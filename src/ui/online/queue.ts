@@ -70,13 +70,13 @@ async function look(compare?: Map<string, Local>): Promise<Waiting[]> {
   const mine = bandlab.filter(({ id, whose }) => { const l = linked.get(id); return l ? l.person === me.id && l.role === 'owner' : whose === me.id; });
   if (compare) for (const { id, name, whose, copy, about } of bandlab) {
     const link = linked.get(id);
-    if (copy || link?.retire || link?.install || coming.has(id) || about?.people.length === 1 || (link ? link.person !== me.id || (link.role !== 'owner' && !link.joined) : whose !== me.id)) continue;
+    if (copy || link?.install || coming.has(id) || about?.people.length === 1 || (link ? link.person !== me.id || (link.role !== 'owner' && !link.joined) : whose !== me.id)) continue;
     const key = about?.song ?? (await db.load(id)).origin?.song;
     if (key && /^[0-9a-f-]{36}$/.test(key) && compare.size < 500 && (!compare.has(key) || link?.role === 'owner')) compare.set(key, { id, name, link });
   }
   const free = bandlab.filter(({ id, whose }) => whose === undefined && !linked.has(id)).map((s) => s.id);
   const waiting = mine.map(({ id, about, savedAt }): Waiting => ({ id, link: linked.get(id), coming: coming.has(id), at: about?.cameAt ?? savedAt }))
-    .filter((w) => !w.link || (w.link.unsent && !w.link.retire)).sort((a, b) => Number(!!b.link) - Number(!!a.link) || b.at - a.at);
+    .filter((w) => !w.link || w.link.unsent).sort((a, b) => Number(!!b.link) - Number(!!a.link) || b.at - a.at);
   useQueue.setState({ all: mine.length, waiting: new Set(waiting.map((w) => w.id)), free });
   return waiting;
 }
@@ -137,14 +137,13 @@ export async function answerMatch(person: string, yes: boolean) {
 
 /** Once per wake-up, before sending even the first sound. Also look at songs that finished long ago. */
 async function compare(me: Me, signal: AbortSignal) {
-  const blocked = new Set<string>();
   const songs = new Map<string, Local>();
-  for (const link of await keep.links()) if (link.person === me.id && (link.install || link.retire)) {
-    try { await whileClosed(link.id, () => finishJoin(link, signal)); } catch (e) { quietly(e); }
+  for (const link of await keep.links()) if (link.person === me.id && link.install) {
+    try { await whileClosed(link.id, () => finishJoin(link)); } catch (e) { quietly(e); }
   }
   await look(songs);
   signal.throwIfAborted();
-  if (!songs.size) { tell({ people: [] }); return blocked; }
+  if (!songs.size) { tell({ people: [] }); return; }
   const report = Object.fromEntries([...songs].map(([key, { link }]) => [key, link?.role === 'owner' ? link.song : true]));
   const { people, plans } = await ask<Matches>('matches', { songs: report }, { as: me.id, signal });
   signal.throwIfAborted();
@@ -160,14 +159,12 @@ async function compare(me: Me, signal: AbortSignal) {
     if (link && link.role !== 'owner') continue;
     const other = people.find((x) => x.id === plan.owner);
     if (!plan.song || !other) continue;
-    blocked.add(id);
     try {
-      const kept = await bring(id, key, plan.song, me.id, other, signal);
+      const kept = await bring(id, key, plan.song, me.id, other, signal, plan.joined);
       if (kept !== undefined) results[`${other.id} ${key} joined`] = { id: other.id, name: other.name, title: name, kind: kept ? 'separate' : 'joined' };
     } catch (e) { quietly(e); }
   }
   remember(me.id, results);
-  return blocked;
 }
 
 // --- Sending ---------------------------------------------------------------------------------
@@ -186,9 +183,9 @@ const wanted = async (id: Id, me: Me): Promise<boolean> => who()?.id === me.id &
 
 /** What went online only halfway comes down again when the switch is off or the song was deleted. One that somebody opened since is theirs to end. */
 async function tidy(me: Me, signal: AbortSignal): Promise<void> {
-  for (const { id, song, person, queued, unsent, retire } of await keep.links()) {
+  for (const { id, song, person, queued, unsent } of await keep.links()) {
     if (signal.aborted) return;
-    if (retire || person !== me.id || !queued || !unsent || await wanted(id, me)) continue;
+    if (person !== me.id || !queued || !unsent || await wanted(id, me)) continue;
     try {
       await whileClosed(id, async () => {
         // Whoever opens it waits for this, so not for long.
@@ -279,13 +276,13 @@ let misses = 0;
 let rests = 0;
 /** One song after the other, until none is left that can go now. */
 async function round(me: Me, signal: AbortSignal): Promise<Waiting[]> {
-  const blocked = await compare(me, signal).catch((e: unknown) => { quietly(e); return new Set<string>(); });
+  await compare(me, signal).catch(quietly);
   if (useQueue.getState().rest) return [];
   for (;;) {
     await tidy(me, signal);
     const waiting = await look();
     const open = await openAnywhere();
-    const next = waiting.find((w) => !blocked.has(w.id) && !w.coming && !open.has(w.id) && (tried.get(w.id)?.next ?? 0) <= Date.now());
+    const next = waiting.find((w) => !w.coming && !open.has(w.id) && (tried.get(w.id)?.next ?? 0) <= Date.now());
     if (signal.aborted || stirred || !next) return waiting;
     tell({ sending: next.id, rest: null });
     try {

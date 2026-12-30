@@ -14,22 +14,22 @@ import { finishJoin, fresh, localSound, note, onlyNeeded, soundsOf } from './roo
 import { useOnline } from './state.ts';
 
 export interface Match { id: string; name: string; handle?: string; same: string[]; answer?: boolean; agreed: boolean }
-export interface Plan { song?: string; owner?: string; apart?: boolean; shared?: string[] }
+export interface Plan { song?: string; owner?: string; joined?: boolean; apart?: boolean; shared?: string[] }
 export interface Matches { people: Match[]; plans: Record<string, Plan> }
 
 /** Include changes on another computer, and any changes still waiting here in a closed tab. */
-async function source(local: Project, link?: Link) {
+async function source(local: Project, link: Link | undefined, marked: boolean) {
   if (!link) return { project: local };
   if ((await keep.outbox(link.id)).length) return null;
   const { song } = link;
-  const [there, created] = await Promise.all([openSong(song), read<number>(`songs/${song}/created`)]);
-  if (!created) throw new Error('The song is no longer online.');
-  let project = { ...there.project, id: local.id };
-  if (!link.brought && there.number) return null;
+  const there = await openSong(song);
+  let project = there.project;
+  if (!marked && !link.brought && there.number) return null;
   let changed = !!link.renamed;
   for (const slot of await keep.slots(local.id)) {
     const state = await keep.state(local.id, slot);
-    if (!state) continue;
+    if (!state) return null;
+    if (marked && (state.sent || diff(state.project, state.shown, state.rounded).length)) return null;
     let before = state.project;
     if (state.sent) {
       const known = await read<{ n: number }>(`edits/${song}/clients/${state.client}`);
@@ -37,14 +37,15 @@ async function source(local: Project, link?: Link) {
     }
     const shown = link.unopened ? onlyNeeded(local) : state.shown;
     const changes = diff(before, shown, state.rounded);
+    if (marked && changes.length) return null;
     changed ||= !!changes.length;
-    const next = merged(project, changes);
+    const next = merged(project, changes, before);
     if (!next) return null;
     project = next;
   }
   if (link.renamed) project = { ...project, name: link.renamed };
   if (!link.brought && changed) return null;
-  return { project, retire: { created, number: there.number } };
+  return { project, number: there.number, changed };
 }
 
 /** An id chosen by someone else never makes a file here ours to send. Only local additions can go up. */
@@ -85,17 +86,19 @@ async function transfer(song: string, mine: Project, shared: Project, after: Pro
   return { brought, copies };
 }
 
-export function bring(id: string, key: string, song: string, who: string, other: Match, signal: AbortSignal) {
+export function bring(id: string, key: string, song: string, who: string, other: Match, signal: AbortSignal, joined = false) {
   return whileClosed(id, async () => {
     const links = await keep.links();
     const old = links.find((l) => l.id === id);
     if (links.some((l) => l.song === song) || (old && (old.role !== 'owner' || old.person !== who))) return;
     const local = await db.load(id);
     if (local.origin?.song !== key || local.origin.people?.length === 1) return;
-    const mine = await source(local, old);
-    const version = await hashed(`join ${who} ${id} ${song} ${JSON.stringify(mine?.project ?? local)}`);
+    const into = old && await read<{ song: string; number: number }>(`songs/${old.song}/into`);
+    const mine = await source(local, old, !!into);
+    if (into && (into.song !== song || into.number !== mine?.number || mine.changed)) return local.name;
+    const version = await hashed(`join ${who} ${old?.song ?? id} ${song} ${JSON.stringify(mine?.project ?? local)}`);
     await db.snapshot(id, `Before it was joined with ${other.name}'s`, version);
-    await ask('joinSong', { song, key }, { as: who, signal });
+    if (!joined) await ask('joinSong', { song, key }, { as: who, signal });
     const shared = await openSong(song);
     useOnline.setState((s) => s.me?.id === who && s.songs && !s.songs.some((x) => x.id === song) ? {
       songs: [{ id: song, name: shared.project.name, owner: other.name, role: 'editor', at: Date.now() }, ...s.songs],
@@ -105,19 +108,14 @@ export function bring(id: string, key: string, song: string, who: string, other:
       return local.name;
     };
     if (!mine || mine.project.origin?.song !== key || mine.project.origin.people?.length === 1 || shared.project.origin?.song !== key) return separate();
-    const original = (await db.originals()).find((o) => o.project === id);
-    const free = !!original && !mine.retire?.number && await db.standing(original) === 'free';
-    const plan = joining(onlyNeeded(mine.project), shared.project, free);
+    const original = !old && (await db.originals()).find((o) => o.project === id);
+    const free = !!original && await db.standing(original) === 'free';
+    const plan = joining(onlyNeeded(into ? local : mine.project), shared.project, free, !!into);
     const batch = firstBatch(version, 1, plan.changes);
-    const known = await read<{ uid: string }>(`edits/${song}/clients/${version}`);
+    const known = !into && await read<{ uid: string }>(`edits/${song}/clients/${version}`);
     if (known && known.uid !== who) throw new Error('The edit belongs to someone else.');
-    if (!known && ((old && !old.brought && plan.changes.length) || plan.separate || !batch || !batch.changes.every((c, i) => c === plan.changes[i]) || batch.changes.length !== plan.changes.length
-      || (!!mine.retire?.number && !batch.changes.length))) return separate();
-    if (old && mine.retire) {
-      const check = await ask<{ kept: boolean }>('retire', { ...mine.retire, song: old.song, to: song, check: true }, { as: who, signal });
-      if (check.kept !== false) return separate();
-    }
-    const after = known ? shared.project : applyBatch(shared.project, plan.changes)!;
+    if (!known && ((old && !old.brought && plan.changes.length) || plan.separate || !batch || !batch.changes.every((c, i) => c === plan.changes[i]) || batch.changes.length !== plan.changes.length)) return separate();
+    const after = known || into ? shared.project : applyBatch(shared.project, plan.changes)!;
     const files = await transfer(song, mine.project, shared.project, after, plan.files, old, signal, !!known);
     if (!files) return separate();
     const { brought, copies } = files;
@@ -138,7 +136,7 @@ export function bring(id: string, key: string, song: string, who: string, other:
       }
       if (batch.changes.some((c) => 'set' in c && !c.at.length && 'name' in c.set)) await setTitle(song, after.name);
     }
-    const confirmed = await openSong(song);
+    const confirmed = into ? shared : await openSong(song);
     if (!known && plan.changes.length && confirmed.number <= shared.number) throw new Error('Waiting for the joined changes.');
     signal.throwIfAborted();
     const project = { ...confirmed.project, id };
@@ -146,14 +144,13 @@ export function bring(id: string, key: string, song: string, who: string, other:
       id, song, person: who, role: 'editor', name: project.name, messages: [], seen: 0, brought, joined: other.id,
       install: { version, slot: crypto.randomUUID(), files: copies },
     };
-    const state = fresh(project, confirmed.number);
-    if (old && mine.retire) {
-      old.retire = { ...mine.retire, changed: !!known || !!plan.changes.length, next: link, state };
-      await keep.put(old);
-      return (await finishJoin(old, signal)).song === song ? '' : local.name;
+    if (old && !into) {
+      await ask('into', { song: old.song, to: song, number: mine.number }, { as: who, signal });
+      if (await read(`edits/${old.song}/last`) !== mine.number) return local.name;
     }
-    await keep.replace(link, state);
-    await finishJoin(link, signal);
+    await keep.replace(link, fresh(project, confirmed.number));
+    await finishJoin(link);
+    useOnline.setState((s) => s.me?.id === who && s.songs ? { songs: s.songs.map((x) => x.id === old?.song ? { ...x, folded: true } : x) } : {});
     return '';
   });
 }

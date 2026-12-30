@@ -4,7 +4,7 @@ import { isAsImported, loopAt, newId } from '../../model/ops.ts';
 import type { Id, Project } from '../../model/types.ts';
 import { useStudio } from '../../model/store.ts';
 import { type Message, post } from '../../online/chat.ts';
-import { ask, read, Refused } from '../../online/client.ts';
+import { Refused } from '../../online/client.ts';
 import { goLive, type Live, MESSAGES } from '../../online/live.ts';
 import { deleteSong, dropOldVersions, newSong, openSong, removeMember, type Role, saveVersion, type SongPerson, songs, version } from '../../online/songs.ts';
 import { download, dropSound, type OnlineSound, sounds, upload } from '../../online/sounds.ts';
@@ -128,29 +128,7 @@ async function takeOver(id: Id): Promise<{ state: Kept; place: Place } | null> {
   return { place, state: unsent(state) ? state : fresh(state.project, state.number, state.shown) };
 }
 
-export async function finishJoin(link: Link, signal?: AbortSignal): Promise<Link> {
-  if (link.retire) {
-    const { next, state, ...request } = link.retire;
-    const old = link.song;
-    const { kept } = await ask<{ kept?: boolean }>('retire', {
-      ...request, song: old, to: next.song, client: next.install!.version,
-    }, { as: link.person, signal }).catch((e: unknown) => {
-      // Access may have ended since the edit. Opening offline must also leave the old song usable.
-      if (!signal || (e instanceof Refused && e.status === 403)) return { kept: true };
-      throw e;
-    });
-    if (kept) {
-      delete link.retire;
-      await keep.put(link);
-      const name = (await db.load(link.id)).name;
-      link.renamed = `${name} (my version)`;
-      await db.rename(link.id, link.renamed, true);
-      return link;
-    }
-    await keep.replace(next, state);
-    useOnline.setState((s) => s.me?.id === link.person && s.songs ? { songs: s.songs.filter((x) => x.id !== old) } : {});
-    link = next;
-  }
+export async function finishJoin(link: Link): Promise<Link> {
   if (link.install) {
     const { slot, version, files } = link.install;
     const state = await keep.state(link.id, slot);
@@ -167,11 +145,8 @@ async function load(id: Id): Promise<Project | null> {
   let link = (await keep.links()).find((l) => l.id === id);
   if (!link || !(await keep.slots(id)).length) return null;
   const me = my();
-  if (link.install || link.retire) {
-    const finish = async () => {
-      const latest = (await keep.links()).find((l) => l.id === id)!;
-      return latest.retire && me && me.id !== latest.person ? latest : finishJoin(latest);
-    };
+  if (link.install) {
+    const finish = async () => finishJoin((await keep.links()).find((l) => l.id === id)!);
     link = navigator.locks ? await navigator.locks.request(`openlab-online-opening ${id}`, finish) : await finish();
   }
   if (me && me.id !== link.person) {
@@ -248,9 +223,6 @@ function enter(link: Link, state: Kept, place: Place, outbox: Outgoing[] = []): 
       if (!up) { lineDown(); return; }
       clearTimeout(givingUp);
       setRoom({ line: 'online', waiting: 0 });
-      if (role === 'owner') read(`songs/${s}/retiring`).then(async (mark) => {
-        if (mark && here()) await ask('retire', { song: s, resume: true }, { as: link.person });
-      }).catch(quietly);
       sendOutbox(mine).catch(quietly);
       syncSounds();
     },

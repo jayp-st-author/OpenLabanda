@@ -286,6 +286,22 @@ export function applyOne(p: Project, c: Change): Project {
   return tidy(inside(start, at, change), p);
 }
 
+/** A drop would also erase changes inside it. Clips are addressed across tracks. */
+export function intact(base: Project, shared: Project, c: Change): boolean {
+  if (!('drop' in c || ('cut' in c && c.cut.length) || 'unset' in c)) return true;
+  const value = (p: Project) => {
+    const root = c.at[0] === 'regions' ? { regions: p.tracks.flatMap((t) => t.regions) } : p;
+    let found;
+    inside(root, c.at, (x) => {
+      found = 'drop' in c ? x.filter((v: Json) => c.drop.includes(keyOf(v)))
+        : 'unset' in c ? c.unset.map((k) => x[k]) : x;
+      return x;
+    });
+    return found;
+  };
+  return same(value(base), value(shared));
+}
+
 /** Live edits can miss a deleted target. A join must know when that happened, even after tidy removed a reference. */
 export function reached(p: Project, c: Change): boolean {
   if ('tempo' in c || 'drop' in c) return true;

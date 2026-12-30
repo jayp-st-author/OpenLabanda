@@ -683,6 +683,12 @@ test('two imports with different ids join as one song with both changes, without
   };
   const first = await start(anna, { volume: 0.4 });
   const second = await start(ben, { pan: 0.3 });
+  // Anna's other computer already has her online song open when Ben joins.
+  const third = await start(anna, {});
+  await reopen(third);
+  await settled(third);
+  const fourth = await start(ben, {});
+  fourth.run((x) => x.queue.choice({ paused: true }));
   const agree = async (t: Tab, other: Tab) => {
     const person = me(other)!.id;
     await expect.poll(() => t.run((x) => x.queue.useQueue.getState().people.map((p) => p.id)), wait).toContain(person);
@@ -696,6 +702,7 @@ test('two imports with different ids join as one song with both changes, without
   await expect.poll(() => room(away)?.line, wait).toBe('online');
   away.line.cut();
   await expect.poll(() => room(away)?.line, wait).not.toBe('online');
+  away.run((x) => x.room.say('Private message'));
   edit(away, 'Write offline', (p) => ({ ...p, notes: 'Only here' }));
   await expect.poll(async () => (await kept(away))[0]?.shown.notes, wait).toBe('Only here');
   await agree(first, second);
@@ -703,19 +710,31 @@ test('two imports with different ids join as one song with both changes, without
   await agree(second, first);
   const link = (t: Tab) => t.run(async (x) => (await x.keep.keep.links())[0]!);
   const song = (await link(first)).song;
-  await expect.poll(async () => [(await link(second)).song, (await link(second)).retire], wait).toEqual([song, undefined]);
+  await expect.poll(async () => (await link(second)).song, wait).toBe(song);
+  const copy = (t: Tab) => t.run(async (x) => (await x.songs.songs()).find((s) => s.id === privateSong));
+  expect(await copy(second)).toMatchObject({ folded: true, role: 'owner' });
+  await second.run((x) => x.queue.answerMatch(me(first)!.id, false));
+  fourth.run((x) => x.queue.choice({ paused: false }));
+  await expect.poll(async () => (await link(fourth)).song, wait).toBe(song);
+  expect(await copy(fourth)).toMatchObject({ folded: true });
   const read = (t: Tab) => t.run((x) => x.songs.openSong(song));
   expect((await read(first)).project.tracks[0]).toMatchObject({ volume: 0.4, pan: 0.3 });
   expect(await read(second)).toEqual(await read(first));
-  await Promise.all([reopen(first), reopen(second)]);
-  await settled(first, second);
-  expect(shared(first).tracks).toEqual(shared(second).tracks);
+  const devices = [first, second, third, fourth];
+  await Promise.all([first, second, fourth].map(reopen));
+  await settled(...devices);
+  for (const t of devices) expect(shared(t).tracks).toEqual(shared(first).tracks);
+  expect(number(first)).toBe(1);
   expect(bucket.downloaded).toBe(before);
   expect((await first.run((x) => x.songs.versions(song))).filter((v) => v.name).map((v) => v.name)).toEqual(["Before Ben's changes were joined"]);
   away.line.join();
-  await expect.poll(() => room(away), wait).toBeNull();
-  await expect.poll(() => away.run(async (x) => (await x.studio.db.load(shared(away).id)).notes), wait).toBe('Only here');
+  await expect.poll(() => away.run(async (x) => (await x.songs.openSong(privateSong)).project.notes), wait).toBe('Only here');
+  await expect.poll(() => room(away)?.messages.at(-1)?.text, wait).toBe('Private message');
+  expect(await copy(second)).toMatchObject({ folded: false, name: 'In common (my version)' });
+  expect((await read(first)).project.notes).not.toBe('Only here');
   away.kill();
+  third.kill();
+  fourth.kill();
   first.kill();
   second.kill();
 }, 90_000);

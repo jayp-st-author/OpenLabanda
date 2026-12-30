@@ -1,7 +1,7 @@
 import { fingerprint, isAsImported, isFrozen, withOriginals } from '../model/ops.ts';
 import type { Project } from '../model/types.ts';
 import { applyBatch } from './batch.ts';
-import { diff, reached, type Change } from './changes.ts';
+import { diff, intact, reached, type Change } from './changes.ts';
 
 /** The import gives even two reads of the same file different ids. Require a one-to-one correspondence. */
 function idsOf(a: Project, b: Project): Map<string, string> | null {
@@ -44,17 +44,23 @@ function mapped(project: Project, ids: Map<string, string>): Project {
 export interface Joining { changes: Change[]; files: Map<string, string>; separate: boolean }
 
 /** Never turn an ignored edit into permission to discard the source. */
-export function merged(project: Project, changes: Change[]): Project | null {
+export function merged(project: Project, changes: Change[], base = project): Project | null {
+  if (base !== project && !changes.every((c) => intact(base, project, c))) return null;
   const after = applyBatch(project, changes);
   return after && changes.every((c) => reached(after, c)) ? after : null;
 }
 
 /** Keep the shared mix, import report and measured rest. Only the difference since import is ours. */
-export function joining(mine: Project, theirs: Project, free = false): Joining {
+export function joining(mine: Project, theirs: Project, free = false, linked = false): Joining {
   const separate = { changes: [], files: new Map<string, string>(), separate: true };
   const a = mine.exactMix?.untouched;
   const b = theirs.exactMix?.untouched;
   const unchanged = { ...separate, separate: false };
+  if (linked) {
+    const ids = a && b && idsOf(a, b);
+    if (ids) for (const id of Object.keys(a!.assets)) if (ids.has(id)) unchanged.files.set(id, ids.get(id)!);
+    return unchanged;
+  }
   const replace = () => {
     const changes = diff(theirs, { ...mine, id: theirs.id });
     return merged(theirs, changes) ? { ...unchanged, changes } : separate;
@@ -90,5 +96,5 @@ export function joining(mine: Project, theirs: Project, free = false): Joining {
     return isFrozen(t) && old.exact?.of === fingerprint(mine, old) ? { ...t, exact: { ...t.exact!, of: fingerprint(after, t) } } : t;
   });
   const changes = diff(before, after);
-  return merged(theirs, changes) ? { changes, files, separate: false } : separate;
+  return merged(theirs, changes, before) ? { changes, files, separate: false } : separate;
 }

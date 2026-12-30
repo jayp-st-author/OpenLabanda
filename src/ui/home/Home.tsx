@@ -83,6 +83,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   const screens = useBandScreens(signedIn && (bands || !!band));
   const entries = useMemo(() => songs && entriesOf(songs, online ?? [], links), [songs, online, links]);
   const shown = useMemo(() => entries && arrange(entries, view, sort, search), [entries, view, sort, search]);
+  const copies = shown?.filter((s) => s.online?.folded) ?? [];
   const body = useRef<HTMLDivElement>(null);
   const listed = !!songs;
   useLayoutEffect(() => { if (listed) body.current!.scrollTop = scrolled; }, [listed]);
@@ -173,7 +174,11 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
               )}
               {isFirst && <Invitation start={!phone && create} />}
               {shown?.length === 0 && (!isEmpty || signedIn) && <p className="dim home-none">{search.trim() && !isEmpty ? `Nothing here matches "${search.trim()}".` : NONE[view]}</p>}
-              <ul className="home-songs" aria-label="Songs">{shown?.map((s) => <Row key={s.key} song={s} then={then} />)}</ul>
+              <ul className="home-songs" aria-label="Songs">{shown?.filter((s) => !s.online?.folded).map((s) => <Row key={s.key} song={s} then={then} />)}</ul>
+              {!!copies.length && <details>
+                <summary>Copies from before joining ({copies.length})</summary>
+                <ul className="home-songs">{copies.map((s) => <Row key={s.key} song={s} then={then} />)}</ul>
+              </details>}
               {signedIn && me.invited && !online && <p className="dim" role="status">Your online songs show once there is a connection. Those you have opened here open without one.</p>}
               {search.trim() && <p className="sr-only" role="status">{plural(shown?.length ?? 0, 'song')} found</p>}
             </section>

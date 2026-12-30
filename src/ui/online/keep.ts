@@ -42,8 +42,6 @@ export interface Link {
   queued?: boolean;
   /** Finish the other database before opening the song, even after a crash. */
   install?: { slot: string; version: string; files: Map<string, string> };
-  /** The old link and its waiting changes stay until the server confirms retirement. */
-  retire?: { number: number; created: number; changed: boolean; next: Link; state: Kept };
   joined?: string;
 }
 

@@ -9,7 +9,7 @@ import { answerFree, answerMatch, choice, closeResult, type Rest, stir, useQueue
 import { useOnline } from './state.ts';
 
 const PRIVATE = 'Only you can open them until you share one.';
-const MATCHING = 'People with matching songs can see your studio name and username. Songs are shared when you both agree.';
+const MATCHING = 'Anyone here who knows the BandLab song ID can see a match, your studio name and username. If you both agree, you share matching songs, including later imports. Your private online copy stays.';
 /** How long the line says what is about to happen before anything is sent, in ms. */
 const NOTICE = 20_000;
 
@@ -54,7 +54,7 @@ export function Together({ account = false }: { account?: boolean }) {
       {people.slice(0, account || all ? undefined : 3).map(({ id, name, handle, same, answer, agreed }) => (
         <div className={account ? 'online-text' : 'notice library-line online-text'} key={id} role="group" aria-label={name}>
           <span>{name}{handle && ` (@${handle})`} has {same.length === 1 ? 'one of the same songs' : `${same.length} of the same songs`} from BandLab. </span>
-          {answer === undefined && <span>Work on them together? Each of them then becomes one song for both of you. What either of you changed stays. This includes matching songs you bring over later. {MATCHING}</span>}
+          {answer === undefined && <span>Work on them together? What either of you changed stays. {MATCHING}</span>}
           {answer === true && <span role="status">{agreed ? 'Working together.' : `Waiting for ${name} to agree.`}</span>}
           {answer === false && 'Kept apart.'}
           <details><summary>Song names</summary><ul>{same.map((title, i) => <li key={i}>{title}</li>)}</ul></details>

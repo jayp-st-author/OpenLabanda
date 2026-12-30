@@ -73,9 +73,9 @@ export function OnlineSongs({ band }: { band?: string }) {
   }
   if (band && !songs.length) return <p className="dim">None yet. Open one of your online songs, press Share and choose this band.</p>;
   if (!songs.length) return <p className="dim">Nothing yet. Open a song, press Share, and it shows here on every device you sign in on.</p>;
-  return (
+  const rows = (list: OnlineSong[]) => (
     <ul>
-      {songs.map((s) => (
+      {list.map((s) => (
         <li key={s.id}>
           <button type="button" className="online-song" onClick={() => open(openOnline(s.id))}><span>{s.name}</span><span className="dim">{about(s)}</span></button>
           <Menu label={`More for ${s.name}, online`} items={() => [{ label: endLabel(s), run: () => askEndSharing(s, here.some((l) => l.song === s.id)) }]}><Icon name="more" /></Menu>
@@ -83,6 +83,11 @@ export function OnlineSongs({ band }: { band?: string }) {
       ))}
     </ul>
   );
+  const copies = songs.filter((s) => s.folded);
+  return !copies.length || band ? rows(songs) : <>
+    {rows(songs.filter((s) => !s.folded))}
+    <details><summary>Copies from before joining ({copies.length})</summary>{rows(copies)}</details>
+  </>;
 }
 
 /** Which songs in this browser belong to which online. */

@@ -60,3 +60,23 @@ test('a pass from before the link in the mail was opened is renewed, also when t
   await whoami();
   expect(sent).toEqual(['Bearer new']);
 });
+
+test('the original copy is folded only until its next edit or loss of the shared song', async () => {
+  const { songs } = await import('../src/online/songs.ts');
+  auth.currentUser = user('b0');
+  let last = 3, shared = true;
+  const fetch = vi.fn(async ({ pathname }: URL) => {
+    if (pathname.startsWith('/mine/')) return Response.json({ p: 'owner', ...(shared && { s: 'editor' }) });
+    if (pathname.startsWith('/edits/')) return Response.json({ last, at: 1 });
+    return Response.json({ title: 'Old', by: 'B', ...(pathname.includes('/p.') && { into: { song: 's', number: 3 } }) });
+  });
+  vi.stubGlobal('fetch', fetch);
+  const copy = async () => (await songs()).find((x) => x.id === 'p');
+  expect(await copy()).toMatchObject({ folded: true });
+  expect(fetch).toHaveBeenCalledTimes(5);
+  last++;
+  expect(await copy()).toMatchObject({ name: 'Old (my version)', folded: false });
+  last--;
+  shared = false;
+  expect(await copy()).toMatchObject({ name: 'Old (my version)', folded: false });
+});
