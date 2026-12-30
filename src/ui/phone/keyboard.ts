@@ -15,16 +15,32 @@ export function watchKeyboard(): () => void {
   if (!view) return () => {};
   const root = document.documentElement;
   let height = 0;
+  let manual = false;
+  const scroll = () => { manual = true; };
+  const reset = () => { manual = false; };
   const measure = () => {
     const { keyboard, pan } = covered(root.clientHeight, view);
     root.style.setProperty('--keyboard', `${keyboard}px`);
     root.style.setProperty('--pan', `${pan}px`);
     const now = keyboard + pan > 0;
     root.toggleAttribute('data-keyboard', now);
-    if (now && view.height !== height && isTyping(document.activeElement)) requestAnimationFrame(() => document.activeElement?.scrollIntoView({ block: 'nearest' }));
+    if (!now) reset();
+    const field = document.activeElement;
+    if (now && view.height !== height && isTyping(field)) requestAnimationFrame(() => {
+      if (!manual && field === document.activeElement && height) field?.scrollIntoView({ block: 'nearest' });
+    });
     height = now ? view.height : 0;
   };
   view.addEventListener('resize', measure);
   view.addEventListener('scroll', measure);
-  return () => { view.removeEventListener('resize', measure); view.removeEventListener('scroll', measure); };
+  window.addEventListener('touchmove', scroll, { passive: true });
+  window.addEventListener('wheel', scroll, { passive: true });
+  window.addEventListener('focusin', reset);
+  return () => {
+    view.removeEventListener('resize', measure);
+    view.removeEventListener('scroll', measure);
+    window.removeEventListener('touchmove', scroll);
+    window.removeEventListener('wheel', scroll);
+    window.removeEventListener('focusin', reset);
+  };
 }

@@ -7,6 +7,8 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.pm.ServiceInfo.*
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.*
 import android.provider.MediaStore
@@ -32,7 +34,24 @@ private fun auth(url: String) = listOf("accounts.google.com", "appleid.apple.com
 class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelegate,
     WebExtension.MessageDelegate, WebExtension.PortDelegate {
 
-    companion object { private var engine: GeckoRuntime? = null }
+    companion object {
+        private var engine: GeckoRuntime? = null
+        private var requestCode = 3
+    }
+    private val dialogs = mutableSetOf<AlertDialog>()
+    private var loadFailure: AlertDialog? = null
+
+    fun display(dialog: AlertDialog, dismissed: () -> Unit = {}) {
+        dialogs.add(dialog)
+        dialog.setOnDismissListener { dialogs.remove(dialog); dismissed() }
+        dialog.show()
+    }
+
+    private fun retryStart() {
+        if (!isDestroyed) display(AlertDialog.Builder(this)
+            .setMessage("The studio could not start. Check the space left on your phone.")
+            .setPositiveButton("Try again") { _, _ -> recreate() }.setCancelable(false).create())
+    }
     private lateinit var view: GeckoView
     private lateinit var bar: LinearLayout
     private lateinit var location: TextView
@@ -104,21 +123,11 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
             tell("Android paused background work. Open the studio to continue.")
         }
 
-        val prefs = File(filesDir, "studio.yaml")
-        prefs.writeText("""prefs:
-  datareporting.healthreport.uploadEnabled: false
-  datareporting.policy.dataSubmissionEnabled: false
-  toolkit.telemetry.enabled: false
-  toolkit.telemetry.unified: false
-  toolkit.telemetry.archive.enabled: false
-  toolkit.telemetry.server: ""
-  browser.crashReports.unsubmittedCheck.autoSubmit2: false
-""")
-        if (engine == null) picked.deleteRecursively()
-        val runtime = engine ?: GeckoRuntime.create(applicationContext, GeckoRuntimeSettings.Builder()
-            .configFilePath(prefs.path).crashHandler(null).consoleOutput(BuildConfig.DEBUG).build()).also {
-            engine = it
-            it.notifyTelemetryPrefChanged(false)
+        val runtime = try {
+            engine ?: startEngine().also { engine = it }
+        } catch (e: Exception) {
+            android.util.Log.e("Studio", "Could not start Gecko", e)
+            return retryStart()
         }
         val extensions = runtime.webExtensionController
         extensions.ensureBuiltIn("resource://android/assets/exporter/", "exporter@openlabanda").then {
@@ -131,8 +140,31 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
             }
         }, { error ->
             android.util.Log.e("Studio", "Could not load extensions", error)
-            tell("The studio could not start. Reopen the app.")
+            retryStart()
         })
+    }
+
+    private fun startEngine(): GeckoRuntime {
+        picked.deleteRecursively()
+        val settings = GeckoRuntimeSettings.Builder().crashHandler(null).consoleOutput(BuildConfig.DEBUG)
+        if (!BuildConfig.DEBUG) settings.allowInsecureConnections(GeckoRuntimeSettings.HTTPS_ONLY)
+        val prefs = File(filesDir, "studio.yaml")
+        val content = """prefs:
+  datareporting.healthreport.uploadEnabled: false
+  datareporting.policy.dataSubmissionEnabled: false
+  toolkit.telemetry.enabled: false
+  toolkit.telemetry.unified: false
+  toolkit.telemetry.archive.enabled: false
+  toolkit.telemetry.server: ""
+  browser.crashReports.unsubmittedCheck.autoSubmit2: false
+"""
+        try {
+            if (!prefs.exists() || prefs.readText() != content) prefs.writeText(content)
+            settings.configFilePath(prefs.path)
+        } catch (e: java.io.IOException) {
+            android.util.Log.w("Studio", "Could not save browser preferences", e)
+        }
+        return GeckoRuntime.create(applicationContext, settings.build()).also { it.notifyTelemetryPrefChanged(false) }
     }
 
     private fun openStudio(link: String? = null) {
@@ -171,11 +203,11 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         failures.add(now)
         if (failures.size < 3) return retry()
         work(0)
-        AlertDialog.Builder(this).setMessage("The page keeps closing. Your saved songs are still here.")
+        display(AlertDialog.Builder(this).setMessage("The page keeps closing. Your saved songs are still here.")
             .setCancelable(false).setPositiveButton("Try again") { _, _ ->
                 failures.clear()
                 retry()
-            }.show()
+            }.create())
     }
 
     private fun link(intent: Intent) = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW && it.at(home) }
@@ -223,6 +255,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     override fun onStop() {
         super.onStop()
         isStopped = true
+        port?.postMessage(JSONObject().put("action", "stopped"))
         view.post { keepRunning() }
     }
 
@@ -231,6 +264,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         isStopped = false
         limited = false
         keepRunning()
+        port?.postMessage(JSONObject().put("action", "started"))
     }
 
     private val idle = Runnable { work(0) }
@@ -264,7 +298,11 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     override fun onPortMessage(message: Any, connection: WebExtension.Port) {
         if (port !== connection || message !is JSONObject || message.length() != 1) return
         when (message.opt("action")) {
-            "ready" -> if (bringing) connection.postMessage(JSONObject().put("action", "resume"))
+            "ready" -> {
+                loadFailure?.dismiss()
+                if (isStopped) connection.postMessage(JSONObject().put("action", "stopped"))
+                if (bringing) connection.postMessage(JSONObject().put("action", "resume"))
+            }
             "bringing" -> bringing = true
             "finished" -> if (!replacing) bringing = false
             "home" -> show(studio)
@@ -277,6 +315,9 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
             "11" -> work(FOREGROUND_SERVICE_TYPE_DATA_SYNC or FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         }
     }
+
+    override fun onSubframeLoadRequest(session: GeckoSession, request: NavigationDelegate.LoadRequest) =
+        if (!BuildConfig.DEBUG && request.uri.startsWith("http:", ignoreCase = true)) GeckoResult.deny() else null
 
     override fun onLoadRequest(session: GeckoSession, request: NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
         val url = request.uri
@@ -319,6 +360,29 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     }
 
     override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+        if (session === studio && uri?.at(home) == true && !isDestroyed && loadFailure == null) {
+            val offline = error.category == WebRequestError.ERROR_CATEGORY_NETWORK || error.code == WebRequestError.ERROR_UNKNOWN_HOST
+            val dialog = AlertDialog.Builder(this)
+                .setMessage(if (offline) "No connection. Your songs need it once to get started." else "The studio could not open this page.")
+                .setPositiveButton("Try again") { _, _ -> studio.loadUri(uri) }.setCancelable(false).create()
+            loadFailure = dialog
+            val network = getSystemService(ConnectivityManager::class.java)
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                var previous = network.activeNetwork
+                override fun onLost(lost: Network) { previous = null }
+                override fun onAvailable(current: Network) {
+                    if (current != previous && dialog.isShowing && studio.isOpen && !isDestroyed) {
+                        dialog.dismiss()
+                        studio.loadUri(uri)
+                    }
+                }
+            }
+            if (offline) network.registerDefaultNetworkCallback(callback, Handler(mainLooper))
+            display(dialog) {
+                if (offline) network.unregisterNetworkCallback(callback)
+                loadFailure = null
+            }
+        }
         if (session === library && bringing && uri?.at(band) == true) {
             view.post {
                 if (session === library && !isDestroyed) {
@@ -355,6 +419,11 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     override fun onDestroy() {
         port = null
         SessionService.timedOut = null
+        microphone?.reject()
+        microphone = null
+        files?.invoke(null)
+        files = null
+        dialogs.toList().forEach { it.dismiss() }
         work(0)
         view.releaseSession()
         (popups + listOfNotNull(library, studio)).forEach { if (it.isOpen) it.close() }
@@ -369,19 +438,22 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     }
 
     private var microphone: Callback? = null
+    private var micRequest = 0
     override fun onAndroidPermissionsRequest(session: GeckoSession, permissions: Array<out String>?, callback: Callback) {
         if (session !== studio || permissions?.singleOrNull() != RECORD_AUDIO || microphone != null) callback.reject()
         else if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) callback.grant()
         else {
             microphone = callback
-            requestPermissions(arrayOf(RECORD_AUDIO), 1)
+            micRequest = ++requestCode
+            requestPermissions(arrayOf(RECORD_AUDIO), micRequest)
         }
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
-        if (code != 1) return
-        if (results.singleOrNull() == PERMISSION_GRANTED) microphone?.grant() else microphone?.reject()
+        if (code != micRequest) return
+        val callback = microphone ?: return
         microphone = null
+        if (results.singleOrNull() == PERMISSION_GRANTED) callback.grant() else callback.reject()
     }
 
     override fun onMediaPermissionRequest(session: GeckoSession, uri: String, video: Array<out MediaSource>?,
@@ -391,6 +463,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         else callback.reject()
     }
 
+    private var fileRequest = 0
     private var files: ((Intent?) -> Unit)? = null
     fun visibleHost(session: GeckoSession) = addresses[session]?.takeIf { session === view.session && !isDestroyed }
     fun resuming(session: GeckoSession, url: String) = session === studio && bringing && url.at(band)
@@ -399,21 +472,31 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         if (session !== studio || files != null) return null
         val result = GeckoResult<PromptResponse>()
         val multiple = prompt.type == FilePrompt.Type.MULTIPLE
+        fileRequest = ++requestCode
+        prompt.setDelegate(object : PromptInstanceDelegate {
+            override fun onPromptDismiss(prompt: BasePrompt) {
+                if (!prompt.isComplete) files?.invoke(null)
+            }
+        })
         files = { data ->
             val uris = data?.clipData?.let { clip -> (0 until clip.itemCount).map { clip.getItemAt(it).uri } }
                 ?: listOfNotNull(data?.data)
-            if (uris.isEmpty() || !multiple && uris.size != 1) result.complete(prompt.dismiss())
-            else thread {
+            if (uris.isEmpty() || !multiple && uris.size != 1) {
+                files = null
+                if (!prompt.isComplete) result.complete(prompt.dismiss())
+            } else thread {
                 // Gecko needs filesystem paths. A document grant only gives us a readable stream.
                 val copies = runCatching { uris.map { copyDocument(it) }.toTypedArray() }.getOrNull()
                 runOnUiThread {
+                    if (prompt.isComplete || isDestroyed) return@runOnUiThread
+                    files = null
                     if (copies == null) tell("Could not read those files. Check the space left and try again.")
                     result.complete(if (copies == null) prompt.dismiss() else prompt.confirm(this, copies))
                 }
             }
         }
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple), 2)
+            .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple), fileRequest)
         return result
     }
 
@@ -433,9 +516,9 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     }
 
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
-        if (code == 2) {
+        if (code == fileRequest) {
+            fileRequest = 0
             files?.invoke(data.takeIf { result == RESULT_OK })
-            files = null
         }
     }
 

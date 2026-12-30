@@ -1,5 +1,6 @@
 /** Only the built-in extension marks the studio before its first render. */
 import { useListening } from './home/listen.ts';
+import { audioArmed, closeInputs, isRecording, openInput } from './inputs.ts';
 import { choice, useQueue } from './online/queue.ts';
 import { useOnline } from './online/state.ts';
 import { toastError, useTransportState } from './session.ts';
@@ -16,7 +17,13 @@ export function watchAndroid(closeTopmost: () => boolean, resume: () => void): (
   android('ready');
   let bringing = false;
   let last = '';
+  let stopped = false;
+  let released = false;
   const update = () => {
+    if (stopped && !released && audioArmed() && !isRecording()) {
+      released = true;
+      closeInputs();
+    }
     if (bringing !== isBringing()) {
       bringing = !bringing;
       android(bringing ? 'bringing' : 'finished');
@@ -32,6 +39,17 @@ export function watchAndroid(closeTopmost: () => boolean, resume: () => void): (
     if (data === 'android:back' && !closeTopmost()) {
       if (useApp.getState().screen === 'studio') void closeSong().catch(toastError);
       else android('background');
+    }
+    if (data === 'android:stopped') {
+      stopped = true;
+      update();
+    }
+    if (data === 'android:started') {
+      stopped = false;
+      if (released && audioArmed() && !isRecording()) void openInput().catch(toastError);
+      released = false;
+      last = '';
+      update();
     }
     if (data === 'android:resume') resume();
     if (data === 'android:lost') {

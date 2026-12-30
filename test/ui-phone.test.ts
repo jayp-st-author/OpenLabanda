@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hitClip, layoutRows, NAME_HEIGHT, rowAt, type TrackRow } from '../src/ui/timeline/layout.ts';
-import { covered } from '../src/ui/phone/keyboard.ts';
+import { covered, watchKeyboard } from '../src/ui/phone/keyboard.ts';
 import { studio, ui } from './ui-kit.ts';
 
 const html = (component: unknown, props: object = {}) => renderToString(createElement(component as never, props as never)).replaceAll('<!-- -->', '').replaceAll('&#x27;', '\'');
@@ -28,6 +28,28 @@ it.each([
   [700, 800, false, 'narrow'], [850, 700, false, 'narrow'], [1100, 800, false, 'narrow'], [1101, 800, false, 'wide'], [1440, 900, false, 'wide'], [1180, 820, true, 'wide'],
 ])('%i x %i, finger %s: %s', async (width, height, finger, expected) => {
   expect(await screen(width, height, finger)()).toBe(expected);
+});
+
+it('leaves the field alone after a manual scroll, even with a pending keyboard resize', () => {
+  const visualViewport = Object.assign(new EventTarget(), { height: 350, offsetTop: 0, scale: 1 });
+  const page = Object.assign(new EventTarget(), { visualViewport });
+  class Field { matches = () => true; scrollIntoView = vi.fn(); }
+  const field = new Field();
+  let frame = () => {};
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('HTMLElement', Field);
+  vi.stubGlobal('document', { activeElement: field, documentElement: { clientHeight: 640, style: { setProperty() {} }, toggleAttribute() {} } });
+  vi.stubGlobal('requestAnimationFrame', (f: () => void) => { frame = f; });
+  const stop = watchKeyboard();
+  try {
+    visualViewport.dispatchEvent(new Event('resize'));
+    frame();
+    visualViewport.height--;
+    visualViewport.dispatchEvent(new Event('resize'));
+    page.dispatchEvent(new Event('touchmove'));
+    frame();
+    expect(field.scrollIntoView).toHaveBeenCalledTimes(1);
+  } finally { stop(); vi.unstubAllGlobals(); }
 });
 
 describe('lanes', () => {
@@ -115,6 +137,13 @@ describe('screens', () => {
         page.dispatchEvent(Object.assign(new Event('message'), { source: page, origin: from, data: 'android:resume' }));
       }
       expect(resume).toHaveBeenCalledTimes(1);
+      ui.session.useTransportState.setState({ playing: true });
+      postMessage.mockClear();
+      for (const data of ['android:timeout', 'android:stopped', 'android:started']) {
+        page.dispatchEvent(Object.assign(new Event('message'), { source: page, origin, data }));
+      }
+      expect(postMessage).toHaveBeenCalledWith('studio:01', origin);
+      ui.session.useTransportState.setState({ playing: false });
       back('https://www.bandlab.com');
       expect(ui.session.useView.getState().dockOpen).toBe(true);
       back(origin);

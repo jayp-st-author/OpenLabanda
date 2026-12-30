@@ -18,11 +18,10 @@ class PagePrompts(private val host: Studio) : PromptDelegate {
         val dialog = AlertDialog.Builder(host).setTitle(origin)
             .setNegativeButton(android.R.string.cancel, null)
             .apply { build { result.complete(it) } }.create()
-        dialog.setOnDismissListener { if (!prompt.isComplete) result.complete(prompt.dismiss()) }
         prompt.setDelegate(object : PromptInstanceDelegate {
             override fun onPromptDismiss(prompt: BasePrompt) = dialog.dismiss()
         })
-        dialog.show()
+        host.display(dialog) { if (!prompt.isComplete) result.complete(prompt.dismiss()) }
         return result
     }
 
