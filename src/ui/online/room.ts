@@ -47,7 +47,7 @@ interface Open {
 }
 let now: Open | null = null;
 /** Set just before a song opens, for `opened`. */
-let next: { link: Link; state: Kept; place: Place; outbox: Outgoing[] } | null = null;
+let next: { link: Link; state: Kept; place: Place; outbox: Outgoing[]; got?: Map<Id, Blob> } | null = null;
 
 const my = () => useOnline.getState().me;
 const quietly = (e: unknown): void => console.debug('Online:', e);
@@ -167,14 +167,21 @@ async function load(id: Id): Promise<Project | null> {
   // Online since before that was kept: what the song plays as this browser last had it. It can't tell any more who brought it.
   rest.brought ??= new Map(soundsOf(state.shown).map((sound) => [sound, true]));
   if (renamed) state.shown = { ...state.shown, name: renamed };
-  next = { link: rest, state, place, outbox: await keep.outbox(id) };
+  // Others brought sounds that a joined song has never had here. Without a connection it opens without them.
+  const got = me && link.joined ? await soundsFrom(link.song, state.shown).catch((e: unknown) => { quietly(e); return undefined; }) : undefined;
+  if (got) useApp.setState({ busy: null });
+  next = { link: rest, state, place, outbox: await keep.outbox(id), got };
   return state.shown;
 }
 
 function opened(project: Project): void {
   const from = next;
   next = null;
-  if (from?.link.id === project.id) enter(from.link, from.state, from.place, from.outbox);
+  if (from?.link.id === project.id) {
+    enter(from.link, from.state, from.place, from.outbox);
+    for (const [id, blob] of from.got ?? []) keepFile(id, blob);
+    if (from.got?.size) setTimeout(() => void saveNow());
+  }
   else from?.place.free();
 }
 
@@ -696,6 +703,23 @@ async function goOnline(): Promise<void> {
 
 const busy = (text: string, fraction = 0) => useApp.setState({ busy: { text, fraction } });
 
+/** The sounds a song plays that aren't here yet. */
+async function soundsFrom(s: string, project: Project, list?: OnlineSound[]): Promise<Map<Id, Blob>> {
+  const got = new Map<Id, Blob>();
+  const used = new Set<Id>();
+  for (const id of usedAssets(project)) if (!await localSound(id)) used.add(id);
+  if (!used.size) return got;
+  const wanted = (list ?? await sounds(s)).filter((f) => f.ready && used.has(f.asset));
+  const total = wanted.reduce((sum, f) => sum + f.bytes, 0);
+  let before = 0;
+  for (const f of wanted) {
+    // One bad sound mustn't keep the whole song shut. Once it is open, it is tried again, and named if that doesn't help.
+    try { got.set(f.asset, await download(s, f.asset, (done) => busy('Bringing the sounds here', (before + done) / total))); } catch (e) { quietly(e); }
+    before += f.bytes;
+  }
+  return got;
+}
+
 /** Open one of my online songs. The first time, everything it plays is brought here, and then it works offline too. */
 export async function openOnline(s: string): Promise<void> {
   const me = my();
@@ -709,17 +733,7 @@ export async function openOnline(s: string): Promise<void> {
   try {
     const [state, list, all] = await Promise.all([openSong(s), sounds(s), songs()]);
     let { project } = state;
-    const got = new Map<Id, Blob>();
-    const used = usedAssets(project);
-    const wanted: OnlineSound[] = [];
-    for (const f of list) if (f.ready && used.has(f.asset) && !await localSound(f.asset)) wanted.push(f);
-    const total = wanted.reduce((sum, f) => sum + f.bytes, 0);
-    let before = 0;
-    for (const f of wanted) {
-      // One bad sound mustn't keep the whole song shut. Once it is open, it is tried again, and named if that doesn't help.
-      try { got.set(f.asset, await download(s, f.asset, (done) => busy('Bringing the sounds here', (before + done) / total))); } catch (e) { quietly(e); }
-      before += f.bytes;
-    }
+    const got = await soundsFrom(s, project, list);
     // Never write over a song that happens to have the same id, such as one opened with another account. Whoever shares a
     // song can put any id in it. On this computer it may just as well have another one.
     if ([...await db.list(), ...(await db.deleted()).songs].some((p) => p.id === project.id)) {

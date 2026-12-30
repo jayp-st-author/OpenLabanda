@@ -9,10 +9,11 @@ import type { OnlineSound } from '../src/online/sounds.ts';
 const server = vi.hoisted(() => ({
   old: null as Project | null, sent: null as Project | null, files: [] as OnlineSound[], songs: 0, lines: [] as { onLine(up: boolean): void; onChange(change: (p: Project) => Project): void }[], posted: [] as string[], connected: true,
   upload: async (_asset: string): Promise<void> => {}, post: async (_text: string): Promise<void> => {},
+  list: async (): Promise<OnlineSound[]> => server.files, download: async () => new Blob(['sound']),
 }));
 vi.mock('../src/online/songs.ts', async (real) => ({ ...await real<object>(), version: async () => server.old, newSong: async (p: Project) => ((server.sent = p), { song: `song ${++server.songs}`, there: false }) }));
 vi.mock('../src/online/chat.ts', async (real) => ({ ...await real<object>(), post: async (song: string, _me: unknown, text: string) => { server.posted.push(`${song}: ${text}`); await server.post(text); } }));
-vi.mock('../src/online/sounds.ts', () => ({ sounds: async () => server.files, upload: async (_song: string, asset: string) => server.upload(asset), download: async () => new Blob(['sound']), room: vi.fn() }));
+vi.mock('../src/online/sounds.ts', () => ({ sounds: () => server.list(), upload: async (_song: string, asset: string) => server.upload(asset), download: () => server.download(), room: vi.fn() }));
 vi.mock('../src/online/live.ts', () => ({
   MESSAGES: 500,
   goLive: (_song: string, hooks: { start: { project: Project; shown: Project }; onLine(up: boolean): void; onChange(change: (p: Project) => Project): void }) => {
@@ -278,6 +279,33 @@ it('a song from before that was kept starts with what it plays, and two tabs add
   await keep.put({ ...link!, brought: new Map([['spare', false], ['mine', true]]) });
   await keep.put({ ...link!, brought: new Map([['voice', false], ['mine', false]]) });
   expect((await keep.links()).find((l) => l.id === id)!.brought).toEqual(new Map([['voice', true], ['spare', false], ['mine', true]]));
+});
+
+it('a joined song has what others brought before it opens, and opens without it when there is no connection', async () => {
+  const id = await shared('Joined', clip('voice'), ['voice']);
+  await up();
+  await sharing.flush();
+  await sharing.closing();
+  const link = (await keep.links()).find((l) => l.id === id)!;
+  const before: boolean[] = [];
+  const { list, download } = server;
+  server.download = () => { before.push(!useOnline.getState().room); return download(); };
+  const reopen = async (name: string) => {
+    const p = clip(name, 2)(useStudio.getState().project);
+    await keep.remove(id);
+    await keep.put({ ...link, joined: 'mira0' }, crypto.randomUUID(), { project: p, shown: p, number: 0, client: 'c', n: 0, sent: null, rounded: false });
+    server.files = [{ asset: name, bytes: 5, ready: true }];
+    await openSaved(id);
+  };
+  try {
+    await reopen('theirs');
+    expect([before, room().song, useApp.getState().busy]).toEqual([[true], link.song, null]);
+    await expect.poll(async () => (await db.asset('theirs'))?.text()).toBe('sound');
+    await sharing.closing();
+    server.list = async () => { throw new Error('offline'); };
+    await reopen('later');
+    expect([before.filter(Boolean).length, room().song, useApp.getState().busy]).toEqual([1, link.song, null]);
+  } finally { Object.assign(server, { list, download }); }
 });
 
 it('too much that broke off is said once and tried again later, not given up', async () => {

@@ -118,7 +118,7 @@ export function UploadLine({ songs, refresh }: { songs: unknown; refresh?: () =>
       {results.map(({ id, name, joined, separate, unsafe, apart, keys }) => {
         const fold = keys.length > 5;
         const names = <>
-          {!!joined.length && <p>{joined.join(', ')}</p>}
+          {fold && !!joined.length && <p>{joined.join(', ')}</p>}
           {fold && !!separate.length && <p>{separate.join(', ')}</p>}
           {!!unsafe.length && <p>{unsafe.join(', ')}</p>}
           {!!apart.length && <p>{apart.join(', ')}</p>}
@@ -126,7 +126,7 @@ export function UploadLine({ songs, refresh }: { songs: unknown; refresh?: () =>
         return (
           <div className="notice library-line online-text together" key={id}>
             <div role="status">
-              {!!joined.length && `You joined ${plural(joined.length, 'song')} with ${name}. `}
+              {!!joined.length && `You joined ${plural(joined.length, 'song')} with ${name}${fold ? '' : `: ${new Intl.ListFormat('en').format(joined)}`}. `}
               {!!apart.length && `${plural(apart.length, 'song')} with ${name} stayed apart because other people are in both copies. `}
               {!!separate.length && <p>{fold ? plural(separate.length, 'song') : new Intl.ListFormat('en').format(separate)}: some changes didn't fit together, so your own copy stays beside the shared song.</p>}
               {!!unsafe.length && <p>{unsafe.length === 1 ? "This song couldn't be joined safely, so your own copy stays beside it." : "These songs couldn't be joined safely, so your own copies stay beside them."}</p>}
