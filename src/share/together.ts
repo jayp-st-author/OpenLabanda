@@ -1,7 +1,7 @@
 import { fingerprint, isAsImported, isFrozen, withOriginals } from '../model/ops.ts';
 import type { Project } from '../model/types.ts';
 import { applyBatch } from './batch.ts';
-import { diff, intact, reached, type Change } from './changes.ts';
+import { diff, reached, type Change } from './changes.ts';
 
 /** The import gives even two reads of the same file different ids. Require a one-to-one correspondence. */
 function idsOf(a: Project, b: Project): Map<string, string> | null {
@@ -44,10 +44,12 @@ function mapped(project: Project, ids: Map<string, string>): Project {
 export interface Joining { changes: Change[]; files: Map<string, string>; separate: boolean }
 
 /** Never turn an ignored edit into permission to discard the source. */
-export function merged(project: Project, changes: Change[], base = project): Project | null {
-  if (base !== project && !changes.every((c) => intact(base, project, c))) return null;
-  const after = applyBatch(project, changes);
-  return after && changes.every((c) => reached(after, c)) ? after : null;
+export function merged(theirs: Project, changes: Change[], before = theirs): Project | null {
+  const their = diff(before, theirs);
+  const after = applyBatch(theirs, changes);
+  if (!after || !changes.every((c) => reached(after, c)) || !their.every((c) => reached(after, c))) return null;
+  const again = applyBatch(after, their);
+  return again && !diff(after, again).length ? after : null;
 }
 
 /** Keep the shared mix, import report and measured rest. Only the difference since import is ours. */

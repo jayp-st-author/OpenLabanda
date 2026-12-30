@@ -9,7 +9,7 @@ import { answerFree, answerMatch, choice, closeResult, type Rest, stir, useQueue
 import { useOnline } from './state.ts';
 
 const PRIVATE = 'Only you can open them until you share one.';
-const MATCHING = 'Anyone here who knows the BandLab song ID can see a match, your studio name and username. If you both agree, you share matching songs, including later imports. Your private online copy stays.';
+const MATCHING = "If a friend here brings over the same song, you both see each other's studio name and can agree to work on it together.";
 /** How long the line says what is about to happen before anything is sent, in ms. */
 const NOTICE = 20_000;
 
@@ -54,7 +54,7 @@ export function Together({ account = false }: { account?: boolean }) {
       {people.slice(0, account || all ? undefined : 3).map(({ id, name, handle, same, answer, agreed }) => (
         <div className={account ? 'online-text' : 'notice library-line online-text'} key={id} role="group" aria-label={name}>
           <span>{name}{handle && ` (@${handle})`} has {same.length === 1 ? 'one of the same songs' : `${same.length} of the same songs`} from BandLab. </span>
-          {answer === undefined && <span>Work on them together? What either of you changed stays. {MATCHING}</span>}
+          {answer === undefined && <span>Work on them together? Each becomes one song that you can both edit, also those you bring over later. Your own copy is kept.</span>}
           {answer === true && <span role="status">{agreed ? 'Working together.' : `Waiting for ${name} to agree.`}</span>}
           {answer === false && 'Kept apart.'}
           <details><summary>Song names</summary><ul>{same.map((title, i) => <li key={i}>{title}</li>)}</ul></details>
@@ -96,7 +96,7 @@ export function UploadLine({ songs, refresh }: { songs: unknown; refresh?: () =>
       {results.map(({ id, name, joined, separate, apart, keys }) => {
         const names = <>
           {!!joined.length && <p>{joined.join(', ')}</p>}
-          {!!separate.length && <p>These copies could not be merged safely and stay beside the shared songs as {separate.map((x) => `"${x} (my version)"`).join(', ')}.</p>}
+          {!!separate.length && <p>Some changes didn't fit together, so your own copy stays beside the shared song: {separate.map((x) => `"${x} (my version)"`).join(', ')}.</p>}
           {!!apart.length && <p>{apart.join(', ')}</p>}
         </>;
         return (

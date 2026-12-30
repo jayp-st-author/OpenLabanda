@@ -43,7 +43,7 @@ const { SendToOpenLabanda } = await import('../src/ui/bookmarklet.tsx');
 const { db, useView } = await import('../src/ui/session.ts');
 const { closeSong, openSaved } = await import('../src/ui/song.ts');
 watchRoom();
-Object.assign(pace, { look: 5, wait: 40, idle: 200 });
+Object.assign(pace, { look: 5, wait: 40, idle: 200, compare: 100 });
 
 function me() { return useOnline.getState().me; }
 const account = (who: Who) => ({ id: who.uid, name: who.uid, email: who.mail, verified: true, invited: true, admin: false });
@@ -561,7 +561,7 @@ it('sends nothing before the line was there to be read, and nothing after "Not n
   refresh();
   expect([s1.text(), names(olga)]).toEqual(['', []]);
   const box = show(KeepBandlabOnline, {});
-  expect(box.text()).toContain('Your private online copy stays');
+  expect(box.text()).toContain("If a friend here brings over the same song, you both see each other's studio name and can agree to work on it together.");
   expect(box.text()).toContain('Only you can open them until you share one.');
   fire(box.get('Keep my BandLab songs online too'), 'onClick');
   await done();
@@ -651,7 +651,41 @@ it('an older doorman without matches still receives private songs', async () => 
   expect(names(olga)).toEqual(['Old']);
 });
 
-it.each(['retry', 'edited base', 'clean', 'state', 'outbox', 'rename', 'stale', 'remote recording'])('joining a private online song with %s', async (how) => {
+it('ignores little stirs for five minutes but reports new links and answers', async () => {
+  const key = crypto.randomUUID();
+  const id = await fromBandlab('Quiet');
+  const p = await db.load(id);
+  await db.save({ ...p, origin: { ...p.origin!, song: key } });
+  const ask = net.ask;
+  let reports = 0;
+  net.ask = async (what, ...args) => {
+    if (what === 'matches') reports++;
+    return ask(what, ...args);
+  };
+  Object.assign(pace, { compare: 300_000 });
+  try {
+    start();
+    await done();
+    stirAgain();
+    await expect.poll(() => reports, wait).toBeGreaterThanOrEqual(2);
+    stirAgain();
+    await idle();
+    expect(reports).toBe(2);
+    await s.ask(stan, { do: 'matches', songs: { [key]: true } });
+    const { answerMatch } = await import('../src/ui/online/queue.ts');
+    await answerMatch(stan.uid, true);
+    await expect.poll(() => reports, wait).toBe(3);
+  } finally { Object.assign(pace, { compare: 100 }); }
+});
+
+it('explains future matches on the card without repeating the import dialog', () => {
+  useQueue.setState({ people: [{ id: 'stan0', name: 'Stan', handle: 'stan', same: ['A', 'B', 'C'], agreed: false }] });
+  const card = show(UploadLine, { songs: null }).text().replace(/\s+/g, ' ');
+  expect(card).toContain('Stan (@stan) has 3 of the same songs from BandLab. Work on them together? Each becomes one song that you can both edit, also those you bring over later. Your own copy is kept.');
+  expect(card).not.toContain('If a friend here');
+});
+
+it.each(['retry', 'changed retry', 'backup only', 'edited base', 'clean', 'state', 'outbox', 'rename', 'stale', 'remote recording'])('joining a private online song with %s', async (how) => {
   const key = crypto.randomUUID();
   const make = (id: string): Project => {
     const track = newTrack('audio', 'Voice');
@@ -700,6 +734,29 @@ it.each(['retry', 'edited base', 'clean', 'state', 'outbox', 'rename', 'stale', 
     if (how === 'edited base') expect((await openSong(old)).project.tracks[0]!.volume).toBe(0.5);
     return;
   }
+  if (how === 'changed retry' || how === 'backup only') {
+    const { ask, write } = net;
+    if (how === 'backup only') net.write = async (values) => {
+      await write(values);
+      net.write = write;
+      throw new Error('Stopped after backup');
+    };
+    else net.ask = async (what, ...rest) => {
+      if (what !== 'into') return ask(what, ...rest);
+      net.ask = ask;
+      const { editRow } = await import('../src/online/songs.ts');
+      const row = editRow({ client: crypto.randomUUID(), n: 1, changes: [{ at: [], set: { masterVolume: 0.2 } }] }, 1, olga.uid, 1);
+      await write(Object.fromEntries(Object.entries(row).map(([k, v]) => [`edits/${old}/${k}`, v])));
+      throw new Error('Stopped before marking');
+    };
+    await answerMatch(stan.uid, true);
+    await expect.poll(() => useQueue.getState().results.length, wait).toBe(1);
+    expect(useQueue.getState().results[0]?.separate).toEqual(['Song']);
+    expect((await openSong(song)).number).toBe(how === 'backup only' ? 0 : 1);
+    expect((await keep.links())[0]!.song).toBe(old);
+    expect(show(UploadLine, { songs: null }).text()).toContain(`Some changes didn't fit together, so your own copy stays beside the shared song: "Song (my version)".`);
+    return;
+  }
   if (how !== 'retry') {
     await net.write({ [`songs/${old}/into`]: { song, number: how === 'stale' ? 1 : 0 } });
     const slot = (await keep.slots(id))[0]!;
@@ -730,7 +787,12 @@ it.each(['retry', 'edited base', 'clean', 'state', 'outbox', 'rename', 'stale', 
     if (what === 'joinSong' || what === 'into') cut(what);
     return reply;
   };
-  net.write = async (values) => { await write(values); cut(Object.keys(values)[0]!.startsWith('saves/') ? 'backup' : 'edit'); };
+  net.write = async (values) => {
+    const backup = Object.keys(values)[0]!.startsWith('saves/');
+    if (backup) cut('backup');
+    await write(values);
+    if (!backup) cut('edit');
+  };
   const replace = keep.replace;
   vi.spyOn(keep, 'replace').mockImplementation(async (...args) => { cut('replace'); await replace(...args); });
   const install = db.installJoined.bind(db);

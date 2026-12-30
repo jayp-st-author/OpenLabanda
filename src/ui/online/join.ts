@@ -96,7 +96,8 @@ export function bring(id: string, key: string, song: string, who: string, other:
     const into = old && await read<{ song: string; number: number }>(`songs/${old.song}/into`);
     const mine = await source(local, old, !!into);
     if (into && (into.song !== song || into.number !== mine?.number || mine.changed)) return local.name;
-    const version = await hashed(`join ${who} ${old?.song ?? id} ${song} ${JSON.stringify(mine?.project ?? local)}`);
+    const pair = `${who} ${old?.song ?? id} ${song}`;
+    const version = await hashed(`join ${pair} ${JSON.stringify(mine?.project ?? local)}`);
     await db.snapshot(id, `Before it was joined with ${other.name}'s`, version);
     if (!joined) await ask('joinSong', { song, key }, { as: who, signal });
     const shared = await openSong(song);
@@ -114,6 +115,8 @@ export function bring(id: string, key: string, song: string, who: string, other:
     const batch = firstBatch(version, 1, plan.changes);
     const known = !into && await read<{ uid: string }>(`edits/${song}/clients/${version}`);
     if (known && known.uid !== who) throw new Error('The edit belongs to someone else.');
+    const backup = await hashed(`before ${pair}`);
+    if (!known && !into && await read(`saves/${song}/list/${backup}`)) return separate();
     if (!known && ((old && !old.brought && plan.changes.length) || plan.separate || !batch || !batch.changes.every((c, i) => c === plan.changes[i]) || batch.changes.length !== plan.changes.length)) return separate();
     const after = known || into ? shared.project : applyBatch(shared.project, plan.changes)!;
     const files = await transfer(song, mine.project, shared.project, after, plan.files, old, signal, !!known);
@@ -123,10 +126,7 @@ export function bring(id: string, key: string, song: string, who: string, other:
       if (!known) {
         await person(who);
         signal.throwIfAborted();
-        const backup = await hashed(`before ${version} ${shared.number}`);
-        if (!await read(`saves/${song}/list/${backup}`)) {
-          await saveVersion(song, shared, `Before ${useOnline.getState().me!.name}'s changes were joined`, backup);
-        }
+        await saveVersion(song, shared, `Before ${useOnline.getState().me!.name}'s changes were joined`, backup);
         const lib = await client();
         const free = holdLine(lib);
         try {
