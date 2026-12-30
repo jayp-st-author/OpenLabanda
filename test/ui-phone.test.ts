@@ -106,7 +106,8 @@ describe('screens', () => {
     vi.stubGlobal('navigator', { storage: { persist: async () => true } });
     vi.stubGlobal('document', { documentElement: { dataset: { openlabanda: 'https://www.bandlab.com' } }, querySelector: () => null });
     const back = (from: string) => page.dispatchEvent(Object.assign(new Event('message'), { source: page, origin: from, data: 'android:back' }));
-    const stop = watchAndroid();
+    ui.song.useApp.setState({ screen: 'studio' });
+    const stop = watchAndroid(ui.app.closeTopmost);
     try {
       ui.session.useView.setState({ dockOpen: true });
       back('https://www.bandlab.com');
@@ -114,6 +115,7 @@ describe('screens', () => {
       back(origin);
       expect(ui.session.useView.getState().dockOpen).toBe(false);
       expect(postMessage).not.toHaveBeenCalledWith('studio:background', origin);
+      ui.song.useApp.setState({ screen: 'start' });
       back(origin);
       expect(postMessage).toHaveBeenCalledWith('studio:background', origin);
     } finally { stop(); vi.unstubAllGlobals(); }

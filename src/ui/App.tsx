@@ -118,7 +118,7 @@ export function App() {
     for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, coverKey, true);
     document.addEventListener('mousedown', keepFocus);
     // Before a song opens: it may be one that is also online.
-    const off = [watchAndroid(), watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchOverload(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
+    const off = [watchAndroid(closeTopmost), watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchOverload(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
     void watchController().catch(toastError);
     const many = LIBRARY_READY && location.hash === '#receive-library';
     if (many || location.hash === '#receive') {
