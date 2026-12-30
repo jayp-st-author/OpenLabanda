@@ -120,14 +120,24 @@ it('has the song worked on last on top, also when nobody hears the change, and o
   await until(() => load.mock.calls).toEqual([[heard.id]]);
 });
 
-it('draws 300 stored songs soon after asking for them', async () => {
+it.each(['wide', 'phone'] as const)('draws 300 stored songs soon after asking for them on %s', async (size) => {
   await Promise.all(Array.from({ length: 300 }, (_, i) => db.save(madeUpSong(i))));
+  const { useView } = await import('../src/ui/session.ts');
+  useView.setState({ size });
   const list = vi.spyOn(db, 'list');
   const from = performance.now();
   const s = show(Home, { openFiles() {} });
   while (names(s).length < 300) { await new Promise((r) => { setTimeout(r); }); await settle(); }
   const took = performance.now() - from;
-  console.info(`300 songs from the storage to their rows: ${Math.round(took)} ms`);
+  console.info(`${size}: 300 songs from the storage to their rows: ${Math.round(took)} ms`);
+  const rows = s.all('li');
+  const props = rows.map((r) => r.fiber.props);
+  const body = s.all('div').find((d) => attribute(d, 'className') === 'home-body')!;
+  body.scrollTop = 64;
+  fire(body, 'onScroll');
+  expect(rows).toHaveLength(300);
+  expect(rows.filter((r, i) => props[i] !== r.fiber.props)).toHaveLength(0);
+  useView.setState({ size: 'wide' });
   expect(list).toHaveBeenCalledOnce();
   // Far above what it takes, for slow and busy computers.
   expect(took).toBeLessThan(5000);
@@ -281,7 +291,9 @@ it('shows all of 40 songs on a phone, with the search and the tabs', async () =>
     await until(() => s.all('li').length).toBe(40);
     expect(names(s)).toHaveLength(40);
     expect(s.find('Search songs and people')).toBeDefined();
-    expect(s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words)).toEqual(['All songs', 'From BandLab', 'Deleted songs', 'Voice training']);
+    expect(s.all('nav')[0]!.children.filter((el) => el.matches('button')).map((el) => el.words)).toEqual(['All songs', 'From BandLab']);
+    expect(labels(menu(s, 'More places, 0 deleted songs'))).toEqual(['Deleted songs (0)', 'Voice training']);
+    expect(s.get('Sort by: Last changed')).toBeDefined();
     // The row of links has no room for it, so it is on top of the view for these songs, and first in Import.
     const bring = () => s.all('button').filter((b) => b.words === 'Bring my BandLab songs').length;
     expect([bring(), labels(menu(s, 'Import'))[0]]).toEqual([0, 'Bring my BandLab songs']);

@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { CLICK_SOUNDS, type ClickSound } from '../engine/clicks.ts';
 import { useStudio } from '../model/store.ts';
 import { changeTempo, createMarker, edit, endGesture, redo, run, song, toggleLoop, undo } from './actions.ts';
-import { Button, Fader, IconButton, Menu, type MenuItem, Meter, NumberField, Select, Switch, Tooltip } from './controls.tsx';
+import { Button, Fader, IconButton, Menu, type MenuItem, openMenu, Meter, NumberField, Select, Switch, Tooltip } from './controls.tsx';
 import { askText, showDialog } from './dialogs/ask.tsx';
 import { ExportDialog } from './dialogs/ExportDialog.tsx';
 import { MasterFilesDialog } from './dialogs/MasterFilesDialog.tsx';
@@ -63,11 +63,18 @@ function useRecent(): void {
 }
 
 function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuItem[] {
-  return [
+  const phone = useView.getState().size === 'phone';
+  const others: MenuItem[] = [
     { label: 'New song', icon: 'plus', run: () => run(newSong()) },
     { label: 'Open…', icon: 'folder', run: () => void chooseFiles('.olab,.zip', false).then(openFiles) },
-    ...(recent.length ? [{ heading: 'Recent songs' }, ...recent.map((s) => ({ label: s.name, run: () => run(openSaved(s.id)) }))] : []),
-    'line',
+  ];
+  const songs = recent.map((s) => ({ label: s.name, run: () => run(openSaved(s.id)) }));
+  if (songs.length) {
+    if (phone) others.push({ label: 'Recent songs', more: true, run: (at) => openMenu(at!, songs, 'Recent songs') });
+    else others.push({ heading: 'Recent songs' }, ...songs);
+  }
+  return [
+    ...(!phone ? [...others, 'line' as const] : []),
     { label: 'Rename', icon: 'pencil', run: renameSong },
     { label: 'Save version', shortcut: showKeys('Ctrl+Shift+S'), run: nameVersion },
     { label: 'Version history', icon: 'history', run: () => showDialog(<VersionsDialog />) },
@@ -81,6 +88,7 @@ function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuI
     ...(song().origin ? [{ label: 'Import report', icon: 'info' as const, run: openReport }] : []),
     ...(exporting ? [{ label: 'Export', icon: 'send' as const, run: openExport }] : []),
     { label: 'Export project file', icon: 'file', run: () => run(saveBundle()) },
+    ...(phone ? ['line' as const, ...others, 'line' as const] : []),
     { label: 'Master files…', icon: 'effects', run: () => showDialog(<MasterFilesDialog />) },
     { label: 'Practice', icon: 'metronome', run: () => run(import('./practice/PracticeDialog.tsx').then((p) => p.openPractice())) },
     { label: 'Voice training', icon: 'mic', run: () => run(import('./voice/VoiceDialog.tsx').then((v) => v.openVoice())) },
@@ -89,7 +97,7 @@ function songMenu(openFiles: (files: File[]) => void, exporting: boolean): MenuI
       label: 'Safe sound', icon: 'speaker', about: 'Fewer gaps and crackles, but playing live answers later', ...(wantsSafeSound() && { checked: true }),
       run: () => run(switchSafeSound(!wantsSafeSound())),
     },
-    { label: 'Keyboard shortcuts', icon: 'keys', shortcut: showKeys('Ctrl+/'), run: () => showDialog(<ShortcutsDialog />) },
+    ...(!phone ? [{ label: 'Keyboard shortcuts', icon: 'keys' as const, shortcut: showKeys('Ctrl+/'), run: () => showDialog(<ShortcutsDialog />) }] : []),
     'line',
     ...hiddenItems(),
     { label: 'Back to Library', run: () => run(closeSong()) },
@@ -256,7 +264,7 @@ function Tempo({ wide }: { wide: boolean }) {
 const SOUNDS = (Object.entries(CLICK_SOUNDS) as [ClickSound, string][]).map(([value, label]) => ({ value, label }));
 const COUNT_IN = [{ value: '0', label: 'None' }, { value: '1', label: '1 bar' }, { value: '2', label: '2 bars' }] as const;
 
-export function ClickSettings() {
+export function ClickSettings({ hideVolume = false }: { hideVolume?: boolean }) {
   const metronome = useTransportState((s) => s.metronome);
   const { sound, volume, subdivisions, accents, countIn, onlyRecording } = useMetronome();
   const beats = useStudio((s) => s.project.timeSignature[0]);
@@ -265,10 +273,12 @@ export function ClickSettings() {
   return (
     <div className="click-settings">
       <Switch label="Metronome" checked={metronome} onChange={transport.setMetronome} />
-      <div className="click-volume">
-        <span aria-hidden="true">Volume</span>
-        <Fader showValue label="Metronome volume" value={volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(v) => setMetronome({ volume: v })} />
-      </div>
+      {!hideVolume && (
+        <div className="click-volume">
+          <span aria-hidden="true">Volume</span>
+          <Fader showValue label="Metronome volume" value={volume} min={0} max={2} defaultValue={1} curve="gain" format={formatDb} onChange={(v) => setMetronome({ volume: v })} />
+        </div>
+      )}
       <Select label="Sound" value={sound} options={SOUNDS} onChange={(v) => setMetronome({ sound: v })} />
       <Select label="Clicks per beat" value={`${subdivisions}`} options={['1', '2', '3', '4'].map((value) => ({ value, label: value }))} onChange={(v) => setMetronome({ subdivisions: Number(v) as 1 | 2 | 3 | 4 })} />
       <Select label="Count in" value={`${countIn}`} options={COUNT_IN} onChange={(v) => setMetronome({ countIn: Number(v) as 0 | 1 | 2 })} />
@@ -287,34 +297,45 @@ export function ClickSettings() {
 
 /** What the bar has no room for: on small windows the finer points of the tempo and the master, on phones also the view. */
 function More({ phone }: { phone?: boolean }) {
+  const click = useTransportState((s) => s.metronome);
   const v = useView(useShallow(({ snapOn, snap, tool, follow, automation, stretchWithTempo }) => ({ snapOn, snap, tool, follow, automation, stretchWithTempo })));
   return (
     <Pop bare icon="more" label="More controls">
-      <div className="more">
-        <section className="more-master" aria-label="Master"><h3>Master volume</h3><MasterVolume /></section>
-        {!phone && <section aria-label="Mastering"><h3>Mastering</h3><MasteringSwitch /></section>}
-        <section aria-label="Tempo">
-          <h3>Tempo and key</h3>
-          <div className="dock-row">{phone && <TempoField />}<TapAndSignature /><KeyField /></div>
-          <ClickSettings />
-          <Switch label={STRETCH} checked={v.stretchWithTempo} onChange={(stretchWithTempo) => useView.setState({ stretchWithTempo })} />
-        </section>
-        {phone && (
-          <section aria-label="View">
-            <h3>View</h3>
-            <Switch label="Snap to grid" checked={v.snapOn} onChange={(snapOn) => useView.setState({ snapOn })} />
-            <Select label="Grid" value={v.snap} options={SNAP_DIVISIONS} onChange={(snap) => useView.setState({ snap, snapOn: true })} />
-            <Switch label="Stretch clips by their edges" checked={v.tool === 'stretch'} onChange={(on) => useView.setState({ tool: on ? 'stretch' : 'select' })} />
-            <Switch label="Follow the playhead" checked={v.follow} onChange={(follow) => useView.setState({ follow })} />
-            <Switch label="Automation" checked={v.automation} onChange={(automation) => useView.setState({ automation })} />
-            <TunerButton />
-            <div className="dock-row">
-              <Button icon="zoomOut" onClick={() => zoomTo(useView.getState().pps / 1.5)}>Zoom out</Button>
-              <Button icon="zoomIn" onClick={() => zoomTo(useView.getState().pps * 1.5)}>Zoom in</Button>
-            </div>
+      {(close) => (
+        <div className="more">
+          {phone && <div className="phone-heading"><h2>More controls</h2><IconButton icon="close" label="Close More controls" onClick={close} /></div>}
+          <section className="more-master" aria-label="Master"><h3>Master volume</h3><MasterVolume /></section>
+          {!phone && <section aria-label="Mastering"><h3>Mastering</h3><MasteringSwitch /></section>}
+          <section aria-label="Tempo">
+            <h3>Tempo and key</h3>
+            <div className="dock-row">{phone && <TempoField />}<TapAndSignature /><KeyField /></div>
+            {!phone && <ClickSettings />}
+            <Switch label={STRETCH} checked={v.stretchWithTempo} onChange={(stretchWithTempo) => useView.setState({ stretchWithTempo })} />
           </section>
-        )}
-      </div>
+          {phone && <>
+            <details>
+              <summary>Metronome: {click ? 'on' : 'off'}</summary>
+              <ClickSettings />
+            </details>
+            <details>
+              <summary>Grid: {v.snapOn ? SNAP_DIVISIONS.find((d) => d.value === v.snap)?.label.toLowerCase() : 'off'}</summary>
+              <Switch label="Snap to grid" checked={v.snapOn} onChange={(snapOn) => useView.setState({ snapOn })} />
+              <Select label="Grid" value={v.snap} options={SNAP_DIVISIONS} onChange={(snap) => useView.setState({ snap, snapOn: true })} />
+            </details>
+            <details>
+              <summary>View: automation {v.automation ? 'on' : 'off'}, follow {v.follow ? 'on' : 'off'}</summary>
+              <Switch label="Stretch clips by their edges" checked={v.tool === 'stretch'} onChange={(on) => useView.setState({ tool: on ? 'stretch' : 'select' })} />
+              <Switch label="Follow the playhead" checked={v.follow} onChange={(follow) => useView.setState({ follow })} />
+              <Switch label="Automation" checked={v.automation} onChange={(automation) => useView.setState({ automation })} />
+              <TunerButton />
+              <div className="dock-row">
+                <Button icon="zoomOut" onClick={() => zoomTo(useView.getState().pps / 1.5)}>Zoom out</Button>
+                <Button icon="zoomIn" onClick={() => zoomTo(useView.getState().pps * 1.5)}>Zoom in</Button>
+              </div>
+            </details>
+          </>}
+        </div>
+      )}
     </Pop>
   );
 }

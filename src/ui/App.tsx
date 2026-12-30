@@ -1,7 +1,7 @@
 /** Puts the studio together, and listens to the whole window: keys, dropped files, leaving. */
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Button, Dialog, MenuHost, OnTop, Progress, topDialog } from './controls.tsx';
 import { closeDialog, DialogHost, showDialog } from './dialogs/ask.tsx';
 import { askStems, openReport } from './dialogs/ImportDialogs.tsx';
@@ -18,23 +18,26 @@ import { watchMix } from './live-mix.tsx';
 import { watchMatches } from './match-watch.ts';
 import { watchOverload } from './overload-watch.ts';
 import { watchRest } from './rest-watch.ts';
-import { useMapping, watchController } from './midi-input.ts';
+import { toggleMapping, useMapping, watchController } from './midi-input.ts';
 import { openNewTrack } from './NewTrack.tsx';
 import { NotesPanel } from './NotesPanel.tsx';
-import { ChatPanel } from './online/Chat.tsx';
+import { toggleNotes, useNotes } from './notes.ts';
+import { ChatPanel, openChat } from './online/Chat.tsx';
+import { useOnline } from './online/state.ts';
+import { closeSheet } from './overlays.tsx';
 import { Others } from './online/Others.tsx';
 import { watchOnline } from './online/session.ts';
 import { onFrame, toastError, useView } from './session.ts';
 import { coverKey, handleKey, openers, saveKey } from './shortcuts.ts';
 import { useStudio } from '../model/store.ts';
 import { beginning, useApp, watchLeaving } from './song.ts';
-import { useSounds } from './sounds/state.ts';
+import { closeSounds, useSounds } from './sounds/state.ts';
 import { Timeline } from './timeline/Timeline.tsx';
 import { dismissToast, messageOf, type ShownToast, useToasts } from './toast.ts';
 import { nameVersion, TimelineTools, TopBar, TransportBar } from './TopBar.tsx';
 import { AutoMixRow } from './automix/AutoMix.tsx';
 import { TrackHeads } from './TrackHeads.tsx';
-import { useLooper } from './looper/state.ts';
+import { closeLooper, useLooper } from './looper/state.ts';
 import { newerCameIn, watchUpdates } from './updates.ts';
 import { watchAndroid } from './android.ts';
 import { watchSound } from './wake.ts';
@@ -49,6 +52,27 @@ import './phone/phone.css';
 const MidiMapping = lazy(() => import('./MidiMapping.tsx'));
 const LooperPanel = lazy(() => import('./looper/LooperPanel.tsx'));
 const SoundsPanel = lazy(() => import('./sounds/SoundsPanel.tsx'));
+
+/** Phone Back. Let the dialog's usual Escape handler decide whether it is safe to leave. */
+export function closeTopmost(): boolean {
+  const view = useView.getState();
+  if (view.size !== 'phone') return false;
+  if (closeSheet()) return true;
+  const dialog = topDialog();
+  if (dialog) {
+    flushSync(() => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
+    return topDialog() !== dialog;
+  }
+  if (useApp.getState().screen !== 'studio') return false;
+  if (useMapping.getState().on) toggleMapping();
+  else if (useOnline.getState().chat) openChat(false);
+  else if (useSounds.getState().open) closeSounds();
+  else if (useNotes.getState().open) toggleNotes();
+  else if (useLooper.getState().open) closeLooper();
+  else if (view.dockOpen) useView.setState({ dockOpen: false });
+  else return false;
+  return true;
+}
 
 const openFiles = (files: File[], place?: DropPlace): void => void takeFiles(files, askStems, openReport, place);
 /** The song's name is a field or a menu, so the page has its heading here, for screen readers. */

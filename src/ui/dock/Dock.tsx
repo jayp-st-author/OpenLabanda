@@ -9,6 +9,8 @@ import { PianoRoll } from './PianoRoll.tsx';
 import { SoundTab } from './SoundTab.tsx';
 import { StepGrid } from './StepGrid.tsx';
 import { Empty, useDockClip, useDockTrack } from './shared.tsx';
+import { createClip } from '../actions.ts';
+import { transport, useView } from '../session.ts';
 import { Button } from '../controls.tsx';
 import './dock.css';
 import './roll.css';
@@ -20,7 +22,8 @@ export function Dock({ tab, onTab }: { tab: DockContent; onTab(tab: DockContent)
   const track = useDockTrack();
   const clip = useDockClip(track);
   const bus = useFxBus();
-  const twice = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'Double-tap' : 'Double-click';
+  const phone = useView((v) => v.size === 'phone');
+  const twice = phone || typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'Double-tap' : 'Double-click';
   if (tab === 'effects' && bus) return <EffectsTab key={bus.id} track={busAsTrack(bus)} bus />;
   if (!track) {
     return (
@@ -36,6 +39,7 @@ export function Dock({ tab, onTab }: { tab: DockContent; onTab(tab: DockContent)
     return (
       <Empty>
         <span>Select a clip on {track.name} to edit it here{track.kind === 'audio' ? '.' : `, or ${twice.toLowerCase()} an empty spot on the track to make one.`}</span>
+        {phone && track.kind !== 'audio' && <Button primary icon="plus" onClick={() => createClip(track.id, transport.position())}>New clip here</Button>}
         <Button onClick={() => onTab('sound')}>{track.kind === 'audio' ? 'Vocal tuning' : 'Choose its sound'}</Button>
       </Empty>
     );

@@ -20,7 +20,7 @@ import {
   type StepGrid as Grid, SLOT_NAMES, type StepKind, clearRow, clipFromPattern, fillRow, freeBar, inGrid, keepSlot, patternKey, patternLength, patternNotes,
   patternSlots, readRow, readSwing, rebase, roomFor, setPatternLength, setStep, setSwing, snapToSteps, stepCount, stepGrid, stepOf, stepStart,
 } from './patterns.ts';
-import { Choice, type PadInfo, Pop, edit, endGesture, flash, holdNote, padsOf, useFrame, usePlayedNotes } from './shared.tsx';
+import { Choice, MoreTools, type PadInfo, Pop, edit, endGesture, flash, holdNote, padsOf, useFrame, usePlayedNotes } from './shared.tsx';
 
 const LEVELS = [{ value: 'soft', label: 'Soft', velocity: 0.4 }, { value: 'medium', label: 'Medium', velocity: 0.75 }, { value: 'loud', label: 'Loud', velocity: 1 }] as const;
 const KINDS = [{ value: '16', label: '1/16' }, { value: '32', label: '1/32' }, { value: '16T', label: 'Triplet' }] as const;
@@ -313,6 +313,42 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
     setHint(false);
     try { localStorage.setItem(MOVED, '1'); } catch { /* Storage can be disabled. It comes back then. */ }
   };
+  const slotsBar = (
+    <div className="dock-slots" role="group" aria-label="Patterns">
+      {SLOT_NAMES.map((name) => {
+        const s = slots.find((x) => x.name === name);
+        const plays = (id?: string) => !!s && !!id && s.clips.some((c) => c.id === id);
+        const now = live ? plays(nowId) : !!s && s === slot;
+        return (
+          <span key={name} className={`dock-slot${now ? ' on' : ''}${live && plays(nextId) ? ' next' : ''}${s ? '' : ' empty'}`}>
+            <button
+              type="button" aria-pressed={now} title={s ? `Pattern ${name}, ${plural(s.clips.length, 'clip')}` : `Start pattern ${name}`}
+              aria-label={s ? `Pattern ${name}, ${plural(s.clips.length, 'clip')}` : `Start pattern ${name}`}
+              onClick={() => {
+                if (!s) { place([], bar, `Pattern ${name}`, 'New pattern', name); return; }
+                useStudio.getState().selectRegions([s.clips[0]!.id], track.id);
+                if (live) launch(s.clips[0]!.id);
+              }}
+            >
+              {name}
+            </button>
+            {s && (
+              <button
+                type="button" aria-label={`Place pattern ${name} in the song`} title="Place in the song, in the next free bar from the playhead"
+                onClick={() => place(patternNotes(s.clips[0]!), patternLength(s.clips[0]!), s.clips[0]!.name, 'Place pattern', s.clips[0]!.slot)}
+              >+</button>
+            )}
+          </span>
+        );
+      })}
+      {more > 0 && <span className="dim">{plural(more, 'more pattern')} in the song{slot && Number(slot.name) ? `, this is number ${slot.name}` : ''}</span>}
+      {track.sparePatterns?.map((pattern) => (
+        <Button key={pattern.name} title="Place this saved pattern in the next free bar"
+          onClick={() => place(pattern.notes, pattern.duration, pattern.name, 'Place pattern')}>+ {pattern.name}</Button>
+      ))}
+      {twins > 1 && <Switch label={`Change all ${twins} clips with this pattern`} checked={linked} onChange={setLinked} />}
+    </div>
+  );
   /** First on a phone, where the tools are one line that scrolls. */
   const turn = pages > 1 && (
     <>
@@ -330,65 +366,35 @@ export function StepGrid({ track, clip, onRoll }: { track: Track; clip: MidiRegi
             icon={alone ? 'stop' : 'play'} on={alone} label={alone ? 'Stop the pattern' : 'Play this pattern alone'}
             onClick={() => { if (playing && !alone) transport.stop(); playPattern(track.id, clip); }}
           />
-          <Button aria-pressed={live} className={live ? 'dock-live-on' : ''} title="Pattern buttons switch at the next bar (Shift+L)" onClick={toggleLive}>Live</Button>
-          <Button icon="keys" onClick={onRoll}>Piano roll</Button>
-          <Choice label="Pattern length" value={BARS.includes(allBars as 1) ? String(allBars) : null} options={BARS.map((n) => ({ value: String(n), label: n === 1 ? '1 bar' : `${n} bars` }))} onChange={(v) => setBars(Number(v))} />
-          <Choice label="Steps" value={kind} options={KINDS} onChange={(v) => setKind(v)} />
-          <Switch
-            label="Loop" checked={clip.loopLength > 0}
-            onChange={(on) => edit(on ? 'Loop clip' : 'Stop looping clip', (p) => mapRegions(p, new Set([clip.id]), (r) => setLoop(r, on, next)))}
-          />
-          <Choice label="Level of new hits" value={level} options={LEVELS} onChange={(v) => setVelocity(LEVELS.find((l) => l.value === v)!.velocity)} />
-          <NumberField label="Exact level" hideLabel width={56} unit="%" min={1} max={100} digits={0} value={velocity * 100} onChange={(v) => setVelocity(v / 100)} />
-          <Knob
-            bare size={26} label="Swing" value={swing} min={0} max={1} defaultValue={0} format={formatPercent} disabled={kind === '16T'}
-            onCommit={() => { group.current = null; endGesture(); }}
-            onChange={(v) => { setPlannedSwing(v); changeNotes('Swing', (g, notes) => setSwing(g, notes, v), 'steps-swing', { ...whole, swing }); }}
-          />
-          <span className="dim">Swing {formatPercent(swing)}</span>
-          <span className="dock-push" />
-          {loose > 0 && <Button title="Move them to the nearest step" onClick={() => changeNotes('Snap to steps', snapToSteps)}>{plural(loose, 'hit')} off the grid: snap</Button>}
-          {!phone && turn}
-          {pads.length > 0 && <Pop label="Patterns">{(close) => <PatternList track={track} bpmFor={bpmFor} onPick={(d) => { close(); choosePattern(d); }} />}</Pop>}
-          <Button icon="trash" disabled={!clip.notes.length} onClick={clearPattern}>Clear pattern</Button>
-          <IconButton icon="copy" label="Copy pattern" onClick={copy} />
-          <IconButton icon="bring" label="Paste pattern here" onClick={paste} />
+          <Button aria-pressed={live} className={live ? 'dock-live-on' : ''} title={phone ? 'Pattern buttons switch at the next bar' : 'Pattern buttons switch at the next bar (Shift+L)'} onClick={toggleLive}>Live</Button>
+          <MoreTools>
+            {phone && !live && slotsBar}
+            <Button icon="keys" onClick={onRoll}>Piano roll</Button>
+            <Choice label="Pattern length" value={BARS.includes(allBars as 1) ? String(allBars) : null} options={BARS.map((n) => ({ value: String(n), label: n === 1 ? '1 bar' : `${n} bars` }))} onChange={(v) => setBars(Number(v))} />
+            <Choice label="Steps" value={kind} options={KINDS} onChange={(v) => setKind(v)} />
+            <Switch
+              label="Loop" checked={clip.loopLength > 0}
+              onChange={(on) => edit(on ? 'Loop clip' : 'Stop looping clip', (p) => mapRegions(p, new Set([clip.id]), (r) => setLoop(r, on, next)))}
+            />
+            <Choice label="Level of new hits" value={level} options={LEVELS} onChange={(v) => setVelocity(LEVELS.find((l) => l.value === v)!.velocity)} />
+            <NumberField label="Exact level" hideLabel width={56} unit="%" min={1} max={100} digits={0} value={velocity * 100} onChange={(v) => setVelocity(v / 100)} />
+            <Knob
+              bare size={26} label="Swing" value={swing} min={0} max={1} defaultValue={0} format={formatPercent} disabled={kind === '16T'}
+              onCommit={() => { group.current = null; endGesture(); }}
+              onChange={(v) => { setPlannedSwing(v); changeNotes('Swing', (g, notes) => setSwing(g, notes, v), 'steps-swing', { ...whole, swing }); }}
+            />
+            <span className="dim">Swing {formatPercent(swing)}</span>
+            <span className="dock-push" />
+            {loose > 0 && <Button title="Move them to the nearest step" onClick={() => changeNotes('Snap to steps', snapToSteps)}>{plural(loose, 'hit')} off the grid: snap</Button>}
+            {!phone && turn}
+            {pads.length > 0 && <Pop label="Patterns">{(close) => <PatternList track={track} bpmFor={bpmFor} onPick={(d) => { close(); choosePattern(d); }} />}</Pop>}
+            <Button icon="trash" disabled={!clip.notes.length} onClick={clearPattern}>Clear pattern</Button>
+            <IconButton icon="copy" label="Copy pattern" onClick={copy} />
+            <IconButton icon="bring" label="Paste pattern here" onClick={paste} />
+          </MoreTools>
         </div>
       )}
-      <div className="dock-slots" role="group" aria-label="Patterns">
-        {SLOT_NAMES.map((name) => {
-          const s = slots.find((x) => x.name === name);
-          const plays = (id?: string) => !!s && !!id && s.clips.some((c) => c.id === id);
-          const now = live ? plays(nowId) : !!s && s === slot;
-          return (
-            <span key={name} className={`dock-slot${now ? ' on' : ''}${live && plays(nextId) ? ' next' : ''}${s ? '' : ' empty'}`}>
-              <button
-                type="button" aria-pressed={now} title={s ? `Pattern ${name}, ${plural(s.clips.length, 'clip')}` : `Start pattern ${name}`}
-                aria-label={s ? `Pattern ${name}, ${plural(s.clips.length, 'clip')}` : `Start pattern ${name}`}
-                onClick={() => {
-                  if (!s) { place([], bar, `Pattern ${name}`, 'New pattern', name); return; }
-                  useStudio.getState().selectRegions([s.clips[0]!.id], track.id);
-                  if (live) launch(s.clips[0]!.id);
-                }}
-              >
-                {name}
-              </button>
-              {s && (
-                <button
-                  type="button" aria-label={`Place pattern ${name} in the song`} title="Place in the song, in the next free bar from the playhead"
-                  onClick={() => place(patternNotes(s.clips[0]!), patternLength(s.clips[0]!), s.clips[0]!.name, 'Place pattern', s.clips[0]!.slot)}
-                >+</button>
-              )}
-            </span>
-          );
-        })}
-        {more > 0 && <span className="dim">{plural(more, 'more pattern')} in the song{slot && Number(slot.name) ? `, this is number ${slot.name}` : ''}</span>}
-        {track.sparePatterns?.map((pattern) => (
-          <Button key={pattern.name} title="Place this saved pattern in the next free bar"
-            onClick={() => place(pattern.notes, pattern.duration, pattern.name, 'Place pattern')}>+ {pattern.name}</Button>
-        ))}
-        {twins > 1 && <Switch label={`Change all ${twins} clips with this pattern`} checked={linked} onChange={setLinked} />}
-      </div>
+      {(!phone || start || live) && slotsBar}
       {hint && (
         <div className="dock-grid-hint" role="note">
           Two fingers move the grid sideways.
@@ -520,7 +526,7 @@ const Row = memo(function Row({ pad, index, trackId, grid, first, notes, cursor,
     <div className="dock-grid-row" role="row">
       <div className="dock-grid-pad" role="rowheader">
         <button
-          type="button" data-pad={pad.pitch} title={sound === null ? `Play ${pad.name}` : `${pad.name}, ${sound ? `sound from ${sound}` : 'the kit\'s own sound'}. Click to change it`}
+          type="button" data-pad={pad.pitch} title={sound === null ? `Play ${pad.name}` : `${pad.name}, ${sound ? `sound from ${sound}` : 'the kit\'s own sound'}. ${useView.getState().size === 'phone' ? 'Tap' : 'Click'} to change it`}
           aria-haspopup={sound === null ? undefined : 'menu'} aria-label={sound ? `${pad.name}, sound from ${sound}` : undefined}
           onClick={(e) => { if (sound !== null) openSound.current(e.currentTarget, pad); }}
           onPointerDown={(e) => { if (e.button === 0) { e.stopPropagation(); holdNote(trackId, pad.pitch, 0.85); } }}

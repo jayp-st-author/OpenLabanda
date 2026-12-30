@@ -98,8 +98,10 @@ export function paintTimeline(s: Scene): void {
     ctx.fillStyle = '#0d0b0a';
     ctx.fillRect(0, row.y + row.height - GAP - scrollY, width, GAP);
     if (row.type === 'group') continue;
-    if (!row.track.regions.length && isUncut(row.track)) paintRender(s, row);
-    for (const r of row.track.regions) if (r.start < to && regionEnd(r) > from) paintClip(s, row, r);
+    if (!s.touch || row.y + row.clipHeight > scrollY) {
+      if (!row.track.regions.length && isUncut(row.track)) paintRender(s, row);
+      for (const r of row.track.regions) if (r.start < to && regionEnd(r) > from) paintClip(s, row, r);
+    }
     for (const take of s.live) if (take.trackId === row.track.id) paintLive(s, row, take);
     const info = s.lane(row);
     if (info) paintLane(s, row, info);

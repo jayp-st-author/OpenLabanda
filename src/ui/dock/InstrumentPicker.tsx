@@ -43,9 +43,10 @@ export const InstrumentPicker = memo(function InstrumentPicker({ trackId, drums,
   const list = useRef<HTMLDivElement>(null);
   const soon = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => { clearTimeout(soon.current); stopPreview(); }, []);
-  // Opens where the chosen sound is. Only the list moves, not the panel around it.
+  // On phones the surrounding panel scrolls with the list.
   useEffect(() => {
-    const box = list.current!, row = box.querySelector('.dock-picker-row.on')?.getBoundingClientRect();
+    const box = list.current!.closest<HTMLElement>("html[data-size='phone'] .dock-sound") ?? list.current!;
+    const row = list.current!.querySelector('.dock-picker-row.on')?.getBoundingClientRect();
     if (row) box.scrollTop += row.top + row.height / 2 - box.getBoundingClientRect().top - box.clientHeight / 2;
   }, []);
 
