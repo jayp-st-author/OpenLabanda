@@ -287,7 +287,7 @@ export function applyOne(p: Project, c: Change): Project {
 }
 
 /** Live edits can miss a deleted target. A join must know when that happened, even after tidy removed a reference. */
-export function reached(p: Project, c: Change): boolean {
+export function reached(p: Project, c: Change, index: number, changes: Change[]): boolean {
   if ('tempo' in c || 'drop' in c) return true;
   let at = c.at;
   if (at[0] === 'regions') {
@@ -299,7 +299,10 @@ export function reached(p: Project, c: Change): boolean {
   inside(p, at, (x) => {
     if ('move' in c || 'put' in c) {
       const key = 'move' in c ? c.move : keyOf(c.put);
-      found = Array.isArray(x) && x.some((v) => keyOf(v) === key);
+      const value = Array.isArray(x) && x.find((v) => keyOf(v) === key);
+      // A new track taking over old clips is put empty, then filled by the following moves.
+      const fills = at[0] === 'tracks' && at.length === 1 && changes.some((next, i) => i > index && next.at[1] === key && next.at[2] === 'regions');
+      found = !!value && ('move' in c || same(c.put, fills ? { ...value, regions: [] } : value));
     } else found = same(changing(c)(x), x);
     return x;
   });

@@ -94,6 +94,15 @@ it('keeps both when removing a bus would also remove a new send on another track
   expect(merged(shared, diff(base, { ...base, buses: [] }), base)).toBeNull();
 });
 
+it('requires the whole inserted track, including its send, but allows clips moved onto it later', () => {
+  const base = { ...song(), buses: [{ id: 'bus', name: 'Reverb', returnLevel: 1, effects: [] }] };
+  const extra = { ...newTrack('audio', 'More'), sends: [{ busId: 'bus', level: 0.5 }] };
+  expect(merged({ ...base, buses: [] }, diff(base, addTrack(base, extra)), base)).toBeNull();
+  const track = base.tracks[0]!;
+  const moved = { ...base, tracks: [{ ...track, regions: [] }, { ...extra, regions: track.regions }] };
+  expect(merged(base, diff(base, moved))).toEqual(moved);
+});
+
 it('accepts the same knob value but keeps different values apart', () => {
   const base = song();
   const pan = (value: number) => updateTrack(base, base.tracks[0]!.id, { pan: value });

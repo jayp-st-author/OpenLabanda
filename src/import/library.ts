@@ -96,16 +96,22 @@ export const makeSong = (revisionId: string, db: ProjectDb, deps: ImportDeps): P
     await db.changeOriginal(revisionId, (now) => now && { ...now, due: now.received !== original.received });
     return;
   }
-  const { manifest, project: id } = original;
+  const id = original.project;
+  const result = await readOriginal(original, db, deps);
+  await db.saveMade(await finishImport(id ? { ...result, project: { ...result.project, id } } : result), original);
+});
+
+/** Read the stored export without measuring or rendering a mix. */
+export async function readOriginal(original: Original, db: ProjectDb, deps: ImportDeps) {
+  const { manifest } = original;
   const revision = JSON.parse(await original.revision.text()) as Json;
   const files = new Map<string, Blob>();
   for (const [path, asset] of Object.entries(original.files)) {
     const blob = await db.asset(asset);
     if (blob) files.set(path, blob);
   }
-  const result = await importBandlab({ manifest, revision, files }, deps, undefined, (path) => original.files[path]);
-  await db.saveMade(await finishImport(id ? { ...result, project: { ...result.project, id } } : result), original);
-});
+  return importBandlab({ manifest, revision, files }, deps, undefined, (path) => original.files[path]);
+}
 
 /** What an original becomes when a round of it is complete. */
 function ended(now: Original, part: Part, files: Json, problems: string[]): Original {

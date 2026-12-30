@@ -125,10 +125,11 @@ export function batchOf(number: number, row: BatchRow): Numbered {
   return { number, client: row.client, n: row.n, changes: changes as Change[] };
 }
 /** From where new people start, and everything since. */
-export async function openSong(song: string): Promise<Snapshot> {
+export async function openSong(song: string): Promise<Snapshot & { base: Project }> {
   const base = await read<{ key: string; number: number }>(`saves/${song}/base`);
   if (!base) throw new Error('This song never got online completely. Ask its owner to share it again.');
-  const state = { project: await version(song, base.key), number: base.number };
+  const project = await version(song, base.key);
+  const state = { project, base: project, number: base.number };
   const rows = await read<Record<string, BatchRow | null>>(`edits/${song}/list`, { orderBy: '"$key"', startAt: `"${base.number + 1}"` });
   for (const [number, row] of Object.entries(rows ?? {}).sort(([a], [b]) => Number(a) - Number(b))) {
     // The numbers have no gaps. The database fills what comes before with null when it answers with a list.
