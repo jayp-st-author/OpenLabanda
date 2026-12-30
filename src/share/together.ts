@@ -47,16 +47,33 @@ export interface Joining { changes: Change[]; files: Map<string, string>; separa
 export function merged(theirs: Project, changes: Change[], before = theirs): Project | null {
   const their = diff(before, theirs);
   const after = applyBatch(theirs, changes);
-  if (!after || !changes.every((c) => reached(after, c)) || !their.every((c) => reached(after, c))) return null;
+  if (!after) return null;
+  const complete = (list: Change[]) => list.every((c, i) => reached(after, c, i, list));
+  if (!complete(changes) || !complete(their)) return null;
   const again = applyBatch(after, their);
   return again && !diff(after, again).length ? after : null;
 }
 
+/** A fresh read of a stored export has fresh ids. Use the private upload's positions, before later edits. */
+function rebuilt(original: Project, uploaded: Project): Project | undefined {
+  const bare = (p: Project) => withOriginals({ ...p, origin: undefined, cover: undefined });
+  const ids = idsOf(bare(original), bare(uploaded));
+  if (ids) return mapped(original, ids);
+}
+
+function withoutMix(p: Project): Project {
+  const assets = { ...p.assets };
+  if (p.origin?.mixdownAssetId) delete assets[p.origin.mixdownAssetId];
+  return { ...p, assets, origin: undefined, cover: undefined, exactMix: null, mastering: null };
+}
+
 /** Keep the shared mix, import report and measured rest. Only the difference since import is ours. */
-export function joining(mine: Project, theirs: Project, free = false, linked = false): Joining {
+export function joining(mine: Project, theirs: Project, { free, linked, original, uploaded, shared }: {
+  free?: boolean; linked?: boolean; original?: Project; uploaded?: Project; shared?: Project;
+} = {}): Joining {
   const separate = { changes: [], files: new Map<string, string>(), separate: true };
-  const a = mine.exactMix?.untouched;
-  const b = theirs.exactMix?.untouched;
+  const a = mine.exactMix?.untouched ?? (original && rebuilt(original, uploaded ?? mine));
+  const b = theirs.exactMix?.untouched ?? shared;
   const unchanged = { ...separate, separate: false };
   if (linked) {
     const ids = a && b && idsOf(a, b);
@@ -73,25 +90,42 @@ export function joining(mine: Project, theirs: Project, free = false, linked = f
     if (newer && isAsImported(theirs)) return replace();
     return !newer && (free || isAsImported(mine)) ? unchanged : separate;
   }
-  const different = () => free || isAsImported(mine) ? unchanged : isAsImported(theirs) ? replace() : separate;
-  if (!a || !b) return free ? unchanged : separate;
-  const ids = idsOf(a, b);
+  if (!a || !b || a.origin?.revisionId !== b.origin?.revisionId) return separate;
+  const fallback = !mine.exactMix?.untouched || !theirs.exactMix?.untouched;
+  const different = () => {
+    if (fallback) return separate;
+    if (free || isAsImported(mine)) return unchanged;
+    return isAsImported(theirs) ? replace() : separate;
+  };
+  const mixed = !!a.origin?.mixdownAssetId !== !!b.origin?.mixdownAssetId;
+  const comparable = (p: Project) => {
+    if (!fallback) return p;
+    const song = withOriginals(p);
+    return mixed ? withoutMix(song) : { ...song, origin: undefined, cover: undefined };
+  };
+  const ids = idsOf(comparable(a), comparable(b));
   if (!ids) return different();
   for (const key of Object.keys(mine.assets)) {
     if (key.startsWith('take-') && !ids.has(key)) ids.set(key, key.replace(/^take-([0-9a-f-]{36})-(\d+)(?:-([0-9a-f-]{36}))?$/, (_, family, n, recording) =>
       `take-${ids.get(family) ?? family}-${n}${recording ? `-${ids.get(recording) ?? recording}` : ''}`));
   }
   const files = new Map(Object.keys(mine.assets).filter((k) => ids.has(k)).map((key) => [key, ids.get(key)!]));
-  const before = withOriginals({ ...b, id: theirs.id, exactMix: theirs.exactMix });
+  const before = withOriginals({ ...b, id: theirs.id, exactMix: theirs.exactMix, cover: undefined });
   const translate = (p: Project) => {
     const next = mapped(withOriginals({ ...p, exactMix: mine.exactMix }), ids);
+    if (mixed && p.origin?.mixdownAssetId) delete next.assets[p.origin.mixdownAssetId];
     return { ...next, id: theirs.id, origin: b.origin, exactMix: theirs.exactMix, cover: undefined };
   };
   // Positional matches must also agree on what each clip plays and what each lane controls.
-  const original = translate(a);
+  const translated = translate(a);
   const lanes = (p: Project) => p.tracks.map((t) => [Object.keys(t.automation).sort(), Object.keys(t.exact?.was?.automation ?? {}).sort()]);
-  if (JSON.stringify(lanes(before)) !== JSON.stringify(lanes(original)) || diff(before, original).length) return different();
+  if (JSON.stringify(lanes(before)) !== JSON.stringify(lanes(translated))) return different();
+  if (diff(comparable(before), comparable(translated)).length) return different();
   const after = translate(mine);
+  if (mixed) {
+    if (JSON.stringify(mine.mastering) !== JSON.stringify(a.mastering)) return separate;
+    after.mastering = b.mastering;
+  }
   if (mine.exactMix?.rest) delete after.assets[mine.exactMix.rest.assetId];
   after.tracks = after.tracks.map((t, i) => {
     const old = mine.tracks[i]!;

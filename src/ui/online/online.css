@@ -95,7 +95,7 @@ html[data-size='phone'] {
 .match-row[open] { padding-bottom: 8px; }
 .match-row > summary { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
 .match-row > summary span:first-child { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.match-row > summary span:last-child { margin-left: auto; text-decoration: underline; }
+.match-row > summary span:last-child { margin-left: auto; flex: none; padding: 4px 9px; border-radius: 4px; background: var(--lamp); color: var(--bg); font-weight: 600; }
 html[data-size='phone'] .home-main .notice.together:has(button) {
   display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; max-height: none;
   > .ctl-button { grid-column: 2; grid-row: 1; margin: 0; }

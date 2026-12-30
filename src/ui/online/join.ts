@@ -1,5 +1,6 @@
 /** Join closed songs from the Library. The local version also gives retries the same edit id. */
 import { hashed } from '../../import/bandlab/song.ts';
+import { readOriginal } from '../../import/library.ts';
 import type { Project } from '../../model/types.ts';
 import { ask, client, holdLine, person, read, Refused, write } from '../../online/client.ts';
 import { editRow, openSong, saveVersion, setTitle } from '../../online/songs.ts';
@@ -8,6 +9,7 @@ import { applyBatch, firstBatch } from '../../share/batch.ts';
 import { diff } from '../../share/changes.ts';
 import { joining, merged } from '../../share/together.ts';
 import { whileClosed } from '../../storage/db.ts';
+import { importDeps } from '../files.ts';
 import { db } from '../session.ts';
 import { keep, type Link } from './keep.ts';
 import { finishJoin, fresh, localSound, note, onlyNeeded, soundsOf } from './room.ts';
@@ -45,7 +47,7 @@ async function source(local: Project, link: Link | undefined, marked: boolean) {
   }
   if (link.renamed) project = { ...project, name: link.renamed };
   if (!link.brought && changed) return null;
-  return { project, number: there.number, changed };
+  return { project, number: there.number, changed, base: there.base };
 }
 
 /** An id chosen by someone else never makes a file here ours to send. Only local additions can go up. */
@@ -95,7 +97,7 @@ export function bring(id: string, key: string, song: string, who: string, other:
     if (local.origin?.song !== key || local.origin.people?.length === 1) return;
     const into = old && await read<{ song: string; number: number }>(`songs/${old.song}/into`);
     const mine = await source(local, old, !!into);
-    if (into && (into.song !== song || into.number !== mine?.number || mine.changed)) return local.name;
+    if (into && (into.song !== song || into.number !== mine?.number || mine.changed)) return 'separate' as const;
     const pair = `${who} ${old?.song ?? id} ${song}`;
     const version = await hashed(`join ${pair} ${JSON.stringify(mine?.project ?? local)}`);
     await db.snapshot(id, `Before it was joined with ${other.name}'s`, version);
@@ -104,19 +106,29 @@ export function bring(id: string, key: string, song: string, who: string, other:
     useOnline.setState((s) => s.me?.id === who && s.songs && !s.songs.some((x) => x.id === song) ? {
       songs: [{ id: song, name: shared.project.name, owner: other.name, role: 'editor', at: Date.now() }, ...s.songs],
     } : {});
-    const separate = async () => {
-      await db.rename(id, `${local.name} (my version)`, true);
-      return local.name;
+    const separate = async (why: 'separate' | 'unsafe' = 'separate') => {
+      const name = `${local.name.slice(0, 243)} (my version)`;
+      if (old) {
+        await setTitle(old.song, name);
+        useOnline.setState((s) => s.me?.id === who && s.songs ? { songs: s.songs.map((x) => x.id === old.song ? { ...x, name } : x) } : {});
+      }
+      await db.rename(id, name, true);
+      return why;
     };
     if (!mine || mine.project.origin?.song !== key || mine.project.origin.people?.length === 1 || shared.project.origin?.song !== key) return separate();
-    const original = !old && (await db.originals()).find((o) => o.project === id);
-    const free = !!original && await db.standing(original) === 'free';
-    const plan = joining(onlyNeeded(into ? local : mine.project), shared.project, free, !!into);
+    const revision = mine.project.origin.revisionId;
+    const original = revision && !into && (!old || !mine.project.exactMix?.untouched) ? await db.original(revision) : undefined;
+    const free = !old && original?.project === id && await db.standing(original) === 'free';
+    const rebuilt = original && !mine.project.exactMix?.untouched
+      ? await readOriginal(original, db, importDeps).then((r) => onlyNeeded(r.project)).catch(() => undefined) : undefined;
+    const plan = joining(onlyNeeded(into ? local : mine.project), shared.project, {
+      free, linked: !!into, original: rebuilt, uploaded: mine.base, shared: shared.base,
+    });
     const batch = firstBatch(version, 1, plan.changes);
     const known = !into && await read<{ uid: string }>(`edits/${song}/clients/${version}`);
     if (known && known.uid !== who) throw new Error('The edit belongs to someone else.');
     const backup = await hashed(`before ${pair}`);
-    if (!known && !into && await read(`saves/${song}/list/${backup}`)) return separate();
+    if (!known && !into && await read(`saves/${song}/list/${backup}`)) return separate('unsafe');
     if (!known && ((old && !old.brought && plan.changes.length) || plan.separate || !batch || !batch.changes.every((c, i) => c === plan.changes[i]) || batch.changes.length !== plan.changes.length)) return separate();
     const after = known || into ? shared.project : applyBatch(shared.project, plan.changes)!;
     const files = await transfer(song, mine.project, shared.project, after, plan.files, old, signal, !!known);
@@ -146,11 +158,11 @@ export function bring(id: string, key: string, song: string, who: string, other:
     };
     if (old && !into) {
       await ask('into', { song: old.song, to: song, number: mine.number }, { as: who, signal });
-      if (await read(`edits/${old.song}/last`) !== mine.number) return local.name;
+      if (await read(`edits/${old.song}/last`) !== mine.number) return 'separate' as const;
     }
     await keep.replace(link, fresh(project, confirmed.number));
     await finishJoin(link);
     useOnline.setState((s) => s.me?.id === who && s.songs ? { songs: s.songs.map((x) => x.id === old?.song ? { ...x, folded: true } : x) } : {});
-    return '';
+    return 'joined' as const;
   });
 }

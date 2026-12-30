@@ -288,17 +288,27 @@ it('turning it off while a song is put there or sent takes it down again, and co
   await expect.poll(() => names(olga), wait).toEqual(['Whole']);
 });
 
-it('turning off a partial upload keeps a copy already joined on another computer', async () => {
+it.each([false, true])('turning off a partial upload keeps a copy already joined on another computer (older doorman: %s)', async (older) => {
   const id = await fromBandlab('Joined');
   onPut = () => new Promise(() => {});
   start();
   await expect.poll(() => puts.length, wait).toBe(2);
   const [song] = online();
   await net.write({ [`songs/${song}/into`]: { song: crypto.randomUUID(), number: 0 } });
+  const ask = net.ask;
+  if (older) net.ask = (job, ...args) => {
+    if (job === 'delete') throw new Refused('Use the Library.', 409);
+    return ask(job, ...args);
+  };
   choice({ on: false });
   await idle();
-  expect((await keep.links()).map((l) => l.id)).toContain(id);
+  expect((await keep.links())[0]).toMatchObject({ id, unsent: true });
+  expect((await keep.links())[0]?.queued).toBeFalsy();
   expect(names(olga)).toEqual(['Joined']);
+  net.ask = ask;
+  await endSharing(song!, 'owner');
+  expect(names(olga)).toEqual([]);
+  expect((await db.load(id)).name).toBe('Joined');
 });
 
 it('deleting a song while it is put there or sent takes it down again', async () => {
@@ -678,11 +688,115 @@ it('ignores little stirs for five minutes but reports new links and answers', as
   } finally { Object.assign(pace, { compare: 100 }); }
 });
 
+it('checks on returning to the Library after 30 seconds and keeps a mutual yes visible this visit', async () => {
+  const key = crypto.randomUUID();
+  const id = await fromBandlab('Back');
+  const p = await db.load(id);
+  await db.save({ ...p, origin: { ...p.origin!, song: key } });
+  const now = vi.spyOn(Date, 'now').mockReturnValue(100000);
+  const events = vi.spyOn(document, 'addEventListener');
+  Object.assign(pace, { compare: 300000 });
+  try {
+    start();
+    await done();
+    const card = show(UploadLine, { songs: null });
+    await expect.poll(() => s.database.at(`together/olga0/songs/${key}`), wait).toEqual(online()[0]);
+    await s.ask(stan, { do: 'matches', songs: { [key]: true } });
+    await s.ask(stan, { do: 'together', person: olga.uid, yes: true });
+    const back = () => events.mock.calls.forEach(([type, fn]) => { if (type === 'visibilitychange' && typeof fn === 'function') fn(new Event(type)); });
+    now.mockReturnValue(129999);
+    back();
+    await idle();
+    expect(useQueue.getState().people).toEqual([]);
+    now.mockReturnValue(130000);
+    back();
+    await expect.poll(() => useQueue.getState().people.length, { timeout: 2000 }).toBe(1);
+    refresh();
+    fire(card.get('Work together'), 'onClick');
+    await expect.poll(() => { refresh(); return card.text(); }, { timeout: 2000 }).toContain('Working together. Your songs become one the next time Stan opens the studio.');
+  } finally { pace.compare = 100; }
+});
+
+it('the idle wait ends at the next comparison', async () => {
+  const id = await fromBandlab('Idle');
+  const p = await db.load(id);
+  await db.save({ ...p, origin: { ...p.origin!, song: crypto.randomUUID() } });
+  pace.idle = 300000;
+  try {
+    start();
+    await done();
+    stirAgain();
+    await idle();
+    const asked = vi.spyOn(net, 'ask');
+    await expect.poll(() => asked.mock.calls.some(([job]) => job === 'matches'), { timeout: 1500 }).toBe(true);
+  } finally { pace.idle = 200; }
+});
+
+it('explains separate songs once, with their names on phones', () => {
+  useView.setState({ size: 'phone' });
+  const key = 'openlab:joined:' + olga.uid;
+  const keptSong = { id: stan.uid, name: 'Stan', kind: 'separate' };
+  kept.set(key, JSON.stringify([{ ...keptSong, title: 'Slow train' }, { ...keptSong, title: 'Harbour lights' }]));
+  try {
+    start();
+    const text = show(UploadLine, { songs: null }).text();
+    expect(text).toContain("Slow train and Harbour lights: some changes didn't fit together, so your own copy stays beside the shared song.");
+    expect(text).not.toContain('You joined');
+  } finally { useView.setState({ size: 'wide' }); }
+});
+
 it('explains future matches on the card without repeating the import dialog', () => {
   useQueue.setState({ people: [{ id: 'stan0', name: 'Stan', handle: 'stan', same: ['A', 'B', 'C'], agreed: false }] });
   const card = show(UploadLine, { songs: null }).text().replace(/\s+/g, ' ');
-  expect(card).toContain('Stan (@stan) has 3 of the same songs from BandLab. Work on them together? Each becomes one song that you can both edit, also those you bring over later. Your own copy is kept.');
+  expect(card).toContain('Stan (@stan) has 3 of the same songs from BandLab. Work on them together? Each becomes one song that you can both edit, also those you bring over later. If something doesn\'t fit together, both versions stay.');
   expect(card).not.toContain('If a friend here');
+});
+
+it.each(['plain', 'edited', 'renders', 'both mixes', 'my mix', 'their mix', 'different base'])('joins two real imports: %s', async (how) => {
+  const { makeSong } = await import('../src/import/library.ts');
+  const { importDeps } = await import('../src/ui/files.ts');
+  const { madeUpAnswer } = await import('./fixtures/made-up-bandlab.ts');
+  const { answerMatch } = await import('../src/ui/online/queue.ts');
+  const { openSong, editRow } = await import('../src/online/songs.ts');
+  async function upload(mix: boolean, who: Who) {
+    signIn(who);
+    const revisionId = 'made-up-3';
+    const revision = await madeUpAnswer('/revisions/' + revisionId, 'GET', 1).blob();
+    const files: Record<string, string> = {};
+    const renders = how === 'renders' ? { vox: 'vox-render.wav' } : {};
+    const manifest = { format: 'openlab-bandlab-export', version: 2, files: { renders, samples: { 'take-3': 'take.wav', 'notes-3': 'notes.mid' }, mixdown: mix ? 'mix.wav' : null } };
+    for (const path of ['take.wav', 'notes.mid', ...Object.values(renders), ...(mix ? ['mix.wav'] : [])]) {
+      const blob = await madeUpAnswer('/' + revisionId + '/' + path, 'GET', 1).blob();
+      files[path] = crypto.randomUUID();
+      await db.changeOriginal(revisionId, () => ({ revisionId, title: 'Tune 3', revision, manifest, files, received: '', done: 'all', due: true, project: null, madeAt: null }), { id: files[path]!, blob });
+    }
+    await makeSong(revisionId, db, importDeps);
+    const p = await db.load((await db.original(revisionId))!.project!);
+    expect(!!p.exactMix?.untouched).toBe(mix);
+    if (how === 'different base' && who === stan) await db.save({ ...p, notes: 'changed before upload' });
+    start(who);
+    await done();
+    const song = (await keep.links())[0]!.song;
+    await expect.poll(() => s.database.at(`together/${who.uid}/songs/${p.origin!.song}`), wait).toBe(song);
+    if (how === 'edited' || how === 'both mixes') {
+      const row = editRow({ client: crypto.randomUUID(), n: 1, changes: [{ at: ['tracks', p.tracks[0]!.id], set: who === stan ? { pan: 0.2 } : { volume: 0.35 } }] }, 1, who.uid, 1);
+      await net.write(Object.fromEntries(Object.entries(row).map(([k, v]) => [`edits/${song}/${k}`, v])));
+    }
+    return song;
+  }
+  const song = await upload(how === 'both mixes' || how === 'their mix', stan);
+  await otherComputer();
+  const copy = await upload(how === 'both mixes' || how === 'my mix', olga);
+  await s.ask(stan, { do: 'together', person: olga.uid, yes: true });
+  await answerMatch(stan.uid, true);
+  await expect.poll(() => useQueue.getState().results.length, wait).toBe(1);
+  if (how === 'different base') {
+    expect(useQueue.getState().results[0]?.separate).toEqual(['Tune 3']);
+    return;
+  }
+  expect((await keep.links())[0]?.song).toBe(song);
+  expect(s.database.at(`songs/${copy}/into/song`)).toBe(song);
+  if (how === 'edited' || how === 'both mixes') expect((await openSong(song)).project.tracks[0]).toMatchObject({ pan: 0.2, volume: 0.35 });
 });
 
 it.each(['retry', 'changed retry', 'backup only', 'edited base', 'clean', 'state', 'outbox', 'rename', 'stale', 'remote recording'])('joining a private online song with %s', async (how) => {
@@ -728,6 +842,11 @@ it.each(['retry', 'changed retry', 'backup only', 'edited base', 'clean', 'state
     await answerMatch(stan.uid, true);
     await expect.poll(() => useQueue.getState().results[0]?.separate, wait).toEqual(['Song']);
     expect((await db.load(id)).name).toBe('Song (my version)');
+    expect((await songs()).find((x) => x.id === old)?.name).toBe('Song (my version)');
+    expect(useOnline.getState().songs?.find((x) => x.id === old)?.name).toBe('Song (my version)');
+    const note = show(UploadLine, { songs: null }).text();
+    expect(note).toContain("Song: some changes didn't fit together, so your own copy stays beside the shared song.");
+    expect(note).not.toContain('You joined');
     expect((await keep.links())[0]?.song).toBe(old);
     expect(online()).toHaveLength(2);
     expect((await openSong(song)).number).toBe(0);
@@ -751,10 +870,10 @@ it.each(['retry', 'changed retry', 'backup only', 'edited base', 'clean', 'state
     };
     await answerMatch(stan.uid, true);
     await expect.poll(() => useQueue.getState().results.length, wait).toBe(1);
-    expect(useQueue.getState().results[0]?.separate).toEqual(['Song']);
+    expect(useQueue.getState().results[0]?.unsafe).toEqual(['Song']);
     expect((await openSong(song)).number).toBe(how === 'backup only' ? 0 : 1);
     expect((await keep.links())[0]!.song).toBe(old);
-    expect(show(UploadLine, { songs: null }).text()).toContain(`Some changes didn't fit together, so your own copy stays beside the shared song: "Song (my version)".`);
+    expect(show(UploadLine, { songs: null }).text()).toContain(`This song couldn't be joined safely, so your own copy stays beside it.`);
     return;
   }
   if (how !== 'retry') {

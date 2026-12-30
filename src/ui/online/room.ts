@@ -739,7 +739,7 @@ export async function openOnline(s: string): Promise<void> {
 }
 
 /** The owner takes the song offline for everyone; others only leave it. */
-export async function endSharing(s: string, role: Role, copy = false): Promise<void> {
+export async function endSharing(s: string, role: Role, copy = true): Promise<void> {
   if (role === 'owner') await deleteSong(s, { copy }); else await removeMember(s, my()!.id);
   if (now?.link.song === s) await unlink();
   else for (const l of await keep.links()) if (l.song === s) { await db.belong([l.id], ''); await keep.remove(l.id); }

@@ -809,7 +809,7 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
     // From now on nothing can be added: whoever does looks for this mark afterwards. The title stays, for when this breaks off.
     let band: string | undefined;
     await change<Song>(`songs/${song}`, (s) => {
-      if (s?.into && !copy) throw new Refusal(409, 'To delete a copy from before joining, use the Library.');
+      if (s?.into && !copy) throw new Refusal(403, 'To delete a copy from before joining, use the Library.');
       band = s?.band;
       return s && !s.gone ? { ...s, gone: true } : undefined;
     });
@@ -1041,8 +1041,17 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
         all[me.id] = { ...old, songs };
         return all;
       });
-      if (Object.keys(repair).length) await write(repair);
       const mine = all[me.id];
+      if (Object.keys(repair).length) {
+        await write(repair);
+        await each(Object.entries(mine?.joined ?? {}), async ([key, { song }]) => {
+          const path = `mine/${me.id}/${song}`;
+          if (repair[path] && !await roleIn(song, me.id)) {
+            await write({ [path]: null });
+            delete mine!.joined![key];
+          }
+        });
+      }
       const people: { id: string; name: string; handle?: string; same: string[]; answer?: boolean; agreed: boolean }[] = [];
       const keys = [...checked.keys()];
       for (const [id, p] of Object.entries(all)) {
@@ -1070,13 +1079,15 @@ export function doorman(env: Env, world: Partial<World> = {}): (request: Request
       const id = text(ask.person, PERSON, 'person');
       const yes = ask.yes;
       if (typeof yes !== 'boolean' || id === me.id) throw PRIVATE();
+      let both = false;
       await change<Together>('together', async (all) => {
         const mine = all?.[me.id];
         if (!all || !mine || !Object.keys(mine.songs ?? {}).some((k) => all[id]?.songs?.[k]) || !await workWith(id)) throw PRIVATE();
         mine.answers = { ...mine.answers, [id]: yes };
+        both = agreed(all, me.id, id);
         return all;
       });
-      return {};
+      return { agreed: both };
     },
     async joinSong(me, ask) {
       needsPass(me);
