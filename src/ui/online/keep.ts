@@ -7,7 +7,7 @@
  *   states  the shared song with its unsent edits, one for each tab that had it open. A tab only writes its own, so
  *           two tabs with the same song can't write over each other's edits
  */
-import type { Id } from '../../model/types.ts';
+import type { Id, Project } from '../../model/types.ts';
 import type { Message } from '../../online/chat.ts';
 import type { Role } from '../../online/songs.ts';
 import type { Kept } from '../../share/session.ts';
@@ -40,6 +40,11 @@ export interface Link {
   unopened?: boolean;
   /** It went online by itself, and nobody has opened it since. Together with `unsent` it is half there, and comes down again when it isn't wanted any more. */
   queued?: boolean;
+  /** Finish the other database before opening the song, even after a crash. */
+  install?: { slot: string; version: string; copy?: Project; files: Map<string, string> };
+  retire?: { song: string; number: number; created: number };
+  joined?: string;
+  separate?: string;
 }
 
 let opening: Promise<IDBDatabase> | null = null;
@@ -85,6 +90,14 @@ export const keep = {
       links.put(link.brought || brought.size ? { ...link, brought } : link, link.id);
     };
     if (slot && state) states.put(state, keyOf(link.id, slot));
+  }),
+  replace: (link: Link, state: Kept) => transact<void>('readwrite', (links, states) => {
+    const keys = states.getAllKeys();
+    keys.onsuccess = () => {
+      for (const key of keys.result.filter(isOf(link.id))) states.delete(key);
+      links.put(link, link.id);
+      states.put(state, keyOf(link.id, link.install!.slot));
+    };
   }),
   rename: (id: Id, renamed: string) => transact<void>('readwrite', (links) => {
     const link = links.get(id);

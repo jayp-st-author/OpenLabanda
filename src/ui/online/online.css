@@ -90,6 +90,10 @@ html[data-size='phone'] {
   .copy-field { flex-wrap: wrap; }
 }
 
+.together summary { cursor: pointer; padding: 10px 0; }
+.together details ul { max-height: 30vh; overflow: auto; padding-left: 20px; }
+.together .ctl-button { min-height: 44px; }
+
 /* Bands, profiles and published songs */
 .online-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .online-head small { display: block; }

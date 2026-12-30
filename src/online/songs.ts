@@ -1,7 +1,7 @@
 import type { Project } from '../model/types.ts';
 import { applyBatch, checkShared } from '../share/batch.ts';
 import type { Change } from '../share/changes.ts';
-import type { Numbered, Snapshot } from '../share/session.ts';
+import type { Batch, Numbered, Snapshot } from '../share/session.ts';
 import { ask, client, person, read, Refused, write } from './client.ts';
 import type { Access } from './invites.ts';
 import type { Person } from './people.ts';
@@ -102,6 +102,14 @@ export async function dropOldVersions(song: string): Promise<void> {
 export const savedNumber = async (song: string): Promise<number> => await read<number>(`saves/${song}/base/number`) ?? 0;
 
 // --- Edits -----------------------------------------------------------------------------------
+
+/** The rules take the next number only once, also when the sender lost the reply. */
+export function editRow(batch: Batch, number: number, me: string, at: unknown) {
+  return {
+    last: number, at, [`list/${number}`]: { client: batch.client, n: batch.n, by: me, changes: JSON.stringify(batch.changes) },
+    [`clients/${batch.client}`]: { uid: me, n: batch.n },
+  };
+}
 
 export interface BatchRow { client: string; n: number; by: string; changes: string }
 /** Someone else's edit. One that can't be read still has its number, and then changes nothing. */

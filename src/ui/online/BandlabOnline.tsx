@@ -5,10 +5,10 @@ import { Button, Switch } from '../controls.tsx';
 import { formatClock, formatSize, plural } from '../format.ts';
 import { useView } from '../session.ts';
 import { toast } from '../toast.ts';
-import { answerFree, choice, type Rest, stir, useQueue, who } from './queue.ts';
+import { answerFree, answerMatch, choice, type Rest, stir, useQueue, who } from './queue.ts';
 import { useOnline } from './state.ts';
 
-const PRIVATE = 'Only you can open them until you share one.';
+const PRIVATE = 'Only you can open them until you share one. People with matching songs can see your studio name and username. You can agree to share matching songs together.';
 /** How long the line says what is about to happen before anything is sent, in ms. */
 const NOTICE = 20_000;
 
@@ -39,11 +39,40 @@ function restText(rest: Rest, left: number): string {
   return `${rest.text ?? 'The shared space is full.'} ${songs} ${left === 1 ? 'waits' : 'wait'} until there is room, and ${left === 1 ? 'stays' : 'stay'} in this browser.`;
 }
 
+export function Together({ account = false }: { account?: boolean }) {
+  const matches = useQueue((s) => s.people);
+  const [all, show] = useState(false);
+  const people = matches.filter((p) => account || (p.answer !== false && !p.agreed));
+  if (!people.length) return null;
+  return (
+    <section className="online-part together" aria-label="Matching BandLab songs">
+      {account && <>
+        <h3>Matching BandLab songs</h3>
+        <p>Keep apart applies to songs that come later. Songs already shared stay shared. The owner can take someone out in the Share window.</p>
+      </>}
+      {people.slice(0, account || all ? undefined : 3).map(({ id, name, handle, same, answer, agreed }) => (
+        <div className={account ? 'online-text' : 'notice library-line online-text'} key={id} role="group" aria-label={name}>
+          <span>{name}{handle && ` (@${handle})`} has {same.length === 1 ? 'one of the same songs' : `${same.length} of the same songs`} from BandLab. </span>
+          {answer === undefined && <span>Work on them together? Each of them then becomes one song for both of you. What either of you changed stays. This includes matching songs you bring over later.</span>}
+          {answer === true && <span role="status">{agreed ? 'Working together.' : `Waiting for ${name} to agree.`}</span>}
+          {answer === false && 'Kept apart.'}
+          <details><summary>Song names</summary><ul>{same.map((title, i) => <li key={i}>{title}</li>)}</ul></details>
+          {answer !== true && <Button onClick={() => run(answerMatch(id, true))}>Work together</Button>}{' '}
+          {answer !== false && <Button onClick={() => run(answerMatch(id, false))}>Keep apart</Button>}
+        </div>
+      ))}
+      {!account && !all && people.length > 3 && <Button onClick={() => show(true)}>Show all</Button>}
+    </section>
+  );
+}
+
 /** In the Library. `songs` is new after every look at them. */
-export function UploadLine({ songs }: { songs: unknown }) {
+export function UploadLine({ songs, refresh }: { songs: unknown; refresh?: () => void }) {
   useOnline((s) => s.me);
   const { choice: { on, told, paused }, all, waiting, free, failed, rest } = useQueue();
   useEffect(stir, [songs]);
+  const results = useQueue((s) => s.results);
+  useEffect(() => { if (results.length) refresh?.(); }, [results, refresh]);
   const left = waiting.size;
   const shown = !!who() && on && left > 0;
   const isNew = shown && !told;
@@ -62,6 +91,14 @@ export function UploadLine({ songs }: { songs: unknown }) {
   const off = () => { choice({ on: false }); toast({ text: 'Songs that are online already stay there, and one that is only halfway there comes down again. You can turn this on again where you bring songs over from BandLab.' }); };
   return (
     <>
+      <Together />
+      {results.map(({ id, name, joined, separate, apart }) => (
+        <p className="notice library-line online-text" role="status" key={id}>
+          {!!joined.length && `You joined ${plural(joined.length, 'song')} with ${name}. `}
+          {!!separate.length && `These copies could not be compared and stay here beside the shared songs as ${separate.map((x) => `"${x} (my version)"`).join(', ')}. `}
+          {!!apart.length && `${apart.join(', ')} stayed apart because other people are in both copies.`}
+        </p>
+      ))}
       {isNew && (
         <p className="notice library-line" role="status">
           Your songs from BandLab go online into your account too, so that you have them on your other devices. {PRIVATE}{' '}

@@ -55,7 +55,7 @@ export const refused = { show: (_reason: string, _mine: Project, _listening: boo
 
 // --- Opening and closing ---------------------------------------------------------------------
 
-const fresh = (project: Project, number: number, shown = project): Kept => (
+export const fresh = (project: Project, number: number, shown = project): Kept => (
   { project, number, shown, client: crypto.randomUUID(), n: 0, sent: null, rounded: shown.bpm !== project.bpm }
 );
 
@@ -83,11 +83,11 @@ function named(p: Project): Set<Id> {
   return ids;
 }
 /** Notes whose the sounds are that this song names for the first time; see `brought` in `Link`. */
-function note(brought: Map<Id, boolean>, project: Project, own: boolean): void {
+export function note(brought: Map<Id, boolean>, project: Project, own: boolean): void {
   for (const id of named(project)) if (!brought.has(id)) brought.set(id, own);
 }
 /** The song without sounds that nothing in it needs, such as those of deleted clips: others shouldn't even learn that they are there. */
-function onlyNeeded(p: Project): Project {
+export function onlyNeeded(p: Project): Project {
   // BandLab's mix is only compared with, and only here. Without its entry it would be deleted from this browser.
   const kept = new Set<Id | null | undefined>([...soundsOf(p), ...usedAssets(p), p.origin?.mixdownAssetId]);
   const pick = (assets: Project['assets']) => (Object.keys(assets).every((id) => kept.has(id)) ? assets : Object.fromEntries(Object.entries(assets).filter(([id]) => kept.has(id))));
@@ -128,10 +128,21 @@ async function takeOver(id: Id): Promise<{ state: Kept; place: Place } | null> {
   return { place, state: unsent(state) ? state : fresh(state.project, state.number, state.shown) };
 }
 
+export async function finishJoin(link: Link): Promise<void> {
+  if (!link.install) return;
+  const { slot, version, copy, files } = link.install;
+  const state = await keep.state(link.id, slot);
+  if (!state) throw new Error('The shared song was not saved here.');
+  await db.installJoined(state.project, version, copy, files);
+  delete link.install;
+  await keep.put(link);
+}
+
 async function load(id: Id): Promise<Project | null> {
   dropNext();
   const link = (await keep.links()).find((l) => l.id === id);
   if (!link || !(await keep.slots(id)).length) return null;
+  await finishJoin(link);
   const me = my();
   if (me && me.id !== link.person) {
     // Editing someone else's copy here would get lost when they come back to it.

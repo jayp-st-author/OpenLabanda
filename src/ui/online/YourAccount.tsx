@@ -9,6 +9,7 @@ import { askSure, closeDialog, showDialog } from '../dialogs/ask.tsx';
 import { formatWhen } from '../format.ts';
 import { db } from '../session.ts';
 import { toast, toastError } from '../toast.ts';
+import { Together } from './BandlabOnline.tsx';
 import { Failed, plain, PrivacyLink, TermsLink, Text, useJob } from './bits.tsx';
 import { endAccount, linkedHere, refreshMe, screens } from './session.ts';
 import { useOnline } from './state.ts';
@@ -21,6 +22,7 @@ export function AccountDialog() {
     <Dialog title="Your account" onClose={closeDialog}>
       <div className="form">
         <p>You are signed in as <b>{me.email}</b>. <PrivacyLink />, <TermsLink /></p>
+        <Together account />
         {me.owner && <Reports />}
         <section className="online-part">
           <h3>Delete your account</h3>

@@ -658,6 +658,53 @@ test('a published mix can be heard by who has an account here, and a copy outliv
   await expect(a.run((x) => x.songs.openSong(copy))).rejects.toThrow('This song is private.');
 }, 90_000);
 
+test('two imports with different ids join as one song with both changes, without opening either', async () => {
+  const key = crypto.randomUUID();
+  const revisionId = crypto.randomUUID();
+  const start = async (who: Who, change: Partial<Project['tracks'][number]>) => {
+    const tab = await at(new Computer(studio));
+    await tab.run((x) => x.auth.signIn(who.email, who.password));
+    await expect.poll(() => me(tab)?.name, wait).toBe(who.name);
+    const asset = crypto.randomUUID();
+    const p: Project = {
+      ...addTrack(newProject('In common'), newTrack('audio', 'Voice')),
+      assets: { [asset]: { id: asset, name: 'Mix', kind: 'audio', ext: 'wav', duration: 1 } },
+      origin: { app: 'bandlab', song: key, importedAt: new Date().toISOString(), revisionId, mixdownAssetId: asset, notes: [] },
+    };
+    const mine = { ...p, exactMix: { assetId: asset, delay: 0, masterVolume: 1, signature: soundSignature(p), untouched: p }, tracks: [{ ...p.tracks[0]!, ...change }] };
+    await tab.run(async (x) => {
+      Object.assign(x.queue.pace, { look: 25, wait: 100, idle: 1000 });
+      await x.studio.db.save(mine, new Map([[asset, files.get('guitar')!]]));
+      x.queue.choice({ told: true });
+      x.queue.stir();
+    });
+    await expect.poll(() => tab.run(async (x) => (await x.keep.keep.links()).some((l) => l.id === p.id && !l.unsent)), wait).toBe(true);
+    return tab;
+  };
+  const first = await start(anna, { volume: 0.4 });
+  const second = await start(ben, { pan: 0.3 });
+  const agree = async (t: Tab, other: Tab) => {
+    const person = me(other)!.id;
+    await expect.poll(() => t.run((x) => x.queue.useQueue.getState().people.map((p) => p.id)), wait).toContain(person);
+    await t.run((x) => x.queue.answerMatch(person, true));
+  };
+  await agree(first, second);
+  const before = bucket.downloaded;
+  await agree(second, first);
+  const link = (t: Tab) => t.run(async (x) => (await x.keep.keep.links())[0]!);
+  const song = (await link(first)).song;
+  await expect.poll(async () => [(await link(second)).song, (await link(second)).retire], wait).toEqual([song, undefined]);
+  const read = (t: Tab) => t.run((x) => x.songs.openSong(song));
+  expect((await read(first)).project.tracks[0]).toMatchObject({ volume: 0.4, pan: 0.3 });
+  expect(await read(second)).toEqual(await read(first));
+  await Promise.all([reopen(first), reopen(second)]);
+  await settled(first, second);
+  expect(shared(first).tracks).toEqual(shared(second).tracks);
+  expect(bucket.downloaded).toBe(before);
+  first.kill();
+  second.kill();
+}, 90_000);
+
 test('own sounds follow a person to another computer, and nobody else gets them', async () => {
   const id = crypto.randomUUID(), file = noise(1);
   const list = (t: Tab) => t.run((x) => x.mine.useMine.getState().sounds.map((s) => [s.name, s.pack]));

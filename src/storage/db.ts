@@ -570,13 +570,37 @@ export class ProjectDb {
   }
 
   /** Keep the project as it was last saved, to come back to. */
-  snapshot(id: Id, label: string): Promise<VersionInfo> {
+  snapshot(id: Id, label: string, version = newId()): Promise<VersionInfo> {
     return this.transact('readwrite', async (s) => {
       const project = await result(s('projects').get(id)) as Project | undefined;
       if (!project) throw gone();
-      const version = newId();
+      const existing = await result(s('info').get(version)) as Info | undefined;
+      if (existing && existing.of !== id) throw new Replaced();
+      if (existing) return { id: version, name: existing.name, savedAt: existing.savedAt, label: existing.label };
       await this.write(s, project, id, label, version);
       return { id: version, name: project.name, savedAt: Date.now(), label };
+    });
+  }
+
+  /** A join may have reached the online store just before this tab closed. Install everything here in one step. */
+  async installJoined(project: Project, version: string, copy: Project | undefined, files: Map<string, string>): Promise<void> {
+    await this.transact('readwrite', async (s) => {
+      const old = await result(s('projects').get(version)) as Project | undefined;
+      const here = await result(s('projects').get(project.id)) as Project | undefined;
+      if (!old || !here) throw gone();
+      if (JSON.stringify(here) === JSON.stringify(project) && (!copy || await result(s('info').get(copy.id)))) return;
+      if (JSON.stringify(here) !== JSON.stringify(old)) await this.write(s, here, project.id, 'Changed while joining', newId());
+      if (copy) {
+        if (await result(s('info').get(copy.id))) throw new Replaced();
+        await this.write(s, copy, null, '');
+        s('info').put({ ...await result(s('info').get(copy.id)) as Info, copy: true, whose: '' }, copy.id);
+      }
+      for (const [from, to] of files) {
+        if (from === to || await result(s('assets').get(to))) continue;
+        const file = await result(s('assets').get(from));
+        if (file) s('assets').put(file, to);
+      }
+      await this.write(s, project, null, '');
     });
   }
 

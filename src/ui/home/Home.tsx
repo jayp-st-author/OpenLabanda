@@ -148,7 +148,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           {problem && <div className="notice home-problem" role="alert"><p>Your songs can't be shown right now. {problem}</p><Button onClick={() => void refresh()}>Try again</Button></div>}
           <LibraryStrip showBookmark={openBandlabDialog} />
           {LIBRARY_READY && !arriving && <LibraryLine songs={songs} changed={refresh} />}
-          {signedIn && <UploadLine songs={songs} />}
+          {signedIn && <UploadLine songs={songs} refresh={refresh} />}
           {signedIn && <Invitations />}
           {band ? (
             <section aria-label="Band">

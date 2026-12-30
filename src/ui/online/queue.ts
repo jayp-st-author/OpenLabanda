@@ -6,7 +6,7 @@
  */
 import { create } from 'zustand';
 import type { Id } from '../../model/types.ts';
-import { client, holdLine, Refused } from '../../online/client.ts';
+import { ask, client, holdLine, Refused } from '../../online/client.ts';
 import { onlineAvailable } from '../../online/config.ts';
 import { deleteSong } from '../../online/songs.ts';
 import { room, sounds, upload } from '../../online/sounds.ts';
@@ -15,6 +15,7 @@ import { usedAssets } from '../../storage/validate.ts';
 import { db } from '../session.ts';
 import { useApp } from '../song.ts';
 import { messageOf } from '../toast.ts';
+import { bring, complete, type Match, type Matches } from './join.ts';
 import { type Choice, choiceOf, choose, isChoice, keep, type Link } from './keep.ts';
 import { begin, localSound, sendingLock, soundsOf } from './room.ts';
 import { type Me, useOnline } from './state.ts';
@@ -26,6 +27,8 @@ import { type Me, useOnline } from './state.ts';
 export interface Rest { why: 'day' | 'full' | 'line'; until: number; again?: number; total?: number; text?: string }
 interface Queue {
   choice: Choice;
+  people: Match[];
+  results: Result[];
   /** Songs from BandLab that are this person's, and those that aren't all online. */
   all: number;
   waiting: ReadonlySet<Id>;
@@ -36,7 +39,7 @@ interface Queue {
   failed: number;
   rest: Rest | null;
 }
-const nothing = { all: 0, waiting: new Set<Id>(), free: [], sending: null, failed: 0, rest: null };
+const nothing = { people: [], results: [], all: 0, waiting: new Set<Id>(), free: [], sending: null, failed: 0, rest: null };
 export const useQueue = create<Queue>(() => ({ choice: choiceOf(useOnline.getState().me?.id), ...nothing }));
 
 const HOUR = 3_600_000;
@@ -53,7 +56,7 @@ interface Waiting { id: Id; link?: Link; coming: boolean; at: number }
 const tried = new Map<Id, { times: number; next: number }>();
 
 /** Begun ones first, then the one changed last. */
-async function look(): Promise<Waiting[]> {
+async function look(compare?: Map<string, Local>): Promise<Waiting[]> {
   const { me } = useOnline.getState();
   if (!me) return [];
   const [songs, originals, links] = await Promise.all([db.list(), db.originals(), keep.links()]);
@@ -65,6 +68,12 @@ async function look(): Promise<Waiting[]> {
   // Copies that somebody made stay here. One that was put online by hand is still sent to its end.
   const bandlab = songs.filter((s) => s.about?.isImport && (!s.copy || linked.has(s.id)));
   const mine = bandlab.filter(({ id, whose }) => { const l = linked.get(id); return l ? l.person === me.id && l.role === 'owner' : whose === me.id; });
+  if (compare) for (const { id, name, whose, copy, about } of bandlab) {
+    const link = linked.get(id);
+    if (copy || coming.has(id) || about?.people.length === 1 || (link ? link.person !== me.id || (link.role !== 'owner' && !link.joined) : whose !== me.id)) continue;
+    const key = about?.song ?? (await db.load(id)).origin?.song;
+    if (key && /^[0-9a-f-]{36}$/.test(key) && compare.size < 500 && (!compare.has(key) || link?.role === 'owner')) compare.set(key, { id, name, link });
+  }
   const free = bandlab.filter(({ id, whose }) => whose === undefined && !linked.has(id)).map((s) => s.id);
   const waiting = mine.map(({ id, about, savedAt }): Waiting => ({ id, link: linked.get(id), coming: coming.has(id), at: about?.cameAt ?? savedAt }))
     .filter((w) => !w.link || w.link.unsent).sort((a, b) => Number(!!b.link) - Number(!!a.link) || b.at - a.at);
@@ -83,6 +92,61 @@ export function stir(): void {
     look().catch(quietly);
     wake();
   }, pace.look);
+}
+
+interface Local { id: string; name: string; link?: Link }
+interface Result { id: string; name: string; joined: string[]; separate: string[]; apart: string[] }
+
+export async function answerMatch(person: string, yes: boolean) {
+  const me = who();
+  if (!me) return;
+  await ask('together', { person, yes }, { as: me.id });
+  if (who()?.id !== me.id) return;
+  useQueue.setState((s) => ({ people: s.people.map((p) => p.id === person ? { ...p, answer: yes, agreed: false } : p) }));
+  channel?.postMessage({ person: me.id, answered: true });
+  stir();
+}
+
+/** Once per wake-up, before sending even the first sound. Also look at songs that finished long ago. */
+async function compare(me: Me, signal: AbortSignal) {
+  const blocked = new Set<string>();
+  const songs = new Map<string, Local>();
+  for (const link of await keep.links()) if (link.person === me.id && (link.install || link.retire)) {
+    try { await whileClosed(link.id, () => complete(link, signal)); } catch (e) { quietly(e); }
+  }
+  await look(songs);
+  signal.throwIfAborted();
+  if (!songs.size) { tell({ people: [], results: [] }); return blocked; }
+  const report = Object.fromEntries([...songs].map(([key, { link }]) => [key, link?.role === 'owner' ? link.song : true]));
+  const { people, plans } = await ask<Matches>('matches', { songs: report }, { as: me.id, signal });
+  signal.throwIfAborted();
+  tell({ people: people.map((p) => ({ ...p, same: p.same.map((k) => songs.get(k)!.name) })) });
+  const results = new Map<string, Result>();
+  for (const p of people) results.set(p.id, { id: p.id, name: p.name, joined: [], separate: [], apart: [] });
+  for (const [key, plan] of Object.entries(plans)) {
+    const { id, name, link } = songs.get(key)!;
+    for (const p of people.filter((x) => x.agreed && x.same.includes(key))) {
+      const r = results.get(p.id)!;
+      if (plan.apart) r.apart.push(name);
+      if (plan.shared?.includes(p.id) || link?.joined === p.id) r.joined.push(key);
+      if (link?.joined === p.id && link.separate) r.separate.push(link.separate);
+    }
+    if (link && link.role !== 'owner') continue;
+    if (plan.wait || plan.song) blocked.add(id);
+    const other = people.find((x) => x.id === plan.owner);
+    if (!plan.song || !other) continue;
+    try {
+      const kept = await bring(id, key, plan.song, me.id, other, signal);
+      if (kept === undefined) continue;
+      const result = results.get(other.id)!;
+      result.joined.push(key);
+      if (kept) result.separate.push(kept);
+    } catch (e) { quietly(e); }
+  }
+  signal.throwIfAborted();
+  const next = [...results.values()].filter((r) => r.joined.length || r.apart.length);
+  if (JSON.stringify(next) !== JSON.stringify(useQueue.getState().results)) tell({ results: next });
+  return blocked;
 }
 
 // --- Sending ---------------------------------------------------------------------------------
@@ -194,13 +258,14 @@ let misses = 0;
 let rests = 0;
 /** One song after the other, until none is left that can go now. */
 async function round(me: Me, signal: AbortSignal): Promise<Waiting[]> {
+  const blocked = await compare(me, signal);
+  if (useQueue.getState().rest) return [];
   for (;;) {
-    stirred = false;
     await tidy(me, signal);
     const waiting = await look();
     const open = await openAnywhere();
-    const next = waiting.find((w) => !w.coming && !open.has(w.id) && (tried.get(w.id)?.next ?? 0) <= Date.now());
-    if (signal.aborted || !next) return waiting;
+    const next = waiting.find((w) => !blocked.has(w.id) && !w.coming && !open.has(w.id) && (tried.get(w.id)?.next ?? 0) <= Date.now());
+    if (signal.aborted || stirred || !next) return waiting;
     tell({ sending: next.id, rest: null });
     try {
       await send(next, me, signal);
@@ -231,9 +296,9 @@ async function run(me: Me, sends: boolean, signal: AbortSignal): Promise<void> {
   while (!signal.aborted) {
     if ((useQueue.getState().rest?.until ?? 0) <= Date.now() && useQueue.getState().rest) tell({ rest: null });
     stirred = false;
-    const waiting = await (sends && !useQueue.getState().rest ? round(me, signal) : tidy(me, signal).then(() => [])).catch((e: unknown): Waiting[] => { quietly(e); return []; });
+    const waiting = await (sends ? round(me, signal) : tidy(me, signal).then(() => [])).catch((e: unknown): Waiting[] => { quietly(e); return []; });
     const { rest } = useQueue.getState();
-    const until = rest?.until ?? Math.min(Date.now() + pace.idle, ...waiting.flatMap((w) => tried.get(w.id)?.next ?? []));
+    const until = Math.min(Date.now() + pace.idle, rest?.until ?? Math.min(...waiting.flatMap((w) => tried.get(w.id)?.next ?? [])));
     // What is stirred up while it rests only changes what is shown.
     if (signal.aborted || (stirred && !rest)) continue;
     await new Promise<void>((done) => {
@@ -249,7 +314,7 @@ async function run(me: Me, sends: boolean, signal: AbortSignal): Promise<void> {
 
 let channel: BroadcastChannel | null = null;
 /** Only the tab that sends knows these, so it tells the others. */
-function tell(news: Partial<Pick<Queue, 'sending' | 'failed' | 'rest'>>): void {
+function tell(news: Partial<Pick<Queue, 'sending' | 'failed' | 'rest' | 'people' | 'results'>>): void {
   useQueue.setState(news);
   channel?.postMessage({ person: useOnline.getState().me?.id, news });
 }
@@ -301,7 +366,11 @@ export function watchQueue(): () => void {
   const onChoice = (e: StorageEvent) => { if (isChoice(e.key)) { restart(); stir(); } };
   if (typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel('openlab-bandlab-online');
-    channel.onmessage = ({ data }: MessageEvent<{ person?: string; news: Partial<Queue> }>) => { if (data.person === useOnline.getState().me?.id) { useQueue.setState(data.news); stir(); } };
+    channel.onmessage = ({ data }: MessageEvent<{ person?: string; news?: Partial<Queue> }>) => {
+      if (data.person !== useOnline.getState().me?.id) return;
+      if (data.news) useQueue.setState(data.news);
+      stir();
+    };
   }
   const off = [
     useOnline.subscribe((s, old) => {

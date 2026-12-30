@@ -11,6 +11,7 @@ export interface SongAbout {
   people: string[];
   cover?: string;
   isImport: boolean;
+  song?: string;
   /** When it was last changed there, in ms, for as long as nobody has changed it here. */
   cameAt?: number;
   /** Its first tracks with clips: from where to where there are some, in hundredths of the length. */
@@ -40,7 +41,7 @@ export function aboutOf(p: Project, asCame?: boolean): SongAbout {
   });
   const { origin, cover } = p;
   return {
-    length, bpm: p.bpm, key: p.key, people: origin?.people ?? [], isImport: !!origin, lines, ...(cover && { cover }),
+    length, bpm: p.bpm, key: p.key, people: origin?.people ?? [], isImport: !!origin, ...(origin?.song && { song: origin.song }), lines, ...(cover && { cover }),
     ...(origin?.modifiedAt && (asCame ?? isAsImported(p)) && { cameAt: Date.parse(origin.modifiedAt) }),
   };
 }

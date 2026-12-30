@@ -3,7 +3,7 @@ import { type Heard, People, type Presence } from '../share/presence.ts';
 import { type Batch, SharedSong, type Numbered, type Options, type Transport } from '../share/session.ts';
 import { type Message, messagesOf, type Row } from './chat.ts';
 import { type Client, client, DENIED, holdLine, person, read, Refused } from './client.ts';
-import { batchOf, type BatchRow, dropOldVersions, peopleOf, saveVersion, savedNumber, setTitle, type SongPerson } from './songs.ts';
+import { batchOf, type BatchRow, dropOldVersions, editRow, peopleOf, saveVersion, savedNumber, setTitle, type SongPerson } from './songs.ts';
 
 /** After this many edits the owner's app saves the song as it is, so that new people needn't go through all of them. */
 const SAVE_EVERY = 200;
@@ -97,9 +97,7 @@ export function goLive(s: string, hooks: Hooks) {
       const number = Math.max(top, song.confirmed.number) + 1;
       sending = batch;
       try {
-        await fb.update(fb.ref(db, `edits/${s}`), {
-          last: number, at: fb.serverTimestamp(), [`list/${number}`]: { client: batch.client, n: batch.n, by: me, changes: JSON.stringify(batch.changes) }, [`clients/${batch.client}`]: { uid: me, n: batch.n },
-        });
+        await fb.update(fb.ref(db, `edits/${s}`), editRow(batch, number, me, fb.serverTimestamp()));
         sending = null;
         top = Math.max(top, number);
         if (closed) return;

@@ -619,6 +619,89 @@ it('what others added while the song was open isn\'t sent when the queue goes on
   expect(puts).not.toContain('Other secret');
 });
 
+it('joins once across lost replies and interrupted local writes, before taking the separate song down', async () => {
+  const key = crypto.randomUUID();
+  const make = (id: string): Project => {
+    const track = newTrack('audio', 'Voice');
+    const p: Project = {
+      ...addTrack(newProject('Song'), track), assets: { [id]: { id, name: 'Mix', kind: 'audio', ext: 'mp3' } },
+      origin: { app: 'bandlab', song: key, importedAt: 'today', revisionId: 'same', notes: [], mixdownAssetId: id },
+    };
+    return { ...p, exactMix: { assetId: id, masterVolume: 1, delay: 0, signature: 'mix', untouched: p } };
+  };
+  const theirs = make('their-file');
+  const { body: { song } } = await s.ask(stan, { do: 'create', title: 'Song' });
+  const base = crypto.randomUUID();
+  await net.write({ [`saves/${song}`]: { base: { key: base, number: 0 }, songs: { [base]: JSON.stringify({ ...theirs, notes: 'theirs' }) } } });
+  expect((await s.ask(stan, { do: 'matches', songs: { [key]: song } })).status).toBe(200);
+  const mine = make('my-file');
+  const id = mine.id;
+  await db.save({ ...mine, tracks: [{ ...mine.tracks[0]!, volume: 0.5 }] }, new Map([['my-file', new Blob(['mix'])]]));
+  start();
+  await expect.poll(async () => (await keep.links()).some((link) => link.id === id && link.role === 'owner' && !link.unsent), wait).toBe(true);
+  await done();
+  await expect.poll(() => useQueue.getState().people, wait).toMatchObject([{ id: stan.uid, name: 'Stan' }]);
+  expect(show(UploadLine, { songs: null }).text()).toContain('Stan has one of the same songs');
+  await s.ask(stan, { do: 'together', person: olga.uid, yes: true });
+  const { answerMatch } = await import('../src/ui/online/queue.ts');
+  const failed = new Set<string>();
+  function cut(step: string) {
+    if (failed.has(step)) return;
+    failed.add(step);
+    throw new TypeError('Failed to fetch');
+  }
+  const { ask, write } = net;
+  net.ask = async (what, ...rest) => {
+    const reply = await ask(what, ...rest);
+    if (what === 'joinSong' || what === 'retire') cut(what);
+    return reply;
+  };
+  net.write = async (values) => { await write(values); cut('edit'); };
+  const replace = keep.replace;
+  vi.spyOn(keep, 'replace').mockImplementation(async (...args) => { cut('replace'); await replace(...args); });
+  const install = db.installJoined.bind(db);
+  vi.spyOn(db, 'installJoined').mockImplementation(async (...args) => { await install(...args); cut('install'); });
+  await answerMatch(stan.uid, true);
+  await expect.poll(async () => {
+    const link = (await keep.links()).find((l) => l.id === id);
+    return [link?.song, !!link?.install, !!link?.retire];
+  }, wait).toEqual([song, false, false]);
+  expect([...failed]).toEqual(['joinSong', 'edit', 'replace', 'install', 'retire']);
+  expect(online()).toEqual([song]);
+  expect(s.database.at(`edits/${song}/last`)).toBe(1);
+  expect((await db.versions(id)).map((v) => v.label)).toEqual(["Before it was joined with Stan's"]);
+  expect(await db.load(id)).toMatchObject({ id, notes: 'theirs', tracks: [{ volume: 0.5 }] });
+  expect(puts).toEqual(['mix']);
+});
+
+it('a later import joins before sending sounds and keeps incomparable work only here', async () => {
+  const key = crypto.randomUUID();
+  const local: Project = {
+    ...newProject('Words'), notes: 'mine',
+    origin: { app: 'bandlab', importedAt: 'today', revisionId: 'one', song: key, mixdownAssetId: null, notes: [] },
+  };
+  const { body: { song } } = await s.ask(stan, { do: 'create', title: 'Words' });
+  const base = crypto.randomUUID();
+  await net.write({ [`saves/${song}`]: { base: { key: base, number: 0 }, songs: { [base]: JSON.stringify({ ...local, notes: 'theirs' }) } } });
+  await s.ask(stan, { do: 'matches', songs: { [key]: song } });
+  await s.ask(olga, { do: 'matches', songs: { [key]: true } });
+  await s.ask(stan, { do: 'together', person: olga.uid, yes: true });
+  await s.ask(olga, { do: 'together', person: stan.uid, yes: true });
+  const asked: string[] = [];
+  const real = net.ask;
+  net.ask = (what, ...rest) => { asked.push(what); return real(what, ...rest); };
+  await db.save(local);
+  start();
+  await expect.poll(async () => (await db.list()).length, wait).toBe(2);
+  const copy = (await db.list()).find((p) => p.copy)!;
+  expect(copy).toMatchObject({ name: 'Words (my version)', whose: '' });
+  expect((await db.load(local.id)).notes).toBe('theirs');
+  expect((await db.load(copy.id)).notes).toBe('mine');
+  expect(asked).not.toContain('create');
+  expect(asked).not.toContain('reserve');
+  await expect.poll(() => useQueue.getState().results[0]?.separate, wait).toEqual(['Words']);
+});
+
 it('too much that broke off lets it rest for an hour', async () => {
   await fromBandlab('Much');
   const real = net.ask;
