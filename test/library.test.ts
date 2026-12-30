@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeEach, expect, test, vi } from 'vitest';
 import { awake, exportLibrary, exportSong, libraryPace, listSongs, tabSink } from '../exporter/core.js';
 import { effectForBandlab, resolveParams } from '../src/effects/registry.ts';
+import { AudioStore } from '../src/engine/audio-store.ts';
 import { type BandlabExport, importBandlab } from '../src/import/bandlab/import.ts';
 import { finishImport } from '../src/import/finish.ts';
 import { type LibraryState, makeSong, receiveLibrary } from '../src/import/library.ts';
@@ -137,6 +138,25 @@ const expectAll = async (db: ProjectDb) => {
   expect((await db.list()).length).toBe(3);
   expect(await made(db)).toEqual(await Promise.all(SONGS.map((s) => single(s.revisionId))));
 };
+
+test('a library song with plain WAVs and no mix need not fit in memory decoded', async () => {
+  const db = newTab();
+  const revisionId = 'made-up-1';
+  const revision = await madeUpAnswer('/revisions/made-up-1', 'GET', 0).blob();
+  const blob = await madeUpAnswer('/made-up-1/take.wav', 'GET', 0).blob();
+  await db.changeOriginal(revisionId, () => ({
+    revisionId, revision, title: 'Tune', files: { 'samples/take.wav': 'take' },
+    manifest: { format: 'openlab-bandlab-export', version: 2, files: { samples: { 'take-1': 'samples/take.wav' } } },
+    received: '', done: 'project', due: true, project: null, madeAt: null,
+  }), { id: 'take', blob });
+  const load = vi.spyOn(AudioStore.prototype, 'loadProject');
+  try {
+    await makeSong(revisionId, db, deps);
+    expect(load).not.toHaveBeenCalled();
+    const song = await db.load((await db.original(revisionId))!.project!);
+    expect(song.tracks[0]!.regions[0]).toMatchObject({ assetId: 'take' });
+  } finally { load.mockRestore(); }
+});
 
 test('three songs come over in two rounds, slowly, and equal the import of each alone', async () => {
   const site = bandlab();

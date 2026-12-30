@@ -4,12 +4,14 @@
  * its renders are here, and once more when those are. The messages are listed in docs/bandlab-format.md.
  * At most one file is in memory at a time while they come, and one song's files while it is made.
  */
+import { neededAssets } from '../engine/audio-store.ts';
+import { findPcm } from '../engine/pcm.ts';
 import type { Id } from '../model/types.ts';
 import { bandlabSong, isFull, type Original, type ProjectDb } from '../storage/db.ts';
 import { importBandlab } from './bandlab/import.ts';
 import { finishImport } from './finish.ts';
 import { BANDLAB, connect, type End, filePath, isObject, type Json, type Line, ownCopy } from './receive.ts';
-import type { ImportDeps } from './types.ts';
+import type { ImportDeps, ImportResult } from './types.ts';
 
 export interface LibrarySong {
   /** BandLab's for the song in all its versions, if the exporter told. */
@@ -104,8 +106,20 @@ export const makeSong = (revisionId: string, db: ProjectDb, deps: ImportDeps): P
     if (blob) files.set(path, blob);
   }
   const result = await importBandlab({ manifest, revision, files }, deps, undefined, (path) => original.files[path]);
-  await db.saveMade(await finishImport(id ? { ...result, project: { ...result.project, id } } : result), original);
+  if (id) result.project = { ...result.project, id };
+  await db.saveMade(await finishLibrarySong(result), original);
 });
+
+/** Without a mix to compare, validate plain WAVs without keeping a whole decoded song in phone memory. */
+async function finishLibrarySong(result: ImportResult) {
+  const { project, assets } = result;
+  if (project.origin?.mixdownAssetId) return finishImport(result);
+  for (const id of neededAssets(project)) {
+    const file = assets.get(id);
+    if (!file || !await findPcm(file, 44100)) return finishImport(result);
+  }
+  return project;
+}
 
 /** What an original becomes when a round of it is complete. */
 function ended(now: Original, part: Part, files: Json, problems: string[]): Original {
