@@ -1,4 +1,9 @@
 .app { height: 100%; }
+/* Landscape Gboard can leave less than 100px for Library search. */
+html[data-openlabanda][data-side][data-keyboard] .home:has(.home-search input:focus) {
+  grid-template-rows: 0 minmax(0, 1fr) 0;
+  .home-head, .home-foot { visibility: hidden; }
+}
 .studio { display: grid; grid-template-rows: var(--topbar) minmax(0, 1fr) auto var(--bottom); height: 100%; }
 html:not([data-size='phone']) .studio {
   > .studio-main { grid-row: 2; }

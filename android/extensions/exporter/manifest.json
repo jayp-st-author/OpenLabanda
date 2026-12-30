@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "OpenLabanda.Studio exporter",
+  "version": "1.3",
+  "browser_specific_settings": { "gecko": { "id": "exporter@openlabanda" } },
+  "content_scripts": [{
+    "matches": ["@bandMatch@/*"],
+    "js": ["quiet.js", "openlabanda-exporter.js"],
+    "world": "MAIN"
+  }]
+}

@@ -64,7 +64,7 @@ export function openPanel(win = globalThis, settings = {}) {
   } else if (!isQuiet) showPanel(win, settings, null);
 }
 
-/** @param {any} win @param {any} settings @param {{ deleted: string[] } | null} asked the answer of the studio that waits for this tab */
+/** @param {any} win @param {any} settings @param {{ deleted: string[], chosen?: string[] } | null} asked the answer of the studio that waits for this tab */
 function showPanel(win, settings, asked) {
   const doc = win.document;
   const open = doc.getElementById(ID);
@@ -300,7 +300,7 @@ function showPanel(win, settings, asked) {
   function addSong(/** @type {{ id: string, title: string, modifiedOn: string, isMine: boolean, others: string[] }} */ { id, title, modifiedOn, isMine, others }) {
     if (rows.has(id)) return;
     const isDeleted = !!asked?.deleted.includes(id);
-    const box = el('input', { type: 'checkbox', checked: !isDeleted });
+    const box = el('input', { type: 'checkbox', checked: asked?.chosen ? asked.chosen.includes(id) : !isDeleted });
     const note = el('b');
     const why = el('p', { hidden: true });
     const name = el('span', {}, el('span', { className: 'short', title, textContent: title }));
@@ -379,7 +379,7 @@ function showPanel(win, settings, asked) {
     host.quit = null;
     const line = new AbortController();
     // The studio's tab may have gone on to something else since. When another one is at it, a new tab says so.
-    if (asked && !everything && !await knock(win, openlab).catch(() => null)) asked = null;
+    if (asked && !everything && !await knock(win, openlab, false, chosen().map(({ song }) => song.id ?? '')).catch(() => null)) asked = null;
     const tab = asked ? win.opener : win.open(`${openlab}#receive-library`, '_blank');
     if (!tab) {
       running = null;
@@ -409,6 +409,8 @@ function showPanel(win, settings, asked) {
         listing = readList();
         const problem = await Promise.race([listing, new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); })]);
         if (problem) throw new Error(problem);
+        // A lost selection must never turn into permission to bring everything.
+        if (asked?.chosen && !chosen().length) return pause('choosing');
       }
       let songs = chosen().map(({ song }) => song);
       if (!songs.length) {
@@ -417,7 +419,7 @@ function showPanel(win, settings, asked) {
       }
       show(songs.some((s) => !s.revisionId) ? 'Looking up your songs' : 'Waiting for OpenLabanda.Studio\'s tab');
       const { came, stopped, failed } = await exportLibrary({
-        songs, signal, every: timers.every, pace, sink, auto: asked ? everything : undefined,
+        songs, signal, every: timers.every, pace, sink, auto: asked ? everything && !asked.chosen : undefined,
         getHeaders: headersFor(timers.every, clock),
         onHave: ({ songs: there, free, need: missing }) => {
           hasAnswered = true;

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 // Minified on the way in by vite.config.ts.
 import exporter from '../../exporter/openlabanda-exporter.js?raw';
+import { inApp } from './android.ts';
 import { Button } from './controls.tsx';
 import { openBandlab } from './library.tsx';
 import { who } from './online/queue.ts';
@@ -22,11 +23,18 @@ const setLink = (a: HTMLAnchorElement | null) => { if (a) a.href = ownLink(); };
 /** `quiet`: something else on the page is what most people press. */
 export function SendToOpenLabanda({ quiet = false }: { quiet?: boolean }) {
   useOnline((s) => s.me);
+  const phone = useView((v) => v.size) === 'phone';
+  if (inApp()) return (
+    <div className="send">
+      <Button primary large onClick={() => void openBandlab()}>Bring my BandLab songs</Button>
+      <p className="dim">Sign in on BandLab to bring your songs here. BandLab’s terms restrict automated tools like this one. Use it only for songs that are yours.</p>
+    </div>
+  );
   // Phones have no bookmarks bar to drag it to.
-  return useView((v) => v.size) === 'phone' ? (
+  return phone ? (
     <p className="send">
       {who() ? 'This way needs a computer. Bring your songs over there, signed in to the same account. They then show up here by themselves.'
-        : 'This way needs a computer. Bring your songs over there, choose Export project file in a song\'s menu, and open that file on this device.'}
+        : 'This way needs a computer. Bring your songs over there, choose Export project file in a song\'s menu, and open that file on this device.'} You can also bring your songs over in the OpenLabanda.Studio Android app.
     </p>
   ) : <Bookmark quiet={quiet} />;
 }

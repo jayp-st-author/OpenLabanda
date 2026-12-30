@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { inApp } from '../android.ts';
 import { SendToOpenLabanda } from '../bookmarklet.tsx';
 import { Button } from '../controls.tsx';
 import { DEADLINE, openBandlabDialog } from '../dialogs/ImportDialogs.tsx';
@@ -15,7 +16,7 @@ export function Invitation({ start }: { start: ReactNode }) {
       <h3>Your BandLab songs can move in</h3>
       <p>Tracks, clips, notes, effects and mixer settings come along. {DEADLINE}</p>
       <SendToOpenLabanda quiet />
-      {!phone && <p>If your browser blocks the new tab, choose "Save as a file instead" on BandLab's page and drop the ZIP file here.</p>}
+      {!phone && !inApp() && <p>If your browser blocks the new tab, choose "Save as a file instead" on BandLab's page and drop the ZIP file here.</p>}
       <Button onClick={openBandlabDialog}>Use files instead</Button>
     </section>
   );

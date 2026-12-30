@@ -1,0 +1,98 @@
+buildscript { dependencies { classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21' } }
+plugins { id 'com.android.application' version '9.2.1' }
+
+def secrets = file('../private/android')
+def studio = providers.gradleProperty('studio').getOrElse('http://localhost:8173')
+def band = providers.gradleProperty('band').getOrElse('http://127.0.0.1:8174')
+def live = 'https://openlabanda.studio'
+def library = 'https://www.bandlab.com'
+
+android {
+    namespace = 'studio.openlabanda.app'
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    defaultConfig {
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = '1.0'
+    }
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+        dex { useLegacyPackaging = true }
+    }
+    buildFeatures { buildConfig = true }
+    signingConfigs {
+        production {
+            storeFile = new File(secrets, 'release.jks')
+            keyAlias = 'studio'
+            def password = new File(secrets, 'password')
+            if (password.exists()) storePassword = keyPassword = password.text.trim()
+        }
+    }
+    buildTypes {
+        release {
+            ndk { abiFilters 'arm64-v8a' }
+            signingConfig = signingConfigs.production
+            buildConfigField 'String', 'STUDIO', '"' + live + '"'
+            buildConfigField 'String', 'BAND', '"' + library + '"'
+        }
+        debug {
+            ndk { abiFilters 'x86_64' }
+            applicationIdSuffix = '.debug'
+            buildConfigField 'String', 'STUDIO', '"' + studio + '"'
+            buildConfigField 'String', 'BAND', '"' + band + '"'
+        }
+    }
+}
+
+dependencies { implementation 'org.mozilla.geckoview:geckoview:162.0.20261218144139' }
+
+// Gecko's match patterns omit ports. Both scripts also check the exact origin.
+['debug', 'release'].each { variant ->
+    def home = variant == 'debug' ? studio : live
+    def site = variant == 'debug' ? band : library
+    def generated = layout.buildDirectory.dir("generated/$variant")
+    def assetsTask = tasks.register("prepare${variant.capitalize()}Studio", Sync) {
+        inputs.properties(home: home, site: site)
+        into generated
+        from('../public/icon-192.png') { into 'res/drawable-nodpi'; rename { 'studio.png' } }
+        from('../exporter') {
+            into 'assets/exporter'
+            include 'quiet.js', 'openlabanda-exporter.js'
+            filter { line ->
+                if (line == "'use strict';") return line + " if (location.origin !== '$site') return;"
+                if (line.startsWith('globalThis.openlabandaQuiet')) return "if (location.origin === '$site') " + line
+                def js = line.replace(live, home).replace(library, site)
+                    .replace("hostname !== 'www.bandlab.com'", "origin !== '$site'")
+                    .replace(' Keep both tabs open.', '').replace(' Go on in its tab.', '')
+                    .replace(' in a new tab', '').replace('press the bookmark again', 'return to the studio and try again')
+                    .replace("OpenLabanda.Studio\\'s tab", 'OpenLabanda.Studio')
+                    .replace('another tab of OpenLabanda.Studio', 'OpenLabanda.Studio')
+                    .replace('If that tab shows its Library', 'If the studio shows its Library')
+                site.startsWith('http://127.0.0.1:') || site.startsWith('http://localhost:') ? js.replace('const GAP = 1200;', 'const GAP = 100;') : js
+            }
+        }
+        from('extensions') {
+            into 'assets'
+            filter { line ->
+                line.replace('@studio@', home).replace('@band@', site)
+                    .replace('@homeMatch@', home.replaceFirst(/:\d+$/, ''))
+                    .replace('@bandMatch@', site.replaceFirst(/:\d+$/, ''))
+            }
+        }
+    }
+    android.sourceSets[variant].assets.srcDir(generated.get().dir('assets').asFile)
+    android.sourceSets[variant].res.srcDir(generated.get().dir('res').asFile)
+    tasks.matching { it.name == "pre${variant.capitalize()}Build" }.configureEach { dependsOn assetsTask }
+}
+
+tasks.register('apk') {
+    dependsOn 'assembleRelease'
+    def apk = layout.buildDirectory.file('outputs/apk/release/OpenLabanda-release.apk')
+    def output = new File(secrets, 'OpenLabanda.apk')
+    inputs.file(apk)
+    outputs.file(output)
+    doLast {
+        java.nio.file.Files.copy(apk.get().asFile.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+}

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { finishImport } from '../../import/finish.ts';
 import { importStems } from '../../import/stems.ts';
+import { inApp } from '../android.ts';
 import { SendToOpenLabanda } from '../bookmarklet.tsx';
 import { KeepBandlabOnline } from '../online/BandlabOnline.tsx';
 import { Button, Dialog, NumberField, Progress, Select } from '../controls.tsx';
@@ -21,7 +22,7 @@ export const askStems = (files: File[]): void => showDialog(<StemsDialog files={
 export const BRING_SONGS = 'Bring my BandLab songs';
 export const openBandlabDialog = (): void => showDialog(<BandlabDialog />);
 /** Whoever has the bookmark goes straight to BandLab. It doesn't work on a phone, and the dialog says so. */
-export const bringSongs = (): void => { if (hasBrought() && useView.getState().size !== 'phone') void openBandlab(); else openBandlabDialog(); };
+export const bringSongs = (): void => { if (inApp() || (hasBrought() && useView.getState().size !== 'phone')) void openBandlab(); else openBandlabDialog(); };
 
 export const DEADLINE = 'From January 22, 2027, opening projects on BandLab needs a paid plan, so bring your songs over before then.';
 

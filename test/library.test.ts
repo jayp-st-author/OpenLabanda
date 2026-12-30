@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeEach, expect, test, vi } from 'vitest';
 import { awake, exportLibrary, exportSong, libraryPace, listSongs, tabSink } from '../exporter/core.js';
 import { effectForBandlab, resolveParams } from '../src/effects/registry.ts';
+import { AudioStore } from '../src/engine/audio-store.ts';
 import { type BandlabExport, importBandlab } from '../src/import/bandlab/import.ts';
 import { finishImport } from '../src/import/finish.ts';
 import { type LibraryState, makeSong, receiveLibrary } from '../src/import/library.ts';
@@ -137,6 +138,25 @@ const expectAll = async (db: ProjectDb) => {
   expect((await db.list()).length).toBe(3);
   expect(await made(db)).toEqual(await Promise.all(SONGS.map((s) => single(s.revisionId))));
 };
+
+test('a library song with plain WAVs and no mix need not fit in memory decoded', async () => {
+  const db = newTab();
+  const revisionId = 'made-up-1';
+  const revision = await madeUpAnswer('/revisions/made-up-1', 'GET', 0).blob();
+  const blob = await madeUpAnswer('/made-up-1/take.wav', 'GET', 0).blob();
+  await db.changeOriginal(revisionId, () => ({
+    revisionId, revision, title: 'Tune', files: { 'samples/take.wav': 'take' },
+    manifest: { format: 'openlab-bandlab-export', version: 2, files: { samples: { 'take-1': 'samples/take.wav' } } },
+    received: '', done: 'project', due: true, project: null, madeAt: null,
+  }), { id: 'take', blob });
+  const load = vi.spyOn(AudioStore.prototype, 'loadProject');
+  try {
+    await makeSong(revisionId, db, deps);
+    expect(load).not.toHaveBeenCalled();
+    const song = await db.load((await db.original(revisionId))!.project!);
+    expect(song.tracks[0]!.regions[0]).toMatchObject({ assetId: 'take' });
+  } finally { load.mockRestore(); }
+});
 
 test('three songs come over in two rounds, slowly, and equal the import of each alone', async () => {
   const site = bandlab();
@@ -787,6 +807,32 @@ test('the export of a single song makes the calls it always made', async () => {
     `2400 POST ${at}/tracks/vox/${option}`, `5400 GET ${at}/tracks/vox/${option}`, `8400 GET ${at}/tracks/vox/${option}`, '8400 GET /made-up-1/vox-render.wav',
     `9600 POST ${at}/tracks/keys/${option}`, `12600 GET ${at}/tracks/keys/${option}`, `15600 GET ${at}/tracks/keys/${option}`, '15600 GET /made-up-1/keys-render.wav',
   ]);
+});
+
+test('a replacement that never greets the studio stops waiting', async () => {
+  const t = twoTabs();
+  const answer = awaitHello(t.openlab.self as unknown as Window, null, new AbortController().signal);
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16_000);
+  t.openlab.tick();
+  now.mockRestore();
+  expect(await answer).toBe(false);
+  expect(t.openlab.isQuiet()).toBe(true);
+});
+
+test('a delayed Android popup must be a top-level BandLab window opened by this studio', async () => {
+  const t = twoTabs();
+  const win = t.openlab.self as unknown as Window;
+  const hello = { openlab: 1, type: 'hello', quiet: true };
+  const heard: Window[] = [];
+  const answer = awaitHello(win, null, new AbortController().signal, (sender) => { heard.push(sender); return true; });
+  t.openlab.hear(t.bandlabHandle, BANDLAB, hello);
+  t.openlab.hear({ opener: win, parent: win }, BANDLAB, hello);
+  Object.assign(t.bandlabHandle, { opener: win });
+  t.openlab.hear(t.bandlabHandle, 'https://example.org', hello);
+  expect(heard).toEqual([]);
+  t.openlab.hear(t.bandlabHandle, BANDLAB, hello);
+  expect(await answer).toBe(true);
+  expect(heard).toEqual([t.bandlabHandle]);
 });
 
 test('only BandLab in the very tab that the studio opened gets an answer', async () => {

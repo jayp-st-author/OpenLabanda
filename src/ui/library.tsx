@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { CHOOSING, FULL, isReceiving, LEFT, LIBRARY_LOCK, type LibrarySong, makeSong, receiveLibrary } from '../import/library.ts';
 import { awaitHello, BANDLAB } from '../import/receive.ts';
 import { isFull, type Original } from '../storage/db.ts';
+import { android, inApp } from './android.ts';
 import { Button, Progress } from './controls.tsx';
 import { askSure, closeDialog } from './dialogs/ask.tsx';
 import { importDeps, noteBrought } from './files.ts';
@@ -23,16 +24,18 @@ function noteUnfinished(ids: string[]): void {
 }
 
 /** Making a song is hard work for the computer, so it waits until a recording is over. */
-const notRecording = (): Promise<void> => new Promise((resolve) => {
+const notRecording = (signal: AbortSignal): Promise<void> => new Promise((resolve) => {
   if (!useTransportState.getState().recording) { resolve(); return; }
-  const off = useTransportState.subscribe((s) => { if (!s.recording) { off(); resolve(); } });
+  const done = () => { off(); signal.removeEventListener('abort', done); resolve(); };
+  const off = useTransportState.subscribe((s) => { if (!s.recording) done(); });
+  signal.addEventListener('abort', done);
 });
 
 /**
  * Songs come from BandLab's tab, and are all kept as they come: from `tab`, which this page opened, or from the one that
  * opened this page at #receive-library.
  */
-export async function receiveSongs(win: Window = window, tab?: Window): Promise<void> {
+export async function receiveSongs(win: Window = window, tab?: Window, chosen?: string[]): Promise<void> {
   // Dropped at once, so a reload shows the Library and what is here.
   if (!tab) {
     win.history.replaceState(null, '', win.location.pathname + win.location.search);
@@ -42,16 +45,23 @@ export async function receiveSongs(win: Window = window, tab?: Window): Promise<
   const stop = () => control.abort();
   let known = '';
   useApp.setState({ asking: null, notice: '' });
-  const stopped = await receiveLibrary(win, db, importDeps, (state) => {
+  let showing = false;
+  const result = await receiveLibrary(win, db, importDeps, (state) => {
+    if (!showing && state.songs.length) {
+      android('home');
+      showing = true;
+    }
     const ids = state.songs.map((s) => s.revisionId);
     if (ids.join() !== known) noteUnfinished(ids);
     known = ids.join();
     if (state.songs.some((s) => s.state === 'ready')) noteBrought();
     useApp.setState({ library: { ...state, isOver: false, stop } });
-  }, control.signal, tab, notRecording);
+  }, control.signal, tab, notRecording, chosen);
+  const stopped = inApp() && result && /bookmark|tab\b/i.test(result) && result !== LEFT && result !== CHOOSING
+    ? 'BandLab stopped sending songs. What came over is kept. Bring your songs again to continue.' : result;
   if (tab && (stopped === LEFT || stopped === CHOOSING)) {
     useApp.setState({ library: null });
-    return waitFor(tab, win, stopped === LEFT ? 'bookmark' : 'choosing');
+    return waitFor(tab, win, stopped === LEFT ? 'bookmark' : 'choosing', stopped === LEFT ? chosen : []);
   }
   if (stopped !== null) {
     // The Stop button goes, and the keyboard would start again at the top of the page.
@@ -76,16 +86,29 @@ const waitFailed = (e: unknown) => { useApp.setState({ asking: null }); toastErr
  * Waits for the exporter in BandLab's tab, which then sends everything here. It goes on for as long as that tab is there,
  * whatever is on the screen. Without a `why` nothing is said about it.
  */
-async function waitFor(tab: Window, win: Window, why: 'bookmark' | 'choosing' | null): Promise<void> {
+async function waitFor(tab: Window | null, win: Window, why: 'bookmark' | 'choosing' | null, chosen?: string[]): Promise<void> {
   waiting.abort();
   const { signal } = waiting = new AbortController();
   useApp.setState({ asking: why });
-  const isThere = await awaitHello(win, tab, signal, () => !!useApp.getState().asking);
+  const isThere = await awaitHello(win, tab, signal, (sender, selection) => {
+    if (selection) chosen = selection;
+    tab = sender;
+    return !!useApp.getState().asking;
+  });
   if (signal.aborted) return;
-  if (isThere) { await receiveSongs(win, tab); return; }
+  if (isThere && tab) {
+    if (inApp()) {
+      try {
+        localStorage.removeItem(SELECTION);
+        localStorage.setItem(SELECTION, JSON.stringify(chosen ?? 'all'));
+      } catch (e) { console.warn(e); }
+    }
+    await receiveSongs(win, tab, chosen);
+    return;
+  }
   if (!useApp.getState().asking) return;
   useApp.setState({ asking: 'lost' });
-  if (useApp.getState().screen === 'studio') toast({ text: ASKING.lost, tone: 'error' });
+  if (useApp.getState().screen === 'studio') toast({ text: askingText().lost, tone: 'error' });
 }
 /** A press on the bookmark is still answered. */
 function stopWaiting(): void {
@@ -93,21 +116,52 @@ function stopWaiting(): void {
   toLibrary();
 }
 
+const SELECTION = 'openlab:bandlab-selection';
+function lastSelection(): string[] | undefined {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(SELECTION) ?? 'null');
+    if (value === 'all') return undefined;
+    if (Array.isArray(value) && value.every((id) => typeof id === 'string')) return value;
+  } catch (e) { console.warn(e); }
+  return [];
+}
+
+/** A replacement window needs a new opener. Finish writing the old transfer before taking its lock. */
+export function resumeBandlab(): void {
+  const again = () => {
+    waiting.abort();
+    useApp.setState({ asking: null });
+    void openBandlab(window, true);
+  };
+  if (!isBringing()) return again();
+  const off = useApp.subscribe(() => {
+    if (isBringing()) return;
+    off();
+    queueMicrotask(again);
+  });
+  useApp.getState().library?.stop();
+}
+
 /** Opens BandLab's Library in a tab, from which the bookmark or the extension sends all songs here. */
-export async function openBandlab(win: Window = window): Promise<void> {
+export async function openBandlab(win: Window = window, resuming = false): Promise<void> {
+  if (inApp() && (isBringing() || ['bookmark', 'choosing'].includes(useApp.getState().asking ?? ''))) return android('band');
   if (isBringing()) { toast({ text: 'Your songs from BandLab are already coming over.' }); return; }
   // During the click itself, or the browser takes it for an unwanted pop-up.
   const tab = win.open(`${BANDLAB}/library/projects/recent`, '_blank');
-  if (!tab) { toast({ text: 'The browser blocked BandLab\'s tab. Allow pop-ups for this page, then try again.', tone: 'error' }); return; }
+  if (!tab && !(inApp() && resuming)) { toast({ text: inApp() ? 'Could not open BandLab. Try again.' : 'The browser blocked BandLab\'s tab. Allow pop-ups for this page, then try again.', tone: 'error' }); return; }
   closeDialog();
   useApp.setState({ library: null, notice: '' });
   // At once: the bookmark asks for little more than a second. A newer version of the studio is offered when this is over.
-  await waitFor(tab, win, 'bookmark').catch(waitFailed);
+  await waitFor(tab, win, 'bookmark', inApp() && resuming ? lastSelection() : undefined).catch(waitFailed);
 }
 
 const isHere = (n: number, all: number) => `${n} of ${plural(all, 'song')} ${n === 1 ? 'is' : 'are'} here`;
 const STATE: Record<LibrarySong['state'], string> = { waiting: 'Waiting', coming: 'Coming over', ready: 'Ready', failed: 'Needs another try' };
-const ASKING = {
+const askingText = () => inApp() ? {
+  bookmark: 'Sign in to BandLab to bring your songs here.',
+  choosing: 'Choose your songs in BandLab.',
+  lost: 'The connection to BandLab closed. Open BandLab again to continue.',
+} : {
   bookmark: 'Press the bookmark in BandLab\'s tab. Everything else happens by itself.',
   choosing: 'Choose your songs in BandLab\'s tab.',
   lost: 'BandLab\'s tab was closed, or signing in there cut it off from this one. If it is still open, press the bookmark there and choose your songs. They then come over in a new tab.',
@@ -128,7 +182,7 @@ function progress(library: Coming): string {
   const { songs, at, looking, isEnding } = library;
   const { came, all } = countNew(library);
   if (isEnding) return 'Finishing the songs that came over';
-  if (!songs.length) return 'Waiting for BandLab\'s tab, which looks up your songs first';
+  if (!songs.length) return inApp() ? 'Looking up your songs on BandLab' : 'Waiting for BandLab\'s tab, which looks up your songs first';
   // How many are new isn't known yet.
   if (looking) return songs[at]?.state === 'coming' ? `Coming over: ${songs[at].title}` : 'Looking for what is new';
   if (at < 0) return 'Looking at what is already here';
@@ -146,9 +200,9 @@ export function LibraryStrip({ showBookmark }: { showBookmark(): void }) {
   if (asking) {
     return (
       <section className="library" aria-label={NAME}>
-        <p role="status">{ASKING[asking]}</p>
+        <p role="status">{askingText()[asking]}</p>
         <div>
-          {asking === 'lost' ? <Button onClick={() => void openBandlab()}>Open BandLab</Button> : <Button onClick={showBookmark}>Show the bookmark</Button>}
+          {inApp() || asking === 'lost' ? <Button onClick={() => void openBandlab(window, asking === 'lost')}>Open BandLab</Button> : <Button onClick={showBookmark}>Show the bookmark</Button>}
           <Button onClick={stopWaiting}>{asking === 'lost' ? 'Close' : 'Cancel'}</Button>
         </div>
       </section>
@@ -167,8 +221,9 @@ export function LibraryStrip({ showBookmark }: { showBookmark(): void }) {
       {!isOver && <Progress value={fraction} label="All songs" />}
       <div key="buttons">
         {/* One element for both, never `disabled`, so that a focus on Stop is on Close at the end. */}
-        {isOver ? <Button onClick={() => { useApp.setState({ library: null }); toLibrary(); }}>Close</Button> : <Button aria-disabled={isEnding} onClick={stop}>Stop</Button>}
-        {!isOver && <span className="dim">Keep this tab and BandLab's tab open. You can go on working here. Everything that came over is kept.</span>}
+        {isOver ? <Button onClick={() => { useApp.setState({ library: null }); toLibrary(); }}>Close</Button> : <Button onClick={stop}>Stop</Button>}
+        {!isOver && (inApp() ? <Button onClick={() => android('band')}>Show BandLab</Button>
+          : <span className="dim">Keep this tab and BandLab's tab open. You can go on working here. Everything that came over is kept.</span>)}
       </div>
       {odd.length > 0 && (
         <details>
@@ -196,7 +251,7 @@ async function unfinished(): Promise<string> {
   const whole = originals.filter((o) => o.done === 'all').length;
   const count = here < ids.length ? `${isHere(here, ids.length)}.`
     : `All songs are here, but ${ids.length - whole} of ${ids.length} still lack BandLab's sound of their tracks.`;
-  return whole < ids.length ? `${count} Press the bookmark on bandlab.com again to go on.` : '';
+  return whole < ids.length ? `${count} ${inApp() ? 'Bring your BandLab songs again to go on.' : 'Press the bookmark on bandlab.com again to go on.'}` : '';
 }
 
 type Left = Awaited<ReturnType<typeof db.songless>>;
@@ -223,7 +278,7 @@ export function LibraryLine({ songs, changed }: { songs: unknown; changed(): voi
     const [first] = list;
     askSure({
       title: 'Delete what came over?', action: 'Delete what came over',
-      text: `What came over of ${list.length === 1 ? `"${first!.title}"` : plural(list.length, 'song')} will be gone from this browser. That frees ${formatSize(list.reduce((sum, o) => sum + o.size, 0))}. Nothing changes on BandLab, and the bookmark there can bring ${list.length === 1 ? 'it' : 'them'} over again.`,
+      text: `What came over of ${list.length === 1 ? `"${first!.title}"` : plural(list.length, 'song')} will be gone from this browser. That frees ${formatSize(list.reduce((sum, o) => sum + o.size, 0))}. Nothing changes on BandLab, and ${inApp() ? 'the app' : 'the bookmark there'} can bring ${list.length === 1 ? 'it' : 'them'} over again.`,
       done: () => {
         const ids = list.map((o) => o.revisionId);
         // Nobody is asked to go on with these any more.
@@ -245,7 +300,7 @@ export function LibraryLine({ songs, changed }: { songs: unknown; changed(): voi
       )}
       {text && (
         <p className="notice library-line">
-          {text} <Button onClick={() => void openBandlab()}>Go on</Button> <Button onClick={() => { localStorage.removeItem(UNFINISHED); setText(''); }}>Dismiss</Button>
+          {text} <Button onClick={() => void openBandlab(window, true)}>Go on</Button> <Button onClick={() => { localStorage.removeItem(UNFINISHED); setText(''); }}>Dismiss</Button>
         </p>
       )}
       {left.length > 0 && (

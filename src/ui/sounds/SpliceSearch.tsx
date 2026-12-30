@@ -1,6 +1,7 @@
 /** Searching Splice with the user's own account, and putting what they find into the song. */
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { inApp } from '../android.ts';
 import { signIn, signOut, spliceAvailable, useSplice } from '../../splice/account.ts';
 import type { Found } from '../../splice/answers.ts';
 import { type Choice, search, type Wanted } from '../../splice/search.ts';
@@ -25,6 +26,7 @@ const facts = (s: Found): string => [
 
 export default function SpliceSearch() {
   const signedIn = useSplice((s) => s.signedIn);
+  if (inApp()) return <p className="dim">Sign in to Splice in a browser on a computer.</p>;
   return !spliceAvailable ? null : signedIn ? <Search /> : <SignIn />;
 }
 

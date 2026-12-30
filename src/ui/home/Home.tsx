@@ -134,7 +134,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
   }, [phone, view, band, screens, signedIn]);
   /** The first visit: the page itself says how to begin. */
   const isFirst = songs?.length === 0 && isEmpty && !signedIn && !arriving;
-  const whole = !!songs && isEmpty && <Button icon="bring" className="home-new" onClick={bringSongs}>{BRING_SONGS}</Button>;
+  const whole = !arriving && !!songs && isEmpty && <Button icon="bring" className="home-new" onClick={bringSongs}>{BRING_SONGS}</Button>;
 
   return (
     <div className="home">
@@ -184,7 +184,7 @@ export function Home({ openFiles }: { openFiles(files: File[]): void }) {
           ) : view === 'deleted' ? <Deleted {...bin} then={then} refresh={refresh} /> : (
             <section aria-label={[...PLACES, ...ONLINE_PLACES].find((p) => p.view === view)!.name}>
               {/* The list has no room for it on a phone. Without any songs it is at the bottom. */}
-              {phone && view === 'bandlab' && !isEmpty && <Button icon="bring" className="home-bring" onClick={bringSongs}>{BRING_SONGS}</Button>}
+              {phone && !arriving && view === 'bandlab' && !isEmpty && <Button icon="bring" className="home-bring" onClick={bringSongs}>{BRING_SONGS}</Button>}
               <div className="home-tools">
                 {phone && field}
                 {!isEmpty && <Menu className="ctl-button" label={`Sort by: ${SORTS[sort]}`} items={sortItems}>{phone ? <Icon name="sort" /> : <><span>{SORTS[sort]}</span><Icon name="chevron" size={12} /></>}</Menu>}
