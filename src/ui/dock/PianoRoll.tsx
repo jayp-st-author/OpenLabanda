@@ -33,6 +33,7 @@ let gestures = 0;
 export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRegion; onSteps?: () => void }) {
   const project = useStudio((s) => s.project);
   const roll = useRoll();
+  const phone = view((v) => v.size === 'phone');
   const velocityLane = view((v) => v.velocityLane);
   const target = { trackId: track.id, clip };
   const chosen = useMemo(() => chosenIn(clip), [clip.notes, roll.chosen]);
@@ -184,10 +185,37 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     drag.current = { kind: 'new', x, y, key, base: clip, made: [...made.chosen], at: toContent(clip, time) };
   };
 
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ distance: number; time: number; pps: number } | null>(null);
+  const spread = () => {
+    const [a, b] = [...fingers.current.values()];
+    return { distance: Math.max(1, Math.hypot(a!.x - b!.x, a!.y - b!.y)), x: (a!.x + b!.x) / 2 };
+  };
+  const cancel = () => {
+    const d = drag.current;
+    if (!d || d.kind === 'seek') return false;
+    drag.current = null;
+    setMarquee(null);
+    useStudio.getState().cancelGesture(d.key);
+    useRoll.setState(before.current!);
+    return true;
+  };
+
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     const { x, y } = point(e);
     const s = scene();
+    if (phone && e.pointerType === 'touch') {
+      fingers.current.set(e.pointerId, { x, y });
+      e.currentTarget.setPointerCapture(e.pointerId);
+      if (fingers.current.size > 1) {
+        cancel();
+        drag.current = null;
+        const two = spread();
+        pinch.current = { distance: two.distance, time: xToTime(s, two.x), pps: s.pps };
+        return;
+      }
+    }
     const key = `roll-${++gestures}`;
     before.current = { chosen: roll.chosen, length: roll.length };
     if (y < RULER && x >= KEYS) {
@@ -249,6 +277,14 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
   const onPointerMove = (e: PointerEvent) => {
     const { x, y } = point(e);
     const s = scene();
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x, y });
+    if (pinch.current) {
+      const two = spread();
+      const start = pinch.current;
+      anchor.current = { x: two.x, time: start.time };
+      useRoll.setState({ pps: clamp(start.pps * two.distance / start.distance, 12, 1600) });
+      return;
+    }
     const d = drag.current;
     if (!d) { setCursor(cursorAt(s, x, y, roll.pencil)); return; }
     const el = scroller.current!;
@@ -299,15 +335,12 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     if (d && d.kind !== 'seek' && d.kind !== 'marquee') endGesture();
   };
 
-  useEscape(() => {
-    const d = drag.current;
-    if (!d || d.kind === 'seek') return false;
-    drag.current = null;
-    setMarquee(null);
-    useStudio.getState().cancelGesture(d.key);
-    useRoll.setState(before.current!);
-    return true;
-  });
+  useEscape(cancel);
+  const release = (e: PointerEvent) => {
+    fingers.current.delete(e.pointerId);
+    if (fingers.current.size < 2) pinch.current = null;
+    onPointerUp();
+  };
 
   const onDoubleClick = (e: MouseEvent) => {
     const { x, y } = point(e);
@@ -334,11 +367,12 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
     ], 'Notes');
   };
 
-  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const touch = phone || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
   const focusNotes = () => canvas.current?.focus({ preventScroll: true });
+  const describe = (note: Note) => `${names?.get(note.pitch) ?? noteName(note.pitch)}, bar ${formatBars(contentOrigin(clip) + note.start, project)}, velocity ${formatPercent(note.velocity)}`;
   const only = chosen.size === 1 ? [...chosen][0]! : null;
   const said = only
-    ? `${names?.get(only.pitch) ?? noteName(only.pitch)}, bar ${formatBars(contentOrigin(clip) + only.start, project)}, velocity ${formatPercent(only.velocity)}`
+    ? describe(only)
     : chosen.size ? `${plural(chosen.size, 'note')} chosen` : `${plural(clip.notes.length, 'note')} in this clip`;
 
   return (
@@ -358,14 +392,14 @@ export function PianoRoll({ track, clip, onSteps }: { track: Track; clip: MidiRe
         if (rollKey(e, target)) { e.preventDefault(); e.stopPropagation(); }
       }}
     >
-      <RollTools target={target} chosen={chosen} onSteps={onSteps} said={said} onDone={focusNotes} />
+      <RollTools target={target} describe={describe} chosen={chosen} onSteps={onSteps} said={said} onDone={focusNotes} />
       <div className="dock-roll-view">
         <div ref={scroller} className="dock-roll-scroll" onScroll={draw}>
           <div style={{ width: contentWidth, minWidth: '100%', height: contentHeight, minHeight: '100%' }}>
             <canvas
               ref={canvas} className="dock-roll-canvas" style={{ width: size.width, height: size.height, cursor }} tabIndex={0}
               role="application" aria-label={`Piano roll, ${clip.name}. ${said}. Arrow keys move notes, comma and full stop choose the previous and next note, N adds one.`}
-              onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+              onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={release} onPointerCancel={release}
               onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
             />
           </div>

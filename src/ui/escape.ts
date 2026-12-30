@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react';
 
-/** Escape during a drag, before anything else hears the key. `cancel` says whether there was a drag to take back. */
-export function useEscape(cancel: () => boolean): void {
+/** Before the studio shortcuts hear Escape. `cancel` says whether a drag or sheet used the key. */
+export function useEscape(cancel: (e: KeyboardEvent) => boolean): void {
   const latest = useRef(cancel);
   latest.current = cancel;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !latest.current()) return;
+      if (e.key !== 'Escape' || !latest.current(e)) return;
       e.preventDefault();
       e.stopPropagation();
     };

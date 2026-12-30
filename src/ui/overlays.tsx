@@ -1,10 +1,12 @@
 /** Things that float: tooltips, menus, dialogs. Menus and dialogs use the browser's own top layer. */
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
+import type { ComponentProps, KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { Icon, type IconName } from './icons.tsx';
 import { IconButton } from './buttons.tsx';
+import { useEscape } from './escape.ts';
+import { useView } from './view.ts';
 
 const between = (v: number, size: number, max: number) => Math.max(4, Math.min(v, max - size - 4));
 
@@ -42,6 +44,41 @@ export function Tooltip({ text, shortcut, children }: { text: string; shortcut?:
   );
 }
 
+// A phone sheet fills the top layer. Its empty space receives the whole tap, including the final click.
+export function Popover({ className, children, close, ...props }: ComponentProps<'div'> & { close(): void }) {
+  const phone = useView((v) => v.size === 'phone');
+  if (!phone) return <div className={className} {...props}>{children}</div>;
+  return (
+    <div {...props} className="phone-sheet"
+      onPointerDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); } }}
+      onClick={(e) => { if (e.target === e.currentTarget) { e.stopPropagation(); close(); } }}
+    >
+      {children && <Sheet close={close} className={className}>{children}</Sheet>}
+    </div>
+  );
+}
+
+// More can open another sheet. Back and Escape only dismiss the last one, and never one behind a dialog.
+const sheets: (() => boolean)[] = [];
+export const closeSheet = (): boolean => sheets.at(-1)?.() ?? false;
+
+function Sheet({ className, children, close }: { className?: string; children: ReactNode; close(): void }) {
+  const body = useRef<HTMLDivElement>(null);
+  const latest = useRef(close);
+  latest.current = close;
+  useLayoutEffect(() => {
+    const dismiss = () => {
+      if ((body.current?.closest('dialog') ?? undefined) !== topDialog()) return false;
+      latest.current();
+      return true;
+    };
+    sheets.push(dismiss);
+    return () => { sheets.splice(sheets.indexOf(dismiss), 1); };
+  }, []);
+  useEscape((e) => !e.defaultPrevented && closeSheet());
+  return <div ref={body} className={className}>{children}</div>;
+}
+
 interface Place { x: number; y: number }
 export type MenuItem =
   /** `more` for an item that opens another menu, at the place it is given. */
@@ -75,6 +112,7 @@ export function MenuHost() {
   useEffect(() => {
     if (!menu) return undefined;
     const onPress = (e: Event) => {
+      if (useView.getState().size === 'phone') return;
       if (ref.current?.contains(e.target as Node)) return;
       closed.by = menu.anchor?.contains(e.target as Node) ? menu.anchor : null;
       closed.at = performance.now();
@@ -114,8 +152,8 @@ export function MenuHost() {
     item.run({ x: menu.x, y: menu.y });
   };
   return (
-    <div
-      key={`${menu.x},${menu.y},${menu.label}`} ref={ref} popover="manual" role="menu" aria-label={menu.label} className="ctl-menu"
+    <Popover
+      key={`${menu.x},${menu.y},${menu.label}`} ref={ref} popover="manual" role="menu" aria-label={menu.label} className="ctl-menu" close={close}
       onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}
     >
       {menu.items.map((item, i) => (
@@ -135,7 +173,7 @@ export function MenuHost() {
           )}
         </Fragment>
       ))}
-    </div>
+    </Popover>
   );
 }
 

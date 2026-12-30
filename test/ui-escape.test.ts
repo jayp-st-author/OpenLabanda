@@ -1,6 +1,7 @@
-/** Escape in the middle of a drag of notes, effects and controls: the song, undo and redo are as they were. */
+/** Escape during a drag, and closing one open thing at a time on a phone. */
+import { createElement } from 'react';
 import { beforeEach, expect, test } from 'vitest';
-import { closeAll, fire, refresh, show, type Stand } from './dock-kit.ts';
+import { attribute, closeAll, fire, focused, refresh, show, type Stand } from './dock-kit.ts';
 import { newMidiRegion, newProject, newTrack } from '../src/model/ops.ts';
 import { useStudio } from '../src/model/store.ts';
 import type { MidiRegion } from '../src/model/types.ts';
@@ -11,7 +12,11 @@ const { PianoRoll } = await import('../src/ui/dock/PianoRoll.tsx');
 const { toEffect } = await import('../src/ui/dock/chain.ts');
 const { KEYS, RULER } = await import('../src/ui/dock/rollDraw.ts');
 const { useRoll } = await import('../src/ui/dock/rollState.ts');
-const { Fader, Knob } = await import('../src/ui/controls.tsx');
+const { Dialog, Fader, Knob, MenuHost, openMenu } = await import('../src/ui/controls.tsx');
+const { TransportBar } = await import('../src/ui/TopBar.tsx');
+const { closeTopmost } = await import('../src/ui/App.tsx');
+const { useApp } = await import('../src/ui/song.ts');
+const { useNotes } = await import('../src/ui/notes.ts');
 const { edit, endGesture } = await import('../src/ui/actions.ts');
 const { useView } = await import('../src/ui/session.ts');
 
@@ -32,8 +37,61 @@ beforeEach(() => {
   studio().edit('Rename', (p) => ({ ...p, name: 'Later' }));
   studio().edit('Rename', (p) => ({ ...p, name: 'Latest' }));
   studio().undo();
-  useView.setState({ snapOn: true });
+  useView.setState({ size: 'wide', snapOn: true });
   useRoll.setState({ chosen: new Set(), pencil: false, fold: false, length: 0 });
+});
+
+test.each(['Escape', 'Escape inside', 'Close', 'outside tap', 'Back'])('More controls gives focus back after %s', (how) => {
+  useView.setState({ size: 'phone' });
+  const bar = show(TransportBar, {});
+  const button = bar.get('More controls');
+  const panel = bar.all('[role=dialog]').find((el) => attribute(el, 'id') === attribute(button, 'popoverTarget'))!;
+  // The stand-in page doesn't implement the browser's popover toggle events.
+  panel.hidePopover = () => fire(panel, 'onToggle', { newState: 'closed' });
+  button.focus();
+  fire(panel, 'onToggle', { newState: 'open' });
+  expect(attribute(button, 'aria-expanded')).toBe(true);
+  const close = bar.get('Close More controls');
+  if (how !== 'Escape') close.focus();
+  if (how.startsWith('Escape')) expect(escape()).toBe(true);
+  if (how === 'Close') fire(close, 'onClick');
+  if (how === 'Back') expect(closeTopmost()).toBe(true);
+  if (how === 'outside tap') {
+    expect(attribute(panel, 'className')).toBe('phone-sheet');
+    expect(fire(panel, 'onPointerDown')).toEqual({ prevented: true, stopped: true });
+    expect(attribute(button, 'aria-expanded')).toBe(true);
+    expect(fire(panel, 'onClick').stopped).toBe(true);
+  }
+  expect(attribute(button, 'aria-expanded')).toBe(false);
+  expect(focused.el).toBe(button);
+});
+
+test('Back closes a menu, its dialog, then the panels, and leaves the song alone', () => {
+  useApp.setState({ screen: 'studio' });
+  useView.setState({ dockOpen: true });
+  expect(closeTopmost()).toBe(false);
+  useView.setState({ size: 'phone' });
+  useNotes.setState({ open: true });
+  let busy = true;
+  const page = show(Dialog, { title: 'Settings', onClose() { if (!busy) page.close(); }, children: createElement(MenuHost) });
+  const dialog = page.all('dialog')[0]!;
+  dialog.addEventListener('cancel', () => fire(dialog, 'onCancel'));
+  openMenu({ x: 0, y: 0 }, [{ label: 'Choice', run() {} }]);
+  refresh();
+  expect(closeTopmost()).toBe(true);
+  refresh();
+  expect(page.find('Choice')).toBeUndefined();
+  expect(closeTopmost()).toBe(false);
+  expect(useNotes.getState().open).toBe(true);
+  busy = false;
+  expect(closeTopmost()).toBe(true);
+  expect(useNotes.getState().open).toBe(true);
+  expect(closeTopmost()).toBe(true);
+  expect(useNotes.getState().open).toBe(false);
+  expect(useView.getState().dockOpen).toBe(true);
+  expect(closeTopmost()).toBe(true);
+  expect(useView.getState().dockOpen).toBe(false);
+  expect(closeTopmost()).toBe(false);
 });
 
 test.each([['its middle', 0.75, 0, false], ['its end', 0.98, 0, false], ['a new one', 2, 0, true], ['its velocity', 0.5, 1, false]])('dragging a note by %s', (what, time, low, pencil) => {

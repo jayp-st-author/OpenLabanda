@@ -90,7 +90,17 @@ html[data-size='phone'] {
   .copy-field { flex-wrap: wrap; }
 }
 
-.together summary { cursor: pointer; padding: 10px 0; }
+.together summary, .online-copies summary { cursor: pointer; padding: 10px 0; min-height: 44px; }
+.match-row { padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; }
+.match-row[open] { padding-bottom: 8px; }
+.match-row > summary { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+.match-row > summary span:first-child { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.match-row > summary span:last-child { margin-left: auto; text-decoration: underline; }
+html[data-size='phone'] .home-main .notice.together:has(button) {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; max-height: none;
+  > .ctl-button { grid-column: 2; grid-row: 1; margin: 0; }
+  > details { grid-column: 1 / -1; }
+}
 .together details ul { max-height: 30vh; overflow: auto; padding-left: 20px; }
 .together .ctl-button { min-height: 44px; }
 

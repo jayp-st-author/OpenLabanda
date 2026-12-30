@@ -38,11 +38,19 @@ html[data-size='phone'] {
   .ctl-type { width: 84px; height: 44px; }
 
   /* Menus, panels and dialogs come from below, clear of the keyboard. */
+  .phone-sheet {
+    position: fixed; inset: 0 !important; width: auto; height: auto; max-width: none; max-height: none;
+    margin: 0; padding: 0; border: 0; overflow: hidden; background: #0c0a0959;
+  }
   .ctl-menu, .dock-pop {
     inset: auto 0 var(--keyboard, 0px) !important; width: auto; min-width: 0; max-width: none; max-height: calc(var(--room) - var(--up) - 48px);
     padding: 8px calc(8px + var(--right)) calc(8px + var(--down)) calc(8px + var(--left)); border-width: 1px 0 0; border-radius: 8px 8px 0 0;
   }
-  .dock-pop:popover-open { align-items: stretch; }
+  .phone-sheet > .dock-pop { display: flex; flex-direction: column; gap: 10px; align-items: stretch; white-space: normal; }
+  .dock-pop .ctl-button { white-space: normal; height: auto; overflow-wrap: anywhere; }
+  .dock-pop .ctl-button[aria-pressed='true'] { box-shadow: inset 4px 0 var(--lamp); }
+  .dock-pop .ctl-switch { max-width: 100%; }
+  .dock-pop .ctl-field, .dock-pop .ctl-select { min-width: 0; max-width: 100%; }
   .ctl-menu { max-height: min(70dvh, 560px); }
   .ctl-menu button { min-height: 44px; font-size: 15px; }
   .ctl-menu kbd { display: none; }
@@ -62,10 +70,11 @@ html[data-size='phone'] {
   /* Studio, upright: the song above, the thumb's things below. */
   .studio { grid-template: 'bar' auto 'main' minmax(0, 1fr) 'dock' auto 'foot' auto / minmax(0, 1fr); }
   .bar { grid-area: bar; height: auto; min-height: calc(48px + var(--up)); gap: 0; padding: var(--up) calc(2px + var(--right)) 0 calc(2px + var(--left)); }
-  .bar-song { position: relative; min-width: 0; }
+  .bar, .foot, .track-sheet-row { overflow-x: auto; }
+  .bar-song { position: relative; min-width: 108px; }
   .bar-home.ctl-icon { flex: none; width: 44px; margin-right: -8px; }
   .bar-name { height: 48px; padding: 0 8px 14px; font-size: 16px; }
-  .bar-save:not(.failed) { position: absolute; left: 44px; bottom: 5px; font-size: 12px; line-height: 1; pointer-events: none; }
+  .bar-save:not(.failed) { max-width: calc(100% - 44px); overflow: hidden; text-overflow: ellipsis; position: absolute; left: 44px; bottom: 5px; font-size: 12px; line-height: 1; pointer-events: none; }
   .bar-save.failed { flex: none; width: 82px; height: 44px; line-height: 1.15; white-space: normal; }
   .bar-mix .dock-pop-button { width: 66px; min-width: 0; height: 44px; line-height: 1.15; white-space: normal; text-align: center; }
   .bar-mix-about { max-width: none; }
@@ -81,9 +90,12 @@ html[data-size='phone'] {
   .bar-position span:first-child { flex: none; }
   @media (max-width: 359px) {
     .foot, .foot .bar-group { gap: 0; }
-    .foot { padding-inline: 2px; }
+    .foot { padding-inline: calc(2px + var(--left)) calc(2px + var(--right)); }
     .bar-position { width: 76px; padding: 0 6px; }
   }
+  .phone-heading { position: sticky; top: -8px; z-index: 2; display: flex; align-items: center; justify-content: space-between; background: var(--raised); }
+  .more summary { min-height: 44px; padding: 12px 0; border-top: 1px solid var(--line); cursor: pointer; font-weight: 600; }
+  .more details > .ctl-switch { display: flex; }
   .more .dock-row > .ctl-input { width: 84px !important; }
   .more-master .ctl-fader, .more-master .ctl-meter { width: 100%; }
   .more-master .ctl-value { align-self: flex-end; margin-top: -8px; }
@@ -95,17 +107,16 @@ html[data-size='phone'] {
 
   .lanes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
   .lanes > div { position: relative; }
-  .lane-name {
-    position: absolute; left: 0; display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 64px; height: 44px; padding: 0 12px 0 10px;
-    background: none; border: 0; border-left: 5px solid var(--track); font-size: 15px; font-weight: 500; pointer-events: auto;
-  }
-  .lane-name > span { padding-block: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lane-name.selected > span { text-decoration: underline; text-decoration-color: var(--lamp); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+  .lane-heading { position: absolute; inset-inline: 0; display: flex; height: 36px; pointer-events: auto; }
+  .lane-heading button { flex: none; min-width: 44px; height: 36px; border: 0; background: none; font-weight: 500; font-size: 15px; }
+  .lane-heading .lane-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-left: 5px solid var(--track); }
+  .lane-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lane-heading .selected { background: var(--raised); border-left-width: 10px; font-weight: 600; }
+  .lane-name.selected::before { content: ''; border: 5px solid transparent; border-left-color: currentColor; }
   .lane-name.muted > span { color: var(--dim); }
-  .lane-name b { padding: 0 4px; border: 1px solid var(--dim); border-radius: 3px; color: var(--dim); font-size: 11px; line-height: 14px; }
-  .lane-name b.on { background: var(--lamp); border-color: var(--lamp); color: var(--ink); }
+  .lane-heading [aria-pressed='true'] { background: var(--lamp); color: var(--ink); font-weight: 600; text-decoration: underline 2px; text-underline-offset: 4px; }
   .lane-armed { flex: none; color: var(--rec); }
-  .lane-level { position: absolute; left: 8px; width: 96px; }
+  .lane-level { position: absolute; bottom: 1px; pointer-events: none; left: 8px; width: 96px; }
   .lane-level .ctl-meter { height: 4px; }
   .lane-group { position: absolute; left: 0; right: 0; pointer-events: auto; }
   .lane-group .ctl-fader { display: none; }
@@ -113,7 +124,7 @@ html[data-size='phone'] {
   .lane-add { position: absolute; left: 8px; pointer-events: auto; }
 
   .clipbar {
-    position: absolute; left: calc(8px + var(--left)); right: calc(8px + var(--right)); bottom: 8px; width: fit-content; max-width: calc(100% - 16px); margin: 0 auto;
+    overflow-x: auto; position: absolute; left: calc(8px + var(--left)); right: calc(8px + var(--right)); bottom: 8px; width: fit-content; max-width: calc(100% - var(--left) - var(--right) - 16px); margin: 0 auto;
     align-items: center; background: var(--raised); border: 1px solid #5a5048; border-radius: 4px;
   }
   .clipbar.choosing { border-color: var(--lamp); }
@@ -126,9 +137,18 @@ html[data-size='phone'] {
   .dock-resize { display: none; }
   .dock-bar { flex: none; height: 50px; padding: 0 var(--right) 0 var(--left); border-bottom: 0; }
   .dock.open .dock-bar { border-top: 1px solid var(--line); }
-  .dock-bar [role='tablist'] { flex: 1; min-width: 0; }
-  .dock-bar [role='tab'] { flex: 1; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; padding: 0; border: 0; font-size: 12px; }
-  .dock-panel { height: min(46dvh, 400px) !important; padding: 0 var(--right) 0 var(--left); }
+  .dock-bar [role='tablist'] { flex: 1; min-width: 0; overflow: auto; }
+  .dock-bar [role='tab'] { flex: 1; flex-direction: column; justify-content: center; gap: 1px; min-width: 44px; padding: 0; border: 0; font-size: 12px; }
+  .studio:has(.dock.full) { grid-template-rows: auto 44px minmax(0, 1fr) auto; }
+  .studio:has(.dock.full) .clipbar { display: none; }
+  /* Keep the width measured for the ruler and follow mode. */
+  .studio:has(.dock.full) .tl-scroll { visibility: hidden; overflow: hidden; }
+  .dock.open { height: min(calc(50dvh + 50px), calc(var(--room) - var(--up) - var(--down) - 157px)); }
+  .dock.full { height: auto; }
+  .dock-panel { flex: 1; min-width: 0; padding: 0 var(--right) 0 var(--left); }
+  .panel-handle { order: 1; flex: none; display: grid; place-items: center; height: 44px; background: none; border: 0; touch-action: none; cursor: ns-resize; }
+  .panel-handle::before { content: ''; background: var(--dim); width: 48px; height: 5px; border-radius: 4px; }
+  .panel-handle:focus-visible { outline-offset: -3px; }
 
   .track-sheet { flex-direction: column; gap: 6px; height: 100%; padding: 8px 12px 16px; overflow: auto; }
   .track-sheet > *, .track-sheet section > * { flex: none; }
@@ -153,6 +173,25 @@ html[data-size='phone'] {
   .strip-sends { max-height: none; }
 
   .dock-tools { min-height: 52px; }
+  .dock-roll > .dock-tools, .dock-steps > .dock-tools, .dock-pitch > .dock-tools, .dock-effects > .dock-tools,
+  .dock-audio-head, .dock-audio-controls {
+    flex-wrap: nowrap; overflow-x: auto;
+  }
+  .dock-audio-head > .dock-analysis, .dock-audio-controls > *, .dock-analysis .dock-wrap > * { flex: none; }
+  .dock-analysis .dock-wrap, .dock-audio-head > .dock-analysis { flex-wrap: nowrap; overflow: visible; white-space: nowrap; }
+  .dock-audio-controls .dock-stack, .dock-audio-controls .dock-row { flex-flow: row nowrap; }
+  .dock-roll > .dock-tools { gap: 2px; padding: 2px; scrollbar-width: none; }
+  .dock-roll > .dock-tools .dock-gap { display: none; }
+  .dock-roll > .dock-tools > .ctl-select { width: clamp(66px, 21vw, 108px); padding-left: 2px; }
+  .dock-roll > .dock-tools > .dock-pop-button { padding: 0 4px; }
+  .dock-pop > .dock-wrap { align-items: center; }
+  .dock-pop > *, .dock-pop .dock-slots { flex-shrink: 0; max-width: 100%; }
+  .dock-pop .dock-choice { max-width: 100%; overflow-x: auto; }
+  .dock-empty { overflow-y: auto; justify-content: safe center; }
+  .dock-empty > * { flex: none; }
+  .dock-chain:has(> .dock-wrap) { flex-direction: column; overflow-y: auto; }
+  .dock-chain:has(> .dock-wrap) > * { flex: none; }
+  .dock-chain { overflow-y: auto; }
   .dock-effects .dock-tools { gap: 2px; padding-inline: 4px; }
   .dock-tools .dock-pop-button > svg:last-child { display: none; }
   .dock-push { flex: 1 0 0; }
@@ -173,14 +212,13 @@ html[data-size='phone'] {
   .dock-wave-zoom { top: auto; right: 36px; bottom: 6px; }
   .dock-handle::before { content: ''; position: absolute; inset: 0 -18px; }
   .dock-handle-fade-in::before, .dock-handle-fade-out::before { inset: -4px -18px -32px; }
-  /* One line that scrolls, so the steps keep their room. */
-  .dock-steps > .dock-tools { flex-wrap: nowrap; overflow-x: auto; }
   .dock-slot button { min-width: 44px; height: 44px; }
   .sounds-views button { height: 44px; }
   .dock-grid { --pads: 128px; --step: 36px; }
   .dock-grid-row { height: 44px; }
   .dock-sound { flex-direction: column; overflow: auto; }
-  .dock-picker { width: auto; height: 220px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .dock-picker-row > button:first-child { min-width: 0; height: auto; overflow-wrap: anywhere; }
+  .dock-picker { width: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .dock-instrument { flex: none; }
   .mastering { width: auto; }
 }
@@ -201,13 +239,19 @@ html[data-size='phone'][data-side] {
   .foot { gap: 2px; padding: var(--up) calc(2px + var(--right)) 0 2px; border-top: 0; border-bottom: 1px solid var(--line); }
   .bar-play.ctl-icon { height: 44px; }
   .studio-main { padding-right: 0; }
+  .studio:has(.dock.full) .studio-main { padding-right: var(--right); }
   .dock { flex-direction: row-reverse; border-top: 0; border-left: 1px solid var(--line); }
   .dock-bar { flex-direction: column; width: calc(56px + var(--right)); height: auto; padding: 0 var(--right) 0 0; }
   .dock.open .dock-bar { border-top: 0; border-left: 1px solid var(--line); }
   .dock-bar [role='tablist'] { flex-direction: column; width: 100%; min-height: 0; }
   .dock-bar [role='tab'] { min-height: 44px; }
   .dock-bar > .ctl-icon { display: none; }
-  .dock-panel { width: min(46vw, 380px); height: auto !important; padding: 0; }
+  .dock.open { width: calc(50vw + 56px + var(--right)); height: auto; }
+  .studio:has(.dock.full) { grid-template: 'bar foot' auto 'main main' 44px 'dock dock' minmax(0, 1fr) / minmax(0, 1fr) auto; }
+  .dock.full { width: auto; padding-left: var(--left); }
+  .dock-panel { padding: 0; }
+  .panel-handle { width: 44px; height: auto; cursor: ew-resize; }
+  .panel-handle::before { width: 5px; height: 48px; }
   .start { grid-template: minmax(100%, auto) / minmax(0, 5fr) minmax(0, 6fr); }
   .start-side { border-right: 1px solid var(--line); border-bottom: 0; }
 }
@@ -217,6 +261,8 @@ html[data-size='phone'][data-keyboard] {
   .dock-bar, .clipbar { display: none; }
   /* Not display: none, because the panel being typed in may have been opened from it. */
   .foot { height: 0; min-height: 0; padding-block: 0; border: 0; overflow: hidden; }
-  .dock-panel { height: calc((var(--room) - 48px) * .75) !important; }
+  .panel-handle { display: none; }
+  .dock.open { height: calc((var(--room) - 48px) * .75); }
+  .dock.full { height: auto; }
 }
-html[data-size='phone'][data-side][data-keyboard] .dock-panel { height: auto !important; }
+html[data-size='phone'][data-side][data-keyboard] .dock.open { height: auto; }

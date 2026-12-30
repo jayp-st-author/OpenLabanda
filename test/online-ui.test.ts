@@ -70,6 +70,28 @@ it('another account ends what goes on for the one before at once, also while nob
   off();
 });
 
+it('on a phone each match opens from one More row and earlier copies follow the songs', async () => {
+  useView.setState({ size: 'phone' });
+  useQueue.setState({ people: [{ ...BEN, same: ['One', 'Two'], agreed: false }] });
+  try {
+    const page = show(Home, { openFiles() {} });
+    await settle();
+    const song = { id: 's', role: 'editor' as const, name: 'Together', owner: 'Ben', at };
+    useOnline.setState({ songs: [song, { ...song, id: 'p', name: 'Earlier', role: 'owner', folded: true }] });
+    await vi.waitFor(() => { refresh(); expect(page.find('Copies from before joining (1)')).toBeDefined(); });
+    const match = page.get('Work together').closest('details');
+    expect(match?.children[0]?.words).toMatch(/Ben Oh.*2 BandLab songs.*More/);
+    expect(match?.matches('details[open]')).toBe(false);
+    expect(page.get('Keep apart').closest('details')).toBe(match);
+    expect(page.get('Songs').words).toContain('Together');
+    expect(page.get('Songs').words).not.toContain('Earlier');
+    expect(page.get('Copies from before joining (1)').closest('details')?.words).toContain('Earlier');
+  } finally {
+    useQueue.setState({ people: [] });
+    useView.setState({ size: 'wide' });
+  }
+});
+
 it('the online songs are listed even when the invitations can\'t be read', async () => {
   const { refreshLists } = await import('../src/ui/online/session.ts');
   const { songs, bands, invites } = useOnline.getState();

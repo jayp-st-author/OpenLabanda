@@ -86,7 +86,7 @@ export function OnlineSongs({ band }: { band?: string }) {
   const copies = songs.filter((s) => s.folded);
   return !copies.length || band ? rows(songs) : <>
     {rows(songs.filter((s) => !s.folded))}
-    <details><summary>Copies from before joining ({copies.length})</summary>{rows(copies)}</details>
+    <details className="online-copies"><summary>Copies from before joining ({copies.length})</summary>{rows(copies)}</details>
   </>;
 }
 

@@ -9,6 +9,7 @@ import { fallbackInstrument, instrumentById } from '../../instruments/registry.t
 import { edit, endGesture } from '../actions.ts';
 import { noteOff, noteOn, onFrame, player, syncPlayer, transport, useTransportState, useView } from '../session.ts';
 import { Icon, type IconName } from '../icons.tsx';
+import { Popover } from '../overlays.tsx';
 import { editChain } from './chain.ts';
 import { putNotes, toContent } from './noteEdits.ts';
 
@@ -142,6 +143,10 @@ export function Pop({ label, icon, children, title, on, bare }: {
   const panel = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const close = () => {
+    panel.current?.hidePopover();
+    if (useView.getState().size === 'phone') button.current?.focus({ preventScroll: true });
+  };
   const place = () => {
     const el = panel.current!;
     const box = button.current!.getBoundingClientRect();
@@ -164,14 +169,27 @@ export function Pop({ label, icon, children, title, on, bare }: {
       >
         {icon && <Icon name={icon} />}{!bare && <>{label}<Icon name="chevron" size={12} /></>}
       </button>
-      <div
-        ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dock-pop"
-        onToggle={(e) => setOpen(e.newState === 'open')}
+      <Popover
+        ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dock-pop" close={close}
+        onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.newState === 'open'); }}
       >
-        {open && (typeof children === 'function' ? children(() => panel.current?.hidePopover()) : children)}
-      </div>
+        {open && (typeof children === 'function' ? children(close) : children)}
+      </Popover>
     </>
   );
+}
+
+/** A single row above the editor on a phone. Keep the same controls and tab order inside More. */
+export function MoreTools({ children }: { children: ReactNode }) {
+  const phone = useView((v) => v.size === 'phone');
+  return phone ? (
+    <Pop bare icon="more" label="More">{(close) => (
+      <>
+        <div className="phone-heading"><h3>More</h3><button type="button" className="ctl-button" onClick={close}>Done</button></div>
+        <div className="dock-wrap">{children}</div>
+      </>
+    )}</Pop>
+  ) : children;
 }
 
 export const Empty = ({ children }: { children: ReactNode }) => <div className="dock-empty">{children}</div>;

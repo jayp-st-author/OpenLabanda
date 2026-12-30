@@ -41,6 +41,7 @@ function restText(rest: Rest, left: number): string {
 }
 
 export function Together({ account = false }: { account?: boolean }) {
+  const compact = useView((v) => v.size === 'phone') && !account;
   const matches = useQueue((s) => s.people);
   const [all, show] = useState(false);
   const people = matches.filter((p) => account || (p.answer !== false && !p.agreed));
@@ -51,8 +52,8 @@ export function Together({ account = false }: { account?: boolean }) {
         <h3>Matching BandLab songs</h3>
         <p>Keep apart applies to songs that come later. Songs already shared stay shared. The owner can take someone out in the Share window.</p>
       </>}
-      {people.slice(0, account || all ? undefined : 3).map(({ id, name, handle, same, answer, agreed }) => (
-        <div className={account ? 'online-text' : 'notice library-line online-text'} key={id} role="group" aria-label={name}>
+      {people.slice(0, account || all ? undefined : 3).map(({ id, name, handle, same, answer, agreed }) => {
+        const content = <>
           <span>{name}{handle && ` (@${handle})`} has {same.length === 1 ? 'one of the same songs' : `${same.length} of the same songs`} from BandLab. </span>
           {answer === undefined && <span>Work on them together? Each becomes one song that you can both edit, also those you bring over later. Your own copy is kept.</span>}
           {answer === true && <span role="status">{agreed ? 'Working together.' : `Waiting for ${name} to agree.`}</span>}
@@ -60,8 +61,16 @@ export function Together({ account = false }: { account?: boolean }) {
           <details><summary>Song names</summary><ul>{same.map((title, i) => <li key={i}>{title}</li>)}</ul></details>
           {answer !== true && <Button onClick={() => run(answerMatch(id, true))}>Work together</Button>}{' '}
           {answer !== false && <Button onClick={() => run(answerMatch(id, false))}>Keep apart</Button>}
-        </div>
-      ))}
+        </>;
+        return compact ? (
+          <details key={id} className="match-row online-text">
+            <summary><span>{name}</span><span>{answer ? 'Waiting for agreement' : plural(same.length, 'BandLab song')}</span><span>More</span></summary>
+            {content}
+          </details>
+        ) : (
+          <div className={account ? 'online-text' : 'notice library-line online-text'} key={id} role="group" aria-label={name}>{content}</div>
+        );
+      })}
       {!account && !all && people.length > 3 && <Button onClick={() => show(true)}>Show all</Button>}
     </section>
   );
@@ -72,6 +81,7 @@ export function UploadLine({ songs, refresh }: { songs: unknown; refresh?: () =>
   useOnline((s) => s.me);
   const { choice: { on, told, paused }, all, waiting, free, failed, rest } = useQueue();
   useEffect(stir, [songs]);
+  const phone = useView((v) => v.size === 'phone');
   const results = useQueue((s) => s.results);
   useEffect(() => { if (results.length) refresh?.(); }, [results, refresh]);
   const left = waiting.size;
@@ -94,6 +104,7 @@ export function UploadLine({ songs, refresh }: { songs: unknown; refresh?: () =>
     <>
       <Together />
       {results.map(({ id, name, joined, separate, apart, keys }) => {
+        const fold = phone || keys.length > 5;
         const names = <>
           {!!joined.length && <p>{joined.join(', ')}</p>}
           {!!separate.length && <p>Some changes didn't fit together, so your own copy stays beside the shared song: {separate.map((x) => `"${x} (my version)"`).join(', ')}.</p>}
@@ -104,9 +115,9 @@ export function UploadLine({ songs, refresh }: { songs: unknown; refresh?: () =>
             <div role="status">
               {!!joined.length && `You joined ${plural(joined.length, 'song')} with ${name}. `}
               {!!apart.length && `${plural(apart.length, 'song')} with ${name} stayed apart because other people are in both copies. `}
-              {keys.length > 5 && !!separate.length && `You also kept ${plural(separate.length, 'copy', 'copies')} of your own.`}
+              {fold && !!separate.length && `You also kept ${plural(separate.length, 'copy', 'copies')} of your own.`}
             </div>
-            {keys.length > 5 ? <details><summary>Song names</summary>{names}</details> : names}
+            {fold ? <details><summary>Song names</summary>{names}</details> : names}
             <Button onClick={() => closeResult(keys)}>Close</Button>
           </div>
         );

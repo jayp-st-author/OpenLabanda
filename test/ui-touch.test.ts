@@ -25,10 +25,48 @@ beforeEach(() => {
   p = addTrack(addTrack(p, newTrack('audio', 'Vocals')), newTrack('audio', 'Guitar'));
   p = addRegion(p, p.tracks[0]!.id, newAudioRegion('a', 1, 4, 'Verse'));
   studio().open(p);
-  useView.setState({ size: 'phone', pps: 100, scrollX: 0, scrollY: 0, snap: '1/4', snapOn: true, automation: false, rowScale: 1, choosing: false });
+  useView.setState({ size: 'phone', pps: 100, scrollX: 0, scrollY: 0, snap: '1/4', snapOn: true, automation: false, rowScale: 1, choosing: false, velocityLane: false });
   transport.seek(0);
 });
 afterEach(closeAll);
+
+it('keeps the clip stop separate and shares the other stop across tabs and orientations', async () => {
+  const { DockFrame } = await import('../src/ui/DockFrame.tsx');
+  useView.setState({ dockOpen: true, dockTab: 'clip', side: false, clipFull: false, panelFull: false });
+  const page = show(DockFrame, {});
+  const height = () => page.get('Panel height');
+  expect(attribute(height(), 'aria-valuetext')).toBe('Half');
+  fire(height(), 'onClick');
+  expect(attribute(height(), 'aria-valuetext')).toBe('Full');
+  fire(page.get('Track'), 'onClick');
+  expect(attribute(height(), 'aria-valuetext')).toBe('Half');
+  press(height(), 'ArrowUp');
+  useView.setState({ side: true, dockTab: 'sound' });
+  refresh();
+  const width = page.get('Panel width');
+  expect(attribute(width, 'aria-valuetext')).toBe('Full');
+  fire(width, 'onPointerDown', touch(100));
+  fire(width, 'onPointerUp', touch(200));
+  fire(width, 'onClick', { detail: 1 });
+  expect(attribute(width, 'aria-valuetext')).toBe('Half');
+  press(width, 'ArrowRight');
+  expect(useView.getState().dockOpen).toBe(false);
+  expect(useView.getState().clipFull).toBe(true);
+  useView.setState({ side: false, clipFull: false });
+});
+
+it('mutes and solos from the name row without opening a panel', async () => {
+  const { Lanes } = await import('../src/ui/phone/Lanes.tsx');
+  const page = show(Lanes, {});
+  for (const label of ['Mute Guitar', 'Solo Guitar']) {
+    fire(page.get(label), 'onClick');
+    expect(attribute(page.get(label), 'aria-pressed')).toBe(true);
+  }
+  expect(useView.getState().dockOpen).toBe(false);
+  fire(page.get(/Guitar.*Open the track/), 'onClick');
+  expect(useView.getState()).toMatchObject({ dockTab: 'track', dockOpen: true });
+  expect(studio().selection.trackId).toBe(studio().project.tracks[1]!.id);
+});
 
 const canvas = () => show(Timeline, {}).all('canvas')[1]!;
 const touch = (x: number, y = NAME_HEIGHT + 45, more = {}) => ({ pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, ...more });
@@ -223,11 +261,15 @@ it('offers the desktop stretch tool and every grid size in the phone controls', 
   const { SNAP_DIVISIONS } = await import('../src/ui/grid.ts');
   const shown = show(TransportBar, {});
   fire(shown.all('[role="dialog"]')[0]!, 'onToggle', { newState: 'open' });
+  expect(shown.get('Close More controls')).toBeDefined();
+  expect(shown.all('summary').map((el) => el.words)).toEqual(['Metronome: off', 'Grid: 1/4', 'View: automation off, follow on']);
+  expect(shown.all('details').every((el) => !attribute(el, 'open'))).toBe(true);
   const grid = shown.get('Grid');
   expect(grid.children.map((option) => attribute(option, 'value'))).toEqual(SNAP_DIVISIONS.map((d) => d.value));
   grid.value = '1/16';
   fire(grid, 'onChange');
   expect(useView.getState().snap).toBe('1/16');
+  expect(shown.get('Grid: 1/16')).toBeDefined();
   fire(shown.get('Stretch clips by their edges'), 'onClick');
   expect(useView.getState().tool).toBe('stretch');
   fire(shown.get('Stretch clips by their edges'), 'onClick');
@@ -240,6 +282,28 @@ it.each(['instrument', 'drums'] as const)('loops a clip with notes from the Clip
   studio().open(addRegion(addTrack(studio().project, track), track.id, clip));
   studio().selectRegions([clip.id], track.id);
   const shown = show(uiDock, { tab: 'clip' as const, onTab: () => {} });
+  expect(shown.find('Loop')).toBeUndefined();
+  const more = shown.get('More');
+  expect(attribute(more, 'popoverTarget')).toBeDefined();
+  const tools = shown.all('[role="dialog"]').find((el) => attribute(el, 'id') === attribute(more, 'popoverTarget'))!;
+  tools.hidePopover = () => fire(tools, 'onToggle', { newState: 'closed' });
+  fire(tools, 'onToggle', { newState: 'open' });
+  if (kind === 'instrument') {
+    for (const label of ['Change', 'Chords', 'Arpeggiate', 'Scale', 'List view', 'Show only rows with notes', 'Zoom in', 'Zoom out', 'Velocities']) expect(shown.get(label)).toBeDefined();
+    const panel = shown.get('List view');
+    panel.hidePopover = () => fire(panel, 'onToggle', { newState: 'closed' });
+    fire(panel, 'onToggle', { newState: 'open' });
+    expect(panel.words).toContain('velocity 100 %');
+    expect(fire(panel, 'onClick').stopped).toBe(true);
+    expect(panel.words).not.toContain('velocity 100 %');
+    fire(panel, 'onToggle', { newState: 'open' });
+    window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
+    refresh();
+    expect(panel.words).not.toContain('velocity 100 %');
+    expect(attribute(more, 'aria-expanded')).toBe(true);
+    fire(shown.get('Velocities'), 'onClick');
+    expect(useView.getState().velocityLane).toBe(true);
+  }
   fire(shown.get('Loop'), 'onClick');
   let now = studio().project.tracks.at(-1)!.regions[0]!;
   expect(now).toMatchObject({ loopLength: 2, duration: 4 });
@@ -351,4 +415,66 @@ it('Escape lets go of a track that is dragged by its grip', () => {
   expect([names(), studio().past.length]).toEqual([['Vocals', 'Guitar'], 0]);
   drag(false);
   expect([names(), studio().past.length]).toEqual([['Guitar', 'Vocals'], 1]);
+});
+
+it('puts this song first and opens recent songs from one line', async () => {
+  const { TopBar } = await import('../src/ui/TopBar.tsx');
+  const { db } = await import('../src/ui/session.ts');
+  const { MenuHost } = await import('../src/ui/controls.tsx');
+  const list = vi.spyOn(db, 'list').mockResolvedValue([{ id: 'other', name: 'Earlier', savedAt: 1 }]);
+  try {
+    const bar = show(TopBar, { openFiles() {} });
+    const menu = show(MenuHost, {});
+    await Promise.resolve();
+    fire(bar.get(/Song menu,/), 'onClick');
+    const names = menu.all('span').filter((el) => attribute(el, 'className') === 'ctl-menu-text').map((el) => el.words);
+    expect(names.slice(0, 5)).toEqual(['Rename', 'Save version', 'Version history', 'Duplicate', 'Lyrics and notes']);
+    expect(menu.text()).toMatch(/New song.*Open….*Recent songs/);
+    expect(menu.find('Earlier')).toBeUndefined();
+    fire(menu.get('Recent songs'), 'onClick');
+    expect(menu.get('Earlier')).toBeDefined();
+    const sheet = menu.all('[role=menu]')[0]!;
+    expect(attribute(sheet, 'className')).toBe('phone-sheet');
+    expect(fire(sheet, 'onPointerDown').stopped).toBe(true);
+    expect(menu.get('Earlier')).toBeDefined();
+    expect(fire(sheet, 'onClick').stopped).toBe(true);
+    expect(menu.all('[role=menu]')).toHaveLength(0);
+  } finally { list.mockRestore(); }
+});
+
+it('creates a clip at the playhead and cancels the first pencil stroke when pinching', async () => {
+  const { useRoll } = await import('../src/ui/dock/rollState.ts');
+  const track = newTrack('instrument', 'Keys');
+  studio().open(addTrack(studio().project, track));
+  studio().selectTrack(track.id);
+  transport.seek(4);
+  const page = show(uiDock, { tab: 'clip' as const, onTab() {} });
+  expect(page.text()).toContain('double-tap');
+  fire(page.get('New clip here'), 'onClick');
+  expect(studio().project.tracks.at(-1)!.regions[0]!.start).toBe(4);
+  expect(page.text()).not.toMatch(/click/i);
+  for (const name of ['Choose and move notes', 'Draw notes', 'Snap to grid', 'Grid', 'Quantize', 'More']) expect(page.get(name)).toBeDefined();
+  fire(page.get('Draw notes'), 'onClick');
+  const el = page.all('canvas')[0]!;
+  const initial = useRoll.getState().pps;
+  fire(el, 'onPointerDown', touch(100, 100));
+  fire(el, 'onPointerDown', touch(200, 100, { pointerId: 2 }));
+  fire(el, 'onPointerMove', touch(300, 100, { pointerId: 2 }));
+  fire(el, 'onPointerUp', touch(300, 100, { pointerId: 2 }));
+  fire(el, 'onPointerUp', touch(100, 100));
+  expect(useRoll.getState().pps).toBe(initial * 2);
+  expect(studio().past.map((s) => s.label)).toEqual(['Add clip']);
+});
+
+it.each(['audio', 'instrument', 'drums'] as const)('offers five undoable presets for %s', (kind) => {
+  const track = newTrack(kind, 'Part');
+  studio().open(addTrack(studio().project, track));
+  studio().selectTrack(track.id);
+  const page = show(uiDock, { tab: 'effects' as const, onTab() {} });
+  const group = page.get(({ audio: 'Vocals', instrument: 'Keys', drums: 'Drums' })[kind] + ' presets');
+  expect(group.children).toHaveLength(5);
+  fire(group.children[0]!, 'onClick');
+  expect(studio().project.tracks.at(-1)!.effects.length).toBeGreaterThan(0);
+  studio().undo();
+  expect(studio().project.tracks.at(-1)!.effects).toHaveLength(0);
 });
