@@ -688,6 +688,16 @@ test('two imports with different ids join as one song with both changes, without
     await expect.poll(() => t.run((x) => x.queue.useQueue.getState().people.map((p) => p.id)), wait).toContain(person);
     await t.run((x) => x.queue.answerMatch(person, true));
   };
+  const away = await at(new Computer(studio));
+  await away.run((x) => x.auth.signIn(ben.email, ben.password));
+  await expect.poll(() => me(away)?.name, wait).toBe(ben.name);
+  const privateSong = await second.run(async (x) => (await x.keep.keep.links())[0]!.song);
+  await away.run((x) => x.room.openOnline(privateSong));
+  await expect.poll(() => room(away)?.line, wait).toBe('online');
+  away.line.cut();
+  await expect.poll(() => room(away)?.line, wait).not.toBe('online');
+  edit(away, 'Write offline', (p) => ({ ...p, notes: 'Only here' }));
+  await expect.poll(async () => (await kept(away))[0]?.shown.notes, wait).toBe('Only here');
   await agree(first, second);
   const before = bucket.downloaded;
   await agree(second, first);
@@ -701,6 +711,11 @@ test('two imports with different ids join as one song with both changes, without
   await settled(first, second);
   expect(shared(first).tracks).toEqual(shared(second).tracks);
   expect(bucket.downloaded).toBe(before);
+  expect((await first.run((x) => x.songs.versions(song))).filter((v) => v.name).map((v) => v.name)).toEqual(["Before Ben's changes were joined"]);
+  away.line.join();
+  await expect.poll(() => room(away), wait).toBeNull();
+  await expect.poll(() => away.run(async (x) => (await x.studio.db.load(shared(away).id)).notes), wait).toBe('Only here');
+  away.kill();
   first.kill();
   second.kill();
 }, 90_000);

@@ -30,9 +30,39 @@ it('matches the original ids by position and carries only changes, even on the s
 it('does not guess without comparable originals, and sends a newer revision only over an untouched song', () => {
   const a = song(), b = song(), newer = song('next', 2);
   expect(joining({ ...a, exactMix: null }, b).separate).toBe(true);
-  expect(joining({ ...a, exactMix: { ...a.exactMix!, untouched: addTrack(a.exactMix!.untouched!, newTrack('audio', 'Voice')) } }, b).separate).toBe(true);
+  expect(joining({ ...a, exactMix: { ...a.exactMix!, untouched: addTrack(a.exactMix!.untouched!, newTrack('audio', 'Voice')) } }, { ...b, notes: 'changed' }).separate).toBe(true);
   expect(joining({ ...a, notes: 'mine' }, newer).separate).toBe(true);
   expect(joining(a, newer).changes).toEqual([]);
   expect(joining(newer, { ...a, notes: 'old' }).separate).toBe(true);
   expect(applyBatch(a, joining(newer, a).changes)?.origin?.revisionId).toBe('next');
+});
+
+it('keeps both when the track a change needs has gone, but accepts a change already there', () => {
+  const a = song(), b = song();
+  const pan = (p: Project) => ({ ...p, tracks: [{ ...p.tracks[0]!, pan: 0.7 }] });
+  expect(joining(pan(a), { ...b, tracks: [] }).separate).toBe(true);
+  expect(joining(pan(a), pan(b)).separate).toBe(false);
+});
+
+it('different importer shapes only need two copies if both were edited', () => {
+  const a = song(), b = song();
+  const extra = newTrack('audio', 'More');
+  const other = { ...addTrack(b, extra), exactMix: { ...b.exactMix!, untouched: addTrack(b.exactMix!.untouched!, extra) } };
+  expect(joining(a, { ...other, notes: 'theirs' })).toMatchObject({ changes: [], separate: false });
+  expect(applyBatch(other, joining({ ...a, notes: 'mine' }, other).changes)?.notes).toBe('mine');
+  expect(joining({ ...a, notes: 'mine' }, { ...other, notes: 'theirs' }).separate).toBe(true);
+});
+
+it('keeps take families together and rejects different empty automation lanes', () => {
+  const a = song(), b = song();
+  const from = a.exactMix!.assetId, to = b.exactMix!.assetId;
+  const tail = '-2-' + crypto.randomUUID();
+  const take = 'take-' + from + tail, expected = 'take-' + to + tail;
+  const mine = { ...a, assets: { [from]: { ...a.assets[from]!, takeAt: 0 }, [take]: { ...a.assets[from]!, id: take, takeAt: 1 } } };
+  const plan = joining(mine, b);
+  expect(applyBatch(b, plan.changes)?.assets[expected]?.id).toBe(expected);
+  expect(plan.files.get(take)).toBe(expected);
+  a.exactMix!.untouched!.tracks[0]!.automation = { volume: [] };
+  b.exactMix!.untouched!.tracks[0]!.automation = { pan: [] };
+  expect(joining({ ...a, notes: 'a' }, { ...b, notes: 'b' }).separate).toBe(true);
 });

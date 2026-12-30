@@ -1,7 +1,7 @@
 import { fingerprint, isAsImported, isFrozen, withOriginals } from '../model/ops.ts';
 import type { Project } from '../model/types.ts';
 import { applyBatch } from './batch.ts';
-import { diff, type Change } from './changes.ts';
+import { diff, reached, type Change } from './changes.ts';
 
 /** The import gives even two reads of the same file different ids. Require a one-to-one correspondence. */
 function idsOf(a: Project, b: Project): Map<string, string> | null {
@@ -19,7 +19,8 @@ function idsOf(a: Project, b: Project): Map<string, string> | null {
     if (Array.isArray(x)) return Array.isArray(y) && x.length === y.length && x.every((v, i) => pair(v, y[i]));
     if (!x || typeof x !== 'object') return typeof x === typeof y && (x === null ? y === null : !['type', 'kind'].includes(key) || x === y);
     if (!y || typeof y !== 'object' || Array.isArray(y)) return false;
-    if (key === 'assets' || key === 'automation') return pair(Object.values(x), Object.values(y));
+    if (key === 'assets') return pair(Object.values(x), Object.values(y));
+    if (key === 'automation') return Object.keys(x).length === Object.keys(y).length;
     const other = y as Record<string, unknown>;
     return Object.keys(x).length === Object.keys(y).length && Object.entries(x).every(([k, v]) => Object.hasOwn(y, k) && pair(v, other[k], k));
   }
@@ -41,32 +42,47 @@ function mapped(project: Project, ids: Map<string, string>): Project {
 }
 
 export interface Joining { changes: Change[]; files: Map<string, string>; separate: boolean }
-const unchanged = (p: Project) => isAsImported(p) && p.name === p.exactMix?.untouched?.name;
+
+/** Never turn an ignored edit into permission to discard the source. */
+export function merged(project: Project, changes: Change[]): Project | null {
+  const after = applyBatch(project, changes);
+  return after && changes.every((c) => reached(after, c)) ? after : null;
+}
 
 /** Keep the shared mix, import report and measured rest. Only the difference since import is ours. */
-export function joining(mine: Project, theirs: Project): Joining {
+export function joining(mine: Project, theirs: Project, free = false): Joining {
   const separate = { changes: [], files: new Map<string, string>(), separate: true };
   const a = mine.exactMix?.untouched;
   const b = theirs.exactMix?.untouched;
-  if (!a || !b || !mine.origin?.revisionId || !theirs.origin?.revisionId) return separate;
+  const unchanged = { ...separate, separate: false };
+  const replace = () => {
+    const changes = diff(theirs, { ...mine, id: theirs.id });
+    return merged(theirs, changes) ? { ...unchanged, changes } : separate;
+  };
+  if (!mine.origin?.revisionId || !theirs.origin?.revisionId) return separate;
   if (mine.origin.revisionId !== theirs.origin.revisionId) {
     const newer = Date.parse(mine.origin.modifiedAt ?? '') > Date.parse(theirs.origin.modifiedAt ?? '');
-    if (newer && unchanged(theirs)) {
-      const changes = diff(theirs, { ...mine, id: theirs.id });
-      return applyBatch(theirs, changes) ? { ...separate, separate: false, changes } : separate;
-    }
-    return !newer && unchanged(mine) ? { ...separate, separate: false } : separate;
+    if (newer && isAsImported(theirs)) return replace();
+    return !newer && (free || isAsImported(mine)) ? unchanged : separate;
   }
+  const different = () => free || isAsImported(mine) ? unchanged : isAsImported(theirs) ? replace() : separate;
+  if (!a || !b) return free ? unchanged : separate;
   const ids = idsOf(a, b);
-  if (!ids) return separate;
-  const files = new Map(Object.keys(a.assets).map((key) => [key, ids.get(key)!]));
+  if (!ids) return different();
+  for (const key of Object.keys(mine.assets)) {
+    if (key.startsWith('take-') && !ids.has(key)) ids.set(key, key.replace(/^take-([0-9a-f-]{36})-(\d+)(?:-([0-9a-f-]{36}))?$/, (_, family, n, recording) =>
+      `take-${ids.get(family) ?? family}-${n}${recording ? `-${ids.get(recording) ?? recording}` : ''}`));
+  }
+  const files = new Map(Object.keys(mine.assets).filter((k) => ids.has(k)).map((key) => [key, ids.get(key)!]));
   const before = withOriginals({ ...b, id: theirs.id, exactMix: theirs.exactMix });
   const translate = (p: Project) => {
     const next = mapped(withOriginals({ ...p, exactMix: mine.exactMix }), ids);
     return { ...next, id: theirs.id, origin: b.origin, exactMix: theirs.exactMix, cover: undefined };
   };
   // Positional matches must also agree on what each clip plays and what each lane controls.
-  if (diff(before, translate(a)).length) return separate;
+  const original = translate(a);
+  const lanes = (p: Project) => p.tracks.map((t) => [Object.keys(t.automation).sort(), Object.keys(t.exact?.was?.automation ?? {}).sort()]);
+  if (JSON.stringify(lanes(before)) !== JSON.stringify(lanes(original)) || diff(before, original).length) return different();
   const after = translate(mine);
   if (mine.exactMix?.rest) delete after.assets[mine.exactMix.rest.assetId];
   after.tracks = after.tracks.map((t, i) => {
@@ -74,5 +90,5 @@ export function joining(mine: Project, theirs: Project): Joining {
     return isFrozen(t) && old.exact?.of === fingerprint(mine, old) ? { ...t, exact: { ...t.exact!, of: fingerprint(after, t) } } : t;
   });
   const changes = diff(before, after);
-  return applyBatch(theirs, changes) ? { changes, files, separate: false } : separate;
+  return merged(theirs, changes) ? { changes, files, separate: false } : separate;
 }

@@ -5,10 +5,11 @@ import { Button, Switch } from '../controls.tsx';
 import { formatClock, formatSize, plural } from '../format.ts';
 import { useView } from '../session.ts';
 import { toast } from '../toast.ts';
-import { answerFree, answerMatch, choice, type Rest, stir, useQueue, who } from './queue.ts';
+import { answerFree, answerMatch, choice, closeResult, type Rest, stir, useQueue, who } from './queue.ts';
 import { useOnline } from './state.ts';
 
-const PRIVATE = 'Only you can open them until you share one. People with matching songs can see your studio name and username. You can agree to share matching songs together.';
+const PRIVATE = 'Only you can open them until you share one.';
+const MATCHING = 'People with matching songs can see your studio name and username. Songs are shared when you both agree.';
 /** How long the line says what is about to happen before anything is sent, in ms. */
 const NOTICE = 20_000;
 
@@ -25,7 +26,7 @@ export function KeepBandlabOnline() {
   return (
     <div>
       <Switch label="Keep my BandLab songs online too" checked={on} onChange={(to) => choice({ on: to, paused: false })} />
-      <p className="dim">{PRIVATE}</p>
+      <p className="dim">{PRIVATE} {MATCHING}</p>
     </div>
   );
 }
@@ -53,7 +54,7 @@ export function Together({ account = false }: { account?: boolean }) {
       {people.slice(0, account || all ? undefined : 3).map(({ id, name, handle, same, answer, agreed }) => (
         <div className={account ? 'online-text' : 'notice library-line online-text'} key={id} role="group" aria-label={name}>
           <span>{name}{handle && ` (@${handle})`} has {same.length === 1 ? 'one of the same songs' : `${same.length} of the same songs`} from BandLab. </span>
-          {answer === undefined && <span>Work on them together? Each of them then becomes one song for both of you. What either of you changed stays. This includes matching songs you bring over later.</span>}
+          {answer === undefined && <span>Work on them together? Each of them then becomes one song for both of you. What either of you changed stays. This includes matching songs you bring over later. {MATCHING}</span>}
           {answer === true && <span role="status">{agreed ? 'Working together.' : `Waiting for ${name} to agree.`}</span>}
           {answer === false && 'Kept apart.'}
           <details><summary>Song names</summary><ul>{same.map((title, i) => <li key={i}>{title}</li>)}</ul></details>
@@ -92,13 +93,24 @@ export function UploadLine({ songs, refresh }: { songs: unknown; refresh?: () =>
   return (
     <>
       <Together />
-      {results.map(({ id, name, joined, separate, apart }) => (
-        <p className="notice library-line online-text" role="status" key={id}>
-          {!!joined.length && `You joined ${plural(joined.length, 'song')} with ${name}. `}
-          {!!separate.length && `These copies could not be compared and stay here beside the shared songs as ${separate.map((x) => `"${x} (my version)"`).join(', ')}. `}
-          {!!apart.length && `${apart.join(', ')} stayed apart because other people are in both copies.`}
-        </p>
-      ))}
+      {results.map(({ id, name, joined, separate, apart, keys }) => {
+        const names = <>
+          {!!joined.length && <p>{joined.join(', ')}</p>}
+          {!!separate.length && <p>These copies could not be merged safely and stay beside the shared songs as {separate.map((x) => `"${x} (my version)"`).join(', ')}.</p>}
+          {!!apart.length && <p>{apart.join(', ')}</p>}
+        </>;
+        return (
+          <div className="notice library-line online-text together" key={id}>
+            <div role="status">
+              {!!joined.length && `You joined ${plural(joined.length, 'song')} with ${name}. `}
+              {!!apart.length && `${plural(apart.length, 'song')} with ${name} stayed apart because other people are in both copies. `}
+              {keys.length > 5 && !!separate.length && `You also kept ${plural(separate.length, 'copy', 'copies')} of your own.`}
+            </div>
+            {keys.length > 5 ? <details><summary>Song names</summary>{names}</details> : names}
+            <Button onClick={() => closeResult(keys)}>Close</Button>
+          </div>
+        );
+      })}
       {isNew && (
         <p className="notice library-line" role="status">
           Your songs from BandLab go online into your account too, so that you have them on your other devices. {PRIVATE}{' '}

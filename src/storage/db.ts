@@ -23,7 +23,7 @@ export interface ProjectInfo {
   /** When it first was in this browser. Like `about`, songs from before the Library had them get theirs from `fillAbout`. */
   createdAt?: number;
   about?: SongAbout;
-  /** Somebody made it with Duplicate. */
+  /** Somebody made it with Duplicate, or it stayed separate after a join. */
   copy?: true;
   /** From BandLab: whose account it goes online into by itself. Empty: it stays here. Absent: nobody was signed in when it came. */
   whose?: string;
@@ -394,11 +394,11 @@ export class ProjectDb {
     return info.savedAt;
   }
 
-  async rename(id: Id, name: string): Promise<void> {
+  async rename(id: Id, name: string, separate = false): Promise<void> {
     await this.transact('readwrite', async (s) => {
       const [info, project] = await Promise.all([result(s('info').get(id)), result(s('projects').get(id))]) as [Info?, Project?];
       if (!info || !project) throw gone();
-      s('info').put({ ...info, name }, id);
+      s('info').put({ ...info, name, ...(separate && { copy: true }) }, id);
       s('projects').put({ ...project, name }, id);
     });
   }
@@ -583,18 +583,13 @@ export class ProjectDb {
   }
 
   /** A join may have reached the online store just before this tab closed. Install everything here in one step. */
-  async installJoined(project: Project, version: string, copy: Project | undefined, files: Map<string, string>): Promise<void> {
+  async installJoined(project: Project, version: string, files: Map<string, string>): Promise<void> {
     await this.transact('readwrite', async (s) => {
       const old = await result(s('projects').get(version)) as Project | undefined;
       const here = await result(s('projects').get(project.id)) as Project | undefined;
       if (!old || !here) throw gone();
-      if (JSON.stringify(here) === JSON.stringify(project) && (!copy || await result(s('info').get(copy.id)))) return;
+      if (JSON.stringify(here) === JSON.stringify(project)) return;
       if (JSON.stringify(here) !== JSON.stringify(old)) await this.write(s, here, project.id, 'Changed while joining', newId());
-      if (copy) {
-        if (await result(s('info').get(copy.id))) throw new Replaced();
-        await this.write(s, copy, null, '');
-        s('info').put({ ...await result(s('info').get(copy.id)) as Info, copy: true, whose: '' }, copy.id);
-      }
       for (const [from, to] of files) {
         if (from === to || await result(s('assets').get(to))) continue;
         const file = await result(s('assets').get(from));

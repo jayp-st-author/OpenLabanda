@@ -286,6 +286,26 @@ export function applyOne(p: Project, c: Change): Project {
   return tidy(inside(start, at, change), p);
 }
 
+/** Live edits can miss a deleted target. A join must know when that happened, even after tidy removed a reference. */
+export function reached(p: Project, c: Change): boolean {
+  if ('tempo' in c || 'drop' in c) return true;
+  let at = c.at;
+  if (at[0] === 'regions') {
+    const home = p.tracks.find((t) => t.regions.some((r) => r.id === at[1]));
+    if (!home) return false;
+    at = ['tracks', home.id, ...at];
+  }
+  let found = false;
+  inside(p, at, (x) => {
+    if ('move' in c || 'put' in c) {
+      const key = 'move' in c ? c.move : keyOf(c.put);
+      found = Array.isArray(x) && x.some((v) => keyOf(v) === key);
+    } else found = changing(c)(x) === x;
+    return x;
+  });
+  return found || ('cut' in c && !c.add.length && at[2] === 'automation');
+}
+
 /** Change what `path` leads to. The same thing comes back when the path ends nowhere. */
 function inside(node: any, path: readonly Key[], change: (x: any) => any): any {
   const [step, ...rest] = path;

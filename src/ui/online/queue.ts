@@ -15,9 +15,9 @@ import { usedAssets } from '../../storage/validate.ts';
 import { db } from '../session.ts';
 import { useApp } from '../song.ts';
 import { messageOf } from '../toast.ts';
-import { bring, complete, type Match, type Matches } from './join.ts';
+import { bring, type Match, type Matches } from './join.ts';
 import { type Choice, choiceOf, choose, isChoice, keep, type Link } from './keep.ts';
-import { begin, localSound, sendingLock, soundsOf } from './room.ts';
+import { begin, finishJoin, localSound, sendingLock, soundsOf } from './room.ts';
 import { type Me, useOnline } from './state.ts';
 
 /**
@@ -70,13 +70,13 @@ async function look(compare?: Map<string, Local>): Promise<Waiting[]> {
   const mine = bandlab.filter(({ id, whose }) => { const l = linked.get(id); return l ? l.person === me.id && l.role === 'owner' : whose === me.id; });
   if (compare) for (const { id, name, whose, copy, about } of bandlab) {
     const link = linked.get(id);
-    if (copy || coming.has(id) || about?.people.length === 1 || (link ? link.person !== me.id || (link.role !== 'owner' && !link.joined) : whose !== me.id)) continue;
+    if (copy || link?.retire || link?.install || coming.has(id) || about?.people.length === 1 || (link ? link.person !== me.id || (link.role !== 'owner' && !link.joined) : whose !== me.id)) continue;
     const key = about?.song ?? (await db.load(id)).origin?.song;
     if (key && /^[0-9a-f-]{36}$/.test(key) && compare.size < 500 && (!compare.has(key) || link?.role === 'owner')) compare.set(key, { id, name, link });
   }
   const free = bandlab.filter(({ id, whose }) => whose === undefined && !linked.has(id)).map((s) => s.id);
   const waiting = mine.map(({ id, about, savedAt }): Waiting => ({ id, link: linked.get(id), coming: coming.has(id), at: about?.cameAt ?? savedAt }))
-    .filter((w) => !w.link || w.link.unsent).sort((a, b) => Number(!!b.link) - Number(!!a.link) || b.at - a.at);
+    .filter((w) => !w.link || (w.link.unsent && !w.link.retire)).sort((a, b) => Number(!!b.link) - Number(!!a.link) || b.at - a.at);
   useQueue.setState({ all: mine.length, waiting: new Set(waiting.map((w) => w.id)), free });
   return waiting;
 }
@@ -95,7 +95,35 @@ export function stir(): void {
 }
 
 interface Local { id: string; name: string; link?: Link }
-interface Result { id: string; name: string; joined: string[]; separate: string[]; apart: string[] }
+interface Result { id: string; name: string; joined: string[]; separate: string[]; apart: string[]; keys: string[] }
+interface Notice { id: string; name: string; title: string; kind: 'joined' | 'separate' | 'apart' }
+const notices = (person: string) => `openlab:joined:${person}`;
+
+/** Closed results keep only their key. A later song with the same person gets its own notice. */
+function remember(person: string, add: Record<string, Notice> = {}, close: string[] = []) {
+  if (who()?.id !== person) return;
+  const key = notices(person);
+  const saved: Record<string, Notice | null> = JSON.parse(localStorage.getItem(key) ?? '{}');
+  let changed = false;
+  for (const [id, notice] of Object.entries(add)) if (!Object.hasOwn(saved, id)) { saved[id] = notice; changed = true; }
+  for (const id of close) { saved[id] = null; changed = true; }
+  if (changed) localStorage.setItem(key, JSON.stringify(saved));
+  const groups = new Map<string, Result>();
+  for (const [key, n] of Object.entries(saved)) if (n) {
+    const group: Result = groups.get(n.id) ?? { id: n.id, name: n.name, keys: [], joined: [], separate: [], apart: [] };
+    group.keys.push(key);
+    group[n.kind].push(n.title);
+    if (n.kind === 'separate') group.joined.push(n.title);
+    groups.set(n.id, group);
+  }
+  const results = [...groups.values()];
+  if (JSON.stringify(results) !== JSON.stringify(useQueue.getState().results)) tell({ results });
+}
+
+export function closeResult(keys: string[]) {
+  const me = who();
+  if (me) remember(me.id, {}, keys);
+}
 
 export async function answerMatch(person: string, yes: boolean) {
   const me = who();
@@ -112,40 +140,33 @@ async function compare(me: Me, signal: AbortSignal) {
   const blocked = new Set<string>();
   const songs = new Map<string, Local>();
   for (const link of await keep.links()) if (link.person === me.id && (link.install || link.retire)) {
-    try { await whileClosed(link.id, () => complete(link, signal)); } catch (e) { quietly(e); }
+    try { await whileClosed(link.id, () => finishJoin(link, signal)); } catch (e) { quietly(e); }
   }
   await look(songs);
   signal.throwIfAborted();
-  if (!songs.size) { tell({ people: [], results: [] }); return blocked; }
+  if (!songs.size) { tell({ people: [] }); return blocked; }
   const report = Object.fromEntries([...songs].map(([key, { link }]) => [key, link?.role === 'owner' ? link.song : true]));
   const { people, plans } = await ask<Matches>('matches', { songs: report }, { as: me.id, signal });
   signal.throwIfAborted();
   tell({ people: people.map((p) => ({ ...p, same: p.same.map((k) => songs.get(k)!.name) })) });
-  const results = new Map<string, Result>();
-  for (const p of people) results.set(p.id, { id: p.id, name: p.name, joined: [], separate: [], apart: [] });
+  const results: Record<string, Notice> = {};
   for (const [key, plan] of Object.entries(plans)) {
     const { id, name, link } = songs.get(key)!;
     for (const p of people.filter((x) => x.agreed && x.same.includes(key))) {
-      const r = results.get(p.id)!;
-      if (plan.apart) r.apart.push(name);
-      if (plan.shared?.includes(p.id) || link?.joined === p.id) r.joined.push(key);
-      if (link?.joined === p.id && link.separate) r.separate.push(link.separate);
+      if (plan.apart || plan.shared?.includes(p.id) || link?.joined === p.id) {
+        results[`${p.id} ${key} ${plan.apart ? 'apart' : 'joined'}`] = { id: p.id, name: p.name, title: name, kind: plan.apart ? 'apart' : 'joined' };
+      }
     }
     if (link && link.role !== 'owner') continue;
-    if (plan.wait || plan.song) blocked.add(id);
     const other = people.find((x) => x.id === plan.owner);
     if (!plan.song || !other) continue;
+    blocked.add(id);
     try {
       const kept = await bring(id, key, plan.song, me.id, other, signal);
-      if (kept === undefined) continue;
-      const result = results.get(other.id)!;
-      result.joined.push(key);
-      if (kept) result.separate.push(kept);
+      if (kept !== undefined) results[`${other.id} ${key} joined`] = { id: other.id, name: other.name, title: name, kind: kept ? 'separate' : 'joined' };
     } catch (e) { quietly(e); }
   }
-  signal.throwIfAborted();
-  const next = [...results.values()].filter((r) => r.joined.length || r.apart.length);
-  if (JSON.stringify(next) !== JSON.stringify(useQueue.getState().results)) tell({ results: next });
+  remember(me.id, results);
   return blocked;
 }
 
@@ -165,9 +186,9 @@ const wanted = async (id: Id, me: Me): Promise<boolean> => who()?.id === me.id &
 
 /** What went online only halfway comes down again when the switch is off or the song was deleted. One that somebody opened since is theirs to end. */
 async function tidy(me: Me, signal: AbortSignal): Promise<void> {
-  for (const { id, song, person, queued, unsent } of await keep.links()) {
+  for (const { id, song, person, queued, unsent, retire } of await keep.links()) {
     if (signal.aborted) return;
-    if (person !== me.id || !queued || !unsent || await wanted(id, me)) continue;
+    if (retire || person !== me.id || !queued || !unsent || await wanted(id, me)) continue;
     try {
       await whileClosed(id, async () => {
         // Whoever opens it waits for this, so not for long.
@@ -258,7 +279,7 @@ let misses = 0;
 let rests = 0;
 /** One song after the other, until none is left that can go now. */
 async function round(me: Me, signal: AbortSignal): Promise<Waiting[]> {
-  const blocked = await compare(me, signal);
+  const blocked = await compare(me, signal).catch((e: unknown) => { quietly(e); return new Set<string>(); });
   if (useQueue.getState().rest) return [];
   for (;;) {
     await tidy(me, signal);
@@ -337,6 +358,7 @@ function restart(): void {
   tried.clear();
   misses = rests = 0;
   useQueue.setState({ sending: null, failed: 0, rest: null });
+  if (to) remember(me!.id);
   // Browsers without locks can't tell whether another tab is at it or a song is open, so there nothing goes by itself.
   if (to) navigator.locks?.request('openlab-bandlab-online', { signal }, () => run(me!, sends, signal)).catch((e: unknown) => { if (!signal.aborted) quietly(e); });
 }
@@ -363,7 +385,11 @@ export function watchQueue(): () => void {
     if (useQueue.getState().rest?.why === 'line') { tried.clear(); rests = 0; useQueue.setState({ rest: null }); }
     stir();
   };
-  const onChoice = (e: StorageEvent) => { if (isChoice(e.key)) { restart(); stir(); } };
+  const onChoice = (e: StorageEvent) => {
+    const me = who();
+    if (me && e.key === notices(me.id)) remember(me.id);
+    if (isChoice(e.key)) { restart(); stir(); }
+  };
   if (typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel('openlab-bandlab-online');
     channel.onmessage = ({ data }: MessageEvent<{ person?: string; news?: Partial<Queue> }>) => {

@@ -76,11 +76,11 @@ export async function newSong(doc: Project, as?: string, key?: string, begun = f
 /** Everything about a song is stored as text: the database would drop what is empty or null, and doesn't allow every name. */
 const LARGEST = 5_000_000;
 /** Without a title it is where new people start, and only the owner can save one. */
-export async function saveVersion(song: string, state: Snapshot, title?: string): Promise<void> {
+export async function saveVersion(song: string, state: Snapshot, title?: string, key: string = crypto.randomUUID()): Promise<void> {
   const { fb } = await client();
   const project = JSON.stringify(state.project);
   if (project.length > LARGEST) throw new Error('This song is too large to keep online, even without its sounds.');
-  const [key, by] = [crypto.randomUUID(), (await person()).uid];
+  const by = (await person()).uid;
   await write({
     [`saves/${song}/list/${key}`]: { number: state.number, by, at: fb.serverTimestamp(), ...(title ? { name: title } : {}) },
     [`saves/${song}/songs/${key}`]: project, ...(title ? {} : { [`saves/${song}/base`]: { key, number: state.number } }),
