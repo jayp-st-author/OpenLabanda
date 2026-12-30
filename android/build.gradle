@@ -3,7 +3,7 @@ plugins { id 'com.android.application' version '9.2.1' }
 
 def secrets = file('../private/android')
 def studio = providers.gradleProperty('studio').getOrElse('http://localhost:8173')
-def band = providers.gradleProperty('band').getOrElse('http://localhost:8174')
+def band = providers.gradleProperty('band').getOrElse('http://127.0.0.1:8174')
 def live = 'https://openlabanda.studio'
 def library = 'https://www.bandlab.com'
 
@@ -69,7 +69,7 @@ dependencies { implementation 'org.mozilla.geckoview:geckoview:162.0.20261218144
                     .replace("OpenLabanda.Studio\\'s tab", 'OpenLabanda.Studio')
                     .replace('another tab of OpenLabanda.Studio', 'OpenLabanda.Studio')
                     .replace('If that tab shows its Library', 'If the studio shows its Library')
-                site.startsWith('http://localhost:') ? js.replace('const GAP = 1200;', 'const GAP = 100;') : js
+                site.startsWith('http://127.0.0.1:') || site.startsWith('http://localhost:') ? js.replace('const GAP = 1200;', 'const GAP = 100;') : js
             }
         }
         from('extensions') {

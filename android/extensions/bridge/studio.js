@@ -6,6 +6,6 @@ if (window === top && location.origin === '@studio@') {
         && /^studio:(band|home|ready|bringing|finished|background|[01]{2})$/.test(data)) port.postMessage({ action: data.slice(7) });
   });
   port.onMessage.addListener(({ action }) => {
-    if (action === 'resume' || action === 'back' || action === 'timeout') window.postMessage('android:' + action, location.origin);
+    if (action === 'lost' || action === 'resume' || action === 'back' || action === 'timeout') window.postMessage('android:' + action, location.origin);
   });
 }

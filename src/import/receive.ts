@@ -7,7 +7,7 @@ import type { OnProgress } from './types.ts';
 
 // Only a local test studio may receive songs from the emulator's stand-in.
 const local = globalThis.location?.hostname === 'localhost' && document.documentElement.dataset.openlabanda;
-export const BANDLAB = local && /^http:\/\/localhost:\d+$/.test(local) ? local : 'https://www.bandlab.com';
+export const BANDLAB = local && /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(local) ? local : 'https://www.bandlab.com';
 /** How long BandLab's tab may take to start sending, in ms. */
 const START_LIMIT = 90_000;
 export const filePath = /^(?:(?:samples|renders)\/[\w-]+|mixdown|cover)\.[a-z0-9]{1,5}$/;
@@ -67,7 +67,7 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
  * Waits for the exporter in `tab`, which this page opened. `receiveLibrary` then answers it. False when the tab is gone
  * or `signal` ended it. The extension's own greeting on a page that loads counts only while `isExpected`; a press always does.
  */
-export function awaitHello(win: Window, tab: Window, signal: AbortSignal, isExpected: () => boolean = () => true): Promise<boolean> {
+export function awaitHello(win: Window, tab: Window | null, signal: AbortSignal, isExpected: (sender: Window) => boolean = () => true): Promise<boolean> {
   return new Promise((resolve) => {
     const over = (isThere: boolean) => {
       win.clearInterval(watch);
@@ -77,12 +77,16 @@ export function awaitHello(win: Window, tab: Window, signal: AbortSignal, isExpe
     };
     const give = () => over(false);
     const onMessage = ({ source, origin, data }: MessageEvent<unknown>) => {
-      if (source !== tab || origin !== BANDLAB || !isObject(data) || data.openlab !== 1 || data.type !== 'hello') return;
-      if (data.quiet !== true || isExpected()) over(true);
+      if (origin !== BANDLAB || !isObject(data) || data.openlab !== 1 || data.type !== 'hello') return;
+      // Gecko grants a blocked popup asynchronously. Only its own top-level child can supply the missing handle.
+      if (!source) return;
+      const sender = source as Window;
+      if (tab ? sender !== tab : sender.opener !== win || sender.parent !== sender) return;
+      if (tab && data.quiet !== true || isExpected(sender)) over(true);
     };
     win.addEventListener('message', onMessage);
     signal.addEventListener('abort', give);
-    const watch = win.setInterval(() => { if (tab.closed) give(); }, 1000);
+    const watch = win.setInterval(() => { if (tab?.closed) give(); }, 1000);
     if (signal.aborted) give();
   });
 }

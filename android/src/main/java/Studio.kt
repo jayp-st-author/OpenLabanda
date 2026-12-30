@@ -43,6 +43,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     private var port: WebExtension.Port? = null
     private var types = 0
     private var limited = false
+    private var replacing = false
     private val failures = mutableListOf<Long>()
     private var bringing: Boolean
         get() = saved.getBoolean("bringing", false)
@@ -160,7 +161,10 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         }
         fun retry() {
             if (session === studio) openStudio()
-            else port?.postMessage(JSONObject().put("action", "resume"))
+            else {
+                replacing = true
+                port?.postMessage(JSONObject().put("action", "resume"))
+            }
         }
         val now = SystemClock.elapsedRealtime()
         failures.removeAll { now - it > 60000 }
@@ -262,7 +266,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         when (message.opt("action")) {
             "ready" -> if (bringing) connection.postMessage(JSONObject().put("action", "resume"))
             "bringing" -> bringing = true
-            "finished" -> bringing = false
+            "finished" -> if (!replacing) bringing = false
             "home" -> show(studio)
             "band" -> library?.let { show(it) }
             "background" -> if (view.session === studio) moveTaskToBack(true)
@@ -294,6 +298,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         configure(next)
         if (session === studio && uri.at(band)) {
             library?.let { addresses.remove(it); it.close() }
+            replacing = false
             library = next
         } else popups.add(next)
         // Gecko must open a new window itself to retain window.opener.
@@ -311,6 +316,19 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         addresses[session] = Uri.parse(url).host ?: ""
         if (first && session !== studio) show(session)
         if (session === view.session) updateBar()
+    }
+
+    override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+        if (session === library && bringing && uri?.at(band) == true) {
+            view.post {
+                if (session === library && !isDestroyed) {
+                    onCloseRequest(session)
+                    bringing = false
+                    port?.postMessage(JSONObject().put("action", "lost"))
+                }
+            }
+        }
+        return null
     }
 
     override fun onCloseRequest(session: GeckoSession) {

@@ -809,6 +809,22 @@ test('the export of a single song makes the calls it always made', async () => {
   ]);
 });
 
+test('a delayed Android popup must be a top-level BandLab window opened by this studio', async () => {
+  const t = twoTabs();
+  const win = t.openlab.self as unknown as Window;
+  const hello = { openlab: 1, type: 'hello', quiet: true };
+  const heard: Window[] = [];
+  const answer = awaitHello(win, null, new AbortController().signal, (sender) => { heard.push(sender); return true; });
+  t.openlab.hear(t.bandlabHandle, BANDLAB, hello);
+  t.openlab.hear({ opener: win, parent: win }, BANDLAB, hello);
+  Object.assign(t.bandlabHandle, { opener: win });
+  t.openlab.hear(t.bandlabHandle, 'https://example.org', hello);
+  expect(heard).toEqual([]);
+  t.openlab.hear(t.bandlabHandle, BANDLAB, hello);
+  expect(await answer).toBe(true);
+  expect(heard).toEqual([t.bandlabHandle]);
+});
+
 test('only BandLab in the very tab that the studio opened gets an answer', async () => {
   const t = twoTabs();
   const stop = new AbortController();

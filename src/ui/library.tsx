@@ -84,13 +84,16 @@ const waitFailed = (e: unknown) => { useApp.setState({ asking: null }); toastErr
  * Waits for the exporter in BandLab's tab, which then sends everything here. It goes on for as long as that tab is there,
  * whatever is on the screen. Without a `why` nothing is said about it.
  */
-async function waitFor(tab: Window, win: Window, why: 'bookmark' | 'choosing' | null): Promise<void> {
+async function waitFor(tab: Window | null, win: Window, why: 'bookmark' | 'choosing' | null): Promise<void> {
   waiting.abort();
   const { signal } = waiting = new AbortController();
   useApp.setState({ asking: why });
-  const isThere = await awaitHello(win, tab, signal, () => !!useApp.getState().asking);
+  const isThere = await awaitHello(win, tab, signal, (sender) => {
+    tab = sender;
+    return !!useApp.getState().asking;
+  });
   if (signal.aborted) return;
-  if (isThere) { await receiveSongs(win, tab); return; }
+  if (isThere && tab) { await receiveSongs(win, tab); return; }
   if (!useApp.getState().asking) return;
   useApp.setState({ asking: 'lost' });
   if (useApp.getState().screen === 'studio') toast({ text: askingText().lost, tone: 'error' });
@@ -106,7 +109,7 @@ export function resumeBandlab(): void {
   const again = () => {
     waiting.abort();
     useApp.setState({ asking: null });
-    void openBandlab();
+    void openBandlab(window, true);
   };
   if (!isBringing()) return again();
   const off = useApp.subscribe(() => {
@@ -118,12 +121,12 @@ export function resumeBandlab(): void {
 }
 
 /** Opens BandLab's Library in a tab, from which the bookmark or the extension sends all songs here. */
-export async function openBandlab(win: Window = window): Promise<void> {
+export async function openBandlab(win: Window = window, resuming = false): Promise<void> {
   if (inApp() && (isBringing() || ['bookmark', 'choosing'].includes(useApp.getState().asking ?? ''))) return android('band');
   if (isBringing()) { toast({ text: 'Your songs from BandLab are already coming over.' }); return; }
   // During the click itself, or the browser takes it for an unwanted pop-up.
   const tab = win.open(`${BANDLAB}/library/projects/recent`, '_blank');
-  if (!tab) { toast({ text: inApp() ? 'Could not open BandLab. Try again.' : 'The browser blocked BandLab\'s tab. Allow pop-ups for this page, then try again.', tone: 'error' }); return; }
+  if (!tab && !(inApp() && resuming)) { toast({ text: inApp() ? 'Could not open BandLab. Try again.' : 'The browser blocked BandLab\'s tab. Allow pop-ups for this page, then try again.', tone: 'error' }); return; }
   closeDialog();
   useApp.setState({ library: null, notice: '' });
   // At once: the bookmark asks for little more than a second. A newer version of the studio is offered when this is over.

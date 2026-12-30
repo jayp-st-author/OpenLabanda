@@ -34,6 +34,10 @@ export function watchAndroid(closeTopmost: () => boolean, resume: () => void): (
       else android('background');
     }
     if (data === 'android:resume') resume();
+    if (data === 'android:lost') {
+      useApp.getState().library?.stop();
+      useApp.setState({ asking: 'lost' });
+    }
     if (data === 'android:timeout') {
       useApp.getState().library?.stop();
       if (useQueue.getState().sending) choice({ paused: true });

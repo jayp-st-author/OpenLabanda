@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 
-const origin = 'http://localhost:8174';
+const origin = 'http://127.0.0.1:8174';
 const songs = Array.from({ length: 60 }, (_, i) => ({
   id: 'song-' + (100 + i), name: 'Sound check ' + (100 + i), author: { id: 'player1' },
   modifiedOn: new Date(1700000000000 - i * 1000).toISOString(),
