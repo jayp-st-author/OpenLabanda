@@ -104,6 +104,13 @@ describe('signing in', () => {
     expect([kept(), account.useSplice.getState().signedIn]).toEqual([null, false]);
   });
 
+  it('keeps Splice sign-in out of the Android app', () => {
+    const original = document;
+    vi.stubGlobal('document', { ...document, documentElement: { dataset: { openlabanda: 'https://www.bandlab.com' } } });
+    try { expect(show(SpliceSearch, {}).find('Sign in to Splice')).toBeUndefined(); }
+    finally { vi.stubGlobal('document', original); }
+  });
+
   it('says so when the window is blocked or Splice says no', async () => {
     const p = show(SpliceSearch, {});
     expect(p.text()).toContain('Searching is free; each new sound uses one of your credits.');
