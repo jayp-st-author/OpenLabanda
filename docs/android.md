@@ -10,7 +10,7 @@ From the repository root, with Gradle on PATH, run
 gradle -p android apk
 ```
 
-This builds one signed APK for arm64-v8a and x86_64 in `private/android/OpenLabanda.apk`. Android 10 or newer is required. The release uses https://openlabanda.studio/ and https://www.bandlab.com. It updates through the website, including the ordinary offline cache after the first successful visit. Changes to the browser or either extension need a new APK. Keep GeckoView up to date as the SDK is upgraded.
+This builds one signed APK for arm64-v8a in `private/android/OpenLabanda.apk`. Android 10 or newer is required. The release uses https://openlabanda.studio/ and https://www.bandlab.com. It updates through the website, including the ordinary offline cache after the first successful visit. Changes to the browser or either extension need a new APK. Keep GeckoView up to date as the SDK is upgraded.
 
 ## Sign and link
 
@@ -45,7 +45,7 @@ adb -s emulator-5590 install -r android/build/outputs/apk/debug/OpenLabanda-debu
 adb -s emulator-5590 shell am start -n studio.openlabanda.app.debug/studio.openlabanda.app.Studio
 ```
 
-Debug uses a separate application ID and profile. To change the origins pass `-Pstudio=http://localhost:8173 -Pband=http://localhost:8174` without trailing slashes. Only a localhost studio accepts a localhost exporter. Only localhost uses shorter API pauses.
+Debug builds for x86_64 only and uses a separate application ID and profile. To change the origins pass `-Pstudio=http://localhost:8173 -Pband=http://localhost:8174` without trailing slashes. Only a localhost studio accepts a localhost exporter. Only localhost uses shorter API pauses.
 
 For a 2 GB test device use `emulator -avd openlabanda -port 5590 -no-window -no-snapshot -no-audio -cores 2 -memory 2048 -qemu -m 2048`. Emulator 37.2.12 raises the first memory setting to 2560 MB with the API 35 Google image. Check the actual limit with `adb -s emulator-5590 shell head -1 /proc/meminfo`. Stop it with `adb -s emulator-5590 emu kill`.
 
