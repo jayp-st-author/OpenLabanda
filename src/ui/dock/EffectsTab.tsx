@@ -15,6 +15,7 @@ import { type Chain, appendChain, effectName, putPoint, replaceChain, toChain, t
 import { EffectCard } from './EffectCard.tsx';
 import { showBus } from './fxBus.ts';
 import { useLaneValues } from './Params.tsx';
+import { presets } from './presets.ts';
 import { PresetPop } from './PresetPop.tsx';
 import { Pop, changeChain, changeTrack, edit, endGesture, useDockTrack } from './shared.tsx';
 
@@ -23,6 +24,8 @@ let copied: Chain | null = null;
 /** For a bus, `track` is the bus dressed as one (see chain.ts). It has no automation and no mix setting. */
 export function EffectsTab({ track, bus }: { track: Track; bus?: boolean }) {
   const selected = useDockTrack();
+  const phone = useView((v) => v.size === 'phone');
+  const group = bus ? 'Mix' : track.kind === 'drums' ? 'Drums' : track.kind === 'instrument' ? 'Keys' : 'Vocals';
   const change = (label: string, run: (p: Project) => Project) => changeChain(label, track.id, run);
   const box = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState(2);
@@ -134,6 +137,11 @@ export function EffectsTab({ track, bus }: { track: Track; bus?: boolean }) {
       </div>
       <div ref={box} className="dock-chain" style={{ '--rows': rows } as CSSProperties}>
         {none && <p className="dock-pad dim">{bus && 'A bus is for an effect that several tracks share. Turn up its knob on each track you want in it. '}No effects on {track.name} yet. Add one, or start from a preset.</p>}
+        {phone && none && <div className="dock-wrap" role="group" aria-label={`${group} presets`}>
+          {presets.filter((p) => p.group === group).slice(0, 5).map((preset) => (
+            <Button key={preset.name} onClick={() => change(`Use preset ${preset.name}`, (p) => replaceChain(p, track.id, preset))}>{preset.name}</Button>
+          ))}
+        </div>}
         {track.effects.map((e, i) => (
           <div key={e.id} className={`dock-chain-item${drop === i ? ' drop' : ''}${drop === track.effects.length && i === drop - 1 ? ' drop-after' : ''}`}>
             <EffectCard track={track} bus={bus} effect={e} index={i} onGrab={grab(e.id, i)} />

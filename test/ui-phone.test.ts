@@ -23,6 +23,7 @@ const screen = (width: number, height: number, finger: boolean) => async () => {
   })));
 };
 it.each([
+  [320, 568, true, 'phone'], [393, 852, true, 'phone'], [430, 932, true, 'phone'], [568, 320, true, 'phone'], [852, 393, true, 'phone'], [800, 1100, true, 'phone'],
   [360, 640, true, 'phone'], [480, 900, true, 'phone'], [800, 360, true, 'phone'], [820, 1180, true, 'phone'], [500, 700, false, 'phone'],
   [700, 800, false, 'narrow'], [850, 700, false, 'narrow'], [1100, 800, false, 'narrow'], [1101, 800, false, 'wide'], [1440, 900, false, 'wide'], [1180, 820, true, 'wide'],
 ])('%i x %i, finger %s: %s', async (width, height, finger, expected) => {
@@ -34,6 +35,7 @@ describe('lanes', () => {
   it('keep a place for each name above its clips', () => {
     const all = rows();
     const [a, b] = all;
+    expect([a!.y, b!.y - a!.y]).toEqual([36, 88]);
     expect(a!.y).toBe(NAME_HEIGHT);
     expect(b!.y - a!.y - a!.height).toBe(NAME_HEIGHT);
     expect(rowAt(all, b!.y - 5)).toBe(b);
@@ -43,9 +45,9 @@ describe('lanes', () => {
     const [row] = rows();
     const clip = row!.track.regions[1]!; // 400 to 600 pixels
     const at = (x: number, dy: number, selected = true, touch = true) => hitClip(rows(), x, row!.y + dy, 100, { touch, selected: new Set(selected ? [clip.id] : []) })?.part;
-    expect(['left', 'left', 'body', 'right', 'right']).toEqual([385, 418, 500, 585, 615].map((x) => at(x, 50)));
+    expect(['left', 'left', 'body', 'right', 'right']).toEqual([385, 418, 500, 585, 615].map((x) => at(x, 45)));
     expect([at(410, 10), at(590, 10), at(500, 10)]).toEqual(['fadeIn', 'fadeOut', 'body']);
-    expect([at(402, 50, false), at(385, 50, false), at(385, 50, true, false)]).toEqual(['body', undefined, undefined]);
+    expect([at(402, 45, false), at(385, 45, false), at(385, 45, true, false)]).toEqual(['body', undefined, undefined]);
   });
 });
 
@@ -65,6 +67,7 @@ describe('screens', () => {
     ui.session.useView.setState({ dockTab: 'track', dockOpen: true });
     const sheet = html(ui.dock.DockFrame);
     for (const text of ['Volume of Vocals', 'Pan of Vocals', '>Mute<', '>Solo<', '>Arm<', 'Choose the input', 'use headphones', 'Metronome', 'Count in']) expect(sheet).toContain(text);
+    expect(sheet).not.toContain('Metronome volume');
     expect(html(ClipBar)).toBe('');
     studio().selectRegions([track!.regions[0]!.id]);
     for (const text of ['Split', 'Duplicate', 'Delete', 'Edit', 'More']) expect(html(ClipBar)).toContain(`<span>${text}</span>`);

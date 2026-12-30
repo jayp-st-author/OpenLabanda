@@ -5,7 +5,7 @@ import { automationAt } from '../../model/ops.ts';
 import type { NumberParam, ParamDef } from '../../effects/types.ts';
 import { Knob, Select, Switch, openMenu } from '../controls.tsx';
 import { Icon } from '../icons.tsx';
-import { transport } from '../session.ts';
+import { transport, useView } from '../session.ts';
 import { formatValue } from './chain.ts';
 import { tonics } from './music.ts';
 import { useFrame } from './shared.tsx';
@@ -58,7 +58,7 @@ export function NumberControl({ def, value, onChange, onCommit, automation, midi
       />
       {automation && (
         <button
-          type="button" className="dock-automate" title={has ? 'Automated. Click for options' : 'Automate this'}
+          type="button" className="dock-automate" title={has ? useView.getState().size === 'phone' ? 'Automated. Tap for options' : 'Automated. Click for options' : 'Automate this'}
           aria-label={has ? `${def.label} is automated. Options` : `Automate ${def.label}`}
           onClick={(e) => (has ? menu(e.currentTarget) : automation.add(def.key, value))}
         >

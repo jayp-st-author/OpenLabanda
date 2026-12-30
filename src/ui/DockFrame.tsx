@@ -100,19 +100,64 @@ export function BottomBar() {
   );
 }
 
+function Handle({ tab, full }: { tab: DockTab; full: boolean }) {
+  const side = useView((v) => v.side);
+  const drag = useRef<number | null>(null);
+  const moved = useRef(false);
+  const stop = full ? 2 : 1;
+  const set = (next: number) => {
+    if (next <= 0) {
+      close();
+      document.getElementById(`dock-tab-${tab}`)?.focus();
+    } else useView.setState(tab === 'clip' ? { clipFull: next >= 2 } : { panelFull: next >= 2 });
+  };
+  const toggle = () => set(full ? 1 : 2);
+  return (
+    <button
+      className="panel-handle" type="button" role="slider" aria-label={side ? 'Panel width' : 'Panel height'}
+      aria-orientation={side ? 'horizontal' : 'vertical'} aria-valuemin={0} aria-valuemax={2} aria-valuenow={stop} aria-valuetext={full ? 'Full' : 'Half'}
+      onKeyDown={(e) => {
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? 2
+          : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? stop + 1
+          : e.key === 'ArrowDown' || e.key === 'ArrowRight' ? stop - 1 : null;
+        if (next === null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        set(next);
+      }}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = side ? e.clientX : e.clientY;
+        moved.current = false;
+      }}
+      onPointerCancel={() => { drag.current = null; }}
+      onPointerUp={(e) => {
+        if (drag.current === null) return;
+        const by = drag.current - (side ? e.clientX : e.clientY);
+        drag.current = null;
+        moved.current = Math.abs(by) > 10;
+        if (moved.current) set(by < -(side ? innerWidth : innerHeight) / 2 ? 0 : stop + Math.sign(by));
+      }}
+      onClick={(e) => { if (!e.detail || !moved.current) toggle(); }}
+    />
+  );
+}
+
 export function DockFrame() {
+  const full = useView((v) => v.dockTab === 'clip' ? v.clipFull : v.panelFull);
   const { shown, phone, open, height } = useView(useShallow((v) => ({ shown: v.dockTab, phone: v.size === 'phone', open: v.dockOpen, height: v.dockHeight })));
   // The window may have grown since.
   const tab = shown === 'track' && !phone ? 'clip' : shown;
   if (!phone) return open ? <Panel tab={tab} height={height} /> : null;
   return (
-    <section className={`dock${open ? ' open' : ''}`} aria-label="Dock">
+    <section className={`dock${open ? full ? ' open full' : ' open' : ''}`} aria-label="Dock">
       <div className="dock-bar">
         <Tabs label="Dock" tabs={PHONE_TABS} />
         <IconButton small icon="chevron" className={open ? '' : 'dock-up'} label={open ? 'Close the dock' : 'Open the dock'} onClick={() => useView.setState({ dockOpen: !open })} />
       </div>
+      {open && <Handle tab={tab} full={full} />}
       {open && (
-        <div id="dock-panel" className="dock-panel" role="tabpanel" aria-labelledby={`dock-tab-${tab}`} style={{ height }}>
+        <div id="dock-panel" className="dock-panel" role="tabpanel" aria-labelledby={`dock-tab-${tab}`}>
           {tab === 'mixer' ? <Mixer /> : tab === 'track' ? <TrackSheet /> : <Dock tab={tab} onTab={showDock} />}
         </div>
       )}

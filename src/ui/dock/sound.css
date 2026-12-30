@@ -99,9 +99,11 @@
 
 /* A phone may be wider than 899 pixels on its side. */
 html[data-size='phone'] {
-  /* A short list leaves the room to the pads or keys below it. */
-  .dock-sound .dock-picker { height: auto; max-height: min(420px, calc(var(--room) * .6)); }
-  .dock-picker-body { flex-direction: column; }
+  /* The picker and controls below it share one vertical scroll. */
+  .dock-sound .dock-picker { height: auto; }
+  .dock-picker-body { flex: none; flex-direction: column; }
+  .dock-picker-list { flex: none; overflow: visible; }
+  .dock-instrument-body { flex: none; flex-wrap: wrap; overflow: visible; }
   .dock-families { width: auto; flex-direction: row; padding: 0 8px 6px; overflow: auto hidden; }
   .dock-families button { min-height: 44px; padding: 0 12px; }
 }

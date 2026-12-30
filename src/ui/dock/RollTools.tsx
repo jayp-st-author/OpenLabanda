@@ -8,13 +8,14 @@ import { Button, IconButton, Knob, NumberField, Select, Switch } from '../contro
 import { view } from '../session.ts';
 import { ARP_PATTERNS, CHORDS, NOTE_LENGTHS, SCALES, diatonicChords, keyName, parseKey, scaleById, tonics } from './music.ts';
 import {
-  type RollTarget, arpeggiateNotes, chordOnNotes, humanizeNotes, insertChord, legatoNotes, quantizeNotes, randomizeNotes, setVelocity,
+  type RollTarget, arpeggiateNotes, chordOnNotes, choose, humanizeNotes, insertChord, legatoNotes, quantizeNotes, randomizeNotes, setVelocity,
   transposeNotes, zoomRoll,
 } from './rollActions.ts';
 import { type RollState, activeScale, setScaleRows, useRoll } from './rollState.ts';
-import { Pop, edit } from './shared.tsx';
+import { MoreTools, Pop, edit } from './shared.tsx';
 
 const set = useRoll.setState;
+const shortGrid = NOTE_LENGTHS.map(({ value }) => ({ value, label: value }));
 
 function Amount({ label, value, max = 1, initial, format = formatPercent, onChange }: {
   label: string; value: number; max?: number; initial: number; format?: (v: number) => string; onChange(v: number): void;
@@ -36,10 +37,11 @@ export function ArpFields({ arp, onChange }: { arp: RollState['arp']; onChange(c
 }
 
 /** `onDone` hands the keyboard back to the notes. */
-export function RollTools({ target, chosen, said, onSteps, onDone }: {
-  target: RollTarget; chosen: ReadonlySet<Note>; said: string; onSteps?: () => void; onDone(): void;
+export function RollTools({ target, describe, chosen, said, onSteps, onDone }: {
+  target: RollTarget; describe(note: Note): string; chosen: ReadonlySet<Note>; said: string; onSteps?: () => void; onDone(): void;
 }) {
   const s = useRoll();
+  const phone = view((v) => v.size === 'phone');
   const snapOn = view((v) => v.snapOn);
   const velocityLane = view((v) => v.velocityLane);
   const track = useStudio((st) => st.project.tracks.find((t) => t.id === target.trackId));
@@ -49,12 +51,12 @@ export function RollTools({ target, chosen, said, onSteps, onDone }: {
   const first = [...chosen][0];
   return (
     <div className="dock-tools" role="toolbar" aria-label="Piano roll">
-      {onSteps && <Button icon="drums" onClick={onSteps}>Step grid</Button>}
+      {!phone && onSteps && <Button icon="drums" onClick={onSteps}>Step grid</Button>}
       <IconButton icon="pointer" label="Choose and move notes" on={!s.pencil} onClick={() => set({ pencil: false })} />
       <IconButton icon="pencil" label="Draw notes" on={s.pencil} onClick={() => set({ pencil: true })} />
       <span className="dock-gap" />
       <IconButton icon="magnet" label="Snap to grid" shortcut="G" on={snapOn} onClick={() => view.setState({ snapOn: !snapOn })} />
-      <Select label="Grid" hideLabel value={s.snap} options={NOTE_LENGTHS} onChange={(snap) => set({ snap })} onDone={onDone} />
+      <Select label="Grid" hideLabel value={s.snap} options={phone ? shortGrid : NOTE_LENGTHS} onChange={(snap) => set({ snap })} onDone={onDone} />
       <span className="dock-gap" />
       <Pop label="Quantize">
         <div className="dock-row">
@@ -63,29 +65,43 @@ export function RollTools({ target, chosen, said, onSteps, onDone }: {
         </div>
         <Button disabled={none} onClick={() => quantizeNotes(target)}>Quantize {some ? 'chosen notes' : 'all notes'} to {s.snap}</Button>
       </Pop>
-      <EditPop target={target} s={s} none={none} />
-      <ChordPop target={target} s={s} some={some} />
-      <Pop label="Arpeggiate">
-        <ArpFields arp={s.arp} onChange={(change) => set({ arp: { ...s.arp, ...change } })} />
-        <Button disabled={none} onClick={() => arpeggiateNotes(target)}>Arpeggiate {some ? 'chosen notes' : 'all notes'}</Button>
-      </Pop>
-      <ScalePop s={s} />
-      <Switch
-        label="Loop" checked={target.clip.loopLength > 0}
-        onChange={(on) => edit(on ? 'Loop clip' : 'Stop looping clip', (p) => mapRegions(p, new Set([target.clip.id]), (r) => setLoop(r, on, next)))}
-      />
-      <span className="dock-push" />
-      {first && (
-        <NumberField
-          label="Velocity" width={58} unit="%" min={1} max={100} digits={0} value={first.velocity * 100}
-          onChange={(v) => setVelocity(target, v / 100)} onDone={onDone} hideLabel
+      <MoreTools>
+        {phone && onSteps && <Button icon="drums" onClick={onSteps}>Step grid</Button>}
+        <EditPop target={target} s={s} none={none} />
+        <ChordPop target={target} s={s} some={some} />
+        <Pop label="Arpeggiate">
+          <ArpFields arp={s.arp} onChange={(change) => set({ arp: { ...s.arp, ...change } })} />
+          <Button disabled={none} onClick={() => arpeggiateNotes(target)}>Arpeggiate {some ? 'chosen notes' : 'all notes'}</Button>
+        </Pop>
+        <ScalePop s={s} />
+        <Switch
+          label="Loop" checked={target.clip.loopLength > 0}
+          onChange={(on) => edit(on ? 'Loop clip' : 'Stop looping clip', (p) => mapRegions(p, new Set([target.clip.id]), (r) => setLoop(r, on, next)))}
         />
-      )}
-      <span className="dim dock-said" aria-hidden="true">{said}</span>
-      <IconButton icon="group" label="Show only rows with notes" on={s.fold} onClick={() => set({ fold: !s.fold })} />
-      <IconButton icon="mixer" label="Velocities" shortcut="V" on={velocityLane} onClick={() => view.setState({ velocityLane: !velocityLane })} />
-      <IconButton icon="zoomOut" label="Zoom out" shortcut="Ctrl+−" onClick={() => zoomRoll(0.8)} />
-      <IconButton icon="zoomIn" label="Zoom in" shortcut="Ctrl++" onClick={() => zoomRoll(1.25)} />
+        {phone && (
+          <Pop label="List view">{(close) => (
+            <>
+              <div className="phone-heading"><h3>Notes</h3><Button onClick={close}>Done</Button></div>
+              {none && <p>No notes yet.</p>}
+              {target.clip.notes.map((note, i) => (
+                <Button key={i} aria-pressed={chosen.has(note)} onClick={() => choose([note])}>{describe(note)}</Button>
+              ))}
+            </>
+          )}</Pop>
+        )}
+        <span className="dock-push" />
+        {first && (
+          <NumberField
+            label="Velocity" width={58} unit="%" min={1} max={100} digits={0} value={first.velocity * 100}
+            onChange={(v) => setVelocity(target, v / 100)} onDone={onDone} hideLabel
+          />
+        )}
+        <span className="dim dock-said" aria-hidden="true">{said}</span>
+        <IconButton icon="group" label="Show only rows with notes" on={s.fold} onClick={() => set({ fold: !s.fold })} />
+        <IconButton icon="mixer" label="Velocities" shortcut="V" on={velocityLane} onClick={() => view.setState({ velocityLane: !velocityLane })} />
+        <IconButton icon="zoomOut" label="Zoom out" shortcut="Ctrl+−" onClick={() => zoomRoll(0.8)} />
+        <IconButton icon="zoomIn" label="Zoom in" shortcut="Ctrl++" onClick={() => zoomRoll(1.25)} />
+      </MoreTools>
     </div>
   );
 }

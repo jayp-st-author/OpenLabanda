@@ -36,6 +36,9 @@ export interface ViewState {
   dockTab: DockTab;
   dockOpen: boolean;
   dockHeight: number;
+  side: boolean;
+  clipFull: boolean;
+  panelFull: boolean;
   positionAs: 'bars' | 'time';
   /** The piano roll shows velocities. V switches it. */
   velocityLane: boolean;
@@ -58,9 +61,10 @@ export const sizeOf = (matches: (query: string) => boolean): Size => (
     : matches('(width <= 1100px)') ? 'narrow' : 'wide'
 );
 /** A phone on its side: too low for bars above and below the timeline, so they go beside it. */
-const SIDE = '(height < 500px) and (width >= 640px)';
+const SIDE = '(height < 500px) and (width >= 568px)';
 const matches = (query: string): boolean => typeof matchMedia === 'function' && matchMedia(query).matches;
 
+const initialSize = sizeOf(matches);
 const screenHeight = typeof innerHeight === 'number' ? innerHeight : 900;
 
 const NUDGE = 'openlab:nudge';
@@ -73,11 +77,12 @@ function savedNudge(): number {
 }
 
 export const useView = create<ViewState>(() => ({
-  size: sizeOf(matches),
+  size: initialSize,
   pps: 40, scrollX: 0, scrollY: 0, width: 1000, height: 400, rowScale: 1, folded: new Set(), snap: 'auto', snapOn: true, tool: 'select',
-  automation: false, armedAutomation: new Set(), automationLane: {}, follow: true, dockTab: sizeOf(matches) === 'phone' ? 'track' : 'clip', dockOpen: false,
+  automation: false, armedAutomation: new Set(), automationLane: {}, follow: true, dockTab: initialSize === 'phone' ? 'track' : 'clip', dockOpen: false,
   dockHeight: Math.round(Math.max(200, Math.min(300, screenHeight * 0.36))), positionAs: 'bars',
-  velocityLane: true, typingNotes: false, stretchWithTempo: false, nudge: savedNudge(), sampler: null, heldDock: null, choosing: false,
+  side: matches(SIDE), clipFull: false, panelFull: false,
+  velocityLane: initialSize !== 'phone', typingNotes: false, stretchWithTempo: false, nudge: savedNudge(), sampler: null, heldDock: null, choosing: false,
 }));
 /** The same store under the name the dock uses. */
 export const view = useView;
@@ -87,8 +92,11 @@ if (typeof matchMedia === 'function') {
   const measure = () => {
     const size = sizeOf(matches);
     document.documentElement.dataset.size = size;
-    document.documentElement.toggleAttribute('data-side', size === 'phone' && matches(SIDE));
-    if (size !== useView.getState().size) useView.setState({ size });
+    const side = size === 'phone' && matches(SIDE);
+    document.documentElement.toggleAttribute('data-side', side);
+    const old = useView.getState();
+    if (size !== old.size) useView.setState({ size, side, ...(size === 'phone' || old.size === 'phone' ? { velocityLane: size !== 'phone' } : {}) });
+    else if (side !== old.side) useView.setState({ side });
   };
   window.addEventListener('resize', measure);
   measure();

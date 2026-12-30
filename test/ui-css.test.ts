@@ -75,10 +75,9 @@ it('the Library on a phone begins at its top, however long it is', () => {
   expect([phone(old, '.home-body')['justify-content'], cutOff(old)]).toEqual(['center', ['.home-body']]);
 });
 
-it('the links of the Library go on in a second line on a phone, instead of out of sight', () => {
+it('the places in the Library scroll in one line on a phone', () => {
   const nav = situations(rulesOf(read('home/home.css')), '.home-side nav').find((s) => s.page === 'html[data-size=\'phone\']')!.style;
-  expect(nav['flex-flow']).toBe('row wrap');
-  expect(nav).not.toHaveProperty('overflow-x');
+  expect(nav).toMatchObject({ 'flex-flow': 'row nowrap', 'overflow-x': 'auto' });
 });
 
 it('no column that scrolls puts its content in the middle', () => {
@@ -106,3 +105,52 @@ it('messages in a song on a phone stay off the tracks, and in a dialog they stay
   expect(inset('html[data-size=\'phone\']:not([data-keyboard]):has(.studio) .toasts:not(.ctl-dialog > *)')).toMatch(/^auto /);
   expect(phone.some((r) => r.selector === 'html[data-size=\'phone\'] .ctl-dialog > .toasts')).toBe(true);
 });
+
+const phoneStyle = (file: string, element: string) => situations(rulesOf(read(file)), element).find((s) => s.page === "html[data-size='phone']" && !s.media)!.style;
+
+it('keeps the picker in the panel scroll and editor tools on one line', () => {
+  expect(phoneStyle('dock/sound.css', '.dock-picker-list')['overflow-y']).toBe('visible');
+  expect(phoneStyle('phone/phone.css', '.dock-sound')['overflow-y']).toBe('auto');
+  for (const el of ['.dock-roll > .dock-tools', '.dock-steps > .dock-tools', '.dock-audio-head', '.dock-pitch > .dock-tools']) {
+    expect(phoneStyle('phone/phone.css', el)).toMatchObject({ 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
+  }
+  expect(phoneStyle('phone/phone.css', '.lane-heading button')).toMatchObject({ 'min-width': '44px', height: '36px' });
+});
+
+it('leaves room for notes at both stops and the first Library song at 393 by 852', async () => {
+  const { RULER } = await import('../src/ui/dock/rollDraw.ts');
+  const phone = (el: string) => phoneStyle('phone/phone.css', el);
+  const home = (el: string) => phoneStyle('home/home.css', el);
+  const handle = parseFloat(phone('.panel-handle').height!);
+  const tools = parseFloat(phone('.dock-tools')['min-height']!);
+  const used = handle + tools + RULER + 1;
+  expect(phone('.dock.open').height).toContain('50dvh');
+  expect(852 / 2 - used).toBeGreaterThanOrEqual(300);
+  expect(852 - 49 - parseFloat(phone('.tl-ruler').height!) - 65 - parseFloat(phone('.dock-bar').height!) - used).toBeGreaterThanOrEqual(500);
+  expect(home('.home-main .notice')['max-height']).toContain('2lh');
+  expect(home('.home-tools-gap').display).toBe('none');
+  const first = Number(home('.home-head').height!.match(/(\d+)px/)![1]) + parseFloat(home('.home-side nav button')['min-height']!)
+    + parseFloat(home('.home-body').gap!) + parseFloat(home('.home-search input').height!) + parseFloat(home('.home-tools')['margin-bottom']!);
+  expect(first).toBeLessThanOrEqual(175);
+});
+
+it.each([[320, 568], [360, 640], [393, 852], [430, 932], [568, 320], [852, 393], [800, 1100]])(
+  'keeps the track buttons, tabs and scrolling toolbars inside %i by %i with large type', (width, height) => {
+    const css = rulesOf(read('phone/phone.css'));
+    const side = width > height;
+    const style = (el: string) => situations(css, el).find((s) => s.page === "html[data-size='phone']" && !s.media)!.style;
+    const tab = style(".dock-bar [role='tab']");
+    const line = style('.lane-heading button');
+    // Budget one line at 130% with the studio line spacing and an 18px tab icon.
+    const textHeight = (size: string) => Math.ceil(parseFloat(size) * 1.3 * 1.35);
+    expect(textHeight(line['font-size']!)).toBeLessThanOrEqual(parseFloat(line.height!));
+    expect(textHeight(tab['font-size']!) + 18 + 1).toBeLessThanOrEqual(44);
+    expect(style(".dock-bar [role='tablist']")['overflow-x']).toBe('auto');
+    const trackWidth = side ? width / 2 - 56 : width;
+    expect(trackWidth - 2 * parseFloat(line['min-width']!)).toBeGreaterThanOrEqual(44);
+    expect(style('.dock-roll > .dock-tools')['overflow-x']).toBe('auto');
+    expect(style('.dock-panel')['min-width']).toBe('0');
+    expect(style('.app').position).toBe('fixed');
+    for (const edge of ['top', 'bottom', 'left', 'right']) expect(read('phone/phone.css')).toContain('env(safe-area-inset-' + edge);
+  },
+);

@@ -174,6 +174,19 @@ export function Pop({ label, icon, children, title, on, bare }: {
   );
 }
 
+/** A single row above the editor on a phone. Keep the same controls and tab order inside More. */
+export function MoreTools({ children }: { children: ReactNode }) {
+  const phone = useView((v) => v.size === 'phone');
+  return phone ? (
+    <Pop bare icon="more" label="More">{(close) => (
+      <>
+        <div className="phone-heading"><h3>More</h3><button type="button" className="ctl-button" onClick={close}>Done</button></div>
+        <div className="dock-wrap">{children}</div>
+      </>
+    )}</Pop>
+  ) : children;
+}
+
 export const Empty = ({ children }: { children: ReactNode }) => <div className="dock-empty">{children}</div>;
 
 /** Radio-style row of short choices. */
