@@ -6,6 +6,9 @@ Everything added, changed or fixed in OpenLabanda.Studio, newest first. The form
 
 ### Added
 
+- An Android app. Bring my BandLab songs works on the phone alone: sign in to BandLab inside the app and your whole Library comes over, also with the screen off, and it goes on by itself after a break. How to build it is in [docs/android.md](docs/android.md).
+- When you and a friend both brought the same BandLab song over, the studio asks whether you want to work on it together. If you both agree, your copies become one song that stays the same for both of you, and so do those you bring over later. Your own online copy is kept under Copies from before joining. When changes don't fit together, both versions stay.
+- On a phone the panels stop at half or full height, tracks have Mute and Solo on their line, and the Library shows your first song near the top.
 - Safe sound, in the song menu: gives your phone or computer more time to work out the sound, so playback has fewer gaps and crackles. Playing live answers later. It is kept for this device only.
 - When a song needs more than your computer can do at once and playback has gaps, a message says so and offers to freeze the track that costs the most.
 - Delete your account, in the account menu under Your account. Everything of yours that is online goes, and the songs in your browser stay.

@@ -71,7 +71,7 @@ Choose **Bring my BandLab songs** in the Library and press the bookmark in BandL
 
 Record from several inputs at once, each on its own track. Record over a part as often as you like: every take is kept, and you choose the best bits of each by swiping over them. Sung notes can be moved, tuned, stretched and split one by one.
 
-On a phone, tap a track name for its volume, input and recording controls. Tap a clip to select it before dragging it. After recording, keep the take or record again. If a session ends unexpectedly, reopen the song to recover any recording the browser managed to save.
+On a phone, tap a track name for its volume, input and recording controls. Mute and Solo are on the track's line. Pull the bar above a panel to make it half or full height. Tap a clip to select it before dragging it. There is an Android app too: [how to build it](docs/android.md). After recording, keep the take or record again. If a session ends unexpectedly, reopen the song to recover any recording the browser managed to save.
 
 Select an audio track for the tuner. Select an audio clip and open **Clip** to find the tempo, find the key or turn a single melody into notes.
 
