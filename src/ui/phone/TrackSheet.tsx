@@ -75,7 +75,7 @@ export function TrackSheet() {
             <HearYourself trackId={t.id} />
           </>
         )}
-        <ClickSettings />
+        <ClickSettings hideVolume />
       </section>
     </div>
   );
