@@ -78,6 +78,14 @@ test('nobody writes what only the doorman may, not even the owner', async () => 
   expect(await at('')).toEqual(before);
 });
 
+test('an owner stays in a retiring song but cannot add edits, versions or messages', async () => {
+  await server({ [`songs/${song}/retiring`]: randomUUID() });
+  expect((await request(olga, 'GET', `songs/${song}`)).ok).toBe(true);
+  expect(await send({ who: olga })).toBe(false);
+  expect(await write(olga, { [`saves/${song}/list/${randomUUID()}`]: { name: 'Keep', number: 0, by: olga.uid, at: NOW } })).toBe(false);
+  expect(await write(olga, { [`messages/${song}/${randomUUID()}`]: { by: olga.uid, text: 'Hi', name: 'Olga', at: NOW } })).toBe(false);
+});
+
 test('a batch gets the next number, from people who may edit', async () => {
   const client = randomUUID();
   expect(await send({ client })).toBe(true);
