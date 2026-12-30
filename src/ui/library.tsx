@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { CHOOSING, FULL, isReceiving, LEFT, LIBRARY_LOCK, type LibrarySong, makeSong, receiveLibrary } from '../import/library.ts';
 import { awaitHello, BANDLAB } from '../import/receive.ts';
 import { isFull, type Original } from '../storage/db.ts';
+import { android, inApp } from './android.ts';
 import { Button, Progress } from './controls.tsx';
 import { askSure, closeDialog } from './dialogs/ask.tsx';
 import { importDeps, noteBrought } from './files.ts';
@@ -42,13 +43,20 @@ export async function receiveSongs(win: Window = window, tab?: Window): Promise<
   const stop = () => control.abort();
   let known = '';
   useApp.setState({ asking: null, notice: '' });
-  const stopped = await receiveLibrary(win, db, importDeps, (state) => {
+  let showing = false;
+  const result = await receiveLibrary(win, db, importDeps, (state) => {
+    if (!showing && state.songs.length) {
+      android('home');
+      showing = true;
+    }
     const ids = state.songs.map((s) => s.revisionId);
     if (ids.join() !== known) noteUnfinished(ids);
     known = ids.join();
     if (state.songs.some((s) => s.state === 'ready')) noteBrought();
     useApp.setState({ library: { ...state, isOver: false, stop } });
   }, control.signal, tab, notRecording);
+  const stopped = inApp() && result && /bookmark|tab\b/i.test(result) && result !== LEFT && result !== CHOOSING
+    ? 'BandLab stopped sending songs. What came over is kept. Bring your songs again to continue.' : result;
   if (tab && (stopped === LEFT || stopped === CHOOSING)) {
     useApp.setState({ library: null });
     return waitFor(tab, win, stopped === LEFT ? 'bookmark' : 'choosing');
@@ -85,7 +93,7 @@ async function waitFor(tab: Window, win: Window, why: 'bookmark' | 'choosing' | 
   if (isThere) { await receiveSongs(win, tab); return; }
   if (!useApp.getState().asking) return;
   useApp.setState({ asking: 'lost' });
-  if (useApp.getState().screen === 'studio') toast({ text: ASKING.lost, tone: 'error' });
+  if (useApp.getState().screen === 'studio') toast({ text: askingText().lost, tone: 'error' });
 }
 /** A press on the bookmark is still answered. */
 function stopWaiting(): void {
@@ -95,10 +103,11 @@ function stopWaiting(): void {
 
 /** Opens BandLab's Library in a tab, from which the bookmark or the extension sends all songs here. */
 export async function openBandlab(win: Window = window): Promise<void> {
+  if (inApp() && (isBringing() || ['bookmark', 'choosing'].includes(useApp.getState().asking ?? ''))) return android('band');
   if (isBringing()) { toast({ text: 'Your songs from BandLab are already coming over.' }); return; }
   // During the click itself, or the browser takes it for an unwanted pop-up.
   const tab = win.open(`${BANDLAB}/library/projects/recent`, '_blank');
-  if (!tab) { toast({ text: 'The browser blocked BandLab\'s tab. Allow pop-ups for this page, then try again.', tone: 'error' }); return; }
+  if (!tab) { toast({ text: inApp() ? 'Could not open BandLab. Try again.' : 'The browser blocked BandLab\'s tab. Allow pop-ups for this page, then try again.', tone: 'error' }); return; }
   closeDialog();
   useApp.setState({ library: null, notice: '' });
   // At once: the bookmark asks for little more than a second. A newer version of the studio is offered when this is over.
@@ -107,7 +116,11 @@ export async function openBandlab(win: Window = window): Promise<void> {
 
 const isHere = (n: number, all: number) => `${n} of ${plural(all, 'song')} ${n === 1 ? 'is' : 'are'} here`;
 const STATE: Record<LibrarySong['state'], string> = { waiting: 'Waiting', coming: 'Coming over', ready: 'Ready', failed: 'Needs another try' };
-const ASKING = {
+const askingText = () => inApp() ? {
+  bookmark: 'Sign in to BandLab to bring your songs here.',
+  choosing: 'Choose your songs in BandLab.',
+  lost: 'The connection to BandLab closed. Open BandLab again to continue.',
+} : {
   bookmark: 'Press the bookmark in BandLab\'s tab. Everything else happens by itself.',
   choosing: 'Choose your songs in BandLab\'s tab.',
   lost: 'BandLab\'s tab was closed, or signing in there cut it off from this one. If it is still open, press the bookmark there and choose your songs. They then come over in a new tab.',
@@ -128,7 +141,7 @@ function progress(library: Coming): string {
   const { songs, at, looking, isEnding } = library;
   const { came, all } = countNew(library);
   if (isEnding) return 'Finishing the songs that came over';
-  if (!songs.length) return 'Waiting for BandLab\'s tab, which looks up your songs first';
+  if (!songs.length) return inApp() ? 'Looking up your songs on BandLab' : 'Waiting for BandLab\'s tab, which looks up your songs first';
   // How many are new isn't known yet.
   if (looking) return songs[at]?.state === 'coming' ? `Coming over: ${songs[at].title}` : 'Looking for what is new';
   if (at < 0) return 'Looking at what is already here';
@@ -146,9 +159,9 @@ export function LibraryStrip({ showBookmark }: { showBookmark(): void }) {
   if (asking) {
     return (
       <section className="library" aria-label={NAME}>
-        <p role="status">{ASKING[asking]}</p>
+        <p role="status">{askingText()[asking]}</p>
         <div>
-          {asking === 'lost' ? <Button onClick={() => void openBandlab()}>Open BandLab</Button> : <Button onClick={showBookmark}>Show the bookmark</Button>}
+          {inApp() || asking === 'lost' ? <Button onClick={() => void openBandlab()}>Open BandLab</Button> : <Button onClick={showBookmark}>Show the bookmark</Button>}
           <Button onClick={stopWaiting}>{asking === 'lost' ? 'Close' : 'Cancel'}</Button>
         </div>
       </section>
@@ -168,7 +181,8 @@ export function LibraryStrip({ showBookmark }: { showBookmark(): void }) {
       <div key="buttons">
         {/* One element for both, never `disabled`, so that a focus on Stop is on Close at the end. */}
         {isOver ? <Button onClick={() => { useApp.setState({ library: null }); toLibrary(); }}>Close</Button> : <Button aria-disabled={isEnding} onClick={stop}>Stop</Button>}
-        {!isOver && <span className="dim">Keep this tab and BandLab's tab open. You can go on working here. Everything that came over is kept.</span>}
+        {!isOver && (inApp() ? <Button onClick={() => android('band')}>Show BandLab</Button>
+          : <span className="dim">Keep this tab and BandLab's tab open. You can go on working here. Everything that came over is kept.</span>)}
       </div>
       {odd.length > 0 && (
         <details>
@@ -196,7 +210,7 @@ async function unfinished(): Promise<string> {
   const whole = originals.filter((o) => o.done === 'all').length;
   const count = here < ids.length ? `${isHere(here, ids.length)}.`
     : `All songs are here, but ${ids.length - whole} of ${ids.length} still lack BandLab's sound of their tracks.`;
-  return whole < ids.length ? `${count} Press the bookmark on bandlab.com again to go on.` : '';
+  return whole < ids.length ? `${count} ${inApp() ? 'Bring your BandLab songs again to go on.' : 'Press the bookmark on bandlab.com again to go on.'}` : '';
 }
 
 type Left = Awaited<ReturnType<typeof db.songless>>;
@@ -223,7 +237,7 @@ export function LibraryLine({ songs, changed }: { songs: unknown; changed(): voi
     const [first] = list;
     askSure({
       title: 'Delete what came over?', action: 'Delete what came over',
-      text: `What came over of ${list.length === 1 ? `"${first!.title}"` : plural(list.length, 'song')} will be gone from this browser. That frees ${formatSize(list.reduce((sum, o) => sum + o.size, 0))}. Nothing changes on BandLab, and the bookmark there can bring ${list.length === 1 ? 'it' : 'them'} over again.`,
+      text: `What came over of ${list.length === 1 ? `"${first!.title}"` : plural(list.length, 'song')} will be gone from this browser. That frees ${formatSize(list.reduce((sum, o) => sum + o.size, 0))}. Nothing changes on BandLab, and ${inApp() ? 'the app' : 'the bookmark there'} can bring ${list.length === 1 ? 'it' : 'them'} over again.`,
       done: () => {
         const ids = list.map((o) => o.revisionId);
         // Nobody is asked to go on with these any more.

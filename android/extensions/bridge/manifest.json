@@ -1,0 +1,12 @@
+{
+  "manifest_version": 2,
+  "name": "OpenLabanda.Studio",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "bridge@openlabanda" } },
+  "permissions": ["geckoViewAddons", "nativeMessaging", "nativeMessagingFromContent"],
+  "content_scripts": [{
+    "matches": ["@homeMatch@/*"],
+    "js": ["studio.js"],
+    "run_at": "document_start"
+  }]
+}

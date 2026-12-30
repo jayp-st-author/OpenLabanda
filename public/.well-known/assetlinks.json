@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "studio.openlabanda.app",
+    "sha256_cert_fingerprints": ["B4:B7:C5:D0:6F:45:6A:D9:7F:01:07:9F:95:1D:1A:F4:6C:11:8A:54:29:3D:F3:C8:96:BC:30:91:29:9B:65:8E"]
+  }
+}]

@@ -1,7 +1,7 @@
 /** Phones and small windows: which layout, what it offers, and what phones do to sound, keyboards and recordings. */
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hitClip, layoutRows, NAME_HEIGHT, rowAt, type TrackRow } from '../src/ui/timeline/layout.ts';
 import { covered } from '../src/ui/phone/keyboard.ts';
 import { studio, ui } from './ui-kit.ts';
@@ -83,6 +83,15 @@ describe('screens', () => {
     size('wide');
     expect(bar()).toContain('aria-label="Key"');
     expect(bar()).not.toContain('More controls');
+  });
+  it('offers the built-in exporter only inside the Android app', () => {
+    expect(html(ui.bookmark.SendToOpenLabanda)).toContain('Android app');
+    vi.stubGlobal('document', { documentElement: { dataset: { openlabanda: 'https://www.bandlab.com' } } });
+    try {
+      const invitation = html(ui.bookmark.SendToOpenLabanda, { quiet: true });
+      expect(invitation).toContain('Bring my BandLab songs');
+      expect(invitation).not.toMatch(/bookmark|needs a computer|new tab/i);
+    } finally { vi.unstubAllGlobals(); }
   });
   it('send people to a computer for the bookmark, which phones can\'t have', () => {
     expect(html(ui.bookmark.SendToOpenLabanda)).toContain('needs a computer');

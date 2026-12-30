@@ -1,0 +1,350 @@
+package studio.openlabanda.app
+
+import android.Manifest.permission.RECORD_AUDIO
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.content.pm.ServiceInfo.*
+import android.net.Uri
+import android.os.*
+import android.provider.MediaStore
+import android.view.*
+import android.webkit.URLUtil
+import android.widget.*
+import org.json.JSONObject
+import org.mozilla.geckoview.*
+import org.mozilla.geckoview.GeckoSession.*
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate.*
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.*
+import java.io.File
+import kotlin.concurrent.thread
+
+private val home = BuildConfig.STUDIO
+private val band = BuildConfig.BAND
+private fun String.at(origin: String) = this == origin || startsWith("$origin/")
+private fun auth(url: String) = listOf("accounts.google.com", "appleid.apple.com", "account.apple.com",
+    "www.facebook.com", "m.facebook.com", "openlabanda-studio.firebaseapp.com").any { url.at("https://$it") }
+
+class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelegate, PromptDelegate,
+    WebExtension.MessageDelegate, WebExtension.PortDelegate {
+
+    companion object { private var engine: GeckoRuntime? = null }
+    private lateinit var view: GeckoView
+    private lateinit var bar: LinearLayout
+    private lateinit var location: TextView
+    private val studio = GeckoSession()
+    private var library: GeckoSession? = null
+    private val popups = mutableListOf<GeckoSession>()
+    private val addresses = mutableMapOf<GeckoSession, String>()
+    private var port: WebExtension.Port? = null
+    private var types = 0
+    private var limited = false
+    private val service by lazy { Intent(this, SessionService::class.java) }
+    private val saved by lazy { getPreferences(MODE_PRIVATE) }
+    private fun tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setOnApplyWindowInsetsListener { v, insets ->
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val edge = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                    v.setPadding(edge.left, edge.top, edge.right, edge.bottom)
+                    WindowInsets.CONSUMED
+                } else insets
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+        bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            addView(Button(context).apply { text = "Studio"; setOnClickListener { show(studio) } })
+            location = TextView(context).apply { maxLines = 1; textDirection = View.TEXT_DIRECTION_LTR }
+            addView(location, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(context).apply { text = "Back"; setOnClickListener { back() } })
+        }
+        root.addView(bar)
+        view = GeckoView(this)
+        root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+        if (Build.VERSION.SDK_INT >= 33 && !saved.contains("notifications")) {
+            saved.edit().putBoolean("notifications", true).apply()
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 3)
+        }
+        SessionService.timedOut = {
+            limited = true
+            work(0)
+            port?.postMessage(JSONObject().put("action", "timeout"))
+            tell("Android paused background work. Open the studio to continue.")
+        }
+
+        val prefs = File(filesDir, "studio.yaml")
+        prefs.writeText("""prefs:
+  datareporting.healthreport.uploadEnabled: false
+  datareporting.policy.dataSubmissionEnabled: false
+  toolkit.telemetry.enabled: false
+  toolkit.telemetry.unified: false
+  toolkit.telemetry.archive.enabled: false
+  toolkit.telemetry.server: ""
+  browser.crashReports.unsubmittedCheck.autoSubmit2: false
+""")
+        val runtime = engine ?: GeckoRuntime.create(applicationContext, GeckoRuntimeSettings.Builder()
+            .configFilePath(prefs.path).crashHandler(null).consoleOutput(BuildConfig.DEBUG).build()).also { engine = it }
+        val extensions = runtime.webExtensionController
+        extensions.ensureBuiltIn("resource://android/assets/exporter/", "exporter@openlabanda").then {
+            extensions.ensureBuiltIn("resource://android/assets/bridge/", "bridge@openlabanda")
+        }.accept({ extension ->
+            if (!isDestroyed && extension != null) {
+                configure(studio)
+                studio.webExtensionController.setMessageDelegate(extension, this, "studio")
+                studio.open(runtime)
+                show(studio)
+                studio.loadUri(link(intent) ?: saved.getString("page", null)?.takeIf { it.at(home) } ?: "$home/")
+            }
+        }, { error ->
+            android.util.Log.e("Studio", "Could not load extensions", error)
+            tell("The studio could not start. Reopen the app.")
+        })
+    }
+
+    private fun link(intent: Intent) = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW && it.at(home) }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (studio.isOpen) {
+            show(studio)
+            link(intent)?.let { studio.loadUri(it) }
+        }
+    }
+
+    private fun configure(session: GeckoSession) {
+        session.navigationDelegate = this
+        session.contentDelegate = this
+        session.promptDelegate = this
+        if (session === studio) session.permissionDelegate = this
+    }
+
+    private fun show(session: GeckoSession) {
+        if (!session.isOpen) return
+        if (session !== view.session) {
+            view.releaseSession()
+            view.setSession(session)
+            view.requestFocus()
+        }
+        bar.visibility = if (session === studio) View.GONE else View.VISIBLE
+        location.text = addresses[session]
+        keepRunning()
+    }
+
+    private fun keepRunning() {
+        for (page in listOfNotNull(studio, library)) {
+            if (page.isOpen) page.setActive(types != 0 || !isStopped && (page === view.session || view.session === library))
+        }
+    }
+
+    private var isStopped = false
+    override fun onStop() {
+        super.onStop()
+        isStopped = true
+        view.post { keepRunning() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isStopped = false
+        limited = false
+        keepRunning()
+    }
+
+    private fun work(next: Int) {
+        if (next == types || limited && next != 0) return
+        types = next
+        if (next == 0) stopService(service)
+        else try {
+            startForegroundService(service.putExtra("types", next))
+        } catch (_: IllegalStateException) {
+            SessionService.timedOut?.invoke()
+        }
+        keepRunning()
+    }
+
+    override fun onConnect(connection: WebExtension.Port) {
+        val from = connection.sender
+        if (from.session !== studio || !from.isTopLevel || !from.url.at(home) || connection.name != "studio") return
+        port = connection
+        connection.setDelegate(this)
+    }
+
+    override fun onDisconnect(connection: WebExtension.Port) {
+        if (connection === port) {
+            port = null
+            work(0)
+        }
+    }
+
+    override fun onPortMessage(message: Any, connection: WebExtension.Port) {
+        if (port !== connection || message !is JSONObject || message.length() != 1) return
+        when (message.opt("action")) {
+            "home" -> show(studio)
+            "band" -> library?.let { show(it) }
+            "background" -> if (view.session === studio) moveTaskToBack(true)
+            "00" -> work(0)
+            "01" -> work(FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            "10" -> work(FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            "11" -> work(FOREGROUND_SERVICE_TYPE_DATA_SYNC or FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        }
+    }
+
+    override fun onLoadRequest(session: GeckoSession, request: NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
+        val url = request.uri
+        val new = request.target == NavigationDelegate.TARGET_WINDOW_NEW
+        if (url == "about:blank" || url.startsWith("blob:$home/") && session === studio ||
+            url.at(home) && (session !== library || new) ||
+            url.at(band) && (session !== studio || new) ||
+            auth(url) && (session !== studio || new)) return GeckoResult.allow()
+        if ((url.startsWith("https://") || url.startsWith("http://")) && request.hasUserGesture) {
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+            catch (_: android.content.ActivityNotFoundException) { tell("No browser found.") }
+        }
+        return GeckoResult.deny()
+    }
+
+    override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+        if (popups.size >= 4) return null
+        val next = GeckoSession()
+        configure(next)
+        if (session === studio && uri.at(band)) {
+            library?.let { addresses.remove(it); it.close() }
+            library = next
+        } else popups.add(next)
+        // Gecko must open a new window itself to retain window.opener.
+        // onLocationChange attaches the view once the new session is open.
+        return GeckoResult.fromValue(next)
+    }
+
+    override fun onLocationChange(session: GeckoSession, url: String?, perms: List<ContentPermission>, hasUserGesture: Boolean) {
+        if (url == null) return
+        if (session === studio && url.at(home)) {
+            val page = if (url.startsWith("$home/#song/") || url.startsWith("$home/#band/")) url else "$home/"
+            saved.edit().putString("page", page).apply()
+        }
+        val first = session !in addresses
+        addresses[session] = Uri.parse(url).host ?: ""
+        if (first && session !== studio) show(session)
+        if (session === view.session) location.text = addresses[session]
+    }
+
+    override fun onCloseRequest(session: GeckoSession) {
+        if (session === studio) return
+        if (session === library) library = null
+        popups.remove(session)
+        addresses.remove(session)
+        if (view.session === session) show(popups.lastOrNull() ?: library ?: studio)
+        session.close()
+    }
+
+    private fun back() {
+        val current = view.session
+        when {
+            current in popups -> onCloseRequest(current!!)
+            current !== studio -> show(studio)
+            port != null -> port?.postMessage(JSONObject().put("action", "back"))
+            else -> moveTaskToBack(true)
+        }
+    }
+
+    override fun onBackPressed() = back()
+
+    override fun onDestroy() {
+        SessionService.timedOut = null
+        work(0)
+        view.releaseSession()
+        (popups + listOfNotNull(library, studio)).forEach { if (it.isOpen) it.close() }
+        super.onDestroy()
+    }
+
+    override fun onContentPermissionRequest(session: GeckoSession, perm: ContentPermission): GeckoResult<Int> {
+        val allow = session === studio && perm.uri.at(home) && perm.permission in listOf(
+            PermissionDelegate.PERMISSION_PERSISTENT_STORAGE, PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+            PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE)
+        return GeckoResult.fromValue(if (allow) ContentPermission.VALUE_ALLOW else ContentPermission.VALUE_DENY)
+    }
+
+    private var microphone: Callback? = null
+    override fun onAndroidPermissionsRequest(session: GeckoSession, permissions: Array<out String>?, callback: Callback) {
+        if (session !== studio || permissions?.singleOrNull() != RECORD_AUDIO || microphone != null) callback.reject()
+        else if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) callback.grant()
+        else {
+            microphone = callback
+            requestPermissions(arrayOf(RECORD_AUDIO), 1)
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        if (code != 1) return
+        if (results.singleOrNull() == PERMISSION_GRANTED) microphone?.grant() else microphone?.reject()
+        microphone = null
+    }
+
+    override fun onMediaPermissionRequest(session: GeckoSession, uri: String, video: Array<out MediaSource>?,
+                                          audio: Array<out MediaSource>?, callback: MediaCallback) {
+        val mic = audio?.firstOrNull()
+        if (session === studio && uri.at(home) && video.isNullOrEmpty() && mic != null) callback.grant(null, mic)
+        else callback.reject()
+    }
+
+    private var files: ((Intent?) -> Unit)? = null
+    override fun onFilePrompt(session: GeckoSession, prompt: FilePrompt): GeckoResult<PromptResponse>? {
+        if (session !== studio || files != null) return null
+        val result = GeckoResult<PromptResponse>()
+        val multiple = prompt.type == FilePrompt.Type.MULTIPLE
+        files = { data ->
+            val uris = data?.clipData?.let { clip -> (0 until clip.itemCount).map { clip.getItemAt(it).uri } }
+                ?: listOfNotNull(data?.data)
+            result.complete(if (uris.isEmpty()) prompt.dismiss() else prompt.confirm(this, uris.toTypedArray()))
+        }
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple), 2)
+        return result
+    }
+
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        if (code == 2) {
+            files?.invoke(data.takeIf { result == RESULT_OK })
+            files = null
+        }
+    }
+
+    override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+        val stream = response.body ?: return
+        if (session !== studio || !response.uri.startsWith("blob:$home/")) {
+            stream.close()
+            return
+        }
+        val name = URLUtil.guessFileName(response.uri, response.headers["Content-Disposition"], response.headers["Content-Type"])
+        thread {
+            var pending: Uri? = null
+            try {
+                stream.use {
+                    val row = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, File(name).name)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = checkNotNull(contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, row))
+                    pending = uri
+                    checkNotNull(contentResolver.openOutputStream(uri)).use { file -> it.copyTo(file) }
+                    row.put(MediaStore.Downloads.IS_PENDING, 0)
+                    check(contentResolver.update(uri, row, null, null) == 1)
+                }
+                runOnUiThread { tell("Saved $name in Downloads.") }
+            } catch (_: Exception) {
+                pending?.let { runCatching { contentResolver.delete(it, null, null) } }
+                runOnUiThread { tell("Could not save in Downloads. Check the space left and try again.") }
+            }
+        }
+    }
+}

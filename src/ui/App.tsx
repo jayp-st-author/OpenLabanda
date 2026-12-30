@@ -36,6 +36,7 @@ import { AutoMixRow } from './automix/AutoMix.tsx';
 import { TrackHeads } from './TrackHeads.tsx';
 import { useLooper } from './looper/state.ts';
 import { newerCameIn, watchUpdates } from './updates.ts';
+import { watchAndroid } from './android.ts';
 import { watchSound } from './wake.ts';
 import { ClipBar } from './phone/ClipBar.tsx';
 import { watchKeyboard } from './phone/keyboard.ts';
@@ -93,7 +94,7 @@ export function App() {
     for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, coverKey, true);
     document.addEventListener('mousedown', keepFocus);
     // Before a song opens: it may be one that is also online.
-    const off = [watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchOverload(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
+    const off = [watchAndroid(), watchOnline(), watchLeaving(), watchExact(), watchMix(), watchRest(), watchMatches(), watchOverload(), watchSound(), watchKeyboard(), watchRetakes(), watchUpdates(), watchAddress()];
     void watchController().catch(toastError);
     const many = LIBRARY_READY && location.hash === '#receive-library';
     if (many || location.hash === '#receive') {
