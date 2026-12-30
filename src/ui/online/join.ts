@@ -39,7 +39,7 @@ async function source(local: Project, link: Link | undefined, marked: boolean) {
     const changes = diff(before, shown, state.rounded);
     if (marked && changes.length) return null;
     changed ||= !!changes.length;
-    const next = merged(project, changes, before);
+    const next = merged(project, changes, { ...before, id: project.id });
     if (!next) return null;
     project = next;
   }

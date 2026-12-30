@@ -761,6 +761,12 @@ it.each(['retry', 'changed retry', 'backup only', 'edited base', 'clean', 'state
     await net.write({ [`songs/${old}/into`]: { song, number: how === 'stale' ? 1 : 0 } });
     const slot = (await keep.slots(id))[0]!;
     const state = (await keep.state(id, slot))!;
+    if (how === 'clean') {
+      // An adopted private song has this browser's id in the slot and the first computer's id online.
+      const project = { ...state.project, id: crypto.randomUUID() };
+      await net.write({ [`saves/${old}`]: { base: { key: base, number: 0 }, songs: { [base]: JSON.stringify(project) } } });
+      await keep.put({ ...link, unopened: false });
+    }
     if (how === 'state') await keep.put({ ...link, unopened: false }, slot, { ...state, shown: { ...state.shown, notes: 'waiting' } });
     if (how === 'rename') await keep.rename(id, 'waiting');
     if (how === 'outbox') await keep.say(id, { key: crypto.randomUUID(), text: 'waiting', at: 'today' });
