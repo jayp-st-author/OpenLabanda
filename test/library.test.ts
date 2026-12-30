@@ -809,6 +809,17 @@ test('the export of a single song makes the calls it always made', async () => {
   ]);
 });
 
+test('an exporter that ignores the selection cannot send the whole library on recovery', async () => {
+  const t = twoTabs();
+  const db = newTab();
+  const received = receiveLibrary(t.openlab.self as unknown as Window, db, deps, () => {}, new AbortController().signal,
+    t.bandlabHandle as Window, undefined, ['song-001']);
+  await vi.waitFor(() => expect(t.log[0]?.data.chosen).toEqual(['song-001']));
+  t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, type: 'list', songs: [{ id: 'song-002', title: 'Left out', modifiedOn: 'today' }] });
+  expect(await received).toContain('understand');
+  expect(t.log.at(-1)?.data.type).toBe('cancel');
+});
+
 test('a replacement that never greets the studio stops waiting', async () => {
   const t = twoTabs();
   const answer = awaitHello(t.openlab.self as unknown as Window, null, new AbortController().signal);
