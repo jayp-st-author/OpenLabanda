@@ -56,7 +56,7 @@ const send = (b: Batch, more: Json = {}) => write(b.who === undefined ? ed : b.w
 
 test('members read their song and nothing else; nobody else reads anything', async () => {
   const places = [`songs/${song}`, `members/${song}`, `sounds/${song}`, `edits/${song}`, `saves/${song}`, `messages/${song}`, `here/${song}`];
-  const closed = ['', 'songs', 'members', 'edits', 'mine', 'passes', 'passes/ed@example,test', 'invites', 'invites/x', 'files', 'files/f', 'store', 'bucket', 'look', 'people', 'people/ed0', 'sounds', 'messages', 'here', 'saves', 'published', 'published/p', 'pictures', 'pictures/p', 'pictures/ed0', 'masters', 'masters/p', 'names', 'names/ed', 'bands', 'crew', 'talk', 'mybands', 'bandsongs', 'bandsongs/b', 'own', 'own/ed0', 'sounds/ed0', 'reports', 'reports/p', 'reports/p/ed0', 'reported', 'reported/ed0'];
+  const closed = ['', 'together', 'together/ed0', 'together/ed0/answers', 'songs', 'members', 'edits', 'mine', 'passes', 'passes/ed@example,test', 'invites', 'invites/x', 'files', 'files/f', 'store', 'bucket', 'look', 'people', 'people/ed0', 'sounds', 'messages', 'here', 'saves', 'published', 'published/p', 'pictures', 'pictures/p', 'pictures/ed0', 'masters', 'masters/p', 'names', 'names/ed', 'bands', 'crew', 'talk', 'mybands', 'bandsongs', 'bandsongs/b', 'own', 'own/ed0', 'sounds/ed0', 'reports', 'reports/p', 'reports/p/ed0', 'reported', 'reported/ed0'];
   for (const who of [olga, ed, lisa]) for (const place of places) expect((await request(who, 'GET', place)).ok, `${who.uid} ${place}`).toBe(true);
   for (const [name, who] of outsiders) for (const place of places) expect((await request(who, 'GET', place)).ok, `${name}: ${place}`).toBe(false);
   for (const who of [olga, ed, stan, null]) for (const place of closed) expect((await request(who, 'GET', place)).ok, `${place}`).toBe(false);
@@ -67,6 +67,7 @@ test('members read their song and nothing else; nobody else reads anything', asy
 test('nobody writes what only the doorman may, not even the owner', async () => {
   const before = await at('');
   const values: Json = {
+    'together/ed0/answers/stan0': true, 'together/ed0/songs': null, 'together/ed0/left': null,
     'passes/nina@example,test': { at: 1 }, [`members/${song}/ed0/role`]: 'owner', [`members/${song}/nina0`]: { role: 'editor', name: 'Nina' }, [`members/${song}/lisa0`]: null, [`songs/${song}/owner`]: 'ed0', [`songs/${song}`]: null,
     [`songs/${randomUUID()}`]: { title: 'x', owner: 'ed0' }, [`mine/ed0/${song}`]: 'owner', [`sounds/${song}/b`]: { file: 'f', bytes: 1, ready: true }, [`sounds/${song}/a`]: null, 'files/f/gone': true, store: null, 'store/used': 0, bucket: 'other',
     'invites/y': { song, role: 'owner' }, 'invites/x': null, 'people/ed0/name': 'Olga', 'people/ed0/handle': 'olga', 'names/ed': null, 'names/new': { id: 'ed0' }, 'own/ed0/x': { name: 'Mine' }, 'sounds/ed0/x': { file: 'f' }, 'published/p': null, 'published/q': { by: 'ed0' }, 'published/p/copy': true, 'pictures/p': null, 'pictures/ed0': 'x', 'masters/p/k': '[]', 'reports/p/ed0': null, 'reports/p/stan0': { reason: 'law' }, 'reported/ed0': null, 'people/ed0/gone': 1,

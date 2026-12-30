@@ -957,6 +957,101 @@ async function band(options?: Parameters<typeof studio>[0]) {
 }
 const may = async (s: Studio, who: Who, song: string) => (await s.ask(who, { do: 'title', song, title: 'x' })).status === 200;
 
+describe('matching BandLab songs', () => {
+  async function pair() {
+    const s = await people();
+    const key = crypto.randomUUID();
+    const base = crypto.randomUUID();
+    const origin = { app: 'bandlab', song: key, people: ['Owner', 'Other'] };
+    await server(s, { [`saves/${s.song}`]: { base: { key: base, number: 0 }, songs: { [base]: JSON.stringify({ origin }) } } });
+    const report = (p: Who, song: true | string = true) => s.ask(p, { do: 'matches', songs: { [key]: song } });
+    const answer = (p: Who, other: Who, yes = true) => s.ask(p, { do: 'together', person: other.uid, yes });
+    const join = (p = stan) => s.ask(p, { do: 'joinSong', key, song: s.song });
+    expect((await report(olga, s.song)).status).toBe(200);
+    return { ...s, report, answer, join, key };
+  }
+
+  test('a hash alone, a forged id and one yes open nothing, and no is private', async () => {
+    const s = await pair();
+    expect((await s.answer(stan, olga)).status).toBe(403);
+    expect((await s.report(stan, s.song)).status).toBe(403);
+    expect((await s.ask(olga, { do: 'matches', songs: { [crypto.randomUUID()]: s.song } })).status).toBe(403);
+    expect((await s.report(stan)).body.people).toEqual([{ id: olga.uid, name: 'Olga', same: [s.key], agreed: false }]);
+    expect((await s.join()).status).toBe(403);
+    await s.answer(stan, olga);
+    const waiting = await s.report(stan);
+    expect((await s.join()).status).toBe(403);
+    await s.answer(olga, stan, false);
+    expect(await s.report(stan)).toEqual(waiting);
+    expect((await s.join()).status).toBe(403);
+    expect((await s.ask(stan, { do: 'matches', songs: Object.fromEntries(Array.from({ length: 501 }, () => [crypto.randomUUID(), true])) })).status).toBe(400);
+  });
+
+  test('two joins at once make one editor and one message. Removal, departure and losing a pass win', async () => {
+    const s = await pair();
+    await s.report(stan);
+    await Promise.all([s.answer(stan, olga), s.answer(olga, stan)]);
+    await s.report(lisa);
+    await s.answer(lisa, stan);
+    await s.answer(stan, lisa);
+    expect((await s.join(lisa)).status).toBe(403);
+    const joined = await Promise.all([s.join(), s.join()]);
+    expect(joined.map((x) => x.status)).toEqual([200, 200]);
+    expect(s.database.at(`members/${s.song}/stan0/role`)).toBe('editor');
+    expect(Object.values(s.database.at(`messages/${s.song}`) as object).filter((x) => x.by === stan.uid)).toHaveLength(1);
+    await s.ask(olga, { do: 'remove', song: s.song, person: stan.uid });
+    expect((await s.join()).status).toBe(403);
+    await s.report(ed);
+    await s.answer(ed, olga);
+    await s.answer(olga, ed);
+    await s.ask(ed, { do: 'remove', song: s.song, person: ed.uid });
+    expect((await s.join(ed)).status).toBe(403);
+    await server(s, { 'passes/olga@example,test': null });
+    expect((await s.report(stan)).body.people.map((p: { id: string }) => p.id)).not.toContain(olga.uid);
+  });
+
+  test('a request still in flight cannot restore a deleted account or its access', async () => {
+    const s = await pair();
+    await s.report(stan);
+    await s.answer(stan, olga);
+    await s.answer(olga, stan);
+    const happened = meanwhile(s, 5, () => s.ask(stan, { do: 'deleteAccount' }));
+    expect((await s.join()).status).toBe(403);
+    expect(happened()).toBe(true);
+    expect(s.database.at(`members/${s.song}/stan0`)).toBeNull();
+    expect(s.database.at('together/stan0')).toBeNull();
+  });
+
+  test('an older song with fewer people cannot replace a shared song, and two shared songs stay apart', async () => {
+    const s = await pair();
+    const song = crypto.randomUUID(), base = crypto.randomUUID();
+    await server(s, {
+      [`songs/${song}`]: { owner: stan.uid, created: 1 }, [`members/${song}/stan0`]: { role: 'owner', name: 'Stan' },
+      [`saves/${song}`]: { base: { key: base }, songs: { [base]: JSON.stringify({ origin: { app: 'bandlab', song: s.key } }) } },
+    });
+    await s.report(stan, song);
+    await s.answer(olga, stan);
+    await s.answer(stan, olga);
+    expect((await s.report(stan, song)).body.plans[s.key]).toMatchObject({ song: s.song });
+    await server(s, { [`members/${song}/ed0`]: { role: 'editor', name: 'Ed' } });
+    expect((await s.report(stan, song)).body.plans[s.key]).toEqual({ apart: true });
+    expect((await s.join()).status).toBe(403);
+    expect((await s.ask(stan, { do: 'retire', song, created: 1, number: 0, to: s.song })).status).toBe(403);
+    expect(s.database.at(`songs/${song}/owner`)).toBe(stan.uid);
+  });
+
+  test('a deleted account cannot use an earlier match and takes both answers along', async () => {
+    const s = await pair();
+    await s.report(stan);
+    await s.answer(olga, stan);
+    await s.answer(stan, olga);
+    expect((await s.ask(stan, { do: 'deleteAccount' })).status).toBe(200);
+    expect((await s.join()).status).toBe(403);
+    expect(s.database.at('together/stan0')).toBeNull();
+    expect(s.database.at('together/olga0/answers')).toBeNull();
+  });
+});
+
 describe('bands', () => {
   test('strangers, former members and members who aren\'t the owner are refused, and change nothing', async () => {
     const s = await band();
