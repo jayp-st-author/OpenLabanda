@@ -29,7 +29,7 @@ private fun String.at(origin: String) = this == origin || startsWith("$origin/")
 private fun auth(url: String) = listOf("accounts.google.com", "appleid.apple.com", "account.apple.com",
     "www.facebook.com", "m.facebook.com", "openlabanda-studio.firebaseapp.com").any { url.at("https://$it") }
 
-class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelegate, PromptDelegate,
+class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelegate,
     WebExtension.MessageDelegate, WebExtension.PortDelegate {
 
     companion object { private var engine: GeckoRuntime? = null }
@@ -175,7 +175,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     private fun configure(session: GeckoSession) {
         session.navigationDelegate = this
         session.contentDelegate = this
-        session.promptDelegate = this
+        session.promptDelegate = PagePrompts(this)
         if (session === studio) session.permissionDelegate = this
     }
 
@@ -356,7 +356,10 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     }
 
     private var files: ((Intent?) -> Unit)? = null
-    override fun onFilePrompt(session: GeckoSession, prompt: FilePrompt): GeckoResult<PromptResponse>? {
+    fun visibleHost(session: GeckoSession) = addresses[session]?.takeIf { session === view.session && !isDestroyed }
+    fun resuming(session: GeckoSession, url: String) = session === studio && bringing && url.at(band)
+
+    fun pick(session: GeckoSession, prompt: FilePrompt): GeckoResult<PromptResponse>? {
         if (session !== studio || files != null) return null
         val result = GeckoResult<PromptResponse>()
         val multiple = prompt.type == FilePrompt.Type.MULTIPLE
