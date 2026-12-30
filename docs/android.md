@@ -2,7 +2,7 @@
 
 ## Build
 
-Use JDK 25, Gradle 9.4.1, Android Studio's SDK platform 37.0 and build tools 36. Set JAVA_HOME and ANDROID_HOME for the shell doing the build. The Android Gradle plugin 9.2.1 includes Kotlin. Gradle downloads GeckoView from Mozilla's Maven repository. No Node installation or prebuilt website is needed for the APK.
+Use JDK 25, Gradle 9.4.1, Android Studio's SDK platform 37.2 and build tools 36. Set JAVA_HOME and ANDROID_HOME for the shell doing the build. The Android Gradle plugin 9.2.1 uses Kotlin 2.4.21. Gradle downloads GeckoView from Mozilla's Maven repository. No Node installation or prebuilt website is needed for the APK.
 
 From the repository root, with Gradle on PATH, run
 
@@ -10,7 +10,7 @@ From the repository root, with Gradle on PATH, run
 gradle -p android apk
 ```
 
-This builds one signed APK for arm64-v8a in `private/android/OpenLabanda.apk`. Android 10 or newer is required. The release uses https://openlabanda.studio/ and https://www.bandlab.com. It updates through the website, including the ordinary offline cache after the first successful visit. Changes to the browser or either extension need a new APK. Keep GeckoView up to date as the SDK is upgraded.
+This builds one signed APK for arm64-v8a in `private/android/OpenLabanda.apk`. Android 10 or newer is required. The release uses https://openlabanda.studio/ and https://www.bandlab.com. It updates through the website, including the ordinary offline cache after the first successful visit. Changes to the browser or either extension need a new APK. To upgrade GeckoView, raise the pinned version in `android/build.gradle` to Mozilla's latest stable Maven release, rebuild both APKs and repeat the emulator checks below.
 
 ## Sign and link
 
