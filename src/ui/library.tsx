@@ -60,8 +60,12 @@ export async function receiveSongs(win: Window = window, tab?: Window, chosen?: 
   const stopped = inApp() && result && /bookmark|tab\b/i.test(result) && result !== LEFT && result !== CHOOSING
     ? 'BandLab stopped sending songs. What came over is kept. Bring your songs again to continue.' : result;
   if (tab && (stopped === LEFT || stopped === CHOOSING)) {
+    if (stopped === CHOOSING && inApp()) {
+      chosen = [];
+      rememberSelection(chosen);
+    }
     useApp.setState({ library: null });
-    return waitFor(tab, win, stopped === LEFT ? 'bookmark' : 'choosing', stopped === LEFT ? chosen : []);
+    return waitFor(tab, win, stopped === LEFT ? 'bookmark' : 'choosing', chosen);
   }
   if (stopped !== null) {
     // The Stop button goes, and the keyboard would start again at the top of the page.
@@ -97,12 +101,7 @@ async function waitFor(tab: Window | null, win: Window, why: 'bookmark' | 'choos
   });
   if (signal.aborted) return;
   if (isThere && tab) {
-    if (inApp()) {
-      try {
-        localStorage.removeItem(SELECTION);
-        localStorage.setItem(SELECTION, JSON.stringify(chosen ?? 'all'));
-      } catch (e) { console.warn(e); }
-    }
+    if (inApp()) rememberSelection(chosen);
     await receiveSongs(win, tab, chosen);
     return;
   }
@@ -117,6 +116,13 @@ function stopWaiting(): void {
 }
 
 const SELECTION = 'openlab:bandlab-selection';
+// Missing or empty means ask again. Only an explicit 'all' may restart a whole library.
+function rememberSelection(chosen?: string[]): void {
+  try {
+    localStorage.removeItem(SELECTION);
+    localStorage.setItem(SELECTION, JSON.stringify(chosen ?? 'all'));
+  } catch (e) { console.warn(e); }
+}
 function lastSelection(): string[] | undefined {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(SELECTION) ?? 'null');

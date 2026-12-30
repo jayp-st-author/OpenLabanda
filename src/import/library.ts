@@ -160,7 +160,7 @@ export function receiveLibrary(
       if (signal.aborted) return '';
       tab.postMessage({ openlab: 1, type: 'go', deleted, chosen }, BANDLAB);
     }
-    return receive(win, db, deps, tell, signal, sender, quiet);
+    return receive(win, db, deps, tell, signal, sender, quiet, chosen && new Set(chosen));
   };
   // Two at once would ask BandLab for everything twice.
   return globalThis.navigator?.locks?.request(LIBRARY_LOCK, { ifAvailable: true }, (lock) => {
@@ -171,7 +171,7 @@ export function receiveLibrary(
 }
 
 function receive(
-  win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal, sender: Window | null, quiet: (signal: AbortSignal) => Promise<void>,
+  win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal, sender: Window | null, quiet: (signal: AbortSignal) => Promise<void>, chosen?: Set<string>,
 ): Promise<string | null> {
   return new Promise((resolve) => {
     let state: LibraryState = { songs: [], at: -1, fraction: 0, here: 0, looking: null, isEnding: false };
@@ -369,6 +369,9 @@ function receive(
     };
 
     const hear = (data: Json): boolean => {
+      // An older exporter may have ignored the recovery selection.
+      if (chosen && (data.type === 'list' || data.type === 'library') && Array.isArray(data.songs)
+        && data.songs.some((s) => !chosen.has(s?.id))) return false;
       if (data.type === 'list') {
         const { songs } = data;
         if (isListed || !Array.isArray(songs) || !songs.length || !songs.every(isListedSong)) return false;
