@@ -24,16 +24,18 @@ function noteUnfinished(ids: string[]): void {
 }
 
 /** Making a song is hard work for the computer, so it waits until a recording is over. */
-const notRecording = (): Promise<void> => new Promise((resolve) => {
+const notRecording = (signal: AbortSignal): Promise<void> => new Promise((resolve) => {
   if (!useTransportState.getState().recording) { resolve(); return; }
-  const off = useTransportState.subscribe((s) => { if (!s.recording) { off(); resolve(); } });
+  const done = () => { off(); signal.removeEventListener('abort', done); resolve(); };
+  const off = useTransportState.subscribe((s) => { if (!s.recording) done(); });
+  signal.addEventListener('abort', done);
 });
 
 /**
  * Songs come from BandLab's tab, and are all kept as they come: from `tab`, which this page opened, or from the one that
  * opened this page at #receive-library.
  */
-export async function receiveSongs(win: Window = window, tab?: Window): Promise<void> {
+export async function receiveSongs(win: Window = window, tab?: Window, chosen?: string[]): Promise<void> {
   // Dropped at once, so a reload shows the Library and what is here.
   if (!tab) {
     win.history.replaceState(null, '', win.location.pathname + win.location.search);
@@ -54,12 +56,12 @@ export async function receiveSongs(win: Window = window, tab?: Window): Promise<
     known = ids.join();
     if (state.songs.some((s) => s.state === 'ready')) noteBrought();
     useApp.setState({ library: { ...state, isOver: false, stop } });
-  }, control.signal, tab, notRecording);
+  }, control.signal, tab, notRecording, chosen);
   const stopped = inApp() && result && /bookmark|tab\b/i.test(result) && result !== LEFT && result !== CHOOSING
     ? 'BandLab stopped sending songs. What came over is kept. Bring your songs again to continue.' : result;
   if (tab && (stopped === LEFT || stopped === CHOOSING)) {
     useApp.setState({ library: null });
-    return waitFor(tab, win, stopped === LEFT ? 'bookmark' : 'choosing');
+    return waitFor(tab, win, stopped === LEFT ? 'bookmark' : 'choosing', stopped === LEFT ? chosen : []);
   }
   if (stopped !== null) {
     // The Stop button goes, and the keyboard would start again at the top of the page.
@@ -84,16 +86,26 @@ const waitFailed = (e: unknown) => { useApp.setState({ asking: null }); toastErr
  * Waits for the exporter in BandLab's tab, which then sends everything here. It goes on for as long as that tab is there,
  * whatever is on the screen. Without a `why` nothing is said about it.
  */
-async function waitFor(tab: Window | null, win: Window, why: 'bookmark' | 'choosing' | null): Promise<void> {
+async function waitFor(tab: Window | null, win: Window, why: 'bookmark' | 'choosing' | null, chosen?: string[]): Promise<void> {
   waiting.abort();
   const { signal } = waiting = new AbortController();
   useApp.setState({ asking: why });
-  const isThere = await awaitHello(win, tab, signal, (sender) => {
+  const isThere = await awaitHello(win, tab, signal, (sender, selection) => {
+    if (selection) chosen = selection;
     tab = sender;
     return !!useApp.getState().asking;
   });
   if (signal.aborted) return;
-  if (isThere && tab) { await receiveSongs(win, tab); return; }
+  if (isThere && tab) {
+    if (inApp()) {
+      try {
+        localStorage.removeItem(SELECTION);
+        localStorage.setItem(SELECTION, JSON.stringify(chosen ?? 'all'));
+      } catch (e) { console.warn(e); }
+    }
+    await receiveSongs(win, tab, chosen);
+    return;
+  }
   if (!useApp.getState().asking) return;
   useApp.setState({ asking: 'lost' });
   if (useApp.getState().screen === 'studio') toast({ text: askingText().lost, tone: 'error' });
@@ -102,6 +114,16 @@ async function waitFor(tab: Window | null, win: Window, why: 'bookmark' | 'choos
 function stopWaiting(): void {
   useApp.setState({ asking: null });
   toLibrary();
+}
+
+const SELECTION = 'openlab:bandlab-selection';
+function lastSelection(): string[] | undefined {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(SELECTION) ?? 'null');
+    if (value === 'all') return undefined;
+    if (Array.isArray(value) && value.every((id) => typeof id === 'string')) return value;
+  } catch (e) { console.warn(e); }
+  return [];
 }
 
 /** A replacement window needs a new opener. Finish writing the old transfer before taking its lock. */
@@ -130,7 +152,7 @@ export async function openBandlab(win: Window = window, resuming = false): Promi
   closeDialog();
   useApp.setState({ library: null, notice: '' });
   // At once: the bookmark asks for little more than a second. A newer version of the studio is offered when this is over.
-  await waitFor(tab, win, 'bookmark').catch(waitFailed);
+  await waitFor(tab, win, 'bookmark', inApp() && resuming ? lastSelection() : undefined).catch(waitFailed);
 }
 
 const isHere = (n: number, all: number) => `${n} of ${plural(all, 'song')} ${n === 1 ? 'is' : 'are'} here`;
@@ -180,7 +202,7 @@ export function LibraryStrip({ showBookmark }: { showBookmark(): void }) {
       <section className="library" aria-label={NAME}>
         <p role="status">{askingText()[asking]}</p>
         <div>
-          {inApp() || asking === 'lost' ? <Button onClick={() => void openBandlab()}>Open BandLab</Button> : <Button onClick={showBookmark}>Show the bookmark</Button>}
+          {inApp() || asking === 'lost' ? <Button onClick={() => void openBandlab(window, asking === 'lost')}>Open BandLab</Button> : <Button onClick={showBookmark}>Show the bookmark</Button>}
           <Button onClick={stopWaiting}>{asking === 'lost' ? 'Close' : 'Cancel'}</Button>
         </div>
       </section>
@@ -199,7 +221,7 @@ export function LibraryStrip({ showBookmark }: { showBookmark(): void }) {
       {!isOver && <Progress value={fraction} label="All songs" />}
       <div key="buttons">
         {/* One element for both, never `disabled`, so that a focus on Stop is on Close at the end. */}
-        {isOver ? <Button onClick={() => { useApp.setState({ library: null }); toLibrary(); }}>Close</Button> : <Button aria-disabled={isEnding} onClick={stop}>Stop</Button>}
+        {isOver ? <Button onClick={() => { useApp.setState({ library: null }); toLibrary(); }}>Close</Button> : <Button onClick={stop}>Stop</Button>}
         {!isOver && (inApp() ? <Button onClick={() => android('band')}>Show BandLab</Button>
           : <span className="dim">Keep this tab and BandLab's tab open. You can go on working here. Everything that came over is kept.</span>)}
       </div>
@@ -278,7 +300,7 @@ export function LibraryLine({ songs, changed }: { songs: unknown; changed(): voi
       )}
       {text && (
         <p className="notice library-line">
-          {text} <Button onClick={() => void openBandlab()}>Go on</Button> <Button onClick={() => { localStorage.removeItem(UNFINISHED); setText(''); }}>Dismiss</Button>
+          {text} <Button onClick={() => void openBandlab(window, true)}>Go on</Button> <Button onClick={() => { localStorage.removeItem(UNFINISHED); setText(''); }}>Dismiss</Button>
         </p>
       )}
       {left.length > 0 && (

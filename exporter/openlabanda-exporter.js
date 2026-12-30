@@ -205,16 +205,17 @@ function createZip(write, at = 0) {
  * Asks the studio that opened this tab whether it waits for BandLab's songs. Nobody else can hear that or answer.
  * @param {any} win @param {string} address @param {boolean} [isQuiet] whether nobody has pressed anything. After a change of
  * page the studio may still be finishing a song, and a page that loads can wait for that. A person can't.
- * @returns {Promise<{ deleted: string[] } | null>} the ids of songs that were deleted there, or null without an answer.
+ * @param {string[]} [chosen] song ids when somebody chose them
+ * @returns {Promise<{ deleted: string[], chosen?: string[] } | null>} the ids of songs that were deleted there, or null without an answer.
  * Rejects when another tab of the studio is at it.
  */
-function knock(win, address, isQuiet = false) {
+function knock(win, address, isQuiet = false, chosen) {
   const { opener } = win;
   if (!opener) return Promise.resolve(null);
   const { origin } = new URL(address);
   let tries = isQuiet ? 40 : 3;
   return new Promise((resolve, reject) => {
-    const over = (/** @type {{ deleted: string[] } | null} */ answer) => {
+    const over = (/** @type {{ deleted: string[], chosen?: string[] } | null} */ answer) => {
       win.clearInterval(timer);
       win.removeEventListener('message', hear);
       resolve(answer);
@@ -222,9 +223,9 @@ function knock(win, address, isQuiet = false) {
     const hear = (/** @type {any} */ { source, origin: from, data }) => {
       if (source !== opener || from !== origin || data?.openlab !== 1) return;
       if (data.type === 'taken') { reject(new Error(TAKEN)); over(null); }
-      if (data.type === 'go') over({ deleted: Array.isArray(data.deleted) ? data.deleted : [] });
+      if (data.type === 'go') over({ deleted: Array.isArray(data.deleted) ? data.deleted : [], chosen: Array.isArray(data.chosen) ? data.chosen : undefined });
     };
-    const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello', quiet: isQuiet }, origin); else over(null); };
+    const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello', quiet: isQuiet, chosen }, origin); else over(null); };
     win.addEventListener('message', hear);
     const timer = win.setInterval(hello, isQuiet ? 1000 : 400);
     hello();
@@ -1140,7 +1141,7 @@ function openPanel(win = globalThis, settings = {}) {
   } else if (!isQuiet) showPanel(win, settings, null);
 }
 
-/** @param {any} win @param {any} settings @param {{ deleted: string[] } | null} asked the answer of the studio that waits for this tab */
+/** @param {any} win @param {any} settings @param {{ deleted: string[], chosen?: string[] } | null} asked the answer of the studio that waits for this tab */
 function showPanel(win, settings, asked) {
   const doc = win.document;
   const open = doc.getElementById(ID);
@@ -1376,7 +1377,7 @@ function showPanel(win, settings, asked) {
   function addSong(/** @type {{ id: string, title: string, modifiedOn: string, isMine: boolean, others: string[] }} */ { id, title, modifiedOn, isMine, others }) {
     if (rows.has(id)) return;
     const isDeleted = !!asked?.deleted.includes(id);
-    const box = el('input', { type: 'checkbox', checked: !isDeleted });
+    const box = el('input', { type: 'checkbox', checked: asked?.chosen ? asked.chosen.includes(id) : !isDeleted });
     const note = el('b');
     const why = el('p', { hidden: true });
     const name = el('span', {}, el('span', { className: 'short', title, textContent: title }));
@@ -1455,7 +1456,7 @@ function showPanel(win, settings, asked) {
     host.quit = null;
     const line = new AbortController();
     // The studio's tab may have gone on to something else since. When another one is at it, a new tab says so.
-    if (asked && !everything && !await knock(win, openlab).catch(() => null)) asked = null;
+    if (asked && !everything && !await knock(win, openlab, false, chosen().map(({ song }) => song.id ?? '')).catch(() => null)) asked = null;
     const tab = asked ? win.opener : win.open(`${openlab}#receive-library`, '_blank');
     if (!tab) {
       running = null;
@@ -1485,6 +1486,8 @@ function showPanel(win, settings, asked) {
         listing = readList();
         const problem = await Promise.race([listing, new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); })]);
         if (problem) throw new Error(problem);
+        // A lost selection must never turn into permission to bring everything.
+        if (asked?.chosen && !chosen().length) return pause('choosing');
       }
       let songs = chosen().map(({ song }) => song);
       if (!songs.length) {
@@ -1493,7 +1496,7 @@ function showPanel(win, settings, asked) {
       }
       show(songs.some((s) => !s.revisionId) ? 'Looking up your songs' : 'Waiting for OpenLabanda.Studio\'s tab');
       const { came, stopped, failed } = await exportLibrary({
-        songs, signal, every: timers.every, pace, sink, auto: asked ? everything : undefined,
+        songs, signal, every: timers.every, pace, sink, auto: asked ? everything && !asked.chosen : undefined,
         getHeaders: headersFor(timers.every, clock),
         onHave: ({ songs: there, free, need: missing }) => {
           hasAnswered = true;

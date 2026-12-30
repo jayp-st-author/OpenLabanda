@@ -202,16 +202,17 @@ export function createZip(write, at = 0) {
  * Asks the studio that opened this tab whether it waits for BandLab's songs. Nobody else can hear that or answer.
  * @param {any} win @param {string} address @param {boolean} [isQuiet] whether nobody has pressed anything. After a change of
  * page the studio may still be finishing a song, and a page that loads can wait for that. A person can't.
- * @returns {Promise<{ deleted: string[] } | null>} the ids of songs that were deleted there, or null without an answer.
+ * @param {string[]} [chosen] song ids when somebody chose them
+ * @returns {Promise<{ deleted: string[], chosen?: string[] } | null>} the ids of songs that were deleted there, or null without an answer.
  * Rejects when another tab of the studio is at it.
  */
-export function knock(win, address, isQuiet = false) {
+export function knock(win, address, isQuiet = false, chosen) {
   const { opener } = win;
   if (!opener) return Promise.resolve(null);
   const { origin } = new URL(address);
   let tries = isQuiet ? 40 : 3;
   return new Promise((resolve, reject) => {
-    const over = (/** @type {{ deleted: string[] } | null} */ answer) => {
+    const over = (/** @type {{ deleted: string[], chosen?: string[] } | null} */ answer) => {
       win.clearInterval(timer);
       win.removeEventListener('message', hear);
       resolve(answer);
@@ -219,9 +220,9 @@ export function knock(win, address, isQuiet = false) {
     const hear = (/** @type {any} */ { source, origin: from, data }) => {
       if (source !== opener || from !== origin || data?.openlab !== 1) return;
       if (data.type === 'taken') { reject(new Error(TAKEN)); over(null); }
-      if (data.type === 'go') over({ deleted: Array.isArray(data.deleted) ? data.deleted : [] });
+      if (data.type === 'go') over({ deleted: Array.isArray(data.deleted) ? data.deleted : [], chosen: Array.isArray(data.chosen) ? data.chosen : undefined });
     };
-    const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello', quiet: isQuiet }, origin); else over(null); };
+    const hello = () => { if (tries-- > 0) opener.postMessage({ openlab: 1, type: 'hello', quiet: isQuiet, chosen }, origin); else over(null); };
     win.addEventListener('message', hear);
     const timer = win.setInterval(hello, isQuiet ? 1000 : 400);
     hello();

@@ -809,6 +809,16 @@ test('the export of a single song makes the calls it always made', async () => {
   ]);
 });
 
+test('a replacement that never greets the studio stops waiting', async () => {
+  const t = twoTabs();
+  const answer = awaitHello(t.openlab.self as unknown as Window, null, new AbortController().signal);
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16_000);
+  t.openlab.tick();
+  now.mockRestore();
+  expect(await answer).toBe(false);
+  expect(t.openlab.isQuiet()).toBe(true);
+});
+
 test('a delayed Android popup must be a top-level BandLab window opened by this studio', async () => {
   const t = twoTabs();
   const win = t.openlab.self as unknown as Window;

@@ -86,6 +86,29 @@ it('shows how far it is in one strip, speaks once for a song, and ends with what
   expect([start.find('One') && start.find('Three') && true, start.text().includes('go on')]).toEqual([true, false]);
 });
 
+it('Stop leaves assembly for later while recording and hides the extra Bring button during transfer', async () => {
+  const { useTransportState, useView } = await import('../src/ui/session.ts');
+  useTransportState.setState({ recording: true });
+  useView.setState({ size: 'phone' });
+  try {
+    const p = open();
+    const home = show(Home, { openFiles: () => {} });
+    p.say({ type: 'library', songs });
+    await expect.poll(() => p.heard('have')).toBe(1);
+    send(p, 0);
+    await expect.poll(() => p.heard('saved')).toBe(1);
+    await later();
+    expect(home.text()).not.toContain('Bring my BandLab songs');
+    useApp.getState().library!.stop();
+    await p.done;
+    expect(useApp.getState().library).toBeNull();
+    expect((await db.unmade()).map((s) => s.revisionId)).toEqual(['made-up-0']);
+  } finally {
+    useTransportState.setState({ recording: false });
+    useView.setState({ size: 'wide' });
+  }
+});
+
 it('stops, and the Library says how far it came until that is dismissed', async () => {
   const p = open();
   const screen = strip();
@@ -247,7 +270,7 @@ function opened() {
   const say = (data: object) => t.openlab.hear(t.bandlabHandle, BANDLAB, { openlab: 1, ...data });
   return { t, win, addresses, heard, say };
 }
-const send = (p: ReturnType<typeof opened>, n: number) => {
+const send = (p: Pick<ReturnType<typeof opened>, 'say'>, n: number) => {
   p.say({ type: 'begin', revisionId: `made-up-${n}`, part: 'project', manifest, revision: { name: songs[n]!.title }, total: 1 });
   p.say({ type: 'end', problems: [], files: {} });
 };

@@ -1247,7 +1247,7 @@ async function askedPanel(titles: string[], more: object = {}) {
   return {
     ...p, site, db, studio, tab, main, types: () => p.log.map(({ data }) => data.type),
     wait: (deleted: string[] = []) => { db.deletedAtBandlab = async () => deleted; return awaitHello(studio, tab, new AbortController().signal); },
-    receive: () => receiveLibrary(studio, db, deps, () => {}, new AbortController().signal, tab),
+    receive: (chosen?: string[]) => receiveLibrary(studio, db, deps, () => {}, new AbortController().signal, tab, undefined, chosen),
   };
 }
 
@@ -1261,6 +1261,18 @@ test('asked by the studio that opened this tab, it sends all songs there without
   expect(p.site.calls.some((c) => c.path.includes('song-000002')), 'not even looked up').toBe(false);
   expect(p.site.isPaced()).toBe(true);
   expect(p.frames).toHaveLength(1);
+});
+
+test('a replacement window only looks up the chosen songs and asks again if the choice was lost', async () => {
+  const p = await askedPanel(['Leave out', 'Bring']);
+  await p.wait();
+  expect(await p.receive(['song-000002'])).toBeNull();
+  expect(p.site.calls.some((c) => c.path.includes('song-000001'))).toBe(false);
+  expect(p.log.find(({ data }) => data.type === 'library')!.data).toMatchObject({ auto: false, songs: [{ id: 'song-000002' }] });
+  const next = await askedPanel(['Leave out']);
+  await next.wait();
+  expect(await next.receive([])).toContain('choosing songs');
+  expect(next.types()).not.toContain('library');
 });
 
 test('without the right answer it is the panel as always, which opens a tab of its own', async () => {
@@ -1286,6 +1298,7 @@ test('songs can be chosen instead, and then go into the same tab', async () => {
   void p.main().click();
   expect(await again).toBe(true);
   expect(await p.receive()).toBeNull();
+  expect(p.log.findLast(({ data }) => data.type === 'hello')!.data.chosen).toEqual(['song-000001']);
   expect(p.log.findLast(({ data }) => data.type === 'library')!.data).toMatchObject({ auto: false, songs: [{ revisionId: 'rev-000001' }] });
   expect(p.opened).toEqual([]);
 });

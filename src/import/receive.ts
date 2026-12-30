@@ -67,7 +67,7 @@ export function connect(win: Window, hear: (data: Json) => boolean | void, begun
  * Waits for the exporter in `tab`, which this page opened. `receiveLibrary` then answers it. False when the tab is gone
  * or `signal` ended it. The extension's own greeting on a page that loads counts only while `isExpected`; a press always does.
  */
-export function awaitHello(win: Window, tab: Window | null, signal: AbortSignal, isExpected: (sender: Window) => boolean = () => true): Promise<boolean> {
+export function awaitHello(win: Window, tab: Window | null, signal: AbortSignal, isExpected: (sender: Window, chosen?: string[]) => boolean = () => true): Promise<boolean> {
   return new Promise((resolve) => {
     const over = (isThere: boolean) => {
       win.clearInterval(watch);
@@ -82,11 +82,13 @@ export function awaitHello(win: Window, tab: Window | null, signal: AbortSignal,
       if (!source) return;
       const sender = source as Window;
       if (tab ? sender !== tab : sender.opener !== win || sender.parent !== sender) return;
-      if (tab && data.quiet !== true || isExpected(sender)) over(true);
+      const chosen = Array.isArray(data.chosen) && data.chosen.every((id) => typeof id === 'string') ? data.chosen : undefined;
+      if (isExpected(sender, chosen) || tab && data.quiet !== true) over(true);
     };
     win.addEventListener('message', onMessage);
     signal.addEventListener('abort', give);
-    const watch = win.setInterval(() => { if (tab?.closed) give(); }, 1000);
+    const deadline = Date.now() + 15_000;
+    const watch = win.setInterval(() => { if (tab ? tab.closed : Date.now() >= deadline) give(); }, 1000);
     if (signal.aborted) give();
   });
 }

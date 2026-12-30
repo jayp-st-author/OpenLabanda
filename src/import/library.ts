@@ -146,14 +146,14 @@ export const isReceiving = async (): Promise<boolean> => (
  */
 export function receiveLibrary(
   win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal,
-  tab?: Window, quiet: () => Promise<void> = async () => {},
+  tab?: Window, quiet: (signal: AbortSignal) => Promise<void> = async () => {}, chosen?: string[],
 ): Promise<string | null> {
   const sender = tab ?? win.opener as Window | null;
   const start = async () => {
     if (tab) {
       const deleted = await db.deletedAtBandlab();
       if (signal.aborted) return '';
-      tab.postMessage({ openlab: 1, type: 'go', deleted }, BANDLAB);
+      tab.postMessage({ openlab: 1, type: 'go', deleted, chosen }, BANDLAB);
     }
     return receive(win, db, deps, tell, signal, sender, quiet);
   };
@@ -166,7 +166,7 @@ export function receiveLibrary(
 }
 
 function receive(
-  win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal, sender: Window | null, quiet: () => Promise<void>,
+  win: Window, db: ProjectDb, deps: ImportDeps, tell: (state: LibraryState) => void, signal: AbortSignal, sender: Window | null, quiet: (signal: AbortSignal) => Promise<void>,
 ): Promise<string | null> {
   return new Promise((resolve) => {
     let state: LibraryState = { songs: [], at: -1, fraction: 0, here: 0, looking: null, isEnding: false };
@@ -207,7 +207,9 @@ function receive(
       making = making.then(async () => {
         begin();
         try {
-          await quiet();
+          if (signal.aborted) return;
+          await quiet(signal);
+          if (signal.aborted) return;
           await makeSong(id, db, deps);
           changeSong(id, { state: 'ready' });
         } catch (e) {
