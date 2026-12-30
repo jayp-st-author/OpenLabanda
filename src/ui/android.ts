@@ -2,6 +2,8 @@
 import { topDialog } from './controls.tsx';
 import { useListening } from './home/listen.ts';
 import { closeLooper, useLooper } from './looper/state.ts';
+import { toggleMapping, useMapping } from './midi-input.ts';
+import { toggleNotes, useNotes } from './notes.ts';
 import { choice, useQueue } from './online/queue.ts';
 import { useOnline } from './online/state.ts';
 import { useTransportState, useView } from './session.ts';
@@ -14,12 +16,15 @@ export function android(action: string): void {
 }
 
 function back(): void {
+  const menu = document.querySelector('[role="menu"]:popover-open');
   const dialog = topDialog();
-  if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
-  else if (document.querySelector('[popover="auto"]:popover-open')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  if (menu) menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  else if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+  else if (useMapping.getState().on) toggleMapping();
   else if (useSounds.getState().open) closeSounds();
-  else if (useLooper.getState().open) closeLooper();
   else if (useOnline.getState().chat) useOnline.setState({ chat: false });
+  else if (useNotes.getState().open) toggleNotes();
+  else if (useLooper.getState().open) closeLooper();
   else if (useView.getState().dockOpen) useView.setState({ dockOpen: false });
   else android('background');
 }

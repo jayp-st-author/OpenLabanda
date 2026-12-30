@@ -93,6 +93,28 @@ describe('screens', () => {
       expect(invitation).not.toMatch(/bookmark|needs a computer|new tab/i);
     } finally { vi.unstubAllGlobals(); }
   });
+  it('only accepts Android Back from the studio and closes the dock before leaving', async () => {
+    const { watchAndroid } = await import('../src/ui/android.ts');
+    const postMessage = vi.fn();
+    const origin = 'https://openlabanda.studio';
+    const page = Object.assign(new EventTarget(), { postMessage });
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('location', { origin });
+    vi.stubGlobal('navigator', { storage: { persist: async () => true } });
+    vi.stubGlobal('document', { documentElement: { dataset: { openlabanda: 'https://www.bandlab.com' } }, querySelector: () => null });
+    const back = (from: string) => page.dispatchEvent(Object.assign(new Event('message'), { source: page, origin: from, data: 'android:back' }));
+    const stop = watchAndroid();
+    try {
+      ui.session.useView.setState({ dockOpen: true });
+      back('https://www.bandlab.com');
+      expect(ui.session.useView.getState().dockOpen).toBe(true);
+      back(origin);
+      expect(ui.session.useView.getState().dockOpen).toBe(false);
+      expect(postMessage).not.toHaveBeenCalledWith('studio:background', origin);
+      back(origin);
+      expect(postMessage).toHaveBeenCalledWith('studio:background', origin);
+    } finally { stop(); vi.unstubAllGlobals(); }
+  });
   it('send people to a computer for the bookmark, which phones can\'t have', () => {
     expect(html(ui.bookmark.SendToOpenLabanda)).toContain('needs a computer');
     size('wide');
