@@ -6,7 +6,7 @@
  */
 import { create } from 'zustand';
 import type { Id } from '../../model/types.ts';
-import { ask, client, holdLine, Refused } from '../../online/client.ts';
+import { ask, client, holdLine, read, Refused } from '../../online/client.ts';
 import { onlineAvailable } from '../../online/config.ts';
 import { deleteSong } from '../../online/songs.ts';
 import { room, sounds, upload } from '../../online/sounds.ts';
@@ -86,17 +86,20 @@ let wake = (): void => {};
 let soon: ReturnType<typeof setTimeout> | undefined;
 /** Something may have changed: look again in a moment. */
 export function stir(): void {
-  soon ??= setTimeout(() => {
-    soon = undefined;
-    stirred = true;
-    look().catch(quietly);
-    wake();
-  }, pace.look);
+  soon ??= setTimeout(lookNow, pace.look);
+}
+
+function lookNow() {
+  clearTimeout(soon);
+  soon = undefined;
+  stirred = true;
+  look().catch(quietly);
+  wake();
 }
 
 interface Local { id: string; name: string; link?: Link; savedAt: number }
-interface Result { id: string; name: string; joined: string[]; separate: string[]; apart: string[]; keys: string[] }
-interface Notice { id: string; name: string; title: string; kind: 'joined' | 'separate' | 'apart' }
+interface Result { id: string; name: string; joined: string[]; separate: string[]; unsafe: string[]; apart: string[]; keys: string[] }
+interface Notice { id: string; name: string; title: string; kind: 'joined' | 'separate' | 'unsafe' | 'apart' }
 const notices = (person: string) => `openlab:joined:${person}`;
 
 /** Closed results keep only their key. A later song with the same person gets its own notice. */
@@ -110,10 +113,9 @@ function remember(person: string, add: Record<string, Notice> = {}, close: strin
   if (changed) localStorage.setItem(key, JSON.stringify(saved));
   const groups = new Map<string, Result>();
   for (const [key, n] of Object.entries(saved)) if (n) {
-    const group: Result = groups.get(n.id) ?? { id: n.id, name: n.name, keys: [], joined: [], separate: [], apart: [] };
+    const group: Result = groups.get(n.id) ?? { id: n.id, name: n.name, keys: [], joined: [], separate: [], unsafe: [], apart: [] };
     group.keys.push(key);
     group[n.kind].push(n.title);
-    if (n.kind === 'separate') group.joined.push(n.title);
     groups.set(n.id, group);
   }
   const results = [...groups.values()];
@@ -128,15 +130,28 @@ export function closeResult(keys: string[]) {
 export async function answerMatch(person: string, yes: boolean) {
   const me = who();
   if (!me) return;
-  await ask('together', { person, yes }, { as: me.id });
+  const { agreed } = await ask<{ agreed: boolean }>('together', { person, yes }, { as: me.id });
   if (who()?.id !== me.id) return;
-  useQueue.setState((s) => ({ people: s.people.map((p) => p.id === person ? { ...p, answer: yes, agreed: false } : p) }));
+  useQueue.setState((s) => ({ people: s.people.map((p) => p.id === person ? { ...p, answer: yes, agreed } : p) }));
   compared = '';
   channel?.postMessage({ person: me.id, answered: true });
-  stir();
+  lookNow();
 }
 
-let compared = '', nextCheck = 0;
+let compared = '', lastCheck = 0;
+
+function returned() {
+  if (Date.now() - lastCheck < 30_000) return;
+  compared = '';
+  lookNow();
+}
+
+export function libraryShown() {
+  const me = who();
+  if (!me || document.visibilityState === 'hidden') return;
+  channel?.postMessage({ person: me.id, library: true });
+  returned();
+}
 /** Once per wake-up, before sending even the first sound. Also look at songs that finished long ago. */
 async function checkSongs(me: Me, signal: AbortSignal) {
   const songs = new Map<string, Local>();
@@ -147,9 +162,9 @@ async function checkSongs(me: Me, signal: AbortSignal) {
   signal.throwIfAborted();
   if (!songs.size) { compared = ''; tell({ people: [] }); return; }
   const key = me.id + JSON.stringify([...songs].map(([k, s]) => [k, s.id, s.savedAt, s.name, s.link?.song, s.link?.role, s.link?.renamed, s.link?.joined]));
-  if (key === compared && Date.now() < nextCheck) return;
+  if (key === compared && Date.now() - lastCheck < pace.compare) return;
   compared = key;
-  nextCheck = Date.now() + pace.compare;
+  lastCheck = Date.now();
   await compare(me, signal, songs);
 }
 
@@ -170,8 +185,8 @@ async function compare(me: Me, signal: AbortSignal, songs: Map<string, Local>) {
     const other = people.find((x) => x.id === plan.owner);
     if (!plan.song || !other) continue;
     try {
-      const kept = await bring(id, key, plan.song, me.id, other, signal, plan.joined);
-      if (kept !== undefined) results[`${other.id} ${key} joined`] = { id: other.id, name: other.name, title: name, kind: kept ? 'separate' : 'joined' };
+      const kind = await bring(id, key, plan.song, me.id, other, signal, plan.joined);
+      if (kind !== undefined) results[`${other.id} ${key} joined`] = { id: other.id, name: other.name, title: name, kind };
     } catch (e) { quietly(e); }
   }
   remember(me.id, results);
@@ -193,15 +208,29 @@ const wanted = async (id: Id, me: Me): Promise<boolean> => who()?.id === me.id &
 
 /** What went online only halfway comes down again when the switch is off or the song was deleted. One that somebody opened since is theirs to end. */
 async function tidy(me: Me, signal: AbortSignal): Promise<void> {
-  for (const { id, song, person, queued, unsent } of await keep.links()) {
+  for (const link of await keep.links()) {
+    const { id, song, person, queued, unsent } = link;
     if (signal.aborted) return;
     if (person !== me.id || !queued || !unsent || await wanted(id, me)) continue;
     try {
-      await whileClosed(id, async () => {
+      const removed = await whileClosed(id, async () => {
         // Whoever opens it waits for this, so not for long.
-        await deleteSong(song, { as: me.id, signal: AbortSignal.timeout(15_000) }).catch((e: unknown) => { if (!(e instanceof Refused && e.status === 403)) throw e; });
+        try { await deleteSong(song, { as: me.id, signal: AbortSignal.timeout(15_000) }); }
+        catch (e) {
+          if (!(e instanceof Refused && (e.status === 403 || e.status === 409))) throw e;
+          // A marked copy stays online. Leave its unsent work for the open song.
+          if (e.status === 409 || await read(`songs/${song}/into`).catch((error) => {
+            if (error instanceof Refused && error.status === 403) return null;
+            throw error;
+          })) {
+            await keep.put({ ...link, queued: false });
+            return false;
+          }
+        }
         await keep.remove(id);
+        return true;
       });
+      if (!removed) continue;
       useOnline.setState((s) => ({ songs: s.songs && s.songs.filter((x) => x.id !== song) }));
     } catch (e) { quietly(e); }
   }
@@ -327,11 +356,11 @@ async function run(me: Me, sends: boolean, signal: AbortSignal): Promise<void> {
     const waiting = await (sends ? round(me, signal) : tidy(me, signal).then(() => [])).catch((e: unknown): Waiting[] => { quietly(e); return []; });
     const { rest } = useQueue.getState();
     const until = Math.min(Date.now() + pace.idle, rest?.until ?? Math.min(...waiting.flatMap((w) => tried.get(w.id)?.next ?? [])));
-    // What is stirred up while it rests only changes what is shown.
-    if (signal.aborted || (stirred && !rest)) continue;
+    if (signal.aborted || stirred) continue;
     await new Promise<void>((done) => {
       const end = () => { clearTimeout(timer); signal.removeEventListener('abort', end); done(); };
-      const timer = setTimeout(end, Math.max(until - Date.now(), rest ? 0 : pace.wait));
+      const deadline = sends && compared ? Math.max(0, lastCheck + pace.compare - Date.now()) : Infinity;
+      const timer = setTimeout(end, Math.min(deadline, Math.max(until - Date.now(), rest ? 0 : pace.wait)));
       wake = end;
       signal.addEventListener('abort', end);
     });
@@ -400,9 +429,10 @@ export function watchQueue(): () => void {
   };
   if (typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel('openlab-bandlab-online');
-    channel.onmessage = ({ data }: MessageEvent<{ person?: string; news?: Partial<Queue>; answered?: boolean }>) => {
+    channel.onmessage = ({ data }: MessageEvent<{ person?: string; news?: Partial<Queue>; answered?: boolean; library?: boolean }>) => {
       if (data.person !== useOnline.getState().me?.id) return;
-      if (data.answered) compared = '';
+      if (data.library) return returned();
+      if (data.answered) { compared = ''; lookNow(); return; }
       if (data.news) useQueue.setState(data.news);
       stir();
     };
@@ -416,7 +446,10 @@ export function watchQueue(): () => void {
       } else if (!s.room && old.room) stir();
     }),
     // A library that comes over in this tab, and a song that is closed.
-    useApp.subscribe((s, old) => { if (s.screen !== old.screen || (!s.library !== !old.library) || s.library?.isOver !== old.library?.isOver) stir(); }),
+    useApp.subscribe((s, old) => {
+      if (s.library?.isOver && !old.library?.isOver) lookNow();
+      else if (s.screen !== old.screen || (!s.library !== !old.library)) stir();
+    }),
     db.watch(stir),
     () => window.removeEventListener('online', onLine), () => window.removeEventListener('storage', onChoice),
   ];

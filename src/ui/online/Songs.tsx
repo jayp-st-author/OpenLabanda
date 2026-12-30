@@ -49,7 +49,7 @@ export function askEndSharing(s: OnlineSong, isHere: boolean): void {
     title: owner ? `${endLabel(s)} "${s.name}"?` : `Leave "${s.name}"?`,
     text: `${owner ? 'It goes offline for everyone, with its messages and online versions. If you published it, that is taken down too.' : 'You no longer see what the others change.'} ${isHere ? 'The copy on this computer stays.' : 'It was never opened on this computer, so there is no copy of it here.'}`,
     action: endLabel(s),
-    done: () => run(endSharing(s.id, s.role, s.folded !== undefined).then(() => { refreshQuietly(); toast({ text: owner ? 'The song is no longer online.' : 'You left the song.' }); })),
+    done: () => run(endSharing(s.id, s.role).then(() => { refreshQuietly(); toast({ text: owner ? 'The song is no longer online.' : 'You left the song.' }); })),
   });
 }
 export const endLabel = (s: OnlineSong): string => (s.role !== 'owner' ? 'Leave song' : s.folded === undefined ? 'Stop sharing' : 'Delete');

@@ -70,7 +70,7 @@ it('another account ends what goes on for the one before at once, also while nob
   off();
 });
 
-it('on a phone each match opens from one More row and earlier copies follow the songs', async () => {
+it('on a phone each match opens from one Answer row and earlier copies follow the songs', async () => {
   useView.setState({ size: 'phone' });
   useQueue.setState({ people: [{ ...BEN, same: ['One', 'Two'], agreed: false }] });
   try {
@@ -80,9 +80,12 @@ it('on a phone each match opens from one More row and earlier copies follow the 
     useOnline.setState({ songs: [song, { ...song, id: 'p', name: 'Earlier', role: 'owner', folded: true }] });
     await vi.waitFor(() => { refresh(); expect(page.find('Copies from before joining (1)')).toBeDefined(); });
     const match = page.get('Work together').closest('details');
-    expect(match?.children[0]?.words).toMatch(/Ben Oh.*2 BandLab songs.*More/);
+    expect(match?.children[0]?.words).toMatch(/Ben Oh has 2 of the same songs.*Answer/);
     expect(match?.matches('details[open]')).toBe(false);
     expect(page.get('Keep apart').closest('details')).toBe(match);
+    useQueue.setState({ people: [{ ...BEN, same: ['One', 'Two'], agreed: false, answer: true }] });
+    refresh();
+    expect(page.text()).toContain('Waiting for Ben Oh');
     expect(page.get('Songs').words).toContain('Together');
     expect(page.get('Songs').words).not.toContain('Earlier');
     expect(page.get('Copies from before joining (1)').closest('details')?.words).toContain('Earlier');

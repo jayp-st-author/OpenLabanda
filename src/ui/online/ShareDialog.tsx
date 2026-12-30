@@ -103,7 +103,7 @@ function BandAndPublish({ song: id }: { song: string }) {
 /** Sounds on their way. Only while the song first goes online does stopping mean taking it back. */
 function Sending({ room: { upload, starting, problem, stuck, line, song: id } }: { room: Room }) {
   if (!upload && !problem && !starting && !stuck.length) return null;
-  const cancel = () => { endSharing(id, 'owner').then(() => { refreshQuietly(); toast({ text: 'The song is only on this computer again.' }); }).catch(toastError); };
+  const cancel = () => { endSharing(id, 'owner', false).then(() => { refreshQuietly(); toast({ text: 'The song is only on this computer again.' }); }).catch(toastError); };
   return (
     <section className="online-part">
       <Failed>{problem}</Failed>
