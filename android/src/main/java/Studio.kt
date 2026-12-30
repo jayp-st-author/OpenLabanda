@@ -46,7 +46,10 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
     private val failures = mutableListOf<Long>()
     private var bringing: Boolean
         get() = saved.getBoolean("bringing", false)
-        set(value) { saved.edit().putBoolean("bringing", value).apply() }
+        set(value) {
+            saved.edit().putBoolean("bringing", value).apply()
+            updateBar()
+        }
     private val service by lazy { Intent(this, SessionService::class.java) }
     private val saved by lazy { getPreferences(MODE_PRIVATE) }
     private val picked by lazy { File(cacheDir, "picked") }
@@ -54,7 +57,13 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        val dark = 0xff171412.toInt()
+        window.isNavigationBarContrastEnforced = false
+        window.isStatusBarContrastEnforced = false
+        window.statusBarColor = dark
+        window.navigationBarColor = dark
         val root = LinearLayout(this).apply {
+            setBackgroundColor(dark)
             orientation = LinearLayout.VERTICAL
             setOnApplyWindowInsetsListener { v, insets ->
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -68,10 +77,14 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            addView(Button(context).apply { text = "Studio"; setOnClickListener { show(studio) } })
-            location = TextView(context).apply { maxLines = 1; textDirection = View.TEXT_DIRECTION_LTR }
+            addView(Button(context).apply {
+                isAllCaps = false
+                text = "Back to the studio"
+                minimumHeight = (48 * resources.displayMetrics.density).toInt()
+                setOnClickListener { show(studio) }
+            })
+            location = TextView(context).apply { textSize = 13f; textDirection = View.TEXT_DIRECTION_LTR }
             addView(location, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(Button(context).apply { text = "Back"; setOnClickListener { back() } })
         }
         root.addView(bar)
         view = GeckoView(this)
@@ -187,8 +200,13 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
             view.requestFocus()
         }
         bar.visibility = if (session === studio) View.GONE else View.VISIBLE
-        location.text = addresses[session]
+        updateBar()
         keepRunning()
+    }
+
+    private fun updateBar() {
+        val page = view.session
+        location.text = if (page === library && bringing) "BandLab\nMoving songs" else addresses[page]
     }
 
     private fun keepRunning() {
@@ -292,7 +310,7 @@ class Studio : Activity(), NavigationDelegate, ContentDelegate, PermissionDelega
         val first = session !in addresses
         addresses[session] = Uri.parse(url).host ?: ""
         if (first && session !== studio) show(session)
-        if (session === view.session) location.text = addresses[session]
+        if (session === view.session) updateBar()
     }
 
     override fun onCloseRequest(session: GeckoSession) {

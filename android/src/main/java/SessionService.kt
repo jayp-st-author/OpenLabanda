@@ -14,13 +14,17 @@ class SessionService : Service() {
         getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenLabanda:studio")
     }
 
-    override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
-        val types = intent.getIntExtra("types", 0)
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val types = intent?.getIntExtra("types", 0) ?: 0
+        if (types == 0) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val channel = NotificationChannel("studio", "Studio", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val open = PendingIntent.getActivity(this, 0, Intent(this, Studio::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, channel.id)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.flower)
             .setContentTitle("OpenLabanda.Studio")
             .setContentText(if (types and FOREGROUND_SERVICE_TYPE_DATA_SYNC != 0) "Moving songs" else "Playing music")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
